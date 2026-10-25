@@ -19,4 +19,11 @@ describe('cli', () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('bogus');
   });
+
+  it('prints usage and exits with 2 for an inherited property name', () => {
+    const result = runCli('constructor');
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('Usage');
+    expect(result.stderr).toContain('constructor');
+  });
 });

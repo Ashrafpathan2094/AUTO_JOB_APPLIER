@@ -15,7 +15,7 @@ export async function main(argv: string[]): Promise<number> {
     console.error(usage());
     return 2;
   }
-  const load = COMMANDS[name];
+  const load = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   if (!load) {
     console.error(`Unknown command "${name}".\n${usage()}`);
     return 2;
