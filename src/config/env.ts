@@ -1,0 +1,197 @@
+import { config as loadDotenv } from 'dotenv';
+import { z } from 'zod';
+import type { LogLevel } from '../core/logger';
+import type { SearchFilters } from '../core/types';
+
+export const KNOWN_PROVIDER_BASE_URLS: Readonly<Record<string, string>> = {
+  groq: 'https://api.groq.com/openai/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  openrouter: 'https://openrouter.ai/api/v1',
+  cerebras: 'https://api.cerebras.ai/v1',
+  mistral: 'https://api.mistral.ai/v1',
+  github: 'https://models.github.ai/inference',
+  huggingface: 'https://router.huggingface.co/v1',
+  nvidia: 'https://integrate.api.nvidia.com/v1',
+};
+
+export interface AiProviderConfig {
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface Config {
+  naukri: {
+    filters: SearchFilters;
+    excludeTitleKeywords: string[];
+    excludeCompanies: string[];
+    email?: string;
+    password?: string;
+  };
+  run: {
+    maxApplicationsPerRun: number;
+    headless: boolean;
+    dryRun: boolean;
+    pauseOnUnknownQuestion: boolean;
+    minDelayMs: number;
+    maxDelayMs: number;
+    maxConsecutiveFailures: number;
+    dataDir: string;
+    logLevel: LogLevel;
+  };
+  ai: {
+    providers: AiProviderConfig[];
+    minConfidence: number;
+    timeoutMs: number;
+    baseCooldownSeconds: number;
+    maxCooldownSeconds: number;
+  };
+  profilePath: string;
+  resumePath?: string;
+  dashboardPort: number;
+}
+
+export class ConfigError extends Error {
+  constructor(public readonly problems: string[]) {
+    super(`Invalid configuration:\n- ${problems.join('\n- ')}`);
+    this.name = 'ConfigError';
+  }
+}
+
+const blankToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const csv = z
+  .preprocess(blankToUndefined, z.string().optional())
+  .transform((value) => (value ?? '').split(',').map((s) => s.trim()).filter(Boolean));
+
+const optionalNumber = () => z.preprocess(blankToUndefined, z.coerce.number().optional());
+const numberOr = (def: number) => z.preprocess(blankToUndefined, z.coerce.number().default(def));
+const intOr = (def: number) => z.preprocess(blankToUndefined, z.coerce.number().int().min(0).default(def));
+const boolOr = (def: boolean) =>
+  z
+    .preprocess(blankToUndefined, z.enum(['true', 'false']).default(def ? 'true' : 'false'))
+    .transform((value) => value === 'true');
+const stringOr = (def: string) => z.preprocess(blankToUndefined, z.string().default(def));
+const optionalString = () => z.preprocess(blankToUndefined, z.string().trim().optional());
+
+const envSchema = z.object({
+  NAUKRI_KEYWORDS: csv.refine((v) => v.length > 0, 'must list at least one keyword'),
+  NAUKRI_LOCATIONS: csv,
+  NAUKRI_EXPERIENCE_YEARS: optionalNumber(),
+  NAUKRI_SALARY_MIN_LPA: optionalNumber(),
+  NAUKRI_JOB_AGE_DAYS: optionalNumber(),
+  NAUKRI_MAX_PAGES: intOr(3),
+  NAUKRI_EXCLUDE_TITLE_KEYWORDS: csv,
+  NAUKRI_EXCLUDE_COMPANIES: csv,
+  NAUKRI_EMAIL: optionalString(),
+  NAUKRI_PASSWORD: optionalString(),
+  MAX_APPLICATIONS_PER_RUN: intOr(20),
+  HEADLESS: boolOr(false),
+  DRY_RUN: boolOr(false),
+  PAUSE_ON_UNKNOWN_QUESTION: boolOr(true),
+  MIN_DELAY_MS: intOr(4000),
+  MAX_DELAY_MS: intOr(12000),
+  MAX_CONSECUTIVE_FAILURES: intOr(5),
+  DATA_DIR: stringOr('./data'),
+  LOG_LEVEL: z.preprocess(blankToUndefined, z.enum(['debug', 'info', 'warn', 'error']).default('info')),
+  AI_PROVIDERS: z
+    .preprocess(blankToUndefined, z.string().default('groq,gemini,openrouter,cerebras'))
+    .transform((value) => value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
+    .refine((v) => v.length > 0, 'must list at least one provider'),
+  AI_MIN_CONFIDENCE: numberOr(0.6),
+  AI_TIMEOUT_MS: intOr(30000),
+  AI_BASE_COOLDOWN_SECONDS: intOr(60),
+  AI_MAX_COOLDOWN_SECONDS: intOr(86400),
+  PROFILE_PATH: stringOr('./profile/profile.yaml'),
+  RESUME_PATH: optionalString(),
+  DASHBOARD_PORT: intOr(3000),
+});
+
+function envKeyFor(providerName: string): string {
+  return providerName.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+}
+
+function expandProviders(env: NodeJS.ProcessEnv, names: string[], problems: string[]): AiProviderConfig[] {
+  const providers: AiProviderConfig[] = [];
+  for (const name of names) {
+    const key = envKeyFor(name);
+    const apiKey = env[`AI_${key}_API_KEY`]?.trim();
+    const model = env[`AI_${key}_MODEL`]?.trim();
+    const baseUrl = env[`AI_${key}_BASE_URL`]?.trim() || KNOWN_PROVIDER_BASE_URLS[name];
+    if (!apiKey) problems.push(`AI_${key}_API_KEY is required because "${name}" is listed in AI_PROVIDERS`);
+    if (!model) problems.push(`AI_${key}_MODEL is required because "${name}" is listed in AI_PROVIDERS`);
+    if (!baseUrl) problems.push(`AI_${key}_BASE_URL is required because "${name}" is not a known provider`);
+    if (apiKey && model && baseUrl) providers.push({ name, apiKey, model, baseUrl });
+  }
+  return providers;
+}
+
+export function parseConfig(env: NodeJS.ProcessEnv): Config {
+  const problems: string[] = [];
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      problems.push(`${issue.path.join('.') || '(root)'}: ${issue.message}`);
+    }
+  }
+
+  const rawProviderNames = (env.AI_PROVIDERS ?? 'groq,gemini,openrouter,cerebras')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const providers = expandProviders(env, rawProviderNames, problems);
+
+  if (parsed.success && parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) {
+    problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
+  }
+
+  if (!parsed.success || problems.length > 0) {
+    throw new ConfigError(problems);
+  }
+
+  const e = parsed.data;
+  return {
+    naukri: {
+      filters: {
+        keywords: e.NAUKRI_KEYWORDS,
+        locations: e.NAUKRI_LOCATIONS,
+        experienceYears: e.NAUKRI_EXPERIENCE_YEARS,
+        salaryMinLpa: e.NAUKRI_SALARY_MIN_LPA,
+        jobAgeDays: e.NAUKRI_JOB_AGE_DAYS,
+        maxPages: e.NAUKRI_MAX_PAGES,
+      },
+      excludeTitleKeywords: e.NAUKRI_EXCLUDE_TITLE_KEYWORDS,
+      excludeCompanies: e.NAUKRI_EXCLUDE_COMPANIES,
+      email: e.NAUKRI_EMAIL,
+      password: e.NAUKRI_PASSWORD,
+    },
+    run: {
+      maxApplicationsPerRun: e.MAX_APPLICATIONS_PER_RUN,
+      headless: e.HEADLESS,
+      dryRun: e.DRY_RUN,
+      pauseOnUnknownQuestion: e.PAUSE_ON_UNKNOWN_QUESTION,
+      minDelayMs: e.MIN_DELAY_MS,
+      maxDelayMs: e.MAX_DELAY_MS,
+      maxConsecutiveFailures: e.MAX_CONSECUTIVE_FAILURES,
+      dataDir: e.DATA_DIR,
+      logLevel: e.LOG_LEVEL,
+    },
+    ai: {
+      providers,
+      minConfidence: e.AI_MIN_CONFIDENCE,
+      timeoutMs: e.AI_TIMEOUT_MS,
+      baseCooldownSeconds: e.AI_BASE_COOLDOWN_SECONDS,
+      maxCooldownSeconds: e.AI_MAX_COOLDOWN_SECONDS,
+    },
+    profilePath: e.PROFILE_PATH,
+    resumePath: e.RESUME_PATH,
+    dashboardPort: e.DASHBOARD_PORT,
+  };
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  loadDotenv();
+  return parseConfig(env);
+}
