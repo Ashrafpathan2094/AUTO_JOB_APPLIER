@@ -1,5 +1,5 @@
 import { normalizeText } from '../core/question-key';
-import { CHOICE_TYPES, type AnswerContext, type AnswerResult, type QaRecord, type Question } from '../core/types';
+import { CHOICE_TYPES, type Answer, type AnswerContext, type AnswerResult, type QaRecord, type Question } from '../core/types';
 import type { Answerer } from './types';
 
 export class CacheAnswerer implements Answerer {
@@ -9,6 +9,17 @@ export class CacheAnswerer implements Answerer {
     private readonly latestByKey: Map<string, QaRecord>,
     private readonly minConfidence: number,
   ) {}
+
+  remember(question: Question, answer: Answer): void {
+    if (answer.source === 'cache') return;
+    this.latestByKey.set(question.key, {
+      applicationId: '',
+      runId: '',
+      question,
+      answer,
+      at: new Date().toISOString(),
+    });
+  }
 
   async answer(question: Question, _context: AnswerContext): Promise<AnswerResult | undefined> {
     const previous = this.latestByKey.get(question.key);

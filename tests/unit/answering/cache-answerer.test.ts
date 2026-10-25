@@ -42,4 +42,13 @@ describe('CacheAnswerer', () => {
     const withBlank: Question = { ...choice, options: ['', 'A', 'B'] };
     expect(await new CacheAnswerer(cache, 0.6).answer(withBlank, context)).toBeUndefined();
   });
+
+  it('remembers answers given during the run', async () => {
+    const answerer = new CacheAnswerer(new Map(), 0.6);
+    expect(await answerer.answer(text, context)).toBeUndefined();
+    answerer.remember(text, { text: 'Because', source: 'ai', confidence: 0.9 });
+    expect(await answerer.answer(text, context)).toEqual({ kind: 'answer', answer: { text: 'Because', source: 'cache' } });
+    answerer.remember(text, { text: 'ignored', source: 'cache' });
+    expect(await answerer.answer(text, context)).toEqual({ kind: 'answer', answer: { text: 'Because', source: 'cache' } });
+  });
 });
