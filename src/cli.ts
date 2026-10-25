@@ -1,0 +1,34 @@
+type CommandModule = { run(): Promise<void> };
+
+const COMMANDS: Record<string, () => Promise<CommandModule>> = {
+  // Each entry is added by the task that implements the command.
+};
+
+function usage(): string {
+  const names = Object.keys(COMMANDS);
+  return `Usage: npm run <command>\nCommands: ${names.length ? names.join(', ') : '(none implemented yet)'}`;
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const name = argv[2];
+  if (!name) {
+    console.error(usage());
+    return 2;
+  }
+  const load = COMMANDS[name];
+  if (!load) {
+    console.error(`Unknown command "${name}".\n${usage()}`);
+    return 2;
+  }
+  const mod = await load();
+  await mod.run();
+  return 0;
+}
+
+main(process.argv).then(
+  (code) => process.exit(code),
+  (err) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  },
+);

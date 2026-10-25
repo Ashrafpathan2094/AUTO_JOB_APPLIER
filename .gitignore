@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+data/
+profile/*
+!profile/profile.example.yaml
+*.log
+.superpowers/

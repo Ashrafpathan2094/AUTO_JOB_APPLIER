@@ -1,0 +1,38 @@
+personal:
+  fullName: Jane Doe
+  email: jane@example.com
+  phone: "9999999999"
+  currentLocation: Bengaluru
+  preferredLocations: [Bengaluru, Remote]
+  willingToRelocate: true
+experience:
+  totalYears: 2
+  currentTitle: Frontend Developer
+  currentCompany: Example Pvt Ltd
+  currentCtcLpa: 6
+  expectedCtcLpa: 9
+  noticePeriodDays: 30
+  servingNotice: false
+skills: [React, TypeScript, Node.js]
+education:
+  - degree: B.E. Computer Science
+    institute: Example University
+    year: 2024
+summary: >
+  Two years building React and Node applications. Comfortable with
+  TypeScript, REST APIs, and CI pipelines.
+defaultAnswers:
+  # Checked in order, first match wins. match is a case-insensitive regex
+  # tested against the question text. answer is used as text, or matched
+  # against the options when the question has options. When a question
+  # has options, write the answer exactly as the option reads where you can.
+  - match: "notice period"
+    answer: "30 days"
+  - match: "current (ctc|salary)"
+    answer: "6"
+  - match: "expected (ctc|salary)"
+    answer: "9"
+  - match: "(willing|ready|open) to relocate"
+    answer: "Yes"
+  - match: "total (years of )?experience"
+    answer: "2"
