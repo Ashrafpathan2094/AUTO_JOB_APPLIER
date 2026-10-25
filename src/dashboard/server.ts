@@ -2,10 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { ProviderStateStore } from '../ai/provider-state';
-import type { ApplicationRecord, QaRecord } from '../core/types';
 import type { ApplicationStore } from '../storage/application-store';
 import type { QaStore } from '../storage/qa-store';
-import { computeStats, filterApplications, runSummaries, type ApplicationFilter } from './stats';
+import { readApplications, readQa } from './records';
+import { parseApplicationQuery } from './request-guard';
+import { computeStats, filterApplications, runSummaries } from './stats';
 
 export interface DashboardDeps {
   applications: Pick<ApplicationStore, 'readAll'>;
@@ -21,58 +22,9 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
 };
 
-const APPLICATION_STATUSES: ReadonlySet<string> = new Set(['applied', 'skipped', 'failed']);
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const MAX_QUERY_LENGTH = 200;
-
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-// Drop malformed records before computing anything: filterApplications, computeStats, and runSummaries
-// assume these shapes, and a bad record can throw or skew the counts.
-function isApplicationRecord(value: unknown): value is ApplicationRecord {
-  return (
-    isObject(value) &&
-    typeof value.status === 'string' &&
-    APPLICATION_STATUSES.has(value.status) &&
-    typeof value.startedAt === 'string' &&
-    typeof value.finishedAt === 'string' &&
-    isObject(value.job) &&
-    typeof value.job.title === 'string' &&
-    typeof value.job.company === 'string'
-  );
-}
-
-function isQaRecord(value: unknown): value is QaRecord {
-  return isObject(value) && isObject(value.question) && isObject(value.answer);
-}
-
-async function readApplications(store: Pick<ApplicationStore, 'readAll'>): Promise<ApplicationRecord[]> {
-  return (await store.readAll()).filter(isApplicationRecord);
-}
-
-async function readQa(store: Pick<QaStore, 'readAll'>): Promise<QaRecord[]> {
-  return (await store.readAll()).filter(isQaRecord);
-}
-
-type ApplicationQuery = { filter: ApplicationFilter } | { error: string };
-
-// Empty values count as absent, matching how filterApplications treats them.
-function parseApplicationQuery(params: URLSearchParams): ApplicationQuery {
-  const status = params.get('status') ?? '';
-  if (status && !APPLICATION_STATUSES.has(status)) return { error: 'invalid status' };
-  const from = params.get('from') ?? '';
-  if (from && !DATE_PATTERN.test(from)) return { error: 'invalid from' };
-  const to = params.get('to') ?? '';
-  if (to && !DATE_PATTERN.test(to)) return { error: 'invalid to' };
-  const q = Array.from((params.get('q') ?? '').trim()).slice(0, MAX_QUERY_LENGTH).join('');
-  return { filter: { status: status || undefined, from: from || undefined, to: to || undefined, q } };
 }
 
 async function handle(deps: DashboardDeps, req: IncomingMessage, res: ServerResponse): Promise<void> {
