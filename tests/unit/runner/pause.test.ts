@@ -41,6 +41,28 @@ describe('createTerminalPrompt', () => {
     const prompt = createTerminalPrompt(input, new PassThrough());
     await expect(prompt('Answer? ')).rejects.toThrow('input closed');
   });
+
+  it('rejects with "interrupted" when Ctrl+C is pressed at the prompt', async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const prompt = createTerminalPrompt(input, output, { terminal: true });
+    const pending = prompt('Answer? ');
+    input.write('\u0003');
+    await expect(pending).rejects.toThrow('interrupted');
+  });
+
+  it('answers the next prompt normally after one was interrupted', async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const prompt = createTerminalPrompt(input, output, { terminal: true });
+    const interrupted = prompt('First? ');
+    input.write('\u0003');
+    await expect(interrupted).rejects.toThrow('interrupted');
+
+    const next = prompt('Second? ');
+    input.write('30 days\n');
+    expect(await next).toBe('30 days');
+  });
 });
 
 describe('waitForEnter', () => {
