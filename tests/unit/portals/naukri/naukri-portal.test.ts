@@ -382,4 +382,37 @@ describe('NaukriPortal with the real apply and search flows', () => {
     expect(ids).toEqual(['5']);
     expect(h.waits).toEqual([LOGIN_MESSAGE]);
   });
+
+  it('pauses for a captcha on the search page, then carries on with the same page', async () => {
+    const page = getPage();
+    const cfg = configFor(tempDir, { NAUKRI_MAX_PAGES: '1' });
+    const searchPath = new URL(buildSearchUrl('dev', cfg.naukri.filters, 1)).pathname;
+    let captchaShown = true;
+    await page.route('https://www.naukri.com/**', (route) => {
+      const request = route.request();
+      if (request.resourceType() === 'document' && new URL(request.url()).pathname === searchPath) {
+        const call = `<script>fetch('https://www.naukri.com${NAUKRI_URLS.searchApiPath}?page=1')</script>`;
+        const body = captchaShown ? '<div id="captcha-box">verify you are human</div>' : call;
+        return route.fulfill({ status: 200, contentType: 'text/html', body: html(body) });
+      }
+      if (request.url().includes(NAUKRI_URLS.searchApiPath)) {
+        const jobs = [{ jobId: 5, title: 'Dev', companyName: 'Acme', jdURL: '/job-listings-dev-5' }];
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ jobDetails: jobs }) });
+      }
+      return route.fulfill(notFound);
+    });
+    const h = build(page, {
+      config: cfg,
+      waitForEnter: async () => {
+        captchaShown = false;
+      },
+    });
+    await h.portal.ensureLoggedIn();
+    const ids: string[] = [];
+    for await (const job of h.portal.search(cfg.naukri.filters)) ids.push(job.id);
+    expect(ids).toEqual(['5']);
+    expect(h.waits).toEqual([CAPTCHA_MESSAGE]);
+    // A captcha is not a login: the only session check is the one at start-up.
+    expect(h.probes()).toBe(1);
+  });
 });

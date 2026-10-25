@@ -1,7 +1,7 @@
 import type { Page } from 'playwright';
 import type { Logger } from '../../core/logger';
 import type { JobRef, SearchFilters } from '../../core/types';
-import { isLoginRedirect, SessionLostError } from './page-state';
+import { isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
 import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
 
 export interface SearchOptions {
@@ -9,10 +9,11 @@ export interface SearchOptions {
   /** How long to wait for result cards when the API gave nothing usable. Defaults to 10 seconds. */
   domWaitMs?: number;
   /**
-   * Called when a results page redirects to the login page. It should restore the session, after which the same page is
-   * loaded once more. A second loss on that page is not recovered, so it reaches the caller.
+   * Called when a results page redirects to the login page or shows a captcha; the error's `kind` says which. It should put
+   * that right (log in again, or wait for the captcha to be solved in the page that is still open), after which the same
+   * page is loaded once more. A second loss on that page is not recovered, so it reaches the caller.
    */
-  onSessionLost?: () => Promise<void>;
+  onSessionLost?: (error: SessionLostError) => Promise<void>;
   log?: Logger;
 }
 
@@ -149,6 +150,8 @@ export async function loadSearchPage(page: Page, url: string, options: SearchOpt
 
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   if (isLoginRedirect(page.url())) throw new SessionLostError();
+  // A captcha page has no results, so it goes to the person now instead of after waits for results that will not come.
+  if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
   const fromApi = await capture;
   if (fromApi?.length) {
     options.log?.debug(`naukri: search api returned ${fromApi.length} jobs`);
@@ -168,14 +171,15 @@ export async function loadSearchPage(page: Page, url: string, options: SearchOpt
   return parseJobCards(page);
 }
 
-/** Loads one results page. A lost session is handed to `onSessionLost` once, then the same page is loaded again. */
+/** Loads one results page. A lost session or a captcha is handed to `onSessionLost` once, then the same page is loaded again. */
 async function loadWithRecovery(page: Page, url: string, options: SearchOptions): Promise<JobRef[]> {
   try {
     return await loadSearchPage(page, url, options);
   } catch (err) {
     if (!(err instanceof SessionLostError) || !options.onSessionLost) throw err;
-    options.log?.warn('naukri: the session was lost during the search, asking you to log in again');
-    await options.onSessionLost();
+    const problem = err.kind === 'captcha' ? 'a captcha is showing' : 'the session was lost';
+    options.log?.warn(`naukri: ${problem} during the search, asking you to deal with it`);
+    await options.onSessionLost(err);
     return loadSearchPage(page, url, options);
   }
 }

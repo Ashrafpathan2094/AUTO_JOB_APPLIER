@@ -60,7 +60,7 @@ export class NaukriPortal implements Portal {
 
   search(filters: SearchFilters): AsyncIterable<JobRef> {
     const page = this.requirePage();
-    return this.trustedJobs(searchJobs(page, filters, { log: this.deps.log, onSessionLost: () => this.ensureLoggedIn() }));
+    return this.trustedJobs(searchJobs(page, filters, { log: this.deps.log, onSessionLost: (lost) => this.restoreSession(lost) }));
   }
 
   /**

@@ -198,6 +198,9 @@ function resultsDocument(apiPage: number | undefined, cards: string[] = []): str
   return `<!doctype html><html><body>${call}${cards.join('')}</body></html>`;
 }
 
+// This markup must follow the captcha selector in selectors.ts. Update it when the spike changes it.
+const CAPTCHA_DOCUMENT = '<!doctype html><html><body><div id="captcha-box">verify you are human</div></body></html>';
+
 /** Three result pages: page 1 has jobs 1 and 2, page 2 has jobs 2 and 3, page 3 is empty. */
 function threePages(): { documents: Record<string, string>; apiBodies: Record<string, unknown> } {
   return {
@@ -213,14 +216,15 @@ function threePages(): { documents: Record<string, string>; apiBodies: Record<st
 /**
  * Fulfils every naukri.com request so nothing reaches the network. A document is served from `documents` by path,
  * a search API call gets the body for its `page` query value, and anything else gets a 404. A path in `loggedOut`
- * redirects to the local login page instead, which a test lifts by removing the path from the set.
- * Returns a function that reports how many documents the code has requested from naukri.com.
+ * redirects to the local login page instead, and a path in `challenged` shows a captcha instead; a test lifts either by
+ * removing the path from its set. Returns a function that reports how many documents the code has requested from naukri.com.
  */
 async function serveNaukri(
   page: Page,
   documents: Record<string, string>,
   apiBodies: Record<string, unknown> = {},
   loggedOut: ReadonlySet<string> = new Set(),
+  challenged: ReadonlySet<string> = new Set(),
 ): Promise<() => number> {
   let documentRequests = 0;
   await page.route('https://www.naukri.com/**', async (route) => {
@@ -229,6 +233,7 @@ async function serveNaukri(
     if (request.resourceType() === 'document') {
       documentRequests += 1;
       if (loggedOut.has(url.pathname)) return route.fulfill({ status: 302, headers: { location: getLoginUrl() } });
+      if (challenged.has(url.pathname)) return route.fulfill({ status: 200, contentType: 'text/html', body: CAPTCHA_DOCUMENT });
       const html = documents[url.pathname];
       if (html !== undefined) return route.fulfill({ status: 200, contentType: 'text/html', body: html });
     } else if (request.url().includes(NAUKRI_URLS.searchApiPath)) {
@@ -251,6 +256,27 @@ describe('loadSearchPage', () => {
     });
     await expect(loadSearchPage(page, searchUrl, { captureTimeoutMs: 200 })).rejects.toBeInstanceOf(SessionLostError);
     expect(page.url()).toBe(getLoginUrl());
+  });
+
+  it('throws a captcha SessionLostError when the results page shows a captcha, and leaves that page open', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: apiBody([1]) }, new Set(), new Set([searchPath(1)]));
+    const error = await loadSearchPage(page, buildSearchUrl('node', nodeFilters, 1), routedOptions).then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(SessionLostError);
+    expect(error).toMatchObject({ kind: 'captcha' });
+    expect(new URL(page.url()).pathname).toBe(searchPath(1));
+  });
+
+  it('does not mistake the invisible reCAPTCHA badge on a results page for a challenge', async () => {
+    const page = getPage();
+    const badge =
+      '<div class="grecaptcha-badge" style="width:256px;height:60px"><div class="grecaptcha-logo" style="width:256px;height:60px"></div></div>';
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1, [badge]) }, { 1: apiBody([1]) });
+    const jobs = await loadSearchPage(page, buildSearchUrl('node', nodeFilters, 1), routedOptions);
+    expect(jobs.map((j) => j.id)).toEqual(['1']);
   });
 
   it('returns the jobs from the captured search API response', async () => {
@@ -320,12 +346,39 @@ describe('searchJobs session recovery', () => {
     const loggedOut = new Set([searchPath(1)]);
     await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: apiBody([1]) }, loggedOut);
     let restored = 0;
-    const onSessionLost = async () => {
+    const kinds: string[] = [];
+    const onSessionLost = async (error: SessionLostError) => {
       restored += 1;
+      kinds.push(error.kind);
       loggedOut.clear();
     };
     expect(await idsFrom(page, onePage, { ...routedOptions, onSessionLost })).toEqual(['1']);
     expect(restored).toBe(1);
+    expect(kinds).toEqual(['login']);
+  });
+
+  it('hands a captcha to onSessionLost, then loads the same page again', async () => {
+    const page = getPage();
+    const challenged = new Set([searchPath(1)]);
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: apiBody([1]) }, new Set(), challenged);
+    const kinds: string[] = [];
+    const onSessionLost = async (error: SessionLostError) => {
+      kinds.push(error.kind);
+      challenged.clear();
+    };
+    expect(await idsFrom(page, onePage, { ...routedOptions, onSessionLost })).toEqual(['1']);
+    expect(kinds).toEqual(['captcha']);
+  });
+
+  it('lets a captcha that is still showing after one recovery attempt propagate', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: apiBody([1]) }, new Set(), new Set([searchPath(1)]));
+    const kinds: string[] = [];
+    const onSessionLost = async (error: SessionLostError) => {
+      kinds.push(error.kind);
+    };
+    await expect(idsFrom(page, onePage, { ...routedOptions, onSessionLost })).rejects.toMatchObject({ kind: 'captcha' });
+    expect(kinds).toEqual(['captcha']);
   });
 
   it('lets a second session loss on the same page propagate after one recovery attempt', async () => {
