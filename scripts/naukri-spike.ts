@@ -59,9 +59,39 @@ console.log('  text <css selector>          print the inner text of the first ma
 console.log('  url                          print the current URL');
 console.log('  quit');
 
+/**
+ * Reads one command line. Rejects with 'input closed' once stdin has ended, whether it ended
+ * during this read or before it started.
+ */
+function readCommand(): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const onClose = () => reject(new Error('input closed'));
+    rl.once('close', onClose);
+    rl.question('spike> ').then(
+      (answer) => {
+        rl.off('close', onClose);
+        resolve(answer);
+      },
+      (err: unknown) => {
+        rl.off('close', onClose);
+        // Asking a closed interface rejects with ERR_USE_AFTER_CLOSE: the same end of input.
+        const closedEarly = err instanceof Error && 'code' in err && err.code === 'ERR_USE_AFTER_CLOSE';
+        reject(closedEarly ? new Error('input closed') : err);
+      },
+    );
+  });
+}
+
 try {
   for (;;) {
-    const line = (await rl.question('spike> ')).trim();
+    let input: string;
+    try {
+      input = await readCommand();
+    } catch (err) {
+      if (err instanceof Error && err.message === 'input closed') break;
+      throw err;
+    }
+    const line = input.trim();
     const [command, first, ...rest] = line.split(/\s+/);
     const selector = [first, ...rest].join(' ');
     try {
