@@ -103,6 +103,21 @@ describe('parseConfig', () => {
     expect(problemsOf({ ...base, AI_PROVIDERS: ' , ' })).toEqual([expect.stringContaining('AI_PROVIDERS')]);
   });
 
+  it('treats a blank provider list as the default list', () => {
+    const problems = problemsOf({ NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: '   ' });
+    expect(problems).toEqual(expect.arrayContaining([expect.stringContaining('AI_GROQ_API_KEY')]));
+  });
+
+  it('does not treat inherited object keys as known providers', () => {
+    const problems = problemsOf({
+      NAUKRI_KEYWORDS: 'dev',
+      AI_PROVIDERS: 'constructor',
+      AI_CONSTRUCTOR_API_KEY: 'k',
+      AI_CONSTRUCTOR_MODEL: 'm',
+    });
+    expect(problems).toEqual(expect.arrayContaining([expect.stringContaining('AI_CONSTRUCTOR_BASE_URL')]));
+  });
+
   it('puts every problem into the error message', () => {
     expect(() => parseConfig({ ...base, LOG_LEVEL: 'loud' })).toThrowError(/LOG_LEVEL/);
   });

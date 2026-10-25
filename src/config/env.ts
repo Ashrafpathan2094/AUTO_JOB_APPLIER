@@ -76,6 +76,11 @@ const boolOr = (def: boolean) =>
 const stringOr = (def: string) => z.preprocess(blankToUndefined, z.string().default(def));
 const optionalString = () => z.preprocess(blankToUndefined, z.string().trim().optional());
 
+const DEFAULT_AI_PROVIDERS = 'groq,gemini,openrouter,cerebras';
+
+const parseProviderNames = (value: string): string[] =>
+  value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+
 const envSchema = z.object({
   NAUKRI_KEYWORDS: csv.refine((v) => v.length > 0, 'must list at least one keyword'),
   NAUKRI_LOCATIONS: csv,
@@ -97,8 +102,8 @@ const envSchema = z.object({
   DATA_DIR: stringOr('./data'),
   LOG_LEVEL: z.preprocess(blankToUndefined, z.enum(['debug', 'info', 'warn', 'error']).default('info')),
   AI_PROVIDERS: z
-    .preprocess(blankToUndefined, z.string().default('groq,gemini,openrouter,cerebras'))
-    .transform((value) => value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
+    .preprocess(blankToUndefined, z.string().default(DEFAULT_AI_PROVIDERS))
+    .transform(parseProviderNames)
     .refine((v) => v.length > 0, 'must list at least one provider'),
   AI_MIN_CONFIDENCE: numberOr(0.6),
   AI_TIMEOUT_MS: intOr(30000),
@@ -119,7 +124,9 @@ function expandProviders(env: NodeJS.ProcessEnv, names: string[], problems: stri
     const key = envKeyFor(name);
     const apiKey = env[`AI_${key}_API_KEY`]?.trim();
     const model = env[`AI_${key}_MODEL`]?.trim();
-    const baseUrl = env[`AI_${key}_BASE_URL`]?.trim() || KNOWN_PROVIDER_BASE_URLS[name];
+    const baseUrl =
+      env[`AI_${key}_BASE_URL`]?.trim() ||
+      (Object.hasOwn(KNOWN_PROVIDER_BASE_URLS, name) ? KNOWN_PROVIDER_BASE_URLS[name] : undefined);
     if (!apiKey) problems.push(`AI_${key}_API_KEY is required because "${name}" is listed in AI_PROVIDERS`);
     if (!model) problems.push(`AI_${key}_MODEL is required because "${name}" is listed in AI_PROVIDERS`);
     if (!baseUrl) problems.push(`AI_${key}_BASE_URL is required because "${name}" is not a known provider`);
@@ -137,10 +144,10 @@ export function parseConfig(env: NodeJS.ProcessEnv): Config {
     }
   }
 
-  const rawProviderNames = (env.AI_PROVIDERS ?? 'groq,gemini,openrouter,cerebras')
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
+  const requestedProviders = blankToUndefined(env.AI_PROVIDERS);
+  const rawProviderNames = parseProviderNames(
+    typeof requestedProviders === 'string' ? requestedProviders : DEFAULT_AI_PROVIDERS,
+  );
   const providers = expandProviders(env, rawProviderNames, problems);
 
   if (parsed.success && parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) {
@@ -192,6 +199,6 @@ export function parseConfig(env: NodeJS.ProcessEnv): Config {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  loadDotenv();
+  loadDotenv({ quiet: true });
   return parseConfig(env);
 }
