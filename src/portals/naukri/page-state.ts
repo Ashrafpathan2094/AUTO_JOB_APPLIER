@@ -4,11 +4,14 @@ import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
 export class SessionLostError extends Error {
   /** `login` when Naukri redirected to its login page; `captcha` when a captcha needs a person to solve it. */
   readonly kind: 'login' | 'captcha';
+  /** True when the session was lost after the Apply click, so the job may have been submitted. */
+  readonly submitAttempted: boolean;
 
-  constructor(kind: 'login' | 'captcha' = 'login') {
+  constructor(kind: 'login' | 'captcha' = 'login', options: { submitAttempted?: boolean } = {}) {
     super(kind === 'captcha' ? 'naukri is showing a captcha' : 'naukri redirected to the login page');
     this.name = 'SessionLostError';
     this.kind = kind;
+    this.submitAttempted = options.submitAttempted ?? false;
   }
 }
 

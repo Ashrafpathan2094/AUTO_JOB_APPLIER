@@ -14,6 +14,11 @@ export interface ApplyOutcome {
   qa: QaPair[];
   screenshot?: string;
   stopRequested?: boolean;
+  /**
+   * True when the Apply button was clicked for this job. After the click the job may have been submitted whatever the
+   * outcome reads, so a failure that carries this flag counts toward the run's cap and is not tried again automatically.
+   */
+  submitAttempted?: boolean;
 }
 
 export interface ApplyRunContext {

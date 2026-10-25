@@ -295,6 +295,59 @@ describe('NaukriPortal session loss during apply', () => {
   });
 });
 
+describe('NaukriPortal submit attempts across a session loss', () => {
+  const lostAfterClick = (kind: 'login' | 'captcha') => new SessionLostError(kind, { submitAttempted: true });
+
+  it('marks the session_lost failure as a submit attempt when the first loss came after the Apply click', async () => {
+    const script = scriptedApply([lostAfterClick('captcha'), new SessionLostError('captcha')]);
+    const h = build(getPage(), { applyJob: script.applyJob });
+    await h.portal.ensureLoggedIn();
+    expect(await h.portal.apply(trustedJob, unanswered, { runId: 'r' })).toEqual({
+      status: 'failed',
+      reason: 'session_lost',
+      qa: [],
+      submitAttempted: true,
+    });
+  });
+
+  it('marks the session_lost failure as a submit attempt when the retry lost the session after its own click', async () => {
+    const script = scriptedApply([new SessionLostError('captcha'), lostAfterClick('captcha')]);
+    const h = build(getPage(), { applyJob: script.applyJob });
+    await h.portal.ensureLoggedIn();
+    expect(await h.portal.apply(trustedJob, unanswered, { runId: 'r' })).toMatchObject({ reason: 'session_lost', submitAttempted: true });
+  });
+
+  it('carries a submit attempt from the first try into the outcome of the retry', async () => {
+    const script = scriptedApply([lostAfterClick('login'), { status: 'failed', reason: 'error: net::ERR_FAILED', qa: [] }]);
+    const h = build(getPage(), { applyJob: script.applyJob, probeResults: [true, false, true] });
+    await h.portal.ensureLoggedIn();
+    expect(await h.portal.apply(trustedJob, unanswered, { runId: 'r' })).toEqual({
+      status: 'failed',
+      reason: 'error: net::ERR_FAILED',
+      qa: [],
+      submitAttempted: true,
+    });
+  });
+
+  it('marks the stop-requested failure as a submit attempt when the loss came after the Apply click', async () => {
+    const script = scriptedApply([lostAfterClick('captcha')]);
+    const h = build(getPage(), {
+      applyJob: script.applyJob,
+      waitForEnter: async () => {
+        throw new Error('interrupted');
+      },
+    });
+    await h.portal.ensureLoggedIn();
+    expect(await h.portal.apply(trustedJob, unanswered, { runId: 'r' })).toEqual({
+      status: 'failed',
+      reason: 'session_lost',
+      qa: [],
+      stopRequested: true,
+      submitAttempted: true,
+    });
+  });
+});
+
 describe('NaukriPortal with the real apply and search flows', () => {
   // This markup must follow the job page selectors in selectors.ts. Update it when the spike changes them.
   const applyingButton = `<button id="apply-button">Apply</button>

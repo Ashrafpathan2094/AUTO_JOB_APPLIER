@@ -55,8 +55,11 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   let consecutiveFailures = 0;
 
   try {
+    // Jobs applied to in earlier runs, and jobs left with an unknown outcome after their Apply click.
     const applied = await deps.applications.appliedIds(portal.id);
-    log.info(`run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, ${applied.size} jobs already applied`);
+    log.info(
+      `run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, ${applied.size} jobs already applied or left with an unknown outcome`,
+    );
     await portal.ensureLoggedIn();
     for await (const job of portal.search(config.naukri.filters)) {
       if (countedTowardCap >= cap) {
@@ -68,7 +71,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         break;
       }
       if (applied.has(job.id)) {
-        log.debug(`skip ${job.id}: applied in an earlier run`);
+        log.debug(`skip ${job.id}: applied, or left with an unknown outcome, in an earlier run`);
         continue;
       }
 
@@ -100,6 +103,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         startedAt,
         finishedAt,
         screenshot: outcome.screenshot,
+        submitAttempted: outcome.submitAttempted,
       };
       await deps.applications.append(record);
       for (const pair of outcome.qa) {
@@ -109,8 +113,14 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       summary[outcome.status] += 1;
       log.info(`${outcome.status}: ${job.title} at ${job.company}${outcome.reason ? ` (${outcome.reason})` : ''}`);
 
-      if (outcome.status === 'applied') applied.add(job.id);
-      if (outcome.status === 'applied' || outcome.reason === DRY_RUN_REASON) countedTowardCap += 1;
+      const dryRunSkip = outcome.status === 'skipped' && outcome.reason === DRY_RUN_REASON;
+      // A failure after the Apply click may still have submitted the job, so for the cap it counts like an application.
+      const unknownAfterApply = outcome.status === 'failed' && outcome.submitAttempted === true;
+      if (outcome.status === 'applied' || unknownAfterApply) applied.add(job.id);
+      if (outcome.status === 'applied' || dryRunSkip || unknownAfterApply) countedTowardCap += 1;
+      if (unknownAfterApply) {
+        log.warn(`outcome unknown after Apply, counted toward the cap; check on Naukri: ${job.title} at ${job.company}`);
+      }
 
       if (outcome.status === 'failed') {
         consecutiveFailures += 1;
@@ -121,7 +131,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
           log.error(`run ${runId}: ${summary.stoppedBecause}`);
           break;
         }
-      } else {
+      } else if (outcome.status === 'applied' || dryRunSkip) {
+        // Only a submission, real or dry run, shows the flow works. Any other skip (excluded, external, already applied,
+        // skipped by the person) says nothing about it, so it neither adds to the failure count nor resets it.
         consecutiveFailures = 0;
       }
 

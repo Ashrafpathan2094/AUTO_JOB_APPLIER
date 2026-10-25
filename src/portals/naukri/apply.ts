@@ -67,6 +67,9 @@ export async function captureScreenshot(page: Page, dir: string, fileName: strin
 export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions): Promise<ApplyOutcome> {
   const shotName = `${safeFilePart(options.runId)}-${safeFilePart(job.id)}.png`;
   let keepPage = false;
+  // Set once the Apply click has gone through. From then on the job may have been submitted, whatever the page shows, so
+  // every outcome after it says so, failures included.
+  let clicked = false;
   try {
     await page.goto(job.url, {
       waitUntil: 'domcontentloaded',
@@ -90,6 +93,7 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
     }
 
     await page.locator(SELECTORS.applyButton).first().click();
+    clicked = true;
     const result = await runQuestionnaire(page, {
       answer: options.answer,
       job,
@@ -97,11 +101,11 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       stepTimeoutMs: options.stepTimeoutMs,
       log: options.log,
     });
-    const outcome = outcomeFromQuestionnaire(result);
+    const outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), submitAttempted: true };
     if (outcome.status === 'failed') {
       // A session can end after the Apply click, so it is checked again before a failure is recorded.
-      if (isLoginRedirect(page.url())) throw new SessionLostError('login');
-      if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
+      if (isLoginRedirect(page.url())) throw new SessionLostError('login', { submitAttempted: true });
+      if (await isCaptchaVisible(page)) throw new SessionLostError('captcha', { submitAttempted: true });
       outcome.screenshot = await captureScreenshot(page, options.screenshotDir, shotName);
     }
     return outcome;
@@ -112,7 +116,8 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       throw err;
     }
     const screenshot = await captureScreenshot(page, options.screenshotDir, shotName);
-    return { status: 'failed', reason: `error: ${describeFailure(err)}`, qa: [], screenshot };
+    const failed: ApplyOutcome = { status: 'failed', reason: `error: ${describeFailure(err)}`, qa: [], screenshot };
+    return clicked ? { ...failed, submitAttempted: true } : failed;
   } finally {
     if (!keepPage) await page.goto('about:blank').catch(() => {});
   }

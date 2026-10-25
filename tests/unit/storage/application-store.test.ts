@@ -45,4 +45,13 @@ describe('ApplicationStore', () => {
     expect(await store.appliedIds('naukri')).toEqual(new Set(['1']));
     expect(await store.appliedIds('indeed')).toEqual(new Set(['4']));
   });
+
+  it('also indexes failures whose outcome is unknown after the Apply click, so they are not tried again', async () => {
+    const store = new ApplicationStore(join(dir, 'applications.jsonl'));
+    await store.append({ ...record('1', 'failed'), submitAttempted: true });
+    await store.append(record('2', 'failed'));
+    await store.append({ ...record('3', 'skipped'), submitAttempted: true });
+    await store.append({ ...record('4', 'failed'), submitAttempted: true, portal: 'indeed' });
+    expect(await store.appliedIds('naukri')).toEqual(new Set(['1']));
+  });
 });

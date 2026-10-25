@@ -150,4 +150,9 @@ describe('SessionLostError', () => {
     expect(captcha.kind).toBe('captcha');
     expect(captcha.message).toBe('naukri is showing a captcha');
   });
+
+  it('says whether the session was lost after the Apply click, defaulting to before it', () => {
+    expect(new SessionLostError().submitAttempted).toBe(false);
+    expect(new SessionLostError('captcha', { submitAttempted: true }).submitAttempted).toBe(true);
+  });
 });

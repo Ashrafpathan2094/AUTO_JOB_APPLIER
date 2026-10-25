@@ -180,7 +180,8 @@ describe('applyToJob', () => {
     const job = { portal: 'naukri' as const, id: '11', title: 'Dev', company: 'Co', url: captchaUrl };
     const error = await rejectionOf(applyToJob(page, job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 }));
     expect(error).toBeInstanceOf(SessionLostError);
-    expect(error).toMatchObject({ kind: 'captcha' });
+    // The captcha showed before the Apply click, so nothing can have been submitted.
+    expect(error).toMatchObject({ kind: 'captcha', submitAttempted: false });
     expect(page.url()).toBe(captchaUrl);
   });
 
@@ -218,6 +219,7 @@ describe('applyToJob click branches', () => {
     const job = { portal: 'naukri' as const, id: '17', title: 'Dev', company: 'Co', url: jobPage(applyingButton) };
     const outcome = await applyToJob(getPage(), job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 });
     expect(outcome.status).toBe('applied');
+    expect(outcome.submitAttempted).toBe(true);
   });
 
   it('fails with no_outcome and a screenshot when the click does nothing', async () => {
@@ -228,9 +230,56 @@ describe('applyToJob click branches', () => {
     });
     const job = { portal: 'naukri' as const, id: '12', title: 'Dev', company: 'Co', url: jobPage(clickSpyButton) };
     const outcome = await applyToJob(page, job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 });
-    expect(outcome).toMatchObject({ status: 'failed', reason: 'no_outcome', screenshot: 'screenshots/r-12.png' });
+    // The click happened, so the job may have been submitted even though no success marker was seen.
+    expect(outcome).toMatchObject({ status: 'failed', reason: 'no_outcome', screenshot: 'screenshots/r-12.png', submitAttempted: true });
     expect(clicks).toBe(1);
     expect(await readdir(dir)).toEqual(['r-12.png']);
+  });
+});
+
+describe('applyToJob submit attempts', () => {
+  const base = { portal: 'naukri' as const, title: 'Dev', company: 'Co' };
+
+  it('leaves submitAttempted off every outcome reached before the Apply click', async () => {
+    const page = getPage();
+    const options = { answer, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 };
+    const noButton = await applyToJob(page, { ...base, id: '30', url: jobPage('<p>no button here</p>') }, { ...options, dryRun: false });
+    const dryRun = await applyToJob(page, { ...base, id: '31', url: jobPage(applyingButton) }, { ...options, dryRun: true });
+    const unreachable = await applyToJob(page, { ...base, id: '32', url: 'http://127.0.0.1:1/unreachable' }, { ...options, dryRun: false });
+    expect([noButton, dryRun, unreachable].map((o) => [o.status, o.reason?.split(':')[0], o.submitAttempted])).toEqual([
+      ['skipped', 'no_apply_button', undefined],
+      ['skipped', DRY_RUN_REASON, undefined],
+      ['failed', 'error', undefined],
+    ]);
+  });
+
+  it('marks an error thrown after the Apply click as a submit attempt', async () => {
+    const opensDrawer = `<button id="apply-button">Apply</button>
+<script>
+  document.getElementById('apply-button').addEventListener('click', () => {
+    document.body.insertAdjacentHTML('beforeend',
+      '<div class="chatbot_Drawer"><div class="botMsg">Your name?</div><div class="textArea" contenteditable="true" style="min-height:24px"></div></div>');
+  });
+</script>`;
+    const broken: QuestionAnswerer = async () => {
+      throw new Error('the answerer broke');
+    };
+    const job = { ...base, id: '33', url: jobPage(opensDrawer) };
+    const outcome = await applyToJob(getPage(), job, { answer: broken, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 2000 });
+    expect(outcome).toMatchObject({ status: 'failed', reason: 'error: the answerer broke', submitAttempted: true });
+  });
+
+  it('marks a session lost after the Apply click as a submit attempt', async () => {
+    const showsCaptcha = `<button id="apply-button">Apply</button>
+<script>
+  document.getElementById('apply-button').addEventListener('click', () => {
+    document.body.insertAdjacentHTML('beforeend', '<div id="captcha-box">verify you are human</div>');
+  });
+</script>`;
+    const job = { ...base, id: '34', url: jobPage(showsCaptcha) };
+    const error = await rejectionOf(applyToJob(getPage(), job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 }));
+    expect(error).toBeInstanceOf(SessionLostError);
+    expect(error).toMatchObject({ kind: 'captcha', submitAttempted: true });
   });
 });
 

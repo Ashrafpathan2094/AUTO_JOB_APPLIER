@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '../../../src/config/env';
 import { createLogger } from '../../../src/core/logger';
 import type { ApplicationRecord, JobRef, QaRecord, QuestionAnswerer, SearchFilters } from '../../../src/core/types';
 import type { ApplyOutcome, Portal } from '../../../src/portals/portal';
 import { exclusionReason, makeRunId, runApply, type RunDeps } from '../../../src/runner/run';
+import { ApplicationStore } from '../../../src/storage/application-store';
 
 const silent = createLogger('error', { debug() {}, info() {}, warn() {}, error() {} });
 const answer: QuestionAnswerer = async () => ({ kind: 'unanswered' });
@@ -86,6 +90,14 @@ function deps(portal: FakePortal, cfg = config(), s = stores(), extra: Partial<R
     now: () => new Date('2026-10-25T10:00:00Z'),
     ...extra,
   };
+}
+
+/** A logger that keeps the warnings and errors it is given, so a test can check them. */
+function captureLog() {
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  const keep = (into: string[]) => (...args: unknown[]) => void into.push(args.map(String).join(' '));
+  return { log: createLogger('debug', { debug() {}, info() {}, warn: keep(warnings), error: keep(errors) }), warnings, errors };
 }
 
 /** Records every inter-job wait, and how many apply calls had been made when each wait started. */
@@ -311,5 +323,113 @@ describe('runApply', () => {
     expect(portal.applied).toEqual(['1', '2']);
     expect(rec.waits).toEqual([250]);
     expect(rec.appliesBeforeWait).toEqual([1]);
+  });
+});
+
+describe('runApply with outcomes that are unknown after the Apply click', () => {
+  const unknown: ApplyOutcome = { status: 'failed', reason: 'no_outcome', qa: [], submitAttempted: true };
+  const external: ApplyOutcome = { status: 'skipped', reason: 'external_apply', qa: [] };
+
+  /** Forty results, every third one an external apply, and every live Apply click missing the success marker. */
+  function missedMarkers() {
+    const jobs = Array.from({ length: 40 }, (_, i) => job(String(i + 1)));
+    const outcomes = Object.fromEntries(jobs.map((j) => [j.id, Number(j.id) % 3 === 0 ? external : unknown]));
+    const portal = new FakePortal(jobs, outcomes);
+    const liveClicks = () => portal.applied.filter((id) => Number(id) % 3 !== 0).length;
+    return { portal, liveClicks };
+  }
+
+  it('counts an unknown outcome toward the cap, so a cap of 1 makes exactly one Apply attempt', async () => {
+    const { portal, liveClicks } = missedMarkers();
+    const summary = await runApply(deps(portal, config({ MAX_APPLICATIONS_PER_RUN: '1', MAX_CONSECUTIVE_FAILURES: '5' })));
+    expect(liveClicks()).toBe(1);
+    expect(portal.applied).toEqual(['1']);
+    expect(summary.stoppedBecause).toBe('cap reached');
+  });
+
+  it('stops at the failure limit when skips come between the failures', async () => {
+    const { portal, liveClicks } = missedMarkers();
+    const summary = await runApply(deps(portal, config({ MAX_APPLICATIONS_PER_RUN: '20', MAX_CONSECUTIVE_FAILURES: '5' })));
+    expect(liveClicks()).toBe(5);
+    expect(summary.stoppedBecause).toBe('5 consecutive failures (last: no_outcome), naukri selectors may have changed');
+  });
+
+  it('warns that the outcome is unknown and names the job to check', async () => {
+    const { log, warnings } = captureLog();
+    const portal = new FakePortal([job('1', 'React Dev', 'Acme')], { '1': unknown });
+    await runApply(deps(portal, config(), stores(), { log }));
+    const unknownWarnings = warnings.filter((line) => line.includes('outcome unknown'));
+    expect(unknownWarnings).toHaveLength(1);
+    expect(unknownWarnings[0]).toContain('outcome unknown after Apply, counted toward the cap; check on Naukri: React Dev at Acme');
+  });
+
+  it('writes submitAttempted into the record', async () => {
+    const portal = new FakePortal([job('1'), job('2')], { '1': unknown });
+    const s = stores();
+    await runApply(deps(portal, config(), s));
+    expect(s.applications.map((r) => [r.id, r.status, r.submitAttempted])).toEqual([
+      ['naukri:1', 'failed', true],
+      ['naukri:2', 'applied', undefined],
+    ]);
+  });
+
+  it('does not count a failure from before the Apply click toward the cap', async () => {
+    const portal = new FakePortal([job('1'), job('2')], { '1': { status: 'failed', reason: 'error: net::ERR_FAILED', qa: [] } });
+    const summary = await runApply(deps(portal, config({ MAX_APPLICATIONS_PER_RUN: '1' })));
+    expect(portal.applied).toEqual(['1', '2']);
+    expect(summary).toMatchObject({ applied: 1, failed: 1, stoppedBecause: 'cap reached' });
+  });
+});
+
+describe('runApply consecutive failures and skips', () => {
+  const failed: ApplyOutcome = { status: 'failed', reason: 'no_outcome', qa: [] };
+
+  it('does not let a skipped job between two failures reset the count', async () => {
+    const portal = new FakePortal([job('1'), job('2'), job('3'), job('4')], {
+      '1': failed,
+      '2': { status: 'skipped', reason: 'external_apply', qa: [] },
+      '3': failed,
+    });
+    const summary = await runApply(deps(portal, config({ MAX_CONSECUTIVE_FAILURES: '2' })));
+    expect(portal.applied).toEqual(['1', '2', '3']);
+    expect(summary.stoppedBecause).toBe('2 consecutive failures (last: no_outcome), naukri selectors may have changed');
+  });
+
+  it('does not let an excluded job between two failures reset the count', async () => {
+    const portal = new FakePortal([job('1'), job('2', 'Senior Dev'), job('3'), job('4')], { '1': failed, '3': failed });
+    const summary = await runApply(deps(portal, config({ MAX_CONSECUTIVE_FAILURES: '2', NAUKRI_EXCLUDE_TITLE_KEYWORDS: 'senior' })));
+    expect(portal.applied).toEqual(['1', '3']);
+    expect(summary.stoppedBecause).toBe('2 consecutive failures (last: no_outcome), naukri selectors may have changed');
+  });
+
+  it('resets the count after a dry-run skip', async () => {
+    const dry: ApplyOutcome = { status: 'skipped', reason: 'dry_run', qa: [] };
+    const portal = new FakePortal([job('1'), job('2'), job('3'), job('4')], { '1': failed, '2': dry, '3': failed, '4': dry });
+    const summary = await runApply(deps(portal, config({ DRY_RUN: 'true', MAX_CONSECUTIVE_FAILURES: '2' })));
+    expect(portal.applied).toEqual(['1', '2', '3', '4']);
+    expect(summary.stoppedBecause).toBeUndefined();
+  });
+});
+
+describe('runApply with the real application store', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'jaa-run-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('keeps a job whose outcome was unknown after the Apply click out of a later run, and retries an earlier failure', async () => {
+    const store = new ApplicationStore(join(dir, 'applications.jsonl'));
+    const first = new FakePortal([job('A'), job('B')], {
+      A: { status: 'failed', reason: 'no_outcome', qa: [], submitAttempted: true },
+      B: { status: 'failed', reason: 'error: net::ERR_FAILED', qa: [] },
+    });
+    await runApply(deps(first, config(), stores(), { applications: store }));
+    const second = new FakePortal([job('A'), job('B'), job('C')]);
+    await runApply(deps(second, config(), stores(), { applications: store }));
+    expect(first.applied).toEqual(['A', 'B']);
+    expect(second.applied).toEqual(['B', 'C']);
   });
 });

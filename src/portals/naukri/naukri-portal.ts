@@ -27,6 +27,11 @@ export function naukriPaths(dataDir: string): { userDataDir: string; screenshotD
   return { userDataDir: join(dataDir, 'browser-profile'), screenshotDir: join(dataDir, 'screenshots') };
 }
 
+/** Marks the outcome as a submit attempt when Apply was clicked in an earlier try at the same job. */
+function withEarlierAttempt(outcome: ApplyOutcome, clickedEarlier: boolean): ApplyOutcome {
+  return clickedEarlier ? { ...outcome, submitAttempted: true } : outcome;
+}
+
 export class NaukriPortal implements Portal {
   readonly id = 'naukri' as const;
   readonly paths: { userDataDir: string; screenshotDir: string };
@@ -67,6 +72,7 @@ export class NaukriPortal implements Portal {
    * Applies to one job. A lost session or a captcha is handed to the person once and the job is tried again; if the
    * session is lost again the job fails as `session_lost` and the run goes on. When the person cannot be asked (the
    * prompt was interrupted or its input closed) the run is asked to stop, because every later job would hit the same wall.
+   * A session lost after the Apply click may follow a submission, so whatever this returns then is marked submitAttempted.
    */
   async apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome> {
     // The link came from a scraped page, so it is checked before the browser is pointed at it.
@@ -84,25 +90,27 @@ export class NaukriPortal implements Portal {
       log: this.deps.log,
     };
 
+    let clickedEarlier = false;
     try {
       return await applyJob(page, job, options);
     } catch (err) {
       if (!(err instanceof SessionLostError)) throw err;
+      clickedEarlier = err.submitAttempted;
       this.deps.log.warn(`naukri: lost the session on job ${job.id} (${err.kind}), asking you to deal with it`);
       try {
         await this.restoreSession(err);
       } catch (cause) {
         this.deps.log.warn(`naukri: could not restore the session (${describeFailure(cause)}), stopping the run`);
-        return { status: 'failed', reason: 'session_lost', qa: [], stopRequested: true };
+        return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: [], stopRequested: true }, clickedEarlier);
       }
     }
 
     try {
-      return await applyJob(page, job, options);
+      return withEarlierAttempt(await applyJob(page, job, options), clickedEarlier);
     } catch (err) {
       if (!(err instanceof SessionLostError)) throw err;
       this.deps.log.warn(`naukri: lost the session again on job ${job.id} (${err.kind}), giving up on it`);
-      return { status: 'failed', reason: 'session_lost', qa: [] };
+      return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: [] }, clickedEarlier || err.submitAttempted);
     }
   }
 
