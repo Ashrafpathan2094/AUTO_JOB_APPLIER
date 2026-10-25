@@ -5,9 +5,18 @@
   --muted: color-mix(in srgb, CanvasText 60%, Canvas);
   --line: color-mix(in srgb, CanvasText 15%, Canvas);
   --applied: #2f7d4f;
-  --skipped: #8a7a2b;
+  --skipped: #7a6b24;
   --failed: #b3412f;
   --accent: #2d5fa8;
+  --error-text: #b3412f;
+}
+
+/* Lighter text colors for dark backgrounds. Badge colors stay the same in both modes, because their white text already passes. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent: #8ab4f8;
+    --error-text: #ff8f80;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -37,7 +46,7 @@ code { font-size: 13px; }
 .legend .failed::before { background: var(--failed); }
 
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 th { color: var(--muted); font-weight: 600; font-size: 13px; }
 .status { display: inline-block; padding: 1px 8px; border-radius: 999px; color: white; font-size: 12px; }
 .status.applied { background: var(--applied); }
@@ -52,9 +61,10 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 a { color: var(--accent); }
 
 .qa { background: color-mix(in srgb, CanvasText 4%, Canvas); }
-.qa dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; }
+.qa dl { margin: 0; display: grid; grid-template-columns: fit-content(40%) 1fr; gap: 4px 14px; }
 .qa dt { color: var(--muted); }
 .qa dd { margin: 0; }
 .qa .src { font-size: 12px; color: var(--muted); }
 
-.error { color: var(--failed); font-weight: 600; }
+.error { color: var(--error-text); font-weight: 600; }
+.error:empty { display: none; }

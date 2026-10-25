@@ -9,10 +9,11 @@
   <body>
     <header>
       <h1>Job Auto Applier</h1>
-      <p class="muted">Reads <code>data/applications.jsonl</code> and <code>data/qa-log.jsonl</code>. Refresh to see a run in progress.</p>
+      <p class="muted">Reads the run logs in the configured data folder. Refresh to see a run in progress.</p>
     </header>
 
     <main>
+      <p class="error" id="stats-error" role="alert"></p>
       <section class="stats" id="stats" aria-label="Totals"></section>
 
       <section>
@@ -47,6 +48,7 @@
           <label>Search <input type="search" name="q" placeholder="title, company, reason" /></label>
           <button type="submit">Apply filters</button>
         </form>
+        <p class="error" id="applications-error" role="alert"></p>
         <table id="applications">
           <thead>
             <tr><th>When</th><th>Status</th><th>Company</th><th>Title</th><th>Reason</th><th>Q&amp;A</th><th>Link</th></tr>
@@ -57,6 +59,7 @@
 
       <section>
         <h2>Runs</h2>
+        <p class="error" id="runs-error" role="alert"></p>
         <table id="runs">
           <thead><tr><th>Run</th><th>Started</th><th>Mode</th><th>Applied</th><th>Skipped</th><th>Failed</th></tr></thead>
           <tbody></tbody>

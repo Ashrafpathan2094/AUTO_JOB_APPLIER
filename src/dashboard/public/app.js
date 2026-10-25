@@ -18,18 +18,30 @@ function el(tag, attrs = {}, children = []) {
   return node;
 }
 
-// Shows a page-level error as text. An empty message clears it.
-function showError(message) {
-  let box = $('#error');
-  if (!message) {
-    box?.remove();
-    return;
+function errorText(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// Each section has its own message element, so setting one never changes another.
+const SECTIONS = {
+  stats: { message: '#stats-error', label: 'statistics' },
+  runs: { message: '#runs-error', label: 'runs' },
+  applications: { message: '#applications-error', label: 'applications' },
+};
+
+function setMessage(section, text) {
+  $(SECTIONS[section].message).textContent = text;
+}
+
+// Renders a section whose request has settled. A failed request, or a render that throws, shows in that section's message.
+function settleSection(section, result, render) {
+  try {
+    if (result.status === 'rejected') throw result.reason;
+    render(result.value);
+    setMessage(section, '');
+  } catch (err) {
+    setMessage(section, `Could not load ${SECTIONS[section].label}: ${errorText(err)}`);
   }
-  if (!box) {
-    box = el('p', { id: 'error', class: 'error', role: 'alert' });
-    $('main').prepend(box);
-  }
-  box.textContent = message;
 }
 
 function fmtWhen(iso) {
@@ -40,7 +52,7 @@ function renderStats(stats) {
   const root = $('#stats');
   root.replaceChildren();
   const cards = [
-    ['Total attempts', stats.totals.all],
+    ['Jobs', stats.totals.all],
     ['Applied', stats.totals.applied],
     ['Skipped', stats.totals.skipped],
     ['Failed', stats.totals.failed],
@@ -51,9 +63,17 @@ function renderStats(stats) {
   }
 }
 
+// The bars are not readable by assistive technology, so the label carries the numbers.
+function barSummary(byDay) {
+  if (!byDay.length) return 'No applications yet';
+  const days = byDay.map((d) => `${d.day} ${d.applied} applied ${d.skipped} skipped ${d.failed} failed`);
+  return `Applications per day: ${days.join('; ')}`;
+}
+
 function renderBars(byDay) {
   const root = $('#bars');
   root.replaceChildren();
+  root.setAttribute('aria-label', barSummary(byDay));
   const max = Math.max(1, ...byDay.map((d) => d.applied + d.skipped + d.failed));
   for (const day of byDay) {
     const bar = el('div', { class: 'bar', title: `${day.day}: ${day.applied} applied, ${day.skipped} skipped, ${day.failed} failed` });
@@ -74,6 +94,8 @@ function renderBars(byDay) {
       el('span', { class: 'failed', text: 'failed' }),
     ]),
   );
+  // Start at the right end, so today's bar is in view.
+  root.scrollLeft = root.scrollWidth;
 }
 
 function renderProviders(stats) {
@@ -112,18 +134,27 @@ function qaRow(records) {
   return el('tr', { class: 'qa' }, [el('td', { colspan: '7' }, [dl])]);
 }
 
-// A second click on the same button closes the row. A failed load is shown inside the row, as text.
+// A failed load gets its own row class. It is not an open panel, so it never closes on a click.
+function qaErrorRow(message) {
+  return el('tr', { class: 'qa-error' }, [el('td', { colspan: '7', class: 'error', text: message })]);
+}
+
+// A click closes an open panel. After a failed load, the next click replaces the error row and retries.
 async function toggleQa(row, button, id) {
   const next = row.nextElementSibling;
-  if (next && next.classList.contains('qa')) {
+  if (next?.classList.contains('qa')) {
     next.remove();
+    button.setAttribute('aria-expanded', 'false');
     return;
   }
+  if (next?.classList.contains('qa-error')) next.remove();
   button.disabled = true;
   try {
     row.after(qaRow(await getJson(`/api/applications/${encodeURIComponent(id)}/qa`)));
+    button.setAttribute('aria-expanded', 'true');
   } catch (err) {
-    row.after(el('tr', { class: 'qa' }, [el('td', { colspan: '7', class: 'muted', text: `Could not load questions: ${err.message}` })]));
+    row.after(qaErrorRow(`Could not load questions: ${errorText(err)}`));
+    button.setAttribute('aria-expanded', 'false');
   } finally {
     button.disabled = false;
   }
@@ -139,7 +170,10 @@ function renderApplications(records) {
   const body = $('#applications tbody');
   body.replaceChildren();
   for (const r of records) {
-    const button = el('button', { type: 'button', class: 'link', text: `${r.questionsAsked} shown` });
+    const shown = `${r.questionsAsked} shown`;
+    const button = el('button', { type: 'button', class: 'link', 'aria-expanded': 'false', text: shown });
+    // The name includes the job and the visible "N shown" text, so voice-control users can say what they see.
+    button.setAttribute('aria-label', `Questions for ${r.job.title} at ${r.job.company}: ${shown}`);
     const row = el('tr', {}, [
       el('td', { text: fmtWhen(r.finishedAt) }),
       el('td', {}, [el('span', { class: `status ${r.status}`, text: r.status + (r.dryRun ? ' (dry)' : '') })]),
@@ -174,7 +208,7 @@ function renderRuns(runs) {
 
 let latestApplicationsRequest = 0;
 
-// Only the newest request may change the table or the error, so a slow earlier reply cannot overwrite the current filters.
+// Only the newest request may change the table or its message, so a slow earlier reply cannot overwrite the current filters.
 async function loadApplications() {
   const request = ++latestApplicationsRequest;
   try {
@@ -183,18 +217,21 @@ async function loadApplications() {
     const records = await getJson(`/api/applications?${params}`);
     if (request !== latestApplicationsRequest) return;
     renderApplications(records);
-    showError('');
+    setMessage('applications', '');
   } catch (err) {
-    if (request === latestApplicationsRequest) showError(err.message);
+    if (request === latestApplicationsRequest) setMessage('applications', `Could not load applications: ${errorText(err)}`);
   }
 }
 
+// Stats and runs load together, and each renders or fails on its own. Applications follow.
 async function load() {
-  const [stats, runs] = await Promise.all([getJson('/api/stats'), getJson('/api/runs')]);
-  renderStats(stats);
-  renderBars(stats.byDay);
-  renderProviders(stats);
-  renderRuns(runs);
+  const [stats, runs] = await Promise.allSettled([getJson('/api/stats'), getJson('/api/runs')]);
+  settleSection('stats', stats, (value) => {
+    renderStats(value);
+    renderBars(value.byDay);
+    renderProviders(value);
+  });
+  settleSection('runs', runs, renderRuns);
   await loadApplications();
 }
 
@@ -203,4 +240,4 @@ $('#filters').addEventListener('submit', (event) => {
   loadApplications();
 });
 
-load().catch((err) => showError(`Could not load data: ${err.message}`));
+load();
