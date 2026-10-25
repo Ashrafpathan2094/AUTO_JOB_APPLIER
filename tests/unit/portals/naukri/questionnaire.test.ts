@@ -463,6 +463,64 @@ describe('submitAnswer', () => {
   });
 });
 
+describe('hidden twins in the drawer', () => {
+  // A hidden copy of a control ahead of the visible one, as a responsive layout or a template can leave behind. Reads and
+  // actions must use the visible one.
+  it('clicks the visible Send button when a hidden one comes first', async () => {
+    await load(drawer('Your name?', TEXT_BOX + '<div class="sendMsg" style="display:none">Send</div>' + SEND), onSend(''));
+    await submitAnswer(getPage());
+    expect(await pageValue<number>('sends')).toBe(1);
+  });
+
+  it('clicks the visible Save button when a hidden one comes first', async () => {
+    await load(
+      drawer('Your name?', '<button class="saveBtn" style="display:none">Save</button><button class="saveBtn" id="shown">Save</button>'),
+      "window.saves = 0; document.getElementById('shown').addEventListener('click', () => { window.saves += 1; });",
+    );
+    await submitAnswer(getPage());
+    expect(await pageValue<number>('saves')).toBe(1);
+  });
+
+  it('reads and fills the visible text box when a hidden one comes first', async () => {
+    const page = getPage();
+    await load(drawer('Your name?', '<div contenteditable="true" style="display:none"></div>' + TEXT_BOX));
+    const read = await readCurrentQuestion(page);
+    expect(read).toMatchObject({ widget: 'text', question: { text: 'Your name?', type: 'text' } });
+    await fillAnswer(page, read!, { text: 'Asha', source: 'rule' });
+    expect(await page.locator('.textArea').innerText()).toBe('Asha');
+  });
+
+  it('reads and fills the visible native select when a hidden one comes first', async () => {
+    const page = getPage();
+    await load(
+      drawer(
+        'Pick one?',
+        '<select style="display:none"><option value="x">Ghost</option></select>' +
+          '<select id="shown"><option value="a">A</option><option value="b">B</option></select>',
+      ),
+    );
+    const read = await readCurrentQuestion(page);
+    expect(read).toMatchObject({ widget: 'select', question: { options: ['A', 'B'] } });
+    await fillAnswer(page, read!, { optionIndexes: [1], source: 'rule' });
+    expect(await page.locator('#shown').inputValue()).toBe('b');
+  });
+
+  it('reads and fills the visible date box when a hidden one comes first', async () => {
+    const page = getPage();
+    await load(drawer('Date of joining?', '<div class="datepicker"><input style="display:none"><input id="shown"></div>'));
+    const read = await readCurrentQuestion(page);
+    expect(read).toMatchObject({ widget: 'date', question: { type: 'date' } });
+    await fillAnswer(page, read!, { text: '01/11/2026', source: 'rule' });
+    expect(await page.locator('#shown').inputValue()).toBe('01/11/2026');
+  });
+
+  it('reads the visible drawer when a hidden one comes first', async () => {
+    await load('<div class="chatbot_Drawer" style="display:none"><div class="botMsg">Old question?</div></div>' + drawer('Your name?', TEXT_BOX));
+    expect(await drawerState(getPage())).toBe('question');
+    expect((await readCurrentQuestion(getPage()))?.question.text).toBe('Your name?');
+  });
+});
+
 describe('drawerState', () => {
   it('is closed without a drawer', async () => {
     await getPage().setContent('<html><body></body></html>');

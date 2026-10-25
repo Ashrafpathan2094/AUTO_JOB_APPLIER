@@ -119,6 +119,26 @@ describe('isApplySuccessVisible', () => {
   });
 });
 
+describe('isApplySuccessVisible with a hidden match first', () => {
+  // This markup must follow the success marker selector in selectors.ts. Update it when the spike changes it.
+  it('reads the visible success message when a hidden, empty template comes first', async () => {
+    await getPage().setContent(
+      '<div class="apply-message" style="display:none"></div><div class="apply-status-header">You have successfully applied</div>',
+    );
+    expect(await isApplySuccessVisible(getPage())).toBe(true);
+  });
+
+  it('is false when the only success message is hidden', async () => {
+    await getPage().setContent('<div class="apply-message" style="display:none">You have successfully applied</div>');
+    expect(await isApplySuccessVisible(getPage())).toBe(false);
+  });
+
+  it('is false when the visible marker does not say the job was applied to', async () => {
+    await getPage().setContent('<div class="apply-message">Apply to this job</div>');
+    expect(await isApplySuccessVisible(getPage())).toBe(false);
+  });
+});
+
 describe('isCaptchaVisible', () => {
   it('ignores the invisible reCAPTCHA badge and a hidden token input', async () => {
     await getPage().setContent('<div class="grecaptcha-badge">badge</div><input id="captcha-token" type="hidden">');

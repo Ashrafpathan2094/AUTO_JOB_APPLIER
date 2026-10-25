@@ -5,7 +5,7 @@ import { normalizeText, questionKey } from '../../core/question-key';
 import { stripTerminalControls } from '../../core/terminal-text';
 import type { Answer, JobRef, Question, QuestionAnswerer, QuestionType } from '../../core/types';
 import type { QaPair } from '../portal';
-import { isApplySuccessVisible } from './page-state';
+import { anyVisible, firstVisible, isApplySuccessVisible } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
 
 export type Widget = 'radio' | 'checkbox' | 'select' | 'date' | 'text';
@@ -58,8 +58,9 @@ const PROBE_TIMEOUT_MS = 2000;
 /** Pause after an option click, so the drawer can settle before the next one. */
 const OPTION_CLICK_PAUSE_MS = 150;
 
+/** The drawer is the first visible match, as is every single control read or used below, so a hidden twin cannot stand in. */
 function drawer(page: Page): Locator {
-  return page.locator(SELECTORS.drawer).first();
+  return firstVisible(page.locator(SELECTORS.drawer));
 }
 
 async function visible(locator: Locator): Promise<boolean> {
@@ -181,17 +182,17 @@ export async function readCurrentQuestion(page: Page): Promise<DrawerRead | unde
   const checkboxes = toEntries(await readVisibleTexts(root.locator(SELECTORS.checkboxOption)));
   if (checkboxes.length) return build(text, 'multi', 'checkbox', botMessageCount, checkboxes);
 
-  const dropdown = root.locator(SELECTORS.dropdown).first();
+  const dropdown = firstVisible(root.locator(SELECTORS.dropdown));
   if (await visible(dropdown)) {
     const entries = await readDropdownEntries(root, dropdown);
     if (entries.length) return build(text, 'select', 'select', botMessageCount, entries);
   }
 
-  if (await visible(root.locator(SELECTORS.datePicker).first())) {
+  if (await visible(firstVisible(root.locator(SELECTORS.datePicker)))) {
     return build(text, 'date', 'date', botMessageCount, undefined, BEHAVIOUR.dateFormat);
   }
 
-  const box = root.locator(SELECTORS.textInput).first();
+  const box = firstVisible(root.locator(SELECTORS.textInput));
   if (await visible(box)) {
     const hint = `${text} ${await readPlaceholder(box)}`;
     return build(text, TEXT.numberHint.test(hint) ? 'number' : 'text', 'text', botMessageCount);
@@ -247,7 +248,7 @@ export async function fillAnswer(page: Page, read: DrawerRead, answer: Answer): 
     }
     case 'select': {
       const [domIndex] = domIndexesFor(read, answer);
-      const dropdown = root.locator(SELECTORS.dropdown).first();
+      const dropdown = firstVisible(root.locator(SELECTORS.dropdown));
       if ((await tagOf(dropdown)) === 'select') {
         await dropdown.selectOption({ index: domIndex });
       } else {
@@ -259,7 +260,7 @@ export async function fillAnswer(page: Page, read: DrawerRead, answer: Answer): 
     case 'date':
     case 'text': {
       if (answer.text === undefined) throw new Error(`the answer has no text for a ${read.question.type} question`);
-      const input = root.locator(read.widget === 'date' ? SELECTORS.datePicker : SELECTORS.textInput).first();
+      const input = firstVisible(root.locator(read.widget === 'date' ? SELECTORS.datePicker : SELECTORS.textInput));
       await input.click();
       await input.fill('');
       // Enter would send the message and Tab would leave the box, so line breaks and tabs become spaces.
@@ -271,12 +272,12 @@ export async function fillAnswer(page: Page, read: DrawerRead, answer: Answer): 
 
 export async function submitAnswer(page: Page): Promise<void> {
   const root = drawer(page);
-  const save = root.locator(SELECTORS.saveButton).first();
+  const save = firstVisible(root.locator(SELECTORS.saveButton));
   if (await visible(save)) {
     await save.click();
     return;
   }
-  const send = root.locator(SELECTORS.sendButton).first();
+  const send = firstVisible(root.locator(SELECTORS.sendButton));
   if (await visible(send)) {
     await send.click();
     return;
@@ -284,11 +285,7 @@ export async function submitAnswer(page: Page): Promise<void> {
   await page.keyboard.press('Enter');
 }
 
-/** True when any match is visible, not just the first: a blank or hidden first option label must not hide the rest. */
-async function anyVisible(locator: Locator): Promise<boolean> {
-  return (await locator.filter({ visible: true }).count().catch(() => 0)) > 0;
-}
-
+/** Any visible match counts, not just the first: a blank or hidden first option label must not hide the rest. */
 async function hasVisibleWidget(root: Locator): Promise<boolean> {
   for (const selector of [SELECTORS.radioOption, SELECTORS.checkboxOption, SELECTORS.dropdown, SELECTORS.datePicker, SELECTORS.textInput]) {
     if (await anyVisible(root.locator(selector))) return true;

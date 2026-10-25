@@ -1,5 +1,6 @@
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import type { Logger } from '../../core/logger';
+import { anyVisible, firstVisible } from './page-state';
 import { NAUKRI_URLS, SELECTORS } from './selectors';
 
 export interface SessionOptions {
@@ -37,12 +38,9 @@ export async function launchNaukri(options: SessionOptions): Promise<{ context: 
   }
 }
 
+/** Counts visible markers rather than looking at the first one, so a hidden copy (a mobile menu icon, say) cannot hide a session. */
 export async function isLoggedIn(page: Page): Promise<boolean> {
-  return page
-    .locator(SELECTORS.loggedInMarker)
-    .first()
-    .isVisible()
-    .catch(() => false);
+  return anyVisible(page.locator(SELECTORS.loggedInMarker));
 }
 
 export interface LoginOptions {
@@ -93,14 +91,15 @@ async function tryLoginForm(
   let step = 'open login page';
   try {
     await page.goto(NAUKRI_URLS.login, { waitUntil: 'domcontentloaded' });
+    // Each field, the button, and the marker are the first visible match, so a hidden twin cannot take their place.
     step = 'fill email';
-    await page.locator(SELECTORS.loginEmail).fill(email);
+    await firstVisible(page.locator(SELECTORS.loginEmail)).fill(email);
     step = 'fill password';
-    await page.locator(SELECTORS.loginPassword).fill(password);
+    await firstVisible(page.locator(SELECTORS.loginPassword)).fill(password);
     step = 'submit';
-    await page.locator(SELECTORS.loginSubmit).first().click();
+    await firstVisible(page.locator(SELECTORS.loginSubmit)).click();
     step = 'wait for login';
-    await page.locator(SELECTORS.loggedInMarker).first().waitFor({ state: 'visible', timeout: timeoutMs });
+    await firstVisible(page.locator(SELECTORS.loggedInMarker)).waitFor({ state: 'visible', timeout: timeoutMs });
     return true;
   } catch (error) {
     // Playwright's messages can echo the values passed to fill(), so only the step and the error name are logged.

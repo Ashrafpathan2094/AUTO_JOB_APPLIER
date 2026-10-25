@@ -17,16 +17,20 @@ export class SessionLostError extends Error {
 
 export type JobPageState = 'already_applied' | 'external_apply' | 'no_apply_button' | 'can_apply';
 
-/** Longest the apply button label may take to read. Playwright's default is 30 seconds, far past a page probe. */
+/** Longest a label or marker text may take to read. Playwright's default is 30 seconds, far past a page probe. */
 const LABEL_TIMEOUT_MS = 2000;
 
-/** The matches that are visible. Looking at these rather than only the first match keeps a hidden twin from hiding a visible one. */
-function visibleOnly(page: Page, selector: string): Locator {
-  return page.locator(selector).filter({ visible: true });
+/**
+ * The first visible match. Whatever is acted on or read goes through this rather than `first()`, so a hidden twin ahead of
+ * the visible element (a template, or a copy for another screen size) cannot stand in for it.
+ */
+export function firstVisible(locator: Locator): Locator {
+  return locator.filter({ visible: true }).first();
 }
 
-async function anyVisible(page: Page, selector: string): Promise<boolean> {
-  return (await visibleOnly(page, selector).count().catch(() => 0)) > 0;
+/** True when any match is visible, not just the first: a hidden twin ahead of a visible element must not hide it. */
+export async function anyVisible(locator: Locator): Promise<boolean> {
+  return (await locator.filter({ visible: true }).count().catch(() => 0)) > 0;
 }
 
 export function isLoginRedirect(url: string): boolean {
@@ -50,23 +54,23 @@ export function isNaukriJobUrl(url: string): boolean {
 
 /** Counts visible matches rather than looking only at the first one, so a hidden token input cannot hide a visible challenge. */
 export async function isCaptchaVisible(page: Page): Promise<boolean> {
-  const visibleMatches = await page.locator(SELECTORS.captchaMarker).filter({ visible: true }).count().catch(() => 0);
-  return visibleMatches > 0;
+  return anyVisible(page.locator(SELECTORS.captchaMarker));
 }
 
+/** Reads the first visible success marker, so a hidden toast template ahead of it cannot hide a success. */
 export async function isApplySuccessVisible(page: Page): Promise<boolean> {
-  const marker = page.locator(SELECTORS.applySuccessMarker).first();
-  if (!(await marker.isVisible().catch(() => false))) return false;
-  const text = await marker.innerText().catch(() => '');
+  const marker = page.locator(SELECTORS.applySuccessMarker);
+  if (!(await anyVisible(marker))) return false;
+  const text = await firstVisible(marker).innerText({ timeout: LABEL_TIMEOUT_MS }).catch(() => '');
   return TEXT.applySuccess.test(text);
 }
 
 export async function detectJobPageState(page: Page): Promise<JobPageState> {
-  if (await anyVisible(page, SELECTORS.alreadyAppliedMarker)) return 'already_applied';
-  if (await anyVisible(page, SELECTORS.externalApplyButton)) return 'external_apply';
-  if (!(await anyVisible(page, SELECTORS.applyButton))) return 'no_apply_button';
+  if (await anyVisible(page.locator(SELECTORS.alreadyAppliedMarker))) return 'already_applied';
+  if (await anyVisible(page.locator(SELECTORS.externalApplyButton))) return 'external_apply';
+  if (!(await anyVisible(page.locator(SELECTORS.applyButton)))) return 'no_apply_button';
   // The label comes from the first visible button: a hidden twin ahead of it may carry different text.
-  const apply = visibleOnly(page, SELECTORS.applyButton).first();
+  const apply = firstVisible(page.locator(SELECTORS.applyButton));
   const label = (await apply.innerText({ timeout: LABEL_TIMEOUT_MS }).catch(() => '')).trim();
   if (TEXT.externalApply.test(label)) return 'external_apply';
   if (TEXT.alreadyApplied.test(label)) return 'already_applied';

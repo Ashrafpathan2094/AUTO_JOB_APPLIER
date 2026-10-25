@@ -237,6 +237,38 @@ describe('applyToJob click branches', () => {
   });
 });
 
+describe('applyToJob with a hidden twin or a blocked button', () => {
+  it('clicks the visible apply button when a hidden one comes first', async () => {
+    const body = `<button id="apply-button" style="display:none">Apply</button>
+<button class="apply-button">Apply</button>
+<script>
+  document.querySelector('button.apply-button').addEventListener('click', () => {
+    const message = document.createElement('div');
+    message.className = 'apply-message';
+    message.textContent = 'You have successfully applied';
+    document.body.appendChild(message);
+  });
+</script>`;
+    const job = { portal: 'naukri' as const, id: '40', title: 'Dev', company: 'Co', url: jobPage(body) };
+    const started = Date.now();
+    const outcome = await applyToJob(getPage(), job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 1000 });
+    expect(outcome).toMatchObject({ status: 'applied', submitAttempted: true });
+    expect(Date.now() - started).toBeLessThan(10000);
+  });
+
+  it('gives up on an Apply click that cannot land within the step timeout, and does not count it as an attempt', async () => {
+    // A transparent overlay takes the click, so Playwright keeps waiting for the button to receive it.
+    const body = '<button id="apply-button">Apply</button><div style="position:fixed;inset:0"></div>';
+    const job = { portal: 'naukri' as const, id: '41', title: 'Dev', company: 'Co', url: jobPage(body) };
+    const started = Date.now();
+    const outcome = await applyToJob(getPage(), job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 });
+    expect(outcome.status).toBe('failed');
+    expect(outcome.reason).toMatch(/^error: .*Timeout 500ms exceeded/);
+    expect(outcome.submitAttempted).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(10000);
+  });
+});
+
 describe('applyToJob submit attempts', () => {
   const base = { portal: 'naukri' as const, title: 'Dev', company: 'Co' };
 

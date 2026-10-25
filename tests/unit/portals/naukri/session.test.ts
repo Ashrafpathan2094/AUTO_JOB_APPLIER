@@ -22,13 +22,13 @@ const LOGIN_PAGE = html(`<form action="${FORM_TARGET}" method="get">
 </form>`);
 
 /** Serves the login page and `landing` at the form target. Other naukri.com paths get a 404; other hosts are aborted. */
-async function serveLoginFlow(page: Page, landing: string): Promise<void> {
+async function serveLoginFlow(page: Page, landing: string, loginPage = LOGIN_PAGE): Promise<void> {
   // Playwright runs the most recently registered route first, so the naukri.com handler sees its requests before the abort.
   await page.route('**/*', (route) => route.abort());
   await page.route('https://www.naukri.com/**', (route) => {
     const url = new URL(route.request().url());
     const target = `${url.origin}${url.pathname}`;
-    if (target === NAUKRI_URLS.login) return route.fulfill({ contentType: 'text/html', body: LOGIN_PAGE });
+    if (target === NAUKRI_URLS.login) return route.fulfill({ contentType: 'text/html', body: loginPage });
     if (target === FORM_TARGET) return route.fulfill({ contentType: 'text/html', body: landing });
     return route.fulfill({ status: 404, contentType: 'text/html', body: html('<p>not found</p>') });
   });
@@ -107,6 +107,18 @@ describe('isLoggedIn', () => {
 
   it('is false on an empty page', async () => {
     await getPage().setContent('<html><body></body></html>');
+    expect(await isLoggedIn(getPage())).toBe(false);
+  });
+
+  it('is true when a hidden logged-in marker comes before a visible one', async () => {
+    await getPage().setContent(
+      html('<div class="nI-gNb-drawer__icon" style="display:none">mobile menu</div><div class="nI-gNb-drawer__bars">menu</div>'),
+    );
+    expect(await isLoggedIn(getPage())).toBe(true);
+  });
+
+  it('is false when every logged-in marker is hidden', async () => {
+    await getPage().setContent(html('<div class="nI-gNb-drawer__icon" style="display:none">mobile menu</div>'));
     expect(await isLoggedIn(getPage())).toBe(false);
   });
 });
@@ -199,6 +211,48 @@ describe('ensureLoggedIn', () => {
     });
     expect(prompts).toEqual([]);
     expect(probes).toBe(1);
+  });
+
+  it('counts a scripted login as done when a hidden marker comes before the visible one on the page it lands on', async () => {
+    const page = getPage();
+    await serveLoginFlow(page, html('<div class="nI-gNb-drawer__icon" style="display:none">m</div><div class="nI-gNb-drawer__bars">menu</div>'));
+    const prompts: string[] = [];
+    await ensureLoggedIn(page, {
+      email: 'a@example.com',
+      password: 'secret-pass-123',
+      loginTimeoutMs: 1000,
+      waitForEnter: async (m) => {
+        prompts.push(m);
+        throw new Error('no prompt expected');
+      },
+      log: silent,
+      probe: async () => false,
+    });
+    expect(prompts).toEqual([]);
+  });
+
+  it('clicks the visible submit button of the login form when a hidden one comes first', async () => {
+    const page = getPage();
+    const withHiddenSubmit = html(`<form action="${FORM_TARGET}" method="get"><button type="submit" style="display:none">Search</button></form>
+<form action="${FORM_TARGET}" method="get">
+  <input id="usernameField">
+  <input id="passwordField" type="password">
+  <button type="submit">Login</button>
+</form>`);
+    await serveLoginFlow(page, html('<div class="nI-gNb-drawer__icon">menu</div>'), withHiddenSubmit);
+    const prompts: string[] = [];
+    await ensureLoggedIn(page, {
+      email: 'a@example.com',
+      password: 'secret-pass-123',
+      loginTimeoutMs: 1000,
+      waitForEnter: async (m) => {
+        prompts.push(m);
+        throw new Error('no prompt expected');
+      },
+      log: silent,
+      probe: async () => false,
+    });
+    expect(prompts).toEqual([]);
   });
 
   it('hands over after a stalled scripted login and leaves the page where it stopped', async () => {

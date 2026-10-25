@@ -5,7 +5,7 @@ import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
 import { DRY_RUN_REASON, type ApplyOutcome } from '../portal';
-import { detectJobPageState, isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
+import { detectJobPageState, firstVisible, isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
 import { runQuestionnaire, type QuestionnaireResult } from './questionnaire';
 import { BEHAVIOUR, SELECTORS } from './selectors';
 
@@ -14,6 +14,8 @@ export { describeFailure } from '../../core/failure-text';
 
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
 const SCREENSHOT_TIMEOUT_MS = 5000;
+/** Longest the Apply click may wait for its button when no step timeout is given. Playwright's default is 30 seconds. */
+const APPLY_CLICK_TIMEOUT_MS = 10000;
 /** The three job-page markers. Whichever one is visible first settles the page state, so none of them is waited for alone. */
 const JOB_PAGE_MARKERS = [SELECTORS.applyButton, SELECTORS.externalApplyButton, SELECTORS.alreadyAppliedMarker].join(', ');
 
@@ -92,7 +94,8 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       return { status: 'skipped', reason: DRY_RUN_REASON, qa: [] };
     }
 
-    await page.locator(SELECTORS.applyButton).first().click();
+    // The first visible button, as detectJobPageState found it: a hidden twin ahead of it would make the click wait in vain.
+    await firstVisible(page.locator(SELECTORS.applyButton)).click({ timeout: options.stepTimeoutMs ?? APPLY_CLICK_TIMEOUT_MS });
     clicked = true;
     const result = await runQuestionnaire(page, {
       answer: options.answer,
