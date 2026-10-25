@@ -3,6 +3,8 @@ export const NAUKRI_URLS = {
   login: 'https://www.naukri.com/nlogin/login',
   /** Substring of the XHR Naukri's search page calls for results. */
   searchApiPath: '/jobapi/v3/search',
+  /** Substring that every Naukri job API request URL contains. The spike filters on it. */
+  apiPathPrefix: '/jobapi/',
 } as const;
 
 /**
@@ -55,8 +57,8 @@ export const TEXT = {
 } as const;
 
 export const BEHAVIOUR = {
-  /** True when clicking Apply submits a job that has no questionnaire. Confirmed in the spike. */
+  /** True when clicking Apply submits a job that has no questionnaire. Hypothesis until the spike confirms it. */
   applyClickSubmitsImmediately: true,
-  /** Date format the drawer's date widget expects, as shown in its placeholder. Confirmed in the spike. */
+  /** Date format the drawer's date widget expects, as shown in its placeholder. Hypothesis until the spike confirms it. */
   dateFormat: 'DD/MM/YYYY',
 } as const;
