@@ -42,8 +42,13 @@ export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
   }
 }
 
+/** check-login only needs the login and path settings, so search keywords and AI settings are not required of it. */
+export function loadCheckLoginConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  return loadConfig({ requireAi: false, requireKeywords: false }, env);
+}
+
 export async function run(): Promise<void> {
-  const config = loadConfig();
+  const config = loadCheckLoginConfig();
   const log = createLogger(config.run.logLevel);
   const prompt = createTerminalPrompt();
   await checkLogin({

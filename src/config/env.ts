@@ -77,42 +77,65 @@ const stringOr = (def: string) => z.preprocess(blankToUndefined, z.string().defa
 const optionalString = () => z.preprocess(blankToUndefined, z.string().trim().optional());
 
 const DEFAULT_AI_PROVIDERS = 'groq,gemini,openrouter,cerebras';
+const NO_AI_PROVIDERS = 'none';
+
+/** `none`, in any case and with spaces around it, turns the AI tier off. Anything else is a list of provider names. */
+const isNoProviders = (value: string): boolean => value.trim().toLowerCase() === NO_AI_PROVIDERS;
 
 const parseProviderNames = (value: string): string[] =>
   value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 
-const envSchema = z.object({
-  NAUKRI_KEYWORDS: csv.refine((v) => v.length > 0, 'must list at least one keyword'),
-  NAUKRI_LOCATIONS: csv,
-  NAUKRI_EXPERIENCE_YEARS: optionalInt(),
-  NAUKRI_SALARY_MIN_LPA: optionalNumber(),
-  NAUKRI_JOB_AGE_DAYS: optionalInt(),
-  NAUKRI_MAX_PAGES: intOr(3),
-  NAUKRI_EXCLUDE_TITLE_KEYWORDS: csv,
-  NAUKRI_EXCLUDE_COMPANIES: csv,
-  NAUKRI_EMAIL: optionalString(),
-  NAUKRI_PASSWORD: optionalString(),
-  MAX_APPLICATIONS_PER_RUN: intOr(20),
-  HEADLESS: boolOr(false),
-  DRY_RUN: boolOr(false),
-  PAUSE_ON_UNKNOWN_QUESTION: boolOr(true),
-  MIN_DELAY_MS: intOr(4000),
-  MAX_DELAY_MS: intOr(12000),
-  MAX_CONSECUTIVE_FAILURES: intOr(5),
-  DATA_DIR: stringOr('./data'),
-  LOG_LEVEL: z.preprocess(blankToUndefined, z.enum(['debug', 'info', 'warn', 'error']).default('info')),
-  AI_PROVIDERS: z
-    .preprocess(blankToUndefined, z.string().default(DEFAULT_AI_PROVIDERS))
-    .transform(parseProviderNames)
-    .refine((v) => v.length > 0, 'must list at least one provider'),
-  AI_MIN_CONFIDENCE: z.preprocess(blankToUndefined, z.coerce.number().min(0).max(1).default(0.6)),
-  AI_TIMEOUT_MS: intOr(30000),
-  AI_BASE_COOLDOWN_SECONDS: intOr(60),
-  AI_MAX_COOLDOWN_SECONDS: intOr(86400),
-  PROFILE_PATH: stringOr('./profile/profile.yaml'),
-  RESUME_PATH: optionalString(),
-  DASHBOARD_PORT: intOr(3000),
-});
+/** The provider names AI_PROVIDERS asks for: the default list when blank, and none at all for `none`. */
+function requestedProviderNames(raw: string | undefined): string[] {
+  const requested = blankToUndefined(raw);
+  const value = typeof requested === 'string' ? requested : DEFAULT_AI_PROVIDERS;
+  return isNoProviders(value) ? [] : parseProviderNames(value);
+}
+
+export interface ConfigOptions {
+  /**
+   * False for a command that never asks the AI tier anything (check-login): AI_PROVIDERS is not checked, the providers it
+   * lists are not read, and `ai.providers` comes back empty. Defaults to true.
+   */
+  requireAi?: boolean;
+  /** False for a command that does not search (check-login): NAUKRI_KEYWORDS may be missing. Defaults to true. */
+  requireKeywords?: boolean;
+}
+
+function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean }) {
+  return z.object({
+    NAUKRI_KEYWORDS: requirements.keywords ? csv.refine((v) => v.length > 0, 'must list at least one keyword') : csv,
+    NAUKRI_LOCATIONS: csv,
+    NAUKRI_EXPERIENCE_YEARS: optionalInt(),
+    NAUKRI_SALARY_MIN_LPA: optionalNumber(),
+    NAUKRI_JOB_AGE_DAYS: optionalInt(),
+    NAUKRI_MAX_PAGES: intOr(3),
+    NAUKRI_EXCLUDE_TITLE_KEYWORDS: csv,
+    NAUKRI_EXCLUDE_COMPANIES: csv,
+    NAUKRI_EMAIL: optionalString(),
+    NAUKRI_PASSWORD: optionalString(),
+    MAX_APPLICATIONS_PER_RUN: intOr(20),
+    HEADLESS: boolOr(false),
+    DRY_RUN: boolOr(false),
+    PAUSE_ON_UNKNOWN_QUESTION: boolOr(true),
+    MIN_DELAY_MS: intOr(4000),
+    MAX_DELAY_MS: intOr(12000),
+    MAX_CONSECUTIVE_FAILURES: intOr(5),
+    DATA_DIR: stringOr('./data'),
+    LOG_LEVEL: z.preprocess(blankToUndefined, z.enum(['debug', 'info', 'warn', 'error']).default('info')),
+    AI_PROVIDERS: z.preprocess(blankToUndefined, z.string().default(DEFAULT_AI_PROVIDERS)).refine(
+      (value) => !requirements.aiProviders || isNoProviders(value) || parseProviderNames(value).length > 0,
+      'must list at least one provider, or be "none" to turn the AI tier off',
+    ),
+    AI_MIN_CONFIDENCE: z.preprocess(blankToUndefined, z.coerce.number().min(0).max(1).default(0.6)),
+    AI_TIMEOUT_MS: intOr(30000),
+    AI_BASE_COOLDOWN_SECONDS: intOr(60),
+    AI_MAX_COOLDOWN_SECONDS: intOr(86400),
+    PROFILE_PATH: stringOr('./profile/profile.yaml'),
+    RESUME_PATH: optionalString(),
+    DASHBOARD_PORT: intOr(3000),
+  });
+}
 
 function envKeyFor(providerName: string): string {
   return providerName.toUpperCase().replace(/[^A-Z0-9]/g, '_');
@@ -135,20 +158,19 @@ function expandProviders(env: NodeJS.ProcessEnv, names: string[], problems: stri
   return providers;
 }
 
-export function parseConfig(env: NodeJS.ProcessEnv): Config {
+export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {}): Config {
+  const requireAi = options.requireAi ?? true;
+  const requireKeywords = options.requireKeywords ?? true;
   const problems: string[] = [];
-  const parsed = envSchema.safeParse(env);
+  const parsed = createEnvSchema({ keywords: requireKeywords, aiProviders: requireAi }).safeParse(env);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
       problems.push(`${issue.path.join('.') || '(root)'}: ${issue.message}`);
     }
   }
 
-  const requestedProviders = blankToUndefined(env.AI_PROVIDERS);
-  const rawProviderNames = parseProviderNames(
-    typeof requestedProviders === 'string' ? requestedProviders : DEFAULT_AI_PROVIDERS,
-  );
-  const providers = expandProviders(env, rawProviderNames, problems);
+  // A command that does not use the AI tier is not held to provider settings it never reads.
+  const providers = requireAi ? expandProviders(env, requestedProviderNames(env.AI_PROVIDERS), problems) : [];
 
   if (parsed.success && parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) {
     problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
@@ -198,7 +220,7 @@ export function parseConfig(env: NodeJS.ProcessEnv): Config {
   };
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function loadConfig(options: ConfigOptions = {}, env: NodeJS.ProcessEnv = process.env): Config {
   loadDotenv({ quiet: true });
-  return parseConfig(env);
+  return parseConfig(env, options);
 }

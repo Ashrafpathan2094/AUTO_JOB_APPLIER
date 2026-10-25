@@ -1,6 +1,6 @@
 import type { BrowserContext, Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { checkLogin } from '../../../src/commands/check-login';
+import { checkLogin, loadCheckLoginConfig } from '../../../src/commands/check-login';
 import { parseConfig } from '../../../src/config/env';
 import { createLogger } from '../../../src/core/logger';
 import { NaukriPortal } from '../../../src/portals/naukri/naukri-portal';
@@ -93,5 +93,20 @@ describe('checkLogin', () => {
     await expect(run.outcome).rejects.toThrow('interrupted');
     expect(run.out).toEqual(['No Naukri session yet.']);
     expect(run.closes()).toBe(1);
+  });
+});
+
+describe('loadCheckLoginConfig', () => {
+  it('needs neither search keywords nor AI settings', () => {
+    const config = loadCheckLoginConfig({});
+    expect(config.naukri.filters.keywords).toEqual([]);
+    expect(config.ai.providers).toEqual([]);
+  });
+
+  it('still reads the login and path settings', () => {
+    const config = loadCheckLoginConfig({ NAUKRI_EMAIL: 'me@example.com', DATA_DIR: './elsewhere', HEADLESS: 'true' });
+    expect(config.naukri.email).toBe('me@example.com');
+    expect(config.run.dataDir).toBe('./elsewhere');
+    expect(config.run.headless).toBe(true);
   });
 });
