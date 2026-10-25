@@ -1,4 +1,5 @@
 import type { Page } from 'playwright';
+import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, SearchFilters } from '../../core/types';
 import { isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
@@ -171,16 +172,45 @@ export async function loadSearchPage(page: Page, url: string, options: SearchOpt
   return parseJobCards(page);
 }
 
-/** Loads one results page. A lost session or a captcha is handed to `onSessionLost` once, then the same page is loaded again. */
-async function loadWithRecovery(page: Page, url: string, options: SearchOptions): Promise<JobRef[]> {
+/** Longest to wait, after a results page failed to load, for the navigation the failure leaves behind. */
+const SETTLE_TIMEOUT_MS = 2000;
+
+/**
+ * Waits, within SETTLE_TIMEOUT_MS, for the tab's next navigation to land. Chromium commits its error page a moment after a
+ * failed load is reported, and a navigation started before that would be cut short by it.
+ */
+async function nextNavigation(page: Page): Promise<void> {
+  await page
+    .waitForEvent('framenavigated', { predicate: (frame) => frame === page.mainFrame(), timeout: SETTLE_TIMEOUT_MS })
+    .catch(() => {});
+}
+
+/**
+ * Loads one results page. A lost session or a captcha is handed to `onSessionLost` once, then the same page is loaded
+ * again; a second loss, or an error from `onSessionLost`, reaches the caller. Any other failure to load the page is
+ * logged and gives undefined, so the search can go on with the next keyword, unless the page itself has been closed.
+ */
+async function loadWithRecovery(page: Page, url: string, options: SearchOptions, where: string): Promise<JobRef[] | undefined> {
+  const load = async (): Promise<JobRef[] | undefined> => {
+    try {
+      return await loadSearchPage(page, url, options);
+    } catch (err) {
+      if (err instanceof SessionLostError || page.isClosed()) throw err;
+      // Started before the warning, so the error page's commit cannot slip past it.
+      const settled = nextNavigation(page);
+      options.log?.warn(`naukri: could not load the results for ${where} (${describeFailure(err)}), going on with the next keyword`);
+      await settled;
+      return undefined;
+    }
+  };
   try {
-    return await loadSearchPage(page, url, options);
+    return await load();
   } catch (err) {
     if (!(err instanceof SessionLostError) || !options.onSessionLost) throw err;
     const problem = err.kind === 'captcha' ? 'a captcha is showing' : 'the session was lost';
     options.log?.warn(`naukri: ${problem} during the search, asking you to deal with it`);
     await options.onSessionLost(err);
-    return loadSearchPage(page, url, options);
+    return load();
   }
 }
 
@@ -190,7 +220,8 @@ export async function* searchJobs(page: Page, filters: SearchFilters, options: S
     for (let pageNo = 1; pageNo <= filters.maxPages; pageNo += 1) {
       const url = buildSearchUrl(keyword, filters, pageNo);
       options.log?.info(`naukri: searching "${keyword}" page ${pageNo}`);
-      const jobs = await loadWithRecovery(page, url, options);
+      const jobs = await loadWithRecovery(page, url, options, `"${keyword}" page ${pageNo}`);
+      if (jobs === undefined) break;
       if (jobs.length === 0) {
         options.log?.info(`naukri: no results for "${keyword}" on page ${pageNo}`);
         break;

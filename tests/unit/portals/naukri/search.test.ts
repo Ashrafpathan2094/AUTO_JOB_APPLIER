@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Page } from 'playwright';
+import { createLogger, type Logger } from '../../../../src/core/logger';
 import type { SearchFilters } from '../../../../src/core/types';
 import {
   buildSearchUrl,
@@ -332,6 +333,44 @@ describe('searchJobs', () => {
   });
 });
 
+/** A logger that keeps the warnings it is given. */
+function captureWarnings(): { log: Logger; warnings: string[] } {
+  const warnings: string[] = [];
+  const warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '));
+  return { log: createLogger('debug', { debug() {}, info() {}, warn, error() {} }), warnings };
+}
+
+describe('searchJobs when a results page fails to load', () => {
+  it('warns with the first line of the error and goes on with the next keyword', async () => {
+    const page = getPage();
+    const { log, warnings } = captureWarnings();
+    const filters: SearchFilters = { keywords: ['broken', 'node'], locations: [], maxPages: 2 };
+    const brokenPath = new URL(buildSearchUrl('broken', filters, 1)).pathname;
+    const { documents, apiBodies } = threePages();
+    await serveNaukri(page, documents, apiBodies);
+    // Registered last, so it runs before the general naukri.com handler.
+    await page.route((url) => url.pathname === brokenPath, (route) => route.abort('failed'));
+    const ids: string[] = [];
+    for await (const job of searchJobs(page, filters, { ...routedOptions, log })) ids.push(job.id);
+    expect(ids).toEqual(['1', '2', '3']);
+    const failures = warnings.filter((line) => line.includes('could not load'));
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain('"broken" page 1');
+    expect(failures[0]).toContain('net::ERR_FAILED');
+    expect(failures[0]).not.toContain('Call log');
+    expect(failures[0]).not.toContain('\n');
+  });
+
+  it('ends the search with the error when the page itself has been closed', async () => {
+    const page = getPage();
+    await page.close();
+    const search = async () => {
+      for await (const _job of searchJobs(page, nodeFilters, routedOptions)) break;
+    };
+    await expect(search()).rejects.toThrow(/closed/);
+  });
+});
+
 describe('searchJobs session recovery', () => {
   const onePage: SearchFilters = { ...nodeFilters, maxPages: 1 };
 
@@ -406,6 +445,16 @@ describe('searchJobs session recovery', () => {
     };
     expect(await idsFrom(page, { ...nodeFilters, maxPages: 3 }, { ...routedOptions, onSessionLost })).toEqual(['1', '2', '3']);
     expect(restored).toBe(2);
+  });
+
+  it('lets an error from onSessionLost end the search rather than moving on to the next keyword', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: apiBody([1]) }, new Set([searchPath(1)]));
+    const onSessionLost = async () => {
+      throw new Error('interrupted');
+    };
+    const twoKeywords: SearchFilters = { ...onePage, keywords: ['node', 'react'] };
+    await expect(idsFrom(page, twoKeywords, { ...routedOptions, onSessionLost })).rejects.toThrow('interrupted');
   });
 
   it('propagates a session loss at once when there is no onSessionLost', async () => {
