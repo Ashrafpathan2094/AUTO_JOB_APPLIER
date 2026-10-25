@@ -39,6 +39,50 @@ describe('detectJobPageState', () => {
   });
 });
 
+describe('detectJobPageState with a hidden match first', () => {
+  // This markup must follow the job page selectors in selectors.ts. Update it when the spike changes them.
+  it.each([
+    [
+      'finds a visible apply button after a hidden one',
+      '<button id="apply-button" style="display:none">Apply</button><button class="apply-button">Apply</button>',
+      'can_apply',
+    ],
+    [
+      'finds a visible apply button that repeats the hidden one id',
+      '<button id="apply-button" style="display:none">Apply</button><button id="apply-button">Apply</button>',
+      'can_apply',
+    ],
+    [
+      'finds a visible already applied marker after a hidden one',
+      '<div id="already-applied" style="display:none">Applied</div><div class="already-applied">Applied</div>',
+      'already_applied',
+    ],
+    [
+      'finds a visible external apply button after a hidden one',
+      '<button id="company-site-button" style="display:none">Apply on company site</button><button class="company-site-button">Apply on company site</button>',
+      'external_apply',
+    ],
+    [
+      'reads the label from the visible apply button, not the hidden one before it',
+      '<button id="apply-button" style="display:none">Applied</button><button class="apply-button">Apply</button>',
+      'can_apply',
+    ],
+    [
+      'reads an external apply label from the visible apply button, not the hidden one before it',
+      '<button id="apply-button" style="display:none">Apply</button><button class="apply-button">Apply on company site</button>',
+      'external_apply',
+    ],
+  ])('%s', async (_label, body, expected) => {
+    await getPage().setContent(`<html><body>${body}</body></html>`);
+    expect(await detectJobPageState(getPage())).toBe(expected);
+  });
+
+  it('reports no button when every apply button is hidden', async () => {
+    await getPage().setContent('<html><body><button id="apply-button" style="display:none">Apply</button></body></html>');
+    expect(await detectJobPageState(getPage())).toBe('no_apply_button');
+  });
+});
+
 describe('isApplySuccessVisible', () => {
   it.skipIf(!hasFixture('apply-success.html'))('sees the success state', async () => {
     await loadFixture(getPage(), 'apply-success.html');

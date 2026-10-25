@@ -1,4 +1,4 @@
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
 
 export class SessionLostError extends Error {
@@ -14,12 +14,16 @@ export class SessionLostError extends Error {
 
 export type JobPageState = 'already_applied' | 'external_apply' | 'no_apply_button' | 'can_apply';
 
-async function firstVisible(page: Page, selector: string): Promise<boolean> {
-  return page
-    .locator(selector)
-    .first()
-    .isVisible()
-    .catch(() => false);
+/** Longest the apply button label may take to read. Playwright's default is 30 seconds, far past a page probe. */
+const LABEL_TIMEOUT_MS = 2000;
+
+/** The matches that are visible. Looking at these rather than only the first match keeps a hidden twin from hiding a visible one. */
+function visibleOnly(page: Page, selector: string): Locator {
+  return page.locator(selector).filter({ visible: true });
+}
+
+async function anyVisible(page: Page, selector: string): Promise<boolean> {
+  return (await visibleOnly(page, selector).count().catch(() => 0)) > 0;
 }
 
 export function isLoginRedirect(url: string): boolean {
@@ -40,11 +44,12 @@ export async function isApplySuccessVisible(page: Page): Promise<boolean> {
 }
 
 export async function detectJobPageState(page: Page): Promise<JobPageState> {
-  if (await firstVisible(page, SELECTORS.alreadyAppliedMarker)) return 'already_applied';
-  if (await firstVisible(page, SELECTORS.externalApplyButton)) return 'external_apply';
-  const apply = page.locator(SELECTORS.applyButton).first();
-  if (!(await apply.isVisible().catch(() => false))) return 'no_apply_button';
-  const label = (await apply.innerText().catch(() => '')).trim();
+  if (await anyVisible(page, SELECTORS.alreadyAppliedMarker)) return 'already_applied';
+  if (await anyVisible(page, SELECTORS.externalApplyButton)) return 'external_apply';
+  if (!(await anyVisible(page, SELECTORS.applyButton))) return 'no_apply_button';
+  // The label comes from the first visible button: a hidden twin ahead of it may carry different text.
+  const apply = visibleOnly(page, SELECTORS.applyButton).first();
+  const label = (await apply.innerText({ timeout: LABEL_TIMEOUT_MS }).catch(() => '')).trim();
   if (TEXT.externalApply.test(label)) return 'external_apply';
   if (TEXT.alreadyApplied.test(label)) return 'already_applied';
   return 'can_apply';
