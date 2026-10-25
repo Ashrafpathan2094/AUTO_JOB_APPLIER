@@ -125,28 +125,41 @@ export class ProviderChain {
     const entry = this.entry(provider.name);
     const now = this.now();
     entry.totals.calls += 1;
+    let text = '';
+    let failure: ProviderError | undefined;
     try {
-      const text = await this.client.complete(provider, messages, {
+      text = await this.client.complete(provider, messages, {
         timeoutMs: this.opts.timeoutMs,
         temperature: options.temperature,
         maxTokens: options.maxTokens,
       });
-      entry.totals.successes += 1;
-      entry.consecutiveRateLimits = 0;
-      entry.cooldownUntil = null;
-      entry.lastSuccessAt = now.toISOString();
-      await this.store.save(this.state);
-      this.opts.log?.debug(`ai: ${provider.name} answered`);
-      return { text, provider: provider.name, model: provider.model };
     } catch (err) {
-      const error =
+      failure =
         err instanceof ProviderError
           ? err
           : new ProviderError(provider.name, 'transient', err instanceof Error ? err.message : String(err));
-      this.recordFailure(provider.name, entry, error, now);
+    }
+    if (failure) {
+      this.recordFailure(provider.name, entry, failure, now);
+      await this.persist();
+      this.opts.log?.warn(`ai: ${provider.name} failed (${failure.kind}): ${failure.message}`);
+      throw failure;
+    }
+    entry.totals.successes += 1;
+    entry.consecutiveRateLimits = 0;
+    entry.cooldownUntil = null;
+    entry.lastSuccessAt = now.toISOString();
+    await this.persist();
+    this.opts.log?.debug(`ai: ${provider.name} answered`);
+    return { text, provider: provider.name, model: provider.model };
+  }
+
+  private async persist(): Promise<void> {
+    try {
       await this.store.save(this.state);
-      this.opts.log?.warn(`ai: ${provider.name} failed (${error.kind}): ${error.message}`);
-      throw error;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.opts.log?.warn(`ai: could not save provider state: ${message}`);
     }
   }
 

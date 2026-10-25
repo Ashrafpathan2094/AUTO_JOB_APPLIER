@@ -28,6 +28,12 @@ class MemoryStore implements ProviderStatePersistence {
   }
 }
 
+class FailingSaveStore extends MemoryStore {
+  async save(): Promise<void> {
+    throw new Error('disk full');
+  }
+}
+
 const provider = (name: string): AiProviderConfig => ({ name, baseUrl: `https://${name}.test/v1`, apiKey: 'k', model: `${name}-model` });
 const providers = [provider('groq'), provider('gemini'), provider('openrouter')];
 const fail = (name: string, kind: ProviderErrorKind, retryAfterSeconds?: number) =>
@@ -166,5 +172,24 @@ describe('ProviderChain', () => {
     const second = await makeChain({ groq: ['should not be called'], gemini: ['g2'] }, undefined, store);
     expect((await second.chain.complete(messages)).text).toBe('g2');
     expect(second.client.calls).toEqual(['gemini']);
+  });
+
+  it('a save failure does not discard a successful reply', async () => {
+    const { chain, client } = await makeChain({ groq: ['hello'] }, undefined, new FailingSaveStore());
+    expect(await chain.complete(messages)).toEqual({ text: 'hello', provider: 'groq', model: 'groq-model' });
+    expect(client.calls).toEqual(['groq']);
+  });
+
+  it('a save failure does not mask a provider error', async () => {
+    const { chain } = await makeChain(
+      { groq: [fail('groq', 'rate_limited')], gemini: ['g'] },
+      undefined,
+      new FailingSaveStore(),
+    );
+    expect((await chain.complete(messages)).provider).toBe('gemini');
+    // gemini and openrouter have no replies left, so the second call finds nothing that can answer
+    const error = await chain.complete(messages).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(AllProvidersExhausted);
+    expect((error as Error).message).not.toContain('undefined');
   });
 });
