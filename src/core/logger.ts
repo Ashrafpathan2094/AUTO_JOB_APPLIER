@@ -1,4 +1,4 @@
-import { stripTerminalControls } from './terminal-text';
+import { sanitizeLogText } from './terminal-text';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -17,8 +17,9 @@ const ORDER: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 }
 export function createLogger(level: LogLevel = 'info', sink: LogSink = console): Logger {
   const emit = (at: LogLevel, args: unknown[]) => {
     if (ORDER[at] < ORDER[level]) return;
-    // Log text can carry scraped or remote content, so keep terminal control characters out of the sink.
-    const safeArgs = args.map((arg) => (typeof arg === 'string' ? stripTerminalControls(arg) : arg));
+    // Log text can carry scraped or remote content: strip terminal controls and mark continuation lines so it cannot
+    // move the cursor or pass for another log entry.
+    const safeArgs = args.map((arg) => (typeof arg === 'string' ? sanitizeLogText(arg) : arg));
     sink[at](`${new Date().toISOString()} [${at}]`, ...safeArgs);
   };
   return {

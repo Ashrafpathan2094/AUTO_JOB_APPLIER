@@ -33,7 +33,8 @@ export async function runTestAi(deps: { chain: ProviderChain; out: (line: string
   const parsed = parseAnswer(result.text, SAMPLE_QUESTION);
 
   out(`Provider: ${result.provider} (${result.model})`);
-  out(`Raw reply: ${stripTerminalControls(result.text.trim())}`);
+  // The reply is untrusted model output: keep it on one line so it cannot pose as other output lines.
+  out(`Raw reply: ${stripTerminalControls(result.text.trim()).replace(/\n/g, ' ')}`);
   if (parsed.ok) {
     const index = parsed.optionIndexes?.[0] ?? -1;
     out(`Parsed: option ${index} = "${SAMPLE_OPTIONS[index]}", confidence ${parsed.confidence}`);

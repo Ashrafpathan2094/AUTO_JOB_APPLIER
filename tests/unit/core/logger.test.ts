@@ -35,11 +35,18 @@ describe('createLogger', () => {
     expect(message).toMatch(/^x +y$/);
   });
 
-  it('keeps the newline in a multi-line string argument', () => {
+  it('marks the continuation lines of a multi-line string argument', () => {
     const s = sink();
     createLogger('debug', s).info('first line\nsecond line');
     const [, message] = s.info.mock.calls[0];
-    expect(message).toBe('first line\nsecond line');
+    expect(message).toBe('first line\n    | second line');
+  });
+
+  it('marks every line after the first, so untrusted text cannot start what looks like a new entry', () => {
+    const s = sink();
+    createLogger('debug', s).warn('answer failed\n2026-10-25T00:00:00.000Z [info] forged entry');
+    const [, message] = s.warn.mock.calls[0];
+    expect(message).toBe('answer failed\n    | 2026-10-25T00:00:00.000Z [info] forged entry');
   });
 
   it('leaves non-string arguments untouched', () => {

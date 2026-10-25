@@ -1,4 +1,4 @@
-import { stripTerminalControls } from './core/terminal-text';
+import { sanitizeLogText } from './core/terminal-text';
 
 type CommandModule = { run(): Promise<void> };
 
@@ -30,7 +30,7 @@ export async function main(argv: string[]): Promise<number> {
 main(process.argv).then(
   (code) => process.exit(code),
   (err) => {
-    console.error(err instanceof Error ? stripTerminalControls(err.message) : err);
+    console.error(err instanceof Error ? sanitizeLogText(err.message) : err);
     process.exit(1);
   },
 );

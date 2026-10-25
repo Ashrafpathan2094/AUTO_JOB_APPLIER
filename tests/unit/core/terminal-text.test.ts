@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stripTerminalControls } from '../../../src/core/terminal-text';
+import { markContinuationLines, sanitizeLogText, stripTerminalControls } from '../../../src/core/terminal-text';
 
 describe('stripTerminalControls', () => {
   it('replaces a whole escape sequence with spaces so the words around it stay apart', () => {
@@ -35,5 +35,29 @@ describe('stripTerminalControls', () => {
     expect(stripTerminalControls('two  spaces')).toBe('two  spaces');
     const long = 'x'.repeat(500);
     expect(stripTerminalControls(long)).toBe(long);
+  });
+});
+
+describe('markContinuationLines', () => {
+  it('starts every line after the first with the default marker', () => {
+    expect(markContinuationLines('a\nb')).toBe('a\n    | b');
+    expect(markContinuationLines('a\nb\nc')).toBe('a\n    | b\n    | c');
+  });
+
+  it('treats a carriage return and newline pair as one line break', () => {
+    expect(markContinuationLines('a\r\nb')).toBe('a\n    | b');
+  });
+
+  it('uses the prefix it is given and leaves single-line text unchanged', () => {
+    expect(markContinuationLines('a\nb', '> ')).toBe('a\n> b');
+    expect(markContinuationLines('one line')).toBe('one line');
+  });
+});
+
+describe('sanitizeLogText', () => {
+  it('strips controls and marks continuation lines', () => {
+    const cleaned = sanitizeLogText('x\u001b[2J\ny');
+    expect(cleaned).not.toContain('\u001b');
+    expect(cleaned).toContain('\n    | y');
   });
 });

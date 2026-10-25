@@ -46,4 +46,21 @@ describe('runTestAi', () => {
     await runTestAi({ chain, out: (l) => lines.push(l) });
     expect(lines.join('\n')).toContain('Parse problem:');
   });
+
+  it('prints the raw reply on one line even when the reply contains a newline', async () => {
+    const client: ChatClient = { complete: async () => '{"optionIndexes":[2],\n"confidence":0.9}' };
+    const chain = new ProviderChain(
+      [{ name: 'groq', baseUrl: 'https://groq.test/v1', apiKey: 'k', model: 'm' }],
+      client,
+      new MemoryStore(),
+      { baseCooldownSeconds: 60, maxCooldownSeconds: 3600, timeoutMs: 1000 },
+    );
+    await chain.init();
+    const lines: string[] = [];
+    await runTestAi({ chain, out: (l) => lines.push(l) });
+    const rawLine = lines.find((l) => l.startsWith('Raw reply:'));
+    expect(rawLine).toBeDefined();
+    expect(rawLine).not.toContain('\n');
+    expect(rawLine).toBe('Raw reply: {"optionIndexes":[2], "confidence":0.9}');
+  });
 });
