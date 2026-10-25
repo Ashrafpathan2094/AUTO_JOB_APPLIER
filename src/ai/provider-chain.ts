@@ -1,0 +1,188 @@
+import type { AiProviderConfig } from '../config/env';
+import type { Logger } from '../core/logger';
+import { emptyProviderState, type ProviderStateEntry, type ProviderStateFile, type ProviderStatePersistence } from './provider-state';
+import { AllProvidersExhausted, ProviderError, type ChatClient, type ChatMessage, type ChatResult, type ProviderErrorKind } from './types';
+
+export interface ProviderChainOptions {
+  baseCooldownSeconds: number;
+  maxCooldownSeconds: number;
+  timeoutMs: number;
+  log?: Logger;
+  now?: () => Date;
+}
+
+export interface CompleteOptions {
+  exclude?: string[];
+  temperature?: number;
+  maxTokens?: number;
+}
+
+export interface ProviderSnapshot {
+  provider: string;
+  model: string;
+  cooldownUntil: string | null;
+  disabled: string | null;
+  calls: number;
+  successes: number;
+  rateLimits: number;
+  failures: number;
+}
+
+const TRANSIENT_COOLDOWN_SECONDS = 30;
+const MAX_CLIENT_ERRORS_PER_RUN = 3;
+
+export function cooldownSeconds(
+  kind: ProviderErrorKind,
+  consecutiveRateLimits: number,
+  retryAfterSeconds: number | undefined,
+  opts: { baseCooldownSeconds: number; maxCooldownSeconds: number },
+): number {
+  switch (kind) {
+    case 'rate_limited': {
+      const exponential = opts.baseCooldownSeconds * 2 ** Math.max(0, consecutiveRateLimits - 1);
+      return Math.min(opts.maxCooldownSeconds, retryAfterSeconds ?? exponential);
+    }
+    case 'exhausted':
+      return opts.maxCooldownSeconds;
+    case 'transient':
+    case 'empty':
+      return TRANSIENT_COOLDOWN_SECONDS;
+    default:
+      return 0;
+  }
+}
+
+export class ProviderChain {
+  private state: ProviderStateFile = { providers: {} };
+  private readonly disabled = new Map<string, string>();
+  private readonly clientErrors = new Map<string, number>();
+
+  constructor(
+    private readonly providers: AiProviderConfig[],
+    private readonly client: ChatClient,
+    private readonly store: ProviderStatePersistence,
+    private readonly opts: ProviderChainOptions,
+  ) {}
+
+  async init(): Promise<void> {
+    this.state = await this.store.load();
+  }
+
+  async complete(messages: ChatMessage[], options: CompleteOptions = {}): Promise<ChatResult> {
+    const reasons: string[] = [];
+    for (const provider of this.providers) {
+      if (options.exclude?.includes(provider.name)) {
+        reasons.push(`${provider.name}: excluded`);
+        continue;
+      }
+      const unavailable = this.unavailableReason(provider.name);
+      if (unavailable) {
+        reasons.push(`${provider.name}: ${unavailable}`);
+        continue;
+      }
+      try {
+        return await this.attempt(provider, messages, options);
+      } catch (err) {
+        const e = err as ProviderError;
+        reasons.push(`${provider.name}: ${e.kind} (${e.message})`);
+      }
+    }
+    throw new AllProvidersExhausted(`no provider could answer: ${reasons.join('; ') || 'no providers configured'}`);
+  }
+
+  async completeWith(providerName: string, messages: ChatMessage[], options: CompleteOptions = {}): Promise<ChatResult> {
+    const provider = this.providers.find((p) => p.name === providerName);
+    if (!provider) throw new Error(`unknown provider "${providerName}"`);
+    const unavailable = this.unavailableReason(providerName);
+    if (unavailable) throw new ProviderError(providerName, 'transient', unavailable);
+    return this.attempt(provider, messages, options);
+  }
+
+  snapshot(): ProviderSnapshot[] {
+    return this.providers.map((p) => {
+      const entry = this.entry(p.name);
+      return {
+        provider: p.name,
+        model: p.model,
+        cooldownUntil: entry.cooldownUntil,
+        disabled: this.disabled.get(p.name) ?? null,
+        ...entry.totals,
+      };
+    });
+  }
+
+  private unavailableReason(name: string): string | undefined {
+    const disabled = this.disabled.get(name);
+    if (disabled) return `disabled: ${disabled}`;
+    const entry = this.entry(name);
+    if (entry.cooldownUntil && new Date(entry.cooldownUntil).getTime() > this.now().getTime()) {
+      return `cooling down until ${entry.cooldownUntil}`;
+    }
+    return undefined;
+  }
+
+  private async attempt(provider: AiProviderConfig, messages: ChatMessage[], options: CompleteOptions): Promise<ChatResult> {
+    const entry = this.entry(provider.name);
+    const now = this.now();
+    entry.totals.calls += 1;
+    try {
+      const text = await this.client.complete(provider, messages, {
+        timeoutMs: this.opts.timeoutMs,
+        temperature: options.temperature,
+        maxTokens: options.maxTokens,
+      });
+      entry.totals.successes += 1;
+      entry.consecutiveRateLimits = 0;
+      entry.cooldownUntil = null;
+      entry.lastSuccessAt = now.toISOString();
+      await this.store.save(this.state);
+      this.opts.log?.debug(`ai: ${provider.name} answered`);
+      return { text, provider: provider.name, model: provider.model };
+    } catch (err) {
+      const error =
+        err instanceof ProviderError
+          ? err
+          : new ProviderError(provider.name, 'transient', err instanceof Error ? err.message : String(err));
+      this.recordFailure(provider.name, entry, error, now);
+      await this.store.save(this.state);
+      this.opts.log?.warn(`ai: ${provider.name} failed (${error.kind}): ${error.message}`);
+      throw error;
+    }
+  }
+
+  private recordFailure(name: string, entry: ProviderStateEntry, error: ProviderError, now: Date): void {
+    switch (error.kind) {
+      case 'rate_limited':
+        entry.consecutiveRateLimits += 1;
+        entry.totals.rateLimits += 1;
+        break;
+      case 'bad_key':
+        entry.totals.failures += 1;
+        this.disabled.set(name, 'bad key (HTTP 401), check the API key in .env');
+        return;
+      case 'client_error': {
+        entry.totals.failures += 1;
+        const count = (this.clientErrors.get(name) ?? 0) + 1;
+        this.clientErrors.set(name, count);
+        if (count >= MAX_CLIENT_ERRORS_PER_RUN) this.disabled.set(name, `${count} client errors in this run`);
+        return;
+      }
+      default:
+        entry.totals.failures += 1;
+    }
+    const seconds = cooldownSeconds(error.kind, entry.consecutiveRateLimits, error.retryAfterSeconds, this.opts);
+    entry.cooldownUntil = new Date(now.getTime() + seconds * 1000).toISOString();
+  }
+
+  private entry(name: string): ProviderStateEntry {
+    const existing = this.state.providers[name];
+    if (existing) return existing;
+    const created = emptyProviderState();
+    this.state.providers[name] = created;
+    return created;
+  }
+
+  private now(): Date {
+    return this.opts.now?.() ?? new Date();
+  }
+}
