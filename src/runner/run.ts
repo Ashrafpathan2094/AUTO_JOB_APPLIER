@@ -1,7 +1,7 @@
 import type { Config } from '../config/env';
 import type { Logger } from '../core/logger';
 import type { ApplicationRecord, JobRef, QuestionAnswerer } from '../core/types';
-import type { ApplyOutcome, Portal } from '../portals/portal';
+import { DRY_RUN_REASON, type ApplyOutcome, type Portal } from '../portals/portal';
 import type { ApplicationStore } from '../storage/application-store';
 import type { QaStore } from '../storage/qa-store';
 import { randomDelayMs, sleep } from './delays';
@@ -109,7 +109,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       log.info(`${outcome.status}: ${job.title} at ${job.company}${outcome.reason ? ` (${outcome.reason})` : ''}`);
 
       if (outcome.status === 'applied') applied.add(job.id);
-      if (outcome.status === 'applied' || outcome.reason === 'dry_run') countedTowardCap += 1;
+      if (outcome.status === 'applied' || outcome.reason === DRY_RUN_REASON) countedTowardCap += 1;
 
       if (outcome.status === 'failed') {
         consecutiveFailures += 1;

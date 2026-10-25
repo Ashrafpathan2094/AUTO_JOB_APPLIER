@@ -1,6 +1,7 @@
 import type { Page } from 'playwright';
 import type { Logger } from '../../core/logger';
 import type { JobRef, SearchFilters } from '../../core/types';
+import { isLoginRedirect, SessionLostError } from './page-state';
 import { NAUKRI_URLS, SELECTORS } from './selectors';
 
 export interface SearchOptions {
@@ -111,6 +112,7 @@ export async function loadSearchPage(page: Page, url: string, options: SearchOpt
     .catch(() => undefined);
 
   await page.goto(url, { waitUntil: 'domcontentloaded' });
+  if (isLoginRedirect(page.url())) throw new SessionLostError();
   const fromApi = await capture;
   if (fromApi) {
     options.log?.debug(`naukri: search api returned ${fromApi.length} jobs`);

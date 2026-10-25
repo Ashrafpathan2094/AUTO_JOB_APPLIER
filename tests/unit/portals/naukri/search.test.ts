@@ -4,10 +4,13 @@ import type { SearchFilters } from '../../../../src/core/types';
 import {
   buildSearchUrl,
   ctcBucketsAtOrAbove,
+  loadSearchPage,
   parseJobCards,
   parseSearchApiResponse,
   slugify,
 } from '../../../../src/portals/naukri/search';
+import { SessionLostError } from '../../../../src/portals/naukri/page-state';
+import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
 import { fixturePath, hasFixture, loadFixture, useBrowser } from '../../../helpers/browser';
 
 const getPage = useBrowser();
@@ -113,5 +116,21 @@ describe('parseJobCards', () => {
   it('returns an empty list when there are no cards', async () => {
     await getPage().setContent('<html><body><p>No jobs</p></body></html>');
     expect(await parseJobCards(getPage())).toEqual([]);
+  });
+});
+
+describe('loadSearchPage', () => {
+  it('throws SessionLostError when the search redirects to the login page', async () => {
+    const page = getPage();
+    const searchUrl = buildSearchUrl('react', { keywords: ['react'], locations: [], maxPages: 1 }, 1);
+    await page.route('https://www.naukri.com/**', (route) => {
+      const url = route.request().url();
+      if (url === searchUrl) return route.fulfill({ status: 302, headers: { location: NAUKRI_URLS.login } });
+      if (url === NAUKRI_URLS.login) {
+        return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body><p>Log in</p></body></html>' });
+      }
+      return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+    });
+    await expect(loadSearchPage(page, searchUrl, { captureTimeoutMs: 200 })).rejects.toBeInstanceOf(SessionLostError);
   });
 });

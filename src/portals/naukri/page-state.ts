@@ -1,6 +1,13 @@
 import type { Page } from 'playwright';
 import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
 
+export class SessionLostError extends Error {
+  constructor() {
+    super('naukri redirected to the login page');
+    this.name = 'SessionLostError';
+  }
+}
+
 export type JobPageState = 'already_applied' | 'external_apply' | 'no_apply_button' | 'can_apply';
 
 async function firstVisible(page: Page, selector: string): Promise<boolean> {
