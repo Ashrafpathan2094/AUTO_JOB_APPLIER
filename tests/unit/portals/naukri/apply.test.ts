@@ -3,6 +3,7 @@ import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describeFailure as sharedDescribeFailure } from '../../../../src/core/failure-text';
 import type { QuestionAnswerer } from '../../../../src/core/types';
 import {
   applyToJob,
@@ -77,6 +78,10 @@ describe('outcomeFromQuestionnaire', () => {
 });
 
 describe('describeFailure', () => {
+  it('is the shared helper from core, re-exported rather than copied', () => {
+    expect(describeFailure).toBe(sharedDescribeFailure);
+  });
+
   it('keeps the first line, drops the call log that echoes typed values, and strips terminal controls', () => {
     const error = new Error('\u001b[31mlocator.fill: Timeout 30000ms exceeded.\u001b[0m\nCall log:\n  - fill("secret-answer-42")');
     const text = describeFailure(error);

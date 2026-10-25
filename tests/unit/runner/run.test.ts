@@ -153,6 +153,18 @@ describe('runApply', () => {
     expect(summary).toMatchObject({ applied: 1, failed: 1 });
   });
 
+  it('records only the first line of a thrown error message, without terminal controls', async () => {
+    const message = '\u001b[31mlocator.fill: Timeout 30000ms exceeded.\u001b[0m\nCall log:\n  - fill("secret-answer-42")';
+    const portal = new FakePortal([job('1')], { '1': new Error(message) });
+    const s = stores();
+    await runApply(deps(portal, config(), s));
+    const reason = s.applications[0]?.reason ?? '';
+    expect(reason).toMatch(/^unexpected error: .*Timeout 30000ms exceeded/);
+    expect(reason).not.toContain('secret-answer-42');
+    expect(reason).not.toContain('\n');
+    expect(reason).not.toContain('\u001b');
+  });
+
   it('aborts after the consecutive failure limit', async () => {
     const failed: ApplyOutcome = { status: 'failed', reason: 'no_outcome', qa: [] };
     const portal = new FakePortal([job('1'), job('2'), job('3')], { '1': failed, '2': failed, '3': failed });

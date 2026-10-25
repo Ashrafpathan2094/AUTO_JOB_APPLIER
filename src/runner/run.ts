@@ -1,4 +1,5 @@
 import type { Config } from '../config/env';
+import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
 import type { ApplicationRecord, JobRef, QuestionAnswerer } from '../core/types';
 import { DRY_RUN_REASON, type ApplyOutcome, type Portal } from '../portals/portal';
@@ -81,7 +82,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         try {
           outcome = await portal.apply(job, deps.answer, { runId });
         } catch (err) {
-          outcome = { status: 'failed', reason: `unexpected error: ${err instanceof Error ? err.message : String(err)}`, qa: [] };
+          outcome = { status: 'failed', reason: `unexpected error: ${describeFailure(err)}`, qa: [] };
         }
       }
       const finishedAt = now().toISOString();

@@ -75,6 +75,11 @@ export const TEXT = {
   numberHint: /\b(years?|yrs|amount|salary|ctc|lakhs?|lpa)\b/i,
   /** Attributes that can hold a text box's placeholder, tried in order. A contenteditable box has no native placeholder. */
   placeholderAttributes: ['placeholder', 'data-placeholder'],
+  /**
+   * Prompt text that marks a native select option without a value attribute as a placeholder rather than a choice, such as
+   * "Select an option" or "-- Choose --". An option that has a value attribute is always a choice.
+   */
+  selectPlaceholder: /^\s*(--\s*)?(select|choose)\b/i,
 } as const;
 
 export const BEHAVIOUR = {

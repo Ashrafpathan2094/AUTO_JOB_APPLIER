@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { Logger } from '../../../../src/core/logger';
 import type { Answer, AnswerResult, Question, QuestionAnswerer } from '../../../../src/core/types';
 import {
   drawerState,
   fillAnswer,
   readCurrentQuestion,
+  remapOptionIndexes,
   runQuestionnaire,
   submitAnswer,
 } from '../../../../src/portals/naukri/questionnaire';
@@ -59,6 +61,17 @@ function onSend(body: string): string {
     `if (!event.target.closest('.sendMsg')) return; window.sends += 1; ${body} });`
   );
 }
+
+/** Page script: records the text of the checked radio option (null when none is checked) in window.submitted. */
+const RECORD_PICKED =
+  "{ const picked = document.querySelector('input:checked'); " +
+  'window.submitted.push(picked ? picked.parentElement.textContent.trim() : null); }';
+
+/** Page script: renders the radio options again in reverse order and unchecked, as a site that rebuilds its list would. */
+const REVERSE_OPTIONS =
+  "{ const container = document.querySelector('.radio-btn-container'); " +
+  "const texts = Array.from(container.querySelectorAll('label')).map((label) => label.textContent.trim()).reverse(); " +
+  `container.innerHTML = texts.map((text, i) => '<label><input type="radio" name="g" value="' + i + '">' + text + '</label>').join(''); }`;
 
 /** Reads a value the page script stored on window. */
 async function pageValue<T>(name: string): Promise<T> {
@@ -228,6 +241,30 @@ describe('readCurrentQuestion', () => {
       expect(read.optionDomIndexes).toEqual([2, 3]);
     });
 
+    it.each(['Select an option', '-- Select --', 'Choose your answer'])(
+      'leaves the value-less placeholder option "%s" out of the options',
+      async (placeholder) => {
+        await load(drawer('Pick one?', `<select><option>${placeholder}</option><option>Alpha</option><option>Beta</option></select>`));
+        const read = (await readCurrentQuestion(getPage()))!;
+        expect(read.question.options).toEqual(['Alpha', 'Beta']);
+        expect(read.optionDomIndexes).toEqual([1, 2]);
+        await fillAnswer(getPage(), read, { optionIndexes: [0], source: 'rule' });
+        expect(await getPage().locator('select').inputValue()).toBe('Alpha');
+      },
+    );
+
+    it('keeps an option that has a value attribute, or whose text only starts like a prompt', async () => {
+      await load(
+        drawer(
+          'Pick any?',
+          '<select><option value="all">Select all that apply</option><option>Selected candidates</option><option>Beta</option></select>',
+        ),
+      );
+      const read = (await readCurrentQuestion(getPage()))!;
+      expect(read.question.options).toEqual(['Select all that apply', 'Selected candidates', 'Beta']);
+      expect(read.optionDomIndexes).toEqual([0, 1, 2]);
+    });
+
     it('maps custom dropdown answers past a blank option', async () => {
       await load(
         drawer(
@@ -292,6 +329,39 @@ describe('readCurrentQuestion', () => {
     const read = await readCurrentQuestion(getPage());
     expect(read?.widget).toBe('date');
     expect(read?.question.dateFormat).toMatch(/[DMY]/);
+  });
+});
+
+describe('remapOptionIndexes', () => {
+  const answerWith = (optionIndexes: number[]): Answer => ({ optionIndexes, source: 'rule' });
+
+  it('follows each chosen option to its new position by text', () => {
+    const before = ['Immediate', '15 days', '30 days'];
+    const after = ['30 days', '15 days', 'Immediate'];
+    expect(remapOptionIndexes(answerWith([2]), before, after).optionIndexes).toEqual([0]);
+    expect(remapOptionIndexes(answerWith([0, 2]), before, after).optionIndexes).toEqual([2, 0]);
+  });
+
+  it('matches text the way question keys do, ignoring case, spacing, and surrounding whitespace', () => {
+    expect(remapOptionIndexes(answerWith([0]), ['Yes', 'No'], [' no ', 'YES']).optionIndexes).toEqual([1]);
+    expect(remapOptionIndexes(answerWith([1]), ['Yes', 'Not   sure'], ['not sure', 'yes']).optionIndexes).toEqual([0]);
+  });
+
+  it('maps an option that is gone to -1, which fillAnswer rejects as out of range', () => {
+    expect(remapOptionIndexes(answerWith([0, 1]), ['A', 'B'], ['A', 'C']).optionIndexes).toEqual([0, -1]);
+  });
+
+  it('returns the very same answer when the order is unchanged, even if two labels match', () => {
+    const answer = answerWith([1]);
+    expect(remapOptionIndexes(answer, ['Same', 'Same'], ['same', 'SAME'])).toBe(answer);
+  });
+
+  it('keeps the other fields, and leaves an answer that has no option indexes alone', () => {
+    const rich: Answer = { optionIndexes: [0], source: 'cache', provider: 'p', model: 'm', confidence: 0.5 };
+    expect(remapOptionIndexes(rich, ['A', 'B'], ['B', 'A'])).toEqual({ ...rich, optionIndexes: [1] });
+    const typed: Answer = { text: 'x', source: 'rule' };
+    expect(remapOptionIndexes(typed, undefined, undefined)).toBe(typed);
+    expect(remapOptionIndexes(typed, ['A'], ['A'])).toBe(typed);
   });
 });
 
@@ -563,6 +633,20 @@ describe('runQuestionnaire', () => {
       expect(await checkedValues()).toEqual(['0', '2']);
     });
 
+    it('maps the retried answer onto the new option order when the drawer re-asks with the options reversed', async () => {
+      await load(
+        drawer('Notice period?', group('radio', ['Immediate', '15 days', '30 days']) + SEND),
+        'window.submitted = []; ' + onSend(`${RECORD_PICKED} ${addMessage('Notice period?')} ${REVERSE_OPTIONS}`),
+      );
+      const { asked, answer } = recorder(() => rule({ optionIndexes: [2] }));
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 800 });
+      expect(asked).toHaveLength(1);
+      expect(await pageValue<string[]>('submitted')).toEqual(['30 days', '30 days']);
+      expect(result.end).toBe('fill_not_accepted');
+      expect(result.qa).toHaveLength(1);
+      expect(await pageValue<number>('sends')).toBe(2);
+    });
+
     it('answers a sequence of different questions without retrying', async () => {
       await load(
         drawer('Notice period?', group('radio', ['Immediate', '30 days']) + SEND),
@@ -603,6 +687,52 @@ describe('runQuestionnaire', () => {
       expect(result.qa).toHaveLength(1);
       expect(await checkedValues()).toEqual([]);
       expect(await pageValue<number>('sends')).toBe(0);
+    });
+
+    it('logs only the first line of the error when a fill fails', async () => {
+      const warnings: string[] = [];
+      const log: Logger = {
+        level: 'warn',
+        debug() {},
+        info() {},
+        warn: (...args) => {
+          warnings.push(args.join(' '));
+        },
+        error() {},
+      };
+      await load(drawer('Pick one?', '<select><option value="a">A</option><option value="b">B</option></select>' + SEND), onSend(''));
+      // The select disappears after it was read, so the fill times out waiting for it. Playwright's message carries a call log.
+      const answer: QuestionAnswerer = async () => {
+        await getPage().evaluate(() => document.querySelector('select')!.remove());
+        return rule({ optionIndexes: [0] });
+      };
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 800, log });
+      expect(result.end).toBe('fill_not_accepted');
+      expect(await pageValue<number>('sends')).toBe(0);
+      const logged = warnings.find((line) => line.includes('could not fill the answer')) ?? '';
+      expect(logged).toMatch(/could not fill the answer: .*Timeout/);
+      expect(logged).not.toContain('\n');
+      expect(logged).not.toContain('Call log');
+    });
+  });
+
+  describe('the question cap', () => {
+    it('stops with timeout after 25 answered questions, without asking a 26th', async () => {
+      await load(
+        drawer('Question 1?', TEXT_BOX + SEND),
+        onSend(
+          "document.querySelector('.textArea').textContent = ''; " +
+            "{ const message = document.createElement('div'); message.className = 'botMsg'; " +
+            "message.textContent = 'Question ' + (window.sends + 1) + '?'; " +
+            "document.querySelector('.chatbot_Drawer').appendChild(message); }",
+        ),
+      );
+      const { asked, answer } = recorder(() => rule({ text: 'a' }));
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 800 });
+      expect(asked).toHaveLength(25);
+      expect(result.end).toBe('timeout');
+      expect(result.qa).toHaveLength(25);
+      expect(await pageValue<number>('sends')).toBe(25);
     });
   });
 

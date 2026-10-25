@@ -1,8 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
+import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
-import { stripTerminalControls } from '../../core/terminal-text';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
 import { DRY_RUN_REASON, type ApplyOutcome } from '../portal';
 import { detectJobPageState, isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
@@ -10,10 +10,10 @@ import { runQuestionnaire, type QuestionnaireResult } from './questionnaire';
 import { BEHAVIOUR, SELECTORS } from './selectors';
 
 export { SessionLostError } from './page-state';
+export { describeFailure } from '../../core/failure-text';
 
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
 const SCREENSHOT_TIMEOUT_MS = 5000;
-const FAILURE_REASON_MAX_LENGTH = 200;
 /** The three job-page markers. Whichever one is visible first settles the page state, so none of them is waited for alone. */
 const JOB_PAGE_MARKERS = [SELECTORS.applyButton, SELECTORS.externalApplyButton, SELECTORS.alreadyAppliedMarker].join(', ');
 
@@ -47,16 +47,6 @@ export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutc
     case 'timeout':
       return { status: 'failed', reason: 'no_outcome', qa };
   }
-}
-
-/**
- * A short, single-line reason for a failure. Playwright messages can carry a multi-line call log that echoes what was
- * typed into a field, so only the first line is kept, with terminal controls removed and the length capped.
- */
-export function describeFailure(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  const [firstLine = ''] = message.split(/\r\n|\r|\n/, 1);
-  return stripTerminalControls(firstLine).trim().slice(0, FAILURE_REASON_MAX_LENGTH);
 }
 
 /** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a scraped id cannot add a path segment. */

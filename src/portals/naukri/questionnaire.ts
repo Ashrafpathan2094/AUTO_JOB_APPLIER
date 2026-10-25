@@ -1,6 +1,7 @@
 import type { Locator, Page } from 'playwright';
+import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
-import { questionKey } from '../../core/question-key';
+import { normalizeText, questionKey } from '../../core/question-key';
 import { stripTerminalControls } from '../../core/terminal-text';
 import type { Answer, JobRef, Question, QuestionAnswerer, QuestionType } from '../../core/types';
 import type { QaPair } from '../portal';
@@ -47,8 +48,9 @@ export interface QuestionnaireOptions {
   log?: Logger;
 }
 
+/** The most questions answered for one job. A drawer that keeps asking past this is not going to finish. */
 const MAX_QUESTIONS_PER_JOB = 25;
-/** Each question may take one extra step for its single retry. */
+/** The hard limit on loop iterations. Each question may take one extra step for its single retry. */
 const MAX_STEPS_PER_JOB = MAX_QUESTIONS_PER_JOB * 2;
 const POLL_INTERVAL_MS = 400;
 /** Longest a probe may wait for an element. Playwright's default is 30 seconds, far past a step. */
@@ -100,16 +102,29 @@ async function readVisibleTexts(items: Locator): Promise<string[]> {
     .catch(() => [] as string[]);
 }
 
-/** The text of a native select's options, in DOM order. A placeholder (empty value, disabled, or hidden) gets ''. */
+/**
+ * The text of a native select's options, in DOM order. A placeholder gets '': an option with an empty value, a disabled or
+ * hidden option, or one with no value attribute whose text reads like a prompt, such as "Select an option".
+ */
 async function readNativeOptionTexts(select: Locator): Promise<string[]> {
   return select
     .locator('option')
-    .evaluateAll((elements) =>
-      elements.map((element) => {
-        const option = element as HTMLOptionElement;
-        const placeholder = option.value === '' || option.disabled || option.hidden || getComputedStyle(option).display === 'none';
-        return placeholder ? '' : (option.textContent ?? '');
-      }),
+    .evaluateAll(
+      (elements, pattern) => {
+        const prompt = new RegExp(pattern.source, pattern.flags);
+        return elements.map((element) => {
+          const option = element as HTMLOptionElement;
+          const text = option.textContent ?? '';
+          const placeholder =
+            option.value === '' ||
+            option.disabled ||
+            option.hidden ||
+            getComputedStyle(option).display === 'none' ||
+            (!option.hasAttribute('value') && prompt.test(text));
+          return placeholder ? '' : text;
+        });
+      },
+      { source: TEXT.selectPlaceholder.source, flags: TEXT.selectPlaceholder.flags },
     )
     .catch(() => [] as string[]);
 }
@@ -194,6 +209,20 @@ function domIndexesFor(read: DrawerRead, answer: Answer): number[] {
     if (domIndex === undefined) throw new Error(`option index ${index} is out of range for ${read.optionDomIndexes.length} options`);
     return domIndex;
   });
+}
+
+/**
+ * Re-expresses an answer's option indexes against a new option order, matching options by normalized text as question keys
+ * do. An answer whose options did not move is returned as it is. An option that is gone maps to -1, which `fillAnswer`
+ * rejects as out of range.
+ */
+export function remapOptionIndexes(answer: Answer, from: readonly string[] | undefined, to: readonly string[] | undefined): Answer {
+  if (!answer.optionIndexes || !from || !to) return answer;
+  const before = from.map(normalizeText);
+  const after = to.map(normalizeText);
+  if (before.length === after.length && before.every((text, position) => text === after[position])) return answer;
+  const optionIndexes = answer.optionIndexes.map((index) => (before[index] === undefined ? -1 : after.indexOf(before[index])));
+  return { ...answer, optionIndexes };
 }
 
 /** Clicks an option label unless its input is already checked, so filling the same answer twice leaves it chosen. */
@@ -332,6 +361,8 @@ async function waitForProgress(page: Page, previousCount: number, timeoutMs: num
 
 interface AnsweredQuestion {
   key: string;
+  /** The options of the read that was answered, in the order the answer's option indexes refer to. */
+  options: string[] | undefined;
   answer: Answer;
   retried: boolean;
 }
@@ -371,8 +402,13 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
       }
       options.log?.warn('naukri: the drawer shows the same question again, retrying the fill once');
       last.retried = true;
-      answer = last.answer;
+      // The key ignores option order, so the drawer may have reshuffled the options: follow the chosen ones by their text.
+      answer = remapOptionIndexes(last.answer, last.options, read.question.options);
     } else {
+      if (qa.length >= MAX_QUESTIONS_PER_JOB) {
+        options.log?.warn(`naukri: stopping after ${MAX_QUESTIONS_PER_JOB} answered questions`);
+        return { end: 'timeout', qa };
+      }
       options.log?.debug(`naukri: question (${read.question.type}): ${read.question.text}`);
       const result = await options.answer(read.question, { job: options.job });
       if (result.kind === 'skip_job') return { end: 'skip_job', qa };
@@ -380,13 +416,13 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
       if (result.kind === 'unanswered') return { end: 'unanswered', qa };
       answer = result.answer;
       qa.push({ question: read.question, answer });
-      last = { key: read.question.key, answer, retried: false };
+      last = { key: read.question.key, options: read.question.options, answer, retried: false };
     }
 
     try {
       await fillAnswer(page, read, answer);
     } catch (err) {
-      options.log?.warn(`naukri: could not fill the answer: ${err instanceof Error ? err.message : String(err)}`);
+      options.log?.warn(`naukri: could not fill the answer: ${describeFailure(err)}`);
       return { end: 'fill_not_accepted', qa };
     }
     if (options.dryRun) return { end: 'dry_run', qa };
