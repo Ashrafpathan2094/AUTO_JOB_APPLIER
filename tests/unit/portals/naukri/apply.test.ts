@@ -1,9 +1,18 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { QuestionAnswerer } from '../../../../src/core/types';
-import { applyToJob, captureScreenshot, outcomeFromQuestionnaire, SessionLostError } from '../../../../src/portals/naukri/apply';
+import {
+  applyToJob,
+  captureScreenshot,
+  describeFailure,
+  outcomeFromQuestionnaire,
+  SessionLostError,
+} from '../../../../src/portals/naukri/apply';
+import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
+import { DRY_RUN_REASON } from '../../../../src/portals/portal';
 import { fixtureFileUrl, hasFixture, useBrowser } from '../../../helpers/browser';
 
 const getPage = useBrowser();
@@ -17,6 +26,41 @@ afterEach(async () => {
 });
 
 const qa = [{ question: { key: 'k', text: 'Q?', type: 'text' as const, required: true }, answer: { text: 'A', source: 'rule' as const } }];
+const captchaUrl = 'data:text/html,<div id="captcha-box">verify you are human</div>';
+
+/** Resolves with the reason a promise rejects with, and fails the test if the promise resolves. */
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (err) {
+    return err;
+  }
+  throw new Error('expected the promise to reject');
+}
+
+/**
+ * Job pages for the click tests. The markup follows the selector hypotheses in selectors.ts (#apply-button and
+ * .apply-message), so it must change with them. The html is percent-encoded so the # in a selector cannot cut the url short.
+ */
+function jobPage(body: string): string {
+  const html = `<html><body>${body}</body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+const clickSpyButton = `<button id="apply-button">Apply</button>
+<script>
+  document.getElementById('apply-button').addEventListener('click', () => window.recordClick());
+</script>`;
+
+const applyingButton = `<button id="apply-button">Apply</button>
+<script>
+  document.getElementById('apply-button').addEventListener('click', () => {
+    const message = document.createElement('div');
+    message.className = 'apply-message';
+    message.textContent = 'You have successfully applied';
+    document.body.appendChild(message);
+  });
+</script>`;
 
 describe('outcomeFromQuestionnaire', () => {
   it('maps every questionnaire end to an outcome', () => {
@@ -28,6 +72,22 @@ describe('outcomeFromQuestionnaire', () => {
     expect(outcomeFromQuestionnaire({ end: 'fill_not_accepted', qa })).toEqual({ status: 'failed', reason: 'fill_not_accepted', qa });
     expect(outcomeFromQuestionnaire({ end: 'drawer_closed', qa })).toEqual({ status: 'failed', reason: 'no_outcome', qa });
     expect(outcomeFromQuestionnaire({ end: 'timeout', qa })).toEqual({ status: 'failed', reason: 'no_outcome', qa });
+  });
+});
+
+describe('describeFailure', () => {
+  it('keeps the first line, drops the call log that echoes typed values, and strips terminal controls', () => {
+    const error = new Error('\u001b[31mlocator.fill: Timeout 30000ms exceeded.\u001b[0m\nCall log:\n  - fill("secret-answer-42")');
+    const text = describeFailure(error);
+    expect(text).toContain('Timeout 30000ms exceeded');
+    expect(text).not.toContain('secret-answer-42');
+    expect(text).not.toContain('\n');
+    expect(text).not.toContain('\u001b');
+  });
+
+  it('caps the text at 200 characters and accepts values that are not errors', () => {
+    expect(describeFailure(new Error('x'.repeat(500)))).toHaveLength(200);
+    expect(describeFailure('plain text')).toBe('plain text');
   });
 });
 
@@ -72,16 +132,114 @@ describe('applyToJob', () => {
     expect(outcome.screenshot).toBe('screenshots/r-10.png');
   });
 
-  it('throws SessionLostError when a captcha blocks the job page', async () => {
-    const job = {
-      portal: 'naukri' as const,
-      id: '11',
-      title: 'Dev',
-      company: 'Co',
-      url: 'data:text/html,<div id="captcha-box">verify you are human</div>',
-    };
-    await expect(applyToJob(getPage(), job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 })).rejects.toBeInstanceOf(
-      SessionLostError,
-    );
+  it('keeps the screenshot file name to letters, digits, underscores and hyphens', async () => {
+    const job = { portal: 'naukri' as const, id: '../14', title: 'Dev', company: 'Co', url: 'http://127.0.0.1:1/unreachable' };
+    const outcome = await applyToJob(getPage(), job, { answer, dryRun: false, screenshotDir: dir, runId: 'run 1/x', stepTimeoutMs: 500 });
+    expect(outcome.screenshot).toBe('screenshots/run_1_x-___14.png');
+    expect(await readdir(dir)).toEqual(['run_1_x-___14.png']);
+  });
+
+  it('bounds a job page that never answers and leaves the tab on about:blank', async () => {
+    const sockets = new Set<Socket>();
+    const server = createServer((socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const page = getPage();
+      const job = { portal: 'naukri' as const, id: '13', title: 'Dev', company: 'Co', url: `http://127.0.0.1:${port}/job` };
+      const started = Date.now();
+      const outcome = await applyToJob(page, job, {
+        answer,
+        dryRun: false,
+        screenshotDir: dir,
+        runId: 'r',
+        navigationTimeoutMs: 1000,
+        stepTimeoutMs: 500,
+      });
+      expect(outcome.status).toBe('failed');
+      expect(outcome.reason).toMatch(/Timeout/);
+      expect(Date.now() - started).toBeLessThan(10000);
+      expect(page.url()).toBe('about:blank');
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('throws a captcha SessionLostError and keeps the captcha page open', async () => {
+    const page = getPage();
+    const job = { portal: 'naukri' as const, id: '11', title: 'Dev', company: 'Co', url: captchaUrl };
+    const error = await rejectionOf(applyToJob(page, job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 }));
+    expect(error).toBeInstanceOf(SessionLostError);
+    expect(error).toMatchObject({ kind: 'captcha' });
+    expect(page.url()).toBe(captchaUrl);
+  });
+
+  it('throws a login SessionLostError and keeps the login page open when the job redirects to login', async () => {
+    const page = getPage();
+    await page.route('https://www.naukri.com/**', (route) => {
+      const url = route.request().url();
+      if (url === 'https://www.naukri.com/job-listings-x-9') {
+        return route.fulfill({ status: 302, headers: { location: NAUKRI_URLS.login } });
+      }
+      if (url === NAUKRI_URLS.login) {
+        return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body><p>Log in</p></body></html>' });
+      }
+      return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+    });
+    const job = { portal: 'naukri' as const, id: '9', title: 'Dev', company: 'Co', url: 'https://www.naukri.com/job-listings-x-9' };
+    const error = await rejectionOf(applyToJob(page, job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 }));
+    expect(error).toBeInstanceOf(SessionLostError);
+    expect(error).toMatchObject({ kind: 'login' });
+    expect(page.url()).toBe(NAUKRI_URLS.login);
+  });
+});
+
+describe('applyToJob click branches', () => {
+  it('does not click Apply on a dry run', async () => {
+    const page = getPage();
+    let clicks = 0;
+    await page.exposeFunction('recordClick', () => {
+      clicks += 1;
+    });
+    const job = { portal: 'naukri' as const, id: '16', title: 'Dev', company: 'Co', url: jobPage(clickSpyButton) };
+    const outcome = await applyToJob(page, job, { answer, dryRun: true, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 });
+    expect(outcome).toEqual({ status: 'skipped', reason: DRY_RUN_REASON, qa: [] });
+    expect(clicks).toBe(0);
+  });
+
+  it('reports applied when the click shows the success message', async () => {
+    const job = { portal: 'naukri' as const, id: '17', title: 'Dev', company: 'Co', url: jobPage(applyingButton) };
+    const outcome = await applyToJob(getPage(), job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 });
+    expect(outcome.status).toBe('applied');
+  });
+
+  it('fails with no_outcome and a screenshot when the click does nothing', async () => {
+    const page = getPage();
+    let clicks = 0;
+    await page.exposeFunction('recordClick', () => {
+      clicks += 1;
+    });
+    const job = { portal: 'naukri' as const, id: '12', title: 'Dev', company: 'Co', url: jobPage(clickSpyButton) };
+    const outcome = await applyToJob(page, job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 });
+    expect(outcome).toMatchObject({ status: 'failed', reason: 'no_outcome', screenshot: 'screenshots/r-12.png' });
+    expect(clicks).toBe(1);
+    expect(await readdir(dir)).toEqual(['r-12.png']);
+  });
+});
+
+describe('applyToJob job page markers', () => {
+  it.each([
+    ['an external apply', '<button id="company-site-button">Apply on company site</button>', 'external_apply'],
+    ['an already applied', '<div id="already-applied">Applied</div>', 'already_applied'],
+  ])('classifies %s page without waiting for the apply button', async (_label, body, reason) => {
+    const job = { portal: 'naukri' as const, id: '15', title: 'Dev', company: 'Co', url: jobPage(body) };
+    const started = Date.now();
+    const outcome = await applyToJob(getPage(), job, { answer, dryRun: false, screenshotDir: dir, runId: 'r' });
+    expect(outcome).toEqual({ status: 'skipped', reason, qa: [] });
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 });

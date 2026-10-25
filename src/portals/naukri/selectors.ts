@@ -17,7 +17,15 @@ export const SELECTORS = {
   // Home page, logged-in detection
   loggedInMarker: '[class*="nI-gNb-drawer__icon"], [class*="nI-gNb-drawer__bars"]',
   loggedOutMarker: 'a[href*="nlogin/login"], #login_Layer',
-  captchaMarker: 'iframe[src*="captcha"], [id*="captcha"], [class*="captcha"]',
+  /**
+   * Captcha challenges. Google's invisible reCAPTCHA badge is not one: its anchor frame is skipped, and so are the badge
+   * and its logo, which both carry "captcha" in their class names. Hidden token inputs are skipped by the id alternative.
+   */
+  captchaMarker: [
+    'iframe[src*="captcha"]:not([src*="/anchor"])',
+    '[id*="captcha"]:not(input)',
+    '[class*="captcha"]:not(.grecaptcha-badge):not(.grecaptcha-logo)',
+  ].join(', '),
 
   // Login form
   loginEmail: '#usernameField',
