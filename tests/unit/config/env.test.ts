@@ -50,6 +50,10 @@ describe('parseConfig', () => {
     expect(problemsOf({ ...base, NAUKRI_JOB_AGE_DAYS: '-1' })).toEqual([expect.stringContaining('NAUKRI_JOB_AGE_DAYS')]);
   });
 
+  it('rejects a minimum confidence outside the range 0 to 1', () => {
+    expect(problemsOf({ ...base, AI_MIN_CONFIDENCE: '60' })).toEqual([expect.stringContaining('AI_MIN_CONFIDENCE')]);
+  });
+
   it('splits comma-separated lists and trims entries', () => {
     const c = parseConfig({ ...base, NAUKRI_KEYWORDS: ' react , node ,', NAUKRI_LOCATIONS: 'Bengaluru, Remote' });
     expect(c.naukri.filters.keywords).toEqual(['react', 'node']);

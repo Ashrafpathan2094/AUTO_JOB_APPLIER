@@ -1,3 +1,5 @@
+import { stripTerminalControls } from './core/terminal-text';
+
 type CommandModule = { run(): Promise<void> };
 
 const COMMANDS: Record<string, () => Promise<CommandModule>> = {
@@ -28,7 +30,7 @@ export async function main(argv: string[]): Promise<number> {
 main(process.argv).then(
   (code) => process.exit(code),
   (err) => {
-    console.error(err instanceof Error ? err.message : err);
+    console.error(err instanceof Error ? stripTerminalControls(err.message) : err);
     process.exit(1);
   },
 );

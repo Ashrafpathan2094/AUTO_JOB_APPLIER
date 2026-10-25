@@ -7,6 +7,7 @@ import { ProviderStateStore } from '../ai/provider-state';
 import { loadConfig } from '../config/env';
 import { createLogger } from '../core/logger';
 import { questionKey } from '../core/question-key';
+import { stripTerminalControls } from '../core/terminal-text';
 import type { Question } from '../core/types';
 
 const SAMPLE_OPTIONS = ['Immediate', '15 days', '30 days', '60 days or more'];
@@ -32,7 +33,7 @@ export async function runTestAi(deps: { chain: ProviderChain; out: (line: string
   const parsed = parseAnswer(result.text, SAMPLE_QUESTION);
 
   out(`Provider: ${result.provider} (${result.model})`);
-  out(`Raw reply: ${result.text.trim()}`);
+  out(`Raw reply: ${stripTerminalControls(result.text.trim())}`);
   if (parsed.ok) {
     const index = parsed.optionIndexes?.[0] ?? -1;
     out(`Parsed: option ${index} = "${SAMPLE_OPTIONS[index]}", confidence ${parsed.confidence}`);

@@ -295,7 +295,7 @@ defaultAnswers:
     answer: "2"
 ```
 
-The profile is validated on load. The whole file, minus email and phone, is rendered as YAML text into the AI prompt.
+The profile is validated on load. The validated profile, minus email and phone, is rendered as YAML text into the AI prompt. Unknown keys are rejected on load, so a misspelled key cannot silently change an answer.
 
 ## 7. Naukri portal
 
@@ -363,7 +363,7 @@ Hypotheses to test first, taken from older automation projects and expected to h
 
 `answer(question, context)` runs the tiers in order and returns the first Answer. Context carries the job and the profile.
 
-1. **Rules.** Iterate `defaultAnswers`. For the first regex that matches the question text: if the question has options, pick the option whose normalized text equals, contains, or is contained by the rule's answer. If none matches, the rule does not apply and the loop continues. For text types, use the rule's answer as is. Rule answers get `source: rule`.
+1. **Rules.** Iterate `defaultAnswers`. For the first regex that matches the question text: if the question has options, pick the option whose normalized text equals, contains, or is contained by the rule's answer. If none matches, the rule does not apply and the loop continues. If more than one option contains the rule's answer, the match is ambiguous and the rule does not apply either. For text types, use the rule's answer as is. Rule answers get `source: rule`.
 2. **Cache.** Look up the question key in the Q&A log loaded at startup. Reuse the most recent answer whose source is `rule` or `human`, or `ai` with confidence at or above the minimum. Returned with `source: cache`.
 3. **AI.** Build the prompt from section 8.1, call the provider chain, parse and validate the reply. Confidence below the minimum, invalid shape after one correction retry, or all providers exhausted counts as no answer.
 4. **Human.** Only when the pause flag is on. Print the question and numbered options, read a reply from the terminal: option numbers separated by commas, free text for text types, `s` to skip this job, `q` to stop the run after this job. The bot fills the widget itself so the answer is captured and cached as `source: human`.
@@ -415,7 +415,7 @@ A success resets that provider's consecutive rate-limit counter. If every provid
 
 ### 9.3 State file
 
-`data/ai-state.json` holds, per provider: cooldown until, consecutive rate limits, disabled reason, last success time, and counters for calls, successes, rate limits, and failures. It is written after every classification and read at startup, so a restart respects an exhausted provider. Disabled-for-run state is not persisted.
+`data/ai-state.json` holds, per provider: cooldown until, consecutive rate limits, last success time, and counters for calls, successes, rate limits, and failures. It is written after every classification and read at startup, so a restart respects an exhausted provider. Disabled-for-run state is not persisted.
 
 ### 9.4 Test command
 

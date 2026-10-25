@@ -13,13 +13,16 @@ describe('matchOption', () => {
   it('prefers an exact match, then a whole-word containment', () => {
     expect(matchOption(['Immediate', '30 Days', '60 days'], '30 days')).toBe(1);
     expect(matchOption(['Yes, I can', 'No'], 'yes')).toBe(0);
-    expect(matchOption(['3-6 Lakhs', '6-10 Lakhs'], '6')).toBe(0);
+    expect(matchOption(['Immediate', '30 days or more'], '30 days')).toBe(1);
+    expect(matchOption(['30 days or more', '30 days'], '30 days')).toBe(1);
   });
 
-  it('returns undefined when nothing matches or the answer is blank', () => {
+  it('returns undefined when nothing matches, the match is ambiguous, or the answer is blank', () => {
     expect(matchOption(['Immediate', '30 days'], '45 days')).toBeUndefined();
     expect(matchOption(['Notice', 'None'], 'no')).toBeUndefined();
     expect(matchOption(['A'], '  ')).toBeUndefined();
+    expect(matchOption(['3-6 Lakhs', '6-10 Lakhs'], '6')).toBeUndefined();
+    expect(matchOption(['Less than 30 days', '30 days or more'], '30 days')).toBeUndefined();
   });
 
   it('ignores blank option text when matching by containment', () => {

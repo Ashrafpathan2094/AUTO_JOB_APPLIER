@@ -26,4 +26,21 @@ describe('createLogger', () => {
     expect(prefix).toMatch(/^\d{4}-\d{2}-\d{2}T.*\[info\]$/);
     expect(rest).toEqual(['hello', 42]);
   });
+
+  it('strips terminal control sequences from string arguments before they reach the sink', () => {
+    const s = sink();
+    createLogger('debug', s).info('x\u001b[2Jy');
+    const [, message] = s.info.mock.calls[0];
+    expect(message).not.toContain('\u001b');
+    expect(message).toMatch(/^x +y$/);
+  });
+
+  it('leaves non-string arguments untouched', () => {
+    const s = sink();
+    const detail = { note: 'kept' };
+    createLogger('debug', s).warn('x', 42, detail);
+    const [, , count, passedThrough] = s.warn.mock.calls[0];
+    expect(count).toBe(42);
+    expect(passedThrough).toBe(detail);
+  });
 });

@@ -68,7 +68,6 @@ const csv = z
 
 const optionalNumber = () => z.preprocess(blankToUndefined, z.coerce.number().optional());
 const optionalInt = () => z.preprocess(blankToUndefined, z.coerce.number().int().min(0).optional());
-const numberOr = (def: number) => z.preprocess(blankToUndefined, z.coerce.number().default(def));
 const intOr = (def: number) => z.preprocess(blankToUndefined, z.coerce.number().int().min(0).default(def));
 const boolOr = (def: boolean) =>
   z
@@ -106,7 +105,7 @@ const envSchema = z.object({
     .preprocess(blankToUndefined, z.string().default(DEFAULT_AI_PROVIDERS))
     .transform(parseProviderNames)
     .refine((v) => v.length > 0, 'must list at least one provider'),
-  AI_MIN_CONFIDENCE: numberOr(0.6),
+  AI_MIN_CONFIDENCE: z.preprocess(blankToUndefined, z.coerce.number().min(0).max(1).default(0.6)),
   AI_TIMEOUT_MS: intOr(30000),
   AI_BASE_COOLDOWN_SECONDS: intOr(60),
   AI_MAX_COOLDOWN_SECONDS: intOr(86400),

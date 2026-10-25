@@ -1,3 +1,4 @@
+import { stripTerminalControls } from '../core/terminal-text';
 import { CHOICE_TYPES, type Answer, type AnswerContext, type AnswerResult, type Question } from '../core/types';
 import type { Answerer } from './types';
 
@@ -9,15 +10,13 @@ export type PromptFn = (text: string) => Promise<string>;
 
 const MAX_INVALID_REPLIES = 5;
 const MAX_DISPLAY_LENGTH = 300;
-const ANSI_CSI_SEQUENCE = /\u001b\[[0-?]*[ -\/]*[@-~]/g;
-const UNSAFE_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 
 /**
  * Makes scraped text safe to print: escape sequences and control or bidi override characters become spaces,
  * whitespace is collapsed, and text longer than 300 characters is cut to 300 and followed by an ellipsis.
  */
 export function sanitizeForTerminal(text: string): string {
-  const cleaned = text.replace(ANSI_CSI_SEQUENCE, ' ').replace(UNSAFE_CHARACTERS, ' ').replace(/\s+/g, ' ').trim();
+  const cleaned = stripTerminalControls(text).replace(/\s+/g, ' ').trim();
   const characters = [...cleaned];
   if (characters.length <= MAX_DISPLAY_LENGTH) return cleaned;
   return `${characters.slice(0, MAX_DISPLAY_LENGTH).join('')}\u2026`;

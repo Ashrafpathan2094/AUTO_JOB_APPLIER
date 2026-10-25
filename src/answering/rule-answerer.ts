@@ -18,8 +18,11 @@ export function matchOption(options: string[], answer: string): number | undefin
   const exact = normalized.findIndex((option) => option === wanted);
   if (exact >= 0) return exact;
   const wantedWord = wholeWord(wanted);
-  const contained = normalized.findIndex((option) => option !== '' && (wantedWord.test(option) || wholeWord(option).test(wanted)));
-  return contained >= 0 ? contained : undefined;
+  const contained = normalized.flatMap((option, index) =>
+    option !== '' && (wantedWord.test(option) || wholeWord(option).test(wanted)) ? [index] : [],
+  );
+  // An answer that fits several options is ambiguous: fall through instead of guessing one.
+  return contained.length === 1 ? contained[0] : undefined;
 }
 
 export class RuleAnswerer implements Answerer {

@@ -21,4 +21,11 @@ describe('questionKey', () => {
     expect(questionKey('Notice period?', 'single', ['A', 'C'])).not.toBe(base);
     expect(questionKey('Notice period?', 'text')).not.toBe(base);
   });
+
+  it('keeps producing the same digest, so persisted cache keys stay valid', () => {
+    // Cached answers are stored under this key; a change to the payload shape would orphan them silently.
+    expect(questionKey('What is your notice period?', 'single', ['30 days', 'Immediate'])).toBe(
+      'ed228a221419ea84d6473e2571c590537ba4ac0a',
+    );
+  });
 });
