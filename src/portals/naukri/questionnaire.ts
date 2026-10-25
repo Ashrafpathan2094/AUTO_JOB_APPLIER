@@ -5,7 +5,7 @@ import { stripTerminalControls } from '../../core/terminal-text';
 import type { Answer, JobRef, Question, QuestionAnswerer, QuestionType } from '../../core/types';
 import type { QaPair } from '../portal';
 import { isApplySuccessVisible } from './page-state';
-import { BEHAVIOUR, SELECTORS } from './selectors';
+import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
 
 export type Widget = 'radio' | 'checkbox' | 'select' | 'date' | 'text';
 
@@ -13,6 +13,12 @@ export interface DrawerRead {
   question: Question;
   widget: Widget;
   botMessageCount: number;
+  /**
+   * The DOM position of each entry in `question.options`, in the same order. Radio and checkbox positions count the
+   * matching labels, a native select counts its option elements, and a custom dropdown counts its open list items.
+   * Empty for date and text widgets.
+   */
+  optionDomIndexes: number[];
 }
 
 export type DrawerState = 'success' | 'closed' | 'question' | 'pending';
@@ -36,13 +42,19 @@ export interface QuestionnaireOptions {
   answer: QuestionAnswerer;
   job: JobRef;
   dryRun: boolean;
+  /** How long each wait may take: for the drawer to mount, for a question to show, and for the drawer to react to a submit. */
   stepTimeoutMs?: number;
   log?: Logger;
 }
 
 const MAX_QUESTIONS_PER_JOB = 25;
+/** Each question may take one extra step for its single retry. */
+const MAX_STEPS_PER_JOB = MAX_QUESTIONS_PER_JOB * 2;
 const POLL_INTERVAL_MS = 400;
-const NUMBER_HINT = /\b(years?|yrs|ctc|salary|lakhs?|lpa|amount|how many|number|digits?)\b/i;
+/** Longest a probe may wait for an element. Playwright's default is 30 seconds, far past a step. */
+const PROBE_TIMEOUT_MS = 2000;
+/** Pause after an option click, so the drawer can settle before the next one. */
+const OPTION_CLICK_PAUSE_MS = 150;
 
 function drawer(page: Page): Locator {
   return page.locator(SELECTORS.drawer).first();
@@ -52,61 +64,147 @@ async function visible(locator: Locator): Promise<boolean> {
   return locator.isVisible().catch(() => false);
 }
 
-async function cleanTexts(locator: Locator): Promise<string[]> {
-  const texts = await locator.allInnerTexts().catch(() => [] as string[]);
-  return texts.map((t) => stripTerminalControls(t).replace(/\s+/g, ' ').trim()).filter(Boolean);
+/** Sanitizes text taken from the portal: terminal controls are stripped first, then whitespace is collapsed. */
+function cleanText(text: string): string {
+  return stripTerminalControls(text).replace(/\s+/g, ' ').trim();
 }
 
-async function readDropdownOptions(root: Locator, select: Locator): Promise<string[]> {
-  const tag = await select.evaluate((el) => el.tagName.toLowerCase()).catch(() => '');
-  if (tag === 'select') {
-    const options = await cleanTexts(select.locator('option'));
-    return options.filter((o) => !/^select/i.test(o));
+interface OptionEntry {
+  domIndex: number;
+  text: string;
+}
+
+/** Keeps the positions that have text, each with its DOM position. A position the reader blanked out is dropped. */
+function toEntries(texts: string[]): OptionEntry[] {
+  const entries: OptionEntry[] = [];
+  texts.forEach((raw, domIndex) => {
+    const text = cleanText(raw);
+    if (text) entries.push({ domIndex, text });
+  });
+  return entries;
+}
+
+// The callbacks passed to evaluateAll and evaluate below run in the browser. Keep named functions out of them: tsx rewrites
+// them with a helper the page lacks.
+
+/** The text of every element the locator matches, in DOM order. An element that is not visible gets '' in its position. */
+async function readVisibleTexts(items: Locator): Promise<string[]> {
+  return items
+    .evaluateAll((elements) =>
+      elements.map((element) => {
+        const box = element.getBoundingClientRect();
+        const shown = box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== 'hidden';
+        return shown ? ((element as HTMLElement).innerText ?? '') : '';
+      }),
+    )
+    .catch(() => [] as string[]);
+}
+
+/** The text of a native select's options, in DOM order. A placeholder (empty value, disabled, or hidden) gets ''. */
+async function readNativeOptionTexts(select: Locator): Promise<string[]> {
+  return select
+    .locator('option')
+    .evaluateAll((elements) =>
+      elements.map((element) => {
+        const option = element as HTMLOptionElement;
+        const placeholder = option.value === '' || option.disabled || option.hidden || getComputedStyle(option).display === 'none';
+        return placeholder ? '' : (option.textContent ?? '');
+      }),
+    )
+    .catch(() => [] as string[]);
+}
+
+async function tagOf(element: Locator): Promise<string> {
+  return element.evaluate((node) => node.tagName.toLowerCase(), undefined, { timeout: PROBE_TIMEOUT_MS });
+}
+
+async function readDropdownEntries(root: Locator, dropdown: Locator): Promise<OptionEntry[]> {
+  if ((await tagOf(dropdown).catch(() => '')) === 'select') return toEntries(await readNativeOptionTexts(dropdown));
+  await dropdown.click({ timeout: PROBE_TIMEOUT_MS }).catch(() => {});
+  const entries = toEntries(await readVisibleTexts(root.locator(SELECTORS.dropdownOption)));
+  await dropdown.page().keyboard.press('Escape').catch(() => {});
+  return entries;
+}
+
+async function readPlaceholder(box: Locator): Promise<string> {
+  for (const attribute of TEXT.placeholderAttributes) {
+    const value = await box.getAttribute(attribute, { timeout: PROBE_TIMEOUT_MS }).catch(() => null);
+    if (value) return value;
   }
-  await select.click().catch(() => {});
-  const options = await cleanTexts(root.locator(SELECTORS.dropdownOption));
-  await select.page().keyboard.press('Escape').catch(() => {});
-  return options;
+  return '';
 }
 
-function build(text: string, type: QuestionType, widget: Widget, botMessageCount: number, options?: string[], dateFormat?: string): DrawerRead {
+function build(
+  text: string,
+  type: QuestionType,
+  widget: Widget,
+  botMessageCount: number,
+  entries?: OptionEntry[],
+  dateFormat?: string,
+): DrawerRead {
+  const options = entries?.map((entry) => entry.text);
   return {
     question: { key: questionKey(text, type, options), text, type, options, required: true, dateFormat },
     widget,
     botMessageCount,
+    optionDomIndexes: entries?.map((entry) => entry.domIndex) ?? [],
   };
 }
 
 export async function readCurrentQuestion(page: Page): Promise<DrawerRead | undefined> {
   const root = drawer(page);
   if (!(await visible(root))) return undefined;
-  const messages = root.locator(SELECTORS.botMessage);
-  const count = await messages.count();
-  if (count === 0) return undefined;
-  const text = stripTerminalControls(await messages.nth(count - 1).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+  // One snapshot gives the count and the last message together, so a message that arrives mid-read cannot split them.
+  const messages = await root.locator(SELECTORS.botMessage).allInnerTexts().catch(() => [] as string[]);
+  const botMessageCount = messages.length;
+  const text = cleanText(messages[botMessageCount - 1] ?? '');
   if (!text) return undefined;
 
-  const radios = await cleanTexts(root.locator(SELECTORS.radioOption));
-  if (radios.length) return build(text, 'single', 'radio', count, radios);
+  const radios = toEntries(await readVisibleTexts(root.locator(SELECTORS.radioOption)));
+  if (radios.length) return build(text, 'single', 'radio', botMessageCount, radios);
 
-  const checkboxes = await cleanTexts(root.locator(SELECTORS.checkboxOption));
-  if (checkboxes.length) return build(text, 'multi', 'checkbox', count, checkboxes);
+  const checkboxes = toEntries(await readVisibleTexts(root.locator(SELECTORS.checkboxOption)));
+  if (checkboxes.length) return build(text, 'multi', 'checkbox', botMessageCount, checkboxes);
 
-  const select = root.locator(SELECTORS.dropdown).first();
-  if (await visible(select)) {
-    const options = await readDropdownOptions(root, select);
-    if (options.length) return build(text, 'select', 'select', count, options);
+  const dropdown = root.locator(SELECTORS.dropdown).first();
+  if (await visible(dropdown)) {
+    const entries = await readDropdownEntries(root, dropdown);
+    if (entries.length) return build(text, 'select', 'select', botMessageCount, entries);
   }
 
   if (await visible(root.locator(SELECTORS.datePicker).first())) {
-    return build(text, 'date', 'date', count, undefined, BEHAVIOUR.dateFormat);
+    return build(text, 'date', 'date', botMessageCount, undefined, BEHAVIOUR.dateFormat);
   }
 
-  if (await visible(root.locator(SELECTORS.textInput).first())) {
-    return build(text, NUMBER_HINT.test(text) ? 'number' : 'text', 'text', count);
+  const box = root.locator(SELECTORS.textInput).first();
+  if (await visible(box)) {
+    const hint = `${text} ${await readPlaceholder(box)}`;
+    return build(text, TEXT.numberHint.test(hint) ? 'number' : 'text', 'text', botMessageCount);
   }
 
   return undefined;
+}
+
+/** Maps the answer's option indexes onto DOM positions. Throws, before anything is clicked, when one is missing or out of range. */
+function domIndexesFor(read: DrawerRead, answer: Answer): number[] {
+  const indexes = answer.optionIndexes;
+  if (!indexes?.length) throw new Error(`the answer has no option index for a ${read.question.type} question`);
+  return indexes.map((index) => {
+    const domIndex = read.optionDomIndexes[index];
+    if (domIndex === undefined) throw new Error(`option index ${index} is out of range for ${read.optionDomIndexes.length} options`);
+    return domIndex;
+  });
+}
+
+/** Clicks an option label unless its input is already checked, so filling the same answer twice leaves it chosen. */
+async function chooseOption(page: Page, label: Locator): Promise<void> {
+  const inputs = label.locator('input');
+  if ((await inputs.count().catch(() => 0)) > 0) {
+    const checked = await inputs.first().isChecked({ timeout: PROBE_TIMEOUT_MS }).catch(() => undefined);
+    if (checked) return;
+  }
+  await label.click();
+  await page.waitForTimeout(OPTION_CLICK_PAUSE_MS);
 }
 
 export async function fillAnswer(page: Page, read: DrawerRead, answer: Answer): Promise<void> {
@@ -114,33 +212,29 @@ export async function fillAnswer(page: Page, read: DrawerRead, answer: Answer): 
   switch (read.widget) {
     case 'radio':
     case 'checkbox': {
-      const options = root.locator(read.widget === 'radio' ? SELECTORS.radioOption : SELECTORS.checkboxOption);
-      for (const index of answer.optionIndexes ?? []) {
-        await options.nth(index).click();
-        await page.waitForTimeout(150);
-      }
+      const labels = root.locator(read.widget === 'radio' ? SELECTORS.radioOption : SELECTORS.checkboxOption);
+      for (const domIndex of domIndexesFor(read, answer)) await chooseOption(page, labels.nth(domIndex));
       return;
     }
     case 'select': {
-      const select = root.locator(SELECTORS.dropdown).first();
-      const index = answer.optionIndexes?.[0] ?? 0;
-      const tag = await select.evaluate((el) => el.tagName.toLowerCase()).catch(() => '');
-      if (tag === 'select') {
-        const values = await select.locator('option').allInnerTexts();
-        const offset = values.findIndex((v) => !/^select/i.test(v.trim()));
-        await select.selectOption({ index: index + Math.max(0, offset) });
+      const [domIndex] = domIndexesFor(read, answer);
+      const dropdown = root.locator(SELECTORS.dropdown).first();
+      if ((await tagOf(dropdown)) === 'select') {
+        await dropdown.selectOption({ index: domIndex });
       } else {
-        await select.click();
-        await root.locator(SELECTORS.dropdownOption).nth(index).click();
+        await dropdown.click();
+        await root.locator(SELECTORS.dropdownOption).nth(domIndex).click();
       }
       return;
     }
     case 'date':
     case 'text': {
+      if (answer.text === undefined) throw new Error(`the answer has no text for a ${read.question.type} question`);
       const input = root.locator(read.widget === 'date' ? SELECTORS.datePicker : SELECTORS.textInput).first();
       await input.click();
       await input.fill('');
-      await input.pressSequentially(answer.text ?? '', { delay: 15 });
+      // Enter would send the message and Tab would leave the box, so line breaks and tabs become spaces.
+      await input.pressSequentially(answer.text.replace(/[\r\n\t]+/g, ' '), { delay: 15 });
       return;
     }
   }
@@ -161,9 +255,14 @@ export async function submitAnswer(page: Page): Promise<void> {
   await page.keyboard.press('Enter');
 }
 
+/** True when any match is visible, not just the first: a blank or hidden first option label must not hide the rest. */
+async function anyVisible(locator: Locator): Promise<boolean> {
+  return (await locator.filter({ visible: true }).count().catch(() => 0)) > 0;
+}
+
 async function hasVisibleWidget(root: Locator): Promise<boolean> {
   for (const selector of [SELECTORS.radioOption, SELECTORS.checkboxOption, SELECTORS.dropdown, SELECTORS.datePicker, SELECTORS.textInput]) {
-    if (await visible(root.locator(selector).first())) return true;
+    if (await anyVisible(root.locator(selector))) return true;
   }
   return false;
 }
@@ -176,71 +275,127 @@ export async function drawerState(page: Page): Promise<DrawerState> {
   return 'pending';
 }
 
-async function waitForState(page: Page, timeoutMs: number, accept: (state: DrawerState) => boolean): Promise<DrawerState | 'timeout'> {
+/** Runs the probe until it returns a value or the time is up. The probe always runs at least once. */
+async function pollUntil<T>(page: Page, timeoutMs: number, probe: () => Promise<T | undefined>): Promise<T | undefined> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
+    const found = await probe();
+    if (found !== undefined) return found;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return undefined;
+    await page.waitForTimeout(Math.min(POLL_INTERVAL_MS, remaining));
+  }
+}
+
+/** Waits for the success marker or a visible drawer, whether or not the drawer shows a question yet. */
+async function waitForDrawer(page: Page, timeoutMs: number): Promise<'success' | 'visible' | 'closed'> {
+  const state = await pollUntil(page, timeoutMs, async () => {
+    const current = await drawerState(page);
+    return current === 'closed' ? undefined : current;
+  });
+  if (state === undefined) return 'closed';
+  return state === 'success' ? 'success' : 'visible';
+}
+
+type QuestionWait = { kind: 'question'; read: DrawerRead } | { kind: 'success' } | { kind: 'closed' } | { kind: 'timeout' };
+
+/**
+ * Waits for a readable question. A closed drawer only counts as an outcome once an answer was submitted: before that, the
+ * drawer may simply not be mounted yet. A widget that shows before its question can be read keeps the wait going.
+ */
+async function waitForQuestion(page: Page, timeoutMs: number, closedEnds: boolean): Promise<QuestionWait> {
+  const found = await pollUntil<QuestionWait>(page, timeoutMs, async () => {
     const state = await drawerState(page);
-    if (accept(state)) return state;
-    if (Date.now() >= deadline) return 'timeout';
-    await page.waitForTimeout(POLL_INTERVAL_MS);
-  }
+    if (state === 'success') return { kind: 'success' };
+    if (state === 'closed') return closedEnds ? { kind: 'closed' } : undefined;
+    if (state === 'pending') return undefined;
+    const read = await readCurrentQuestion(page);
+    return read ? { kind: 'question', read } : undefined;
+  });
+  return found ?? { kind: 'timeout' };
 }
 
-/** After a submit: resolves when the drawer advanced, closed, or succeeded. */
-async function waitForProgress(page: Page, previousCount: number, timeoutMs: number): Promise<'advanced' | 'closed' | 'success' | 'timeout'> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await isApplySuccessVisible(page)) return 'success';
+async function countBotMessages(root: Locator): Promise<number> {
+  return root.locator(SELECTORS.botMessage).count().catch(() => 0);
+}
+
+/** After a submit: resolves when the success marker shows, the drawer closes, or a new bot message arrives. */
+async function waitForProgress(page: Page, previousCount: number, timeoutMs: number): Promise<'success' | 'closed' | 'advanced' | 'timeout'> {
+  const progress = await pollUntil(page, timeoutMs, async () => {
+    if (await isApplySuccessVisible(page)) return 'success' as const;
     const root = drawer(page);
-    if (!(await visible(root))) return 'closed';
-    const count = await root.locator(SELECTORS.botMessage).count();
-    if (count > previousCount) return 'advanced';
-    if (Date.now() >= deadline) return 'timeout';
-    await page.waitForTimeout(POLL_INTERVAL_MS);
-  }
+    if (!(await visible(root))) return 'closed' as const;
+    return (await countBotMessages(root)) > previousCount ? ('advanced' as const) : undefined;
+  });
+  return progress ?? 'timeout';
 }
 
-async function confirmClosed(page: Page, qa: QaPair[], timeoutMs: number): Promise<QuestionnaireResult> {
-  const state = await waitForState(page, timeoutMs, (s) => s === 'success' || s === 'question');
-  if (state === 'success') return { end: 'success', qa };
-  if (state === 'question') return { end: 'timeout', qa };
-  return { end: 'drawer_closed', qa };
+interface AnsweredQuestion {
+  key: string;
+  answer: Answer;
+  retried: boolean;
 }
 
 export async function runQuestionnaire(page: Page, options: QuestionnaireOptions): Promise<QuestionnaireResult> {
   const timeoutMs = options.stepTimeoutMs ?? 15000;
+  const graceMs = Math.min(timeoutMs, BEHAVIOUR.drawerCloseGraceMs);
   const qa: QaPair[] = [];
 
-  for (let step = 0; step < MAX_QUESTIONS_PER_JOB; step += 1) {
-    const state = await waitForState(page, timeoutMs, (s) => s !== 'pending');
-    if (state === 'success') return { end: 'success', qa };
-    if (state === 'closed') return confirmClosed(page, qa, Math.min(timeoutMs, 3000));
-    if (state === 'timeout') return { end: 'timeout', qa };
+  // The drawer can mount after the Apply click returns, so before the first question a missing drawer is not an outcome.
+  const mounted = await waitForDrawer(page, timeoutMs);
+  if (mounted === 'success') return { end: 'success', qa };
+  if (mounted === 'closed') return { end: 'timeout', qa };
 
-    const read = await readCurrentQuestion(page);
-    if (!read) return { end: 'timeout', qa };
-    options.log?.debug(`naukri: question (${read.question.type}): ${read.question.text}`);
+  let submitted = false;
+  let last: AnsweredQuestion | undefined;
 
-    const result = await options.answer(read.question, { job: options.job });
-    if (result.kind === 'skip_job') return { end: 'skip_job', qa };
-    if (result.kind === 'stop_run') return { end: 'stop_run', qa };
-    if (result.kind === 'unanswered') return { end: 'unanswered', qa };
+  for (let step = 0; step < MAX_STEPS_PER_JOB; step += 1) {
+    const next = await waitForQuestion(page, timeoutMs, submitted);
+    if (next.kind === 'success') return { end: 'success', qa };
+    if (next.kind === 'timeout') return { end: 'timeout', qa };
+    if (next.kind === 'closed') {
+      // The drawer may be between questions: give it a moment to show the success marker or come back with the next one.
+      const settled = await waitForDrawer(page, graceMs);
+      if (settled === 'success') return { end: 'success', qa };
+      if (settled === 'closed') return { end: 'drawer_closed', qa };
+      continue;
+    }
 
-    qa.push({ question: read.question, answer: result.answer });
-    await fillAnswer(page, read, result.answer);
+    const { read } = next;
+    let answer: Answer;
+    if (last !== undefined && last.key === read.question.key) {
+      // The drawer shows the question we just answered: retry the same answer once, without asking the answerer again.
+      if (last.retried) {
+        options.log?.warn('naukri: the drawer still shows the same question after the retry');
+        return { end: 'fill_not_accepted', qa };
+      }
+      options.log?.warn('naukri: the drawer shows the same question again, retrying the fill once');
+      last.retried = true;
+      answer = last.answer;
+    } else {
+      options.log?.debug(`naukri: question (${read.question.type}): ${read.question.text}`);
+      const result = await options.answer(read.question, { job: options.job });
+      if (result.kind === 'skip_job') return { end: 'skip_job', qa };
+      if (result.kind === 'stop_run') return { end: 'stop_run', qa };
+      if (result.kind === 'unanswered') return { end: 'unanswered', qa };
+      answer = result.answer;
+      qa.push({ question: read.question, answer });
+      last = { key: read.question.key, answer, retried: false };
+    }
+
+    try {
+      await fillAnswer(page, read, answer);
+    } catch (err) {
+      options.log?.warn(`naukri: could not fill the answer: ${err instanceof Error ? err.message : String(err)}`);
+      return { end: 'fill_not_accepted', qa };
+    }
     if (options.dryRun) return { end: 'dry_run', qa };
 
     await submitAnswer(page);
-    let progress = await waitForProgress(page, read.botMessageCount, timeoutMs);
-    if (progress === 'timeout') {
-      options.log?.warn('naukri: the drawer did not accept the answer, retrying the fill once');
-      await fillAnswer(page, read, result.answer);
-      await submitAnswer(page);
-      progress = await waitForProgress(page, read.botMessageCount, timeoutMs);
-      if (progress === 'timeout') return { end: 'fill_not_accepted', qa };
-    }
-    if (progress === 'success') return { end: 'success', qa };
-    if (progress === 'closed') return confirmClosed(page, qa, Math.min(timeoutMs, 3000));
+    submitted = true;
+    // Whatever the drawer did, the next step re-reads it: a new question, the same one again, a closed drawer, or success.
+    const progress = await waitForProgress(page, read.botMessageCount, timeoutMs);
+    options.log?.debug(`naukri: after the submit the drawer reported ${progress}`);
   }
   return { end: 'timeout', qa };
 }

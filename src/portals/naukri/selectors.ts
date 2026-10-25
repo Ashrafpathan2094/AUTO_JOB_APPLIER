@@ -40,17 +40,18 @@ export const SELECTORS = {
   alreadyAppliedMarker: '#already-applied, .already-applied',
   applySuccessMarker: '.apply-message, .apply-status-header, [class*="apply-message"]',
 
-  // Chatbot questionnaire drawer
+  // Chatbot questionnaire drawer. Everything below `drawer` is resolved from the drawer element with locator(), which
+  // never counts the drawer itself as an ancestor, so none of these may start with an ancestor of the drawer.
   drawer: '[class*="chatbot_Drawer"]',
   botMessage: '[class*="botMsg"], .botMsg',
   radioOption: '[class*="radio-btn-container"] label',
   checkboxOption: '[class*="checkbox-btn-container"] label',
-  dropdown: '[class*="chatbot"] select, [class*="ssc__dropdown"]',
+  dropdown: 'select, [class*="ssc__dropdown"]',
   dropdownOption: '[class*="dropdown-option"], [class*="ssc__option"]',
-  textInput: 'div.textArea[contenteditable="true"], [class*="chatbot"] [contenteditable="true"]',
-  datePicker: '[class*="chatbot"] input[type="date"], [class*="datepicker"] input',
+  textInput: 'div.textArea[contenteditable="true"], [contenteditable="true"]',
+  datePicker: 'input[type="date"], [class*="datepicker"] input',
   sendButton: '.sendMsg, [class*="sendMsg"]',
-  saveButton: '[class*="chatbot"] [class*="save"]',
+  saveButton: '[class*="save"]',
 } as const;
 
 export const TEXT = {
@@ -59,6 +60,13 @@ export const TEXT = {
   alreadyApplied: /^applied$/i,
   /** Captures the job id at the end of a job url, such as 123 in /job-listings-react-dev-co-123?src=x. */
   jobUrlId: /-(\d+)(?:\?|$)/,
+  /**
+   * Marks a text box as numeric when it appears in the question text or the box's placeholder. Unit words such as lakhs
+   * and lpa count; plain "number" and "digits" do not, so "mobile number" stays text.
+   */
+  numberHint: /\b(years?|yrs|amount|salary|ctc|lakhs?|lpa)\b/i,
+  /** Attributes that can hold a text box's placeholder, tried in order. A contenteditable box has no native placeholder. */
+  placeholderAttributes: ['placeholder', 'data-placeholder'],
 } as const;
 
 export const BEHAVIOUR = {
@@ -66,4 +74,9 @@ export const BEHAVIOUR = {
   applyClickSubmitsImmediately: true,
   /** Date format the drawer's date widget expects, as shown in its placeholder. Hypothesis until the spike confirms it. */
   dateFormat: 'DD/MM/YYYY',
+  /**
+   * How long to wait, once the drawer has closed after an answer, for the success marker or for the drawer to come back
+   * with the next question. Hypothesis until the spike shows how long the site takes.
+   */
+  drawerCloseGraceMs: 3000,
 } as const;
