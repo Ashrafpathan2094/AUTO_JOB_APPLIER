@@ -118,7 +118,7 @@ Component responsibilities:
 - **storage** owns the JSONL files. Nothing else touches the files directly.
 - **ai** knows how to call a provider and how to fall over to the next one. It knows nothing about jobs or questions.
 - **answering** turns a Question into an Answer by trying the tiers in order. It uses ai but is not part of it.
-- **portals** know a site's DOM. A portal exposes search and apply and receives a callback that answers questions.
+- **portals** know a site's DOM. A portal exposes search and apply. Apply receives the job, a callback that answers questions, and the current run id, which it uses to name screenshots.
 - **runner** wires everything, enforces caps and delays, and never lets one job kill the run.
 - **dashboard** reads storage and serves JSON and a page. It never writes.
 
@@ -321,7 +321,7 @@ For one job:
 2. If an "already applied" marker is present, return skipped with reason `already_applied`.
 3. If the primary button leads to a company site, return skipped with reason `external_apply`.
 4. If no apply button is found, return skipped with reason `no_apply_button`.
-5. In dry run, the behaviour depends on a fact settled in the spike (7.5): whether clicking Apply submits by itself. If it does, dry run stops before the click and returns skipped with reason `dry_run`. If the click only opens the drawer, dry run clicks, parses every question through the normal loop, but never sends the final answer, then returns skipped with reason `dry_run`.
+5. In dry run, the behaviour depends on a fact settled in the spike (7.5): whether clicking Apply submits by itself. If it does, dry run stops before the click and returns skipped with reason `dry_run`. If the click only opens the drawer, dry run clicks, parses and answers the first question, fills the widget without sending it, then returns skipped with reason `dry_run`. Stopping at the first question is deliberate: there is no way to know which answer is the last one before sending it.
 6. Click Apply. Wait for either a success marker or the chatbot drawer.
 7. If the drawer opened, run the questionnaire loop from 7.4 until the drawer closes or a success marker appears.
 8. Confirm the success marker and return applied with the Q&A records. If neither success nor drawer appears within the timeout, return failed with reason `no_outcome` and a screenshot.
