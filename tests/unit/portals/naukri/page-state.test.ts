@@ -4,6 +4,7 @@ import {
   isApplySuccessVisible,
   isCaptchaVisible,
   isLoginRedirect,
+  isNaukriJobUrl,
   SessionLostError,
 } from '../../../../src/portals/naukri/page-state';
 import { hasFixture, loadFixture, useBrowser } from '../../../helpers/browser';
@@ -14,6 +15,29 @@ describe('isLoginRedirect', () => {
   it('recognises the login url', () => {
     expect(isLoginRedirect('https://www.naukri.com/nlogin/login?URL=...')).toBe(true);
     expect(isLoginRedirect('https://www.naukri.com/job-listings-x-123')).toBe(false);
+  });
+});
+
+describe('isNaukriJobUrl', () => {
+  it.each(['https://www.naukri.com/job-listings-x-1', 'https://naukri.com/x'])('accepts %s', (url) => {
+    expect(isNaukriJobUrl(url)).toBe(true);
+  });
+
+  it.each([
+    'http://www.naukri.com/x',
+    'https://evil.example/x',
+    'https://naukri.com.evil.example/x',
+    'https://evilnaukri.com/x',
+    'https://naukri.com@evil.example/x',
+    'https://evil.example/?next=https://www.naukri.com/x',
+    'data:text/html,x',
+    'javascript:alert(1)',
+    'file:///x',
+    '//www.naukri.com/x',
+    'not a url',
+    '',
+  ])('rejects %s', (url) => {
+    expect(isNaukriJobUrl(url)).toBe(false);
   });
 });
 

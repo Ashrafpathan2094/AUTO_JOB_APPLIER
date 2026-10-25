@@ -30,6 +30,21 @@ export function isLoginRedirect(url: string): boolean {
   return url.toLowerCase().includes(NAUKRI_URLS.loginPath);
 }
 
+const NAUKRI_HOST = 'naukri.com';
+
+/**
+ * True only for an https address on naukri.com or one of its subdomains. A link scraped from a results page or an API
+ * reply is not opened unless it passes: the portal drives a logged-in browser, so it must not be sent elsewhere.
+ */
+export function isNaukriJobUrl(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === 'https:' && (hostname === NAUKRI_HOST || hostname.endsWith(`.${NAUKRI_HOST}`));
+  } catch {
+    return false;
+  }
+}
+
 /** Counts visible matches rather than looking only at the first one, so a hidden token input cannot hide a visible challenge. */
 export async function isCaptchaVisible(page: Page): Promise<boolean> {
   const visibleMatches = await page.locator(SELECTORS.captchaMarker).filter({ visible: true }).count().catch(() => 0);
