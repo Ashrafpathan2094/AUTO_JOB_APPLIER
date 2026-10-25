@@ -1,6 +1,7 @@
 import { sanitizeLogText } from './core/terminal-text';
 
-type CommandModule = { run(): Promise<void> };
+/** A command may resolve with its exit code; resolving with nothing means 0. */
+type CommandModule = { run(): Promise<number | void> };
 
 const COMMANDS: Record<string, () => Promise<CommandModule>> = {
   apply: () => import('./commands/apply'),
@@ -25,8 +26,8 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const mod = await load();
-  await mod.run();
-  return 0;
+  const code = await mod.run();
+  return typeof code === 'number' ? code : 0;
 }
 
 main(process.argv).then(

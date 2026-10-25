@@ -22,8 +22,15 @@ export const SAMPLE_QUESTION: Question = {
 
 const SAMPLE_PROFILE_YAML = ['experience:', '  totalYears: 2', '  noticePeriodDays: 30'].join('\n');
 
-export async function runTestAi(deps: { chain: ProviderChain; out: (line: string) => void }): Promise<void> {
+export const NO_PROVIDERS_LINE = 'No AI providers are configured (AI_PROVIDERS=none), so there is nothing to test.';
+
+/** Tests the configured providers and returns the exit code: 1 when there are none to test, otherwise 0. */
+export async function runTestAi(deps: { chain: ProviderChain; out: (line: string) => void }): Promise<number> {
   const { chain, out } = deps;
+  if (chain.snapshot().length === 0) {
+    out(NO_PROVIDERS_LINE);
+    return 1;
+  }
   const messages = buildMessages({
     profileYaml: SAMPLE_PROFILE_YAML,
     job: { title: 'Test job', company: 'Test company' },
@@ -49,9 +56,10 @@ export async function runTestAi(deps: { chain: ProviderChain; out: (line: string
         ` cooldownUntil=${row.cooldownUntil ?? '-'} disabled=${row.disabled ?? '-'}`,
     );
   }
+  return 0;
 }
 
-export async function run(): Promise<void> {
+export async function run(): Promise<number> {
   const config = loadConfig();
   const log = createLogger(config.run.logLevel);
   const chain = new ProviderChain(
@@ -66,5 +74,5 @@ export async function run(): Promise<void> {
     },
   );
   await chain.init();
-  await runTestAi({ chain, out: (line) => console.log(line) });
+  return runTestAi({ chain, out: (line) => console.log(line) });
 }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { buildAnswerer } from '../../../src/commands/apply';
+import { AllProvidersExhausted } from '../../../src/ai/types';
+import { AnswerService } from '../../../src/answering/answer-service';
+import { CacheAnswerer } from '../../../src/answering/cache-answerer';
+import type { ChainLike } from '../../../src/answering/ai-answerer';
+import { buildAnswerer, buildAnswerTiers } from '../../../src/commands/apply';
+import { parseConfig } from '../../../src/config/env';
+import { parseProfile } from '../../../src/config/profile';
 import { createLogger } from '../../../src/core/logger';
 import { questionKey } from '../../../src/core/question-key';
 import type { Answer, AnswerResult, JobRef, Question, QuestionAnswerer, QuestionType } from '../../../src/core/types';
@@ -64,5 +70,68 @@ describe('buildAnswerer', () => {
     const { answer, asked } = setup({ kind: 'answer', answer: { text: '5', source: 'rule' } });
     expect(await answer(question(type), { job })).toEqual({ kind: 'answer', answer: { text: '5', source: 'rule' } });
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe('buildAnswerTiers', () => {
+  const profile = parseProfile(
+    ['personal:', '  fullName: Test User', '  email: test@example.com', '  phone: "0000000000"', '  currentLocation: Pune', 'experience:', '  totalYears: 2'].join('\n'),
+  );
+  const withProviders = { NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: 'groq', AI_GROQ_API_KEY: 'k', AI_GROQ_MODEL: 'm' };
+  const withoutProviders = { NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: 'none' };
+
+  /** The tiers for a config, with a chain that counts how often it is asked and a prompt that answers every question. */
+  function tiersFor(env: NodeJS.ProcessEnv) {
+    let chainCalls = 0;
+    const chain: ChainLike = {
+      complete: async () => {
+        chainCalls += 1;
+        throw new AllProvidersExhausted('nobody can answer');
+      },
+      completeWith: async () => {
+        chainCalls += 1;
+        throw new AllProvidersExhausted('nobody can answer');
+      },
+    };
+    const infos: string[] = [];
+    const info = (...args: unknown[]) => void infos.push(args.map(String).join(' '));
+    const log = createLogger('debug', { debug() {}, info, warn() {}, error() {} });
+    const tiers = buildAnswerTiers({
+      config: parseConfig(env),
+      profile,
+      chain,
+      cache: new CacheAnswerer(new Map(), 0.6),
+      prompt: async () => 'because',
+      log,
+      out: () => {},
+    });
+    return { tiers, infos, chainCalls: () => chainCalls };
+  }
+
+  it('puts the AI tier between the cache and the human tier when providers are configured', () => {
+    const { tiers, infos } = tiersFor(withProviders);
+    expect(tiers.map((tier) => tier.name)).toEqual(['rule', 'cache', 'ai', 'human']);
+    expect(infos).toEqual([]);
+  });
+
+  it('leaves the AI tier out and says so once when AI_PROVIDERS is none', () => {
+    const { tiers, infos } = tiersFor(withoutProviders);
+    expect(tiers.map((tier) => tier.name)).toEqual(['rule', 'cache', 'human']);
+    expect(infos).toHaveLength(1);
+    expect(infos[0]).toContain('AI answers are off');
+  });
+
+  it('never asks the chain anything when there are no providers, and the human tier gets the question', async () => {
+    const { tiers, chainCalls } = tiersFor(withoutProviders);
+    const result = await new AnswerService(tiers).answer(question('text'), { job });
+    expect(result).toMatchObject({ kind: 'answer', answer: { source: 'human', text: 'because' } });
+    expect(chainCalls()).toBe(0);
+  });
+
+  it('asks the chain before the human tier when providers are configured', async () => {
+    const { tiers, chainCalls } = tiersFor(withProviders);
+    const result = await new AnswerService(tiers).answer(question('text'), { job });
+    expect(result).toMatchObject({ kind: 'answer', answer: { source: 'human' } });
+    expect(chainCalls()).toBe(1);
   });
 });
