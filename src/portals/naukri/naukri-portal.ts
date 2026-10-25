@@ -1,0 +1,128 @@
+import { join } from 'node:path';
+import type { BrowserContext, Page } from 'playwright';
+import type { Config } from '../../config/env';
+import type { Logger } from '../../core/logger';
+import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
+import type { ApplyOutcome, ApplyRunContext, Portal } from '../portal';
+import { applyToJob, describeFailure } from './apply';
+import { isNaukriJobUrl, SessionLostError } from './page-state';
+import { searchJobs } from './search';
+import { ensureLoggedIn, launchNaukri } from './session';
+
+const CAPTCHA_MESSAGE = 'Naukri is showing a captcha. Solve it in the browser window.';
+
+export interface NaukriPortalDeps {
+  config: Config;
+  log: Logger;
+  waitForEnter: (message: string) => Promise<void>;
+  launch?: typeof launchNaukri;
+  /** Applies to one job. Defaults to applyToJob; tests replace it to script session losses. */
+  applyJob?: typeof applyToJob;
+  /** Overrides the session check, as LoginOptions.probe does. Tests use it; production leaves it undefined. */
+  probe?: () => Promise<boolean>;
+}
+
+/** Where the Naukri portal keeps its browser profile and failure screenshots. The login commands use the same profile. */
+export function naukriPaths(dataDir: string): { userDataDir: string; screenshotDir: string } {
+  return { userDataDir: join(dataDir, 'browser-profile'), screenshotDir: join(dataDir, 'screenshots') };
+}
+
+export class NaukriPortal implements Portal {
+  readonly id = 'naukri' as const;
+  readonly paths: { userDataDir: string; screenshotDir: string };
+  private context?: BrowserContext;
+  private page?: Page;
+
+  constructor(private readonly deps: NaukriPortalDeps) {
+    this.paths = naukriPaths(deps.config.run.dataDir);
+  }
+
+  async ensureLoggedIn(): Promise<void> {
+    if (!this.page) {
+      const launch = this.deps.launch ?? launchNaukri;
+      const { context, page } = await launch({ userDataDir: this.paths.userDataDir, headless: this.deps.config.run.headless });
+      this.context = context;
+      this.page = page;
+    }
+    await ensureLoggedIn(this.page, {
+      email: this.deps.config.naukri.email,
+      password: this.deps.config.naukri.password,
+      waitForEnter: this.deps.waitForEnter,
+      log: this.deps.log,
+      probe: this.deps.probe,
+    });
+  }
+
+  search(filters: SearchFilters): AsyncIterable<JobRef> {
+    const page = this.requirePage();
+    return this.trustedJobs(searchJobs(page, filters, { log: this.deps.log, onSessionLost: () => this.ensureLoggedIn() }));
+  }
+
+  /**
+   * Applies to one job. A lost session or a captcha is handed to the person once and the job is tried again; if the
+   * session is lost again the job fails as `session_lost` and the run goes on. When the person cannot be asked (the
+   * prompt was interrupted or its input closed) the run is asked to stop, because every later job would hit the same wall.
+   */
+  async apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome> {
+    // The link came from a scraped page, so it is checked before the browser is pointed at it.
+    if (!isNaukriJobUrl(job.url)) {
+      this.deps.log.warn(`naukri: skipping job ${job.id}, its link is not an https naukri.com address`);
+      return { status: 'skipped', reason: 'untrusted_job_url', qa: [] };
+    }
+    const page = this.requirePage();
+    const applyJob = this.deps.applyJob ?? applyToJob;
+    const options = {
+      answer,
+      dryRun: this.deps.config.run.dryRun,
+      screenshotDir: this.paths.screenshotDir,
+      runId: run.runId,
+      log: this.deps.log,
+    };
+
+    try {
+      return await applyJob(page, job, options);
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      this.deps.log.warn(`naukri: lost the session on job ${job.id} (${err.kind}), asking you to deal with it`);
+      try {
+        await this.restoreSession(err);
+      } catch (cause) {
+        this.deps.log.warn(`naukri: could not restore the session (${describeFailure(cause)}), stopping the run`);
+        return { status: 'failed', reason: 'session_lost', qa: [], stopRequested: true };
+      }
+    }
+
+    try {
+      return await applyJob(page, job, options);
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      this.deps.log.warn(`naukri: lost the session again on job ${job.id} (${err.kind}), giving up on it`);
+      return { status: 'failed', reason: 'session_lost', qa: [] };
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.context?.close().catch(() => {});
+    this.context = undefined;
+    this.page = undefined;
+  }
+
+  /** A captcha page is still in front of the person, so they only need to solve it; a login redirect needs a new login. */
+  private async restoreSession(lost: SessionLostError): Promise<void> {
+    if (lost.kind === 'captcha') await this.deps.waitForEnter(CAPTCHA_MESSAGE);
+    else await this.ensureLoggedIn();
+  }
+
+  /** Passes on only the jobs whose link is an https naukri.com address. */
+  private async *trustedJobs(jobs: AsyncIterable<JobRef>): AsyncGenerator<JobRef> {
+    for await (const job of jobs) {
+      if (isNaukriJobUrl(job.url)) yield job;
+      else this.deps.log.debug(`naukri: dropped job ${job.id}, its link is not an https naukri.com address`);
+    }
+  }
+
+  private requirePage(): Page {
+    if (!this.page) throw new Error('NaukriPortal: call ensureLoggedIn() before search() or apply()');
+    return this.page;
+  }
+}
