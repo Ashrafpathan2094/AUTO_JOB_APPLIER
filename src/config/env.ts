@@ -67,6 +67,7 @@ const csv = z
   .transform((value) => (value ?? '').split(',').map((s) => s.trim()).filter(Boolean));
 
 const optionalNumber = () => z.preprocess(blankToUndefined, z.coerce.number().optional());
+const optionalInt = () => z.preprocess(blankToUndefined, z.coerce.number().int().min(0).optional());
 const numberOr = (def: number) => z.preprocess(blankToUndefined, z.coerce.number().default(def));
 const intOr = (def: number) => z.preprocess(blankToUndefined, z.coerce.number().int().min(0).default(def));
 const boolOr = (def: boolean) =>
@@ -84,9 +85,9 @@ const parseProviderNames = (value: string): string[] =>
 const envSchema = z.object({
   NAUKRI_KEYWORDS: csv.refine((v) => v.length > 0, 'must list at least one keyword'),
   NAUKRI_LOCATIONS: csv,
-  NAUKRI_EXPERIENCE_YEARS: optionalNumber(),
+  NAUKRI_EXPERIENCE_YEARS: optionalInt(),
   NAUKRI_SALARY_MIN_LPA: optionalNumber(),
-  NAUKRI_JOB_AGE_DAYS: optionalNumber(),
+  NAUKRI_JOB_AGE_DAYS: optionalInt(),
   NAUKRI_MAX_PAGES: intOr(3),
   NAUKRI_EXCLUDE_TITLE_KEYWORDS: csv,
   NAUKRI_EXCLUDE_COMPANIES: csv,

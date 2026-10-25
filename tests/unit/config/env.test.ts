@@ -40,6 +40,16 @@ describe('parseConfig', () => {
     expect(c.dashboardPort).toBe(3000);
   });
 
+  it('rejects a fractional number of experience years', () => {
+    expect(problemsOf({ ...base, NAUKRI_EXPERIENCE_YEARS: '1.5' })).toEqual([
+      expect.stringContaining('NAUKRI_EXPERIENCE_YEARS'),
+    ]);
+  });
+
+  it('rejects a negative job age filter', () => {
+    expect(problemsOf({ ...base, NAUKRI_JOB_AGE_DAYS: '-1' })).toEqual([expect.stringContaining('NAUKRI_JOB_AGE_DAYS')]);
+  });
+
   it('splits comma-separated lists and trims entries', () => {
     const c = parseConfig({ ...base, NAUKRI_KEYWORDS: ' react , node ,', NAUKRI_LOCATIONS: 'Bengaluru, Remote' });
     expect(c.naukri.filters.keywords).toEqual(['react', 'node']);
