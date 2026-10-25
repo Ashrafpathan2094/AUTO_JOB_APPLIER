@@ -81,4 +81,6 @@ export interface QaRecord {
   question: Question;
   answer: Answer;
   at: string;
+  /** True when the portal would not take this answer. A rejected answer is never reused from the cache. */
+  rejected?: boolean;
 }

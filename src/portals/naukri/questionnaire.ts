@@ -427,6 +427,13 @@ async function waitForProgress(page: Page, previousCount: number, timeoutMs: num
   return progress ?? 'timeout';
 }
 
+/** Marks the latest answer as rejected: the drawer would not take it, so it must not be reused from the cache. */
+function withLastRejected(qa: QaPair[]): QaPair[] {
+  const lastPair = qa.at(-1);
+  if (lastPair) qa[qa.length - 1] = { ...lastPair, rejected: true };
+  return qa;
+}
+
 interface AnsweredQuestion {
   key: string;
   /** The options of the read that was answered, in the order the answer's option indexes refer to. */
@@ -467,7 +474,8 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
       // The drawer shows the question we just answered: retry the same answer once, without asking the answerer again.
       if (last.retried) {
         options.log?.warn('naukri: the drawer still shows the same question after the retry');
-        return { end: 'fill_not_accepted', qa };
+        // The answer being retried is always the latest one recorded.
+        return { end: 'fill_not_accepted', qa: withLastRejected(qa) };
       }
       options.log?.warn('naukri: the drawer shows the same question again, retrying the fill once');
       last.retried = true;
@@ -492,7 +500,7 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
       await fillAnswer(page, read, answer);
     } catch (err) {
       options.log?.warn(`naukri: could not fill the answer: ${describeFailure(err)}`);
-      return { end: 'fill_not_accepted', qa };
+      return { end: 'fill_not_accepted', qa: withLastRejected(qa) };
     }
     if (options.dryRun) return { end: 'dry_run', qa };
 

@@ -2,9 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { CacheAnswerer } from '../../../src/answering/cache-answerer';
 import { parseConfig } from '../../../src/config/env';
 import { createLogger } from '../../../src/core/logger';
-import type { ApplicationRecord, JobRef, QaRecord, QuestionAnswerer, SearchFilters } from '../../../src/core/types';
+import type { ApplicationRecord, JobRef, QaRecord, Question, QuestionAnswerer, SearchFilters } from '../../../src/core/types';
 import type { ApplyOutcome, Portal } from '../../../src/portals/portal';
 import { exclusionReason, makeRunId, runApply, type RunDeps } from '../../../src/runner/run';
 import { ApplicationStore } from '../../../src/storage/application-store';
@@ -457,5 +458,41 @@ describe('runApply in a dry run', () => {
     expect(s.applications.map((r) => [r.id, r.status, r.dryRun])).toEqual([['naukri:1', 'applied', true]]);
     expect(errors.join('\n')).toContain('dry run submitted an application');
     expect(errors.join('\n')).toContain('React Dev at Acme');
+  });
+});
+
+describe('runApply with an answer the drawer rejected', () => {
+  const name: Question = { key: 'k-name', text: 'Your name?', type: 'text', required: true };
+  const ctc: Question = { key: 'k-ctc', text: 'Expected CTC in lakhs?', type: 'number', required: true };
+  const notTaken: ApplyOutcome = {
+    status: 'failed',
+    reason: 'fill_not_accepted',
+    submitAttempted: true,
+    qa: [
+      { question: name, answer: { text: 'Asha', source: 'rule' } },
+      { question: ctc, answer: { text: 'ten', source: 'ai', confidence: 0.9 }, rejected: true },
+    ],
+  };
+
+  it('writes the rejected answer as rejected and reports its question to onRejectedAnswer', async () => {
+    const portal = new FakePortal([job('1')], { '1': notTaken });
+    const s = stores();
+    const reported: Question[] = [];
+    await runApply(deps(portal, config(), s, { onRejectedAnswer: (question) => void reported.push(question) }));
+    expect(s.qa.map((r) => [r.question.key, r.rejected])).toEqual([
+      ['k-name', undefined],
+      ['k-ctc', true],
+    ]);
+    expect(reported).toEqual([ctc]);
+  });
+
+  it('lets the in-run cache forget the rejected answer, so the next job asks again instead of replaying it', async () => {
+    const cache = new CacheAnswerer(new Map(), 0.6);
+    // As the apply command's answerer does with every answer a tier gives.
+    cache.remember(ctc, { text: 'ten', source: 'ai', confidence: 0.9 });
+    expect(await cache.answer(ctc, { job: job('2') })).toMatchObject({ kind: 'answer' });
+    const portal = new FakePortal([job('1')], { '1': notTaken });
+    await runApply(deps(portal, config(), stores(), { onRejectedAnswer: (question) => cache.forget(question.key) }));
+    expect(await cache.answer(ctc, { job: job('2') })).toBeUndefined();
   });
 });

@@ -1,7 +1,7 @@
 import type { Config } from '../config/env';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
-import type { ApplicationRecord, JobRef, QuestionAnswerer } from '../core/types';
+import type { ApplicationRecord, JobRef, Question, QuestionAnswerer } from '../core/types';
 import { DRY_RUN_REASON, type ApplyOutcome, type Portal } from '../portals/portal';
 import type { ApplicationStore } from '../storage/application-store';
 import type { QaStore } from '../storage/qa-store';
@@ -17,6 +17,11 @@ export interface RunDeps {
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
   shouldStop?: () => boolean;
+  /**
+   * Called with each question whose answer the portal rejected, after its record is written. The apply command uses it
+   * to drop that answer from the in-run answer cache, so the question is asked again instead of replayed.
+   */
+  onRejectedAnswer?: (question: Question) => void;
 }
 
 export interface RunSummary {
@@ -107,7 +112,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       };
       await deps.applications.append(record);
       for (const pair of outcome.qa) {
-        await deps.qaStore.append({ applicationId, runId, question: pair.question, answer: pair.answer, at: finishedAt });
+        const { question, answer } = pair;
+        await deps.qaStore.append({ applicationId, runId, question, answer, at: finishedAt, ...(pair.rejected ? { rejected: true } : {}) });
+        if (pair.rejected) deps.onRejectedAnswer?.(question);
       }
 
       summary[outcome.status] += 1;

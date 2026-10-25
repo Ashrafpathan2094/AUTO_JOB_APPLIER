@@ -6,6 +6,8 @@ export const DRY_RUN_REASON = 'dry_run';
 export interface QaPair {
   question: Question;
   answer: Answer;
+  /** True when the drawer would not take this answer (the questionnaire ended with fill_not_accepted on it). */
+  rejected?: boolean;
 }
 
 export interface ApplyOutcome {

@@ -21,6 +21,11 @@ export class CacheAnswerer implements Answerer {
     });
   }
 
+  /** Drops the answer held for a question key, so the question goes to the other tiers again: the portal rejected it. */
+  forget(key: string): void {
+    this.latestByKey.delete(key);
+  }
+
   async answer(question: Question, _context: AnswerContext): Promise<AnswerResult | undefined> {
     const previous = this.latestByKey.get(question.key);
     if (!previous) return undefined;

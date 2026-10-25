@@ -93,7 +93,17 @@ export async function run(): Promise<void> {
     log.warn('interrupt received, finishing the current job before stopping');
   });
 
-  const summary = await runApply({ config, portal, answer, applications, qaStore, log, shouldStop: () => interrupted });
+  const summary = await runApply({
+    config,
+    portal,
+    answer,
+    applications,
+    qaStore,
+    log,
+    shouldStop: () => interrupted,
+    // A rejected answer must not be replayed from the cache for the next job that asks the same question.
+    onRejectedAnswer: (question) => cache.forget(question.key),
+  });
   console.log('');
   console.log(`Run ${summary.runId}${config.run.dryRun ? ' (dry run)' : ''}: applied ${summary.applied}, skipped ${summary.skipped}, failed ${summary.failed}`);
   if (summary.stoppedBecause) console.log(`Stopped: ${summary.stoppedBecause}`);

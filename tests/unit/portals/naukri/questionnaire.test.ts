@@ -793,6 +793,43 @@ describe('runQuestionnaire', () => {
     });
   });
 
+  describe('rejected answers', () => {
+    it('marks the answer the drawer would not take as rejected, and only that one', async () => {
+      // The first answer is taken; the second question is asked again after its answer and again after the retry.
+      await load(
+        drawer('Your name?', TEXT_BOX + SEND),
+        onSend(
+          "document.querySelector('.textArea').textContent = ''; " +
+            `if (window.sends === 1) { ${addMessage('Expected CTC in lakhs?')} return; } ${addMessage('Expected CTC in lakhs?')}`,
+        ),
+      );
+      const { asked, answer } = recorder((question) => rule({ text: question.text.startsWith('Your') ? 'Asha' : 'ten' }));
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 800 });
+      expect(result.end).toBe('fill_not_accepted');
+      expect(asked.map((q) => q.text)).toEqual(['Your name?', 'Expected CTC in lakhs?']);
+      expect(result.qa.map((pair) => [pair.question.text, pair.answer.text, pair.rejected])).toEqual([
+        ['Your name?', 'Asha', undefined],
+        ['Expected CTC in lakhs?', 'ten', true],
+      ]);
+    });
+
+    it('marks an answer that could not be filled as rejected', async () => {
+      await load(drawer('Pick one?', group('radio', ['A', 'B']) + SEND), onSend(''));
+      const { answer } = recorder(() => rule({ optionIndexes: [5] }));
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 400 });
+      expect(result.end).toBe('fill_not_accepted');
+      expect(result.qa.map((pair) => pair.rejected)).toEqual([true]);
+    });
+
+    it('marks nothing as rejected when every answer is taken', async () => {
+      await load(drawer('Your name?', TEXT_BOX + SEND), onSend(SHOW_SUCCESS));
+      const { answer } = recorder(() => rule({ text: 'Asha' }));
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 800 });
+      expect(result.end).toBe('success');
+      expect(result.qa.map((pair) => pair.rejected)).toEqual([undefined]);
+    });
+  });
+
   describe('failed fills', () => {
     it('ends with fill_not_accepted and keeps the qa so far when a text answer has no text', async () => {
       await load(drawer('Your name?', TEXT_BOX + SEND), onSend(''));
