@@ -1,0 +1,141 @@
+import type { Config } from '../config/env';
+import type { Logger } from '../core/logger';
+import type { ApplicationRecord, JobRef, QuestionAnswerer } from '../core/types';
+import type { ApplyOutcome, Portal } from '../portals/portal';
+import type { ApplicationStore } from '../storage/application-store';
+import type { QaStore } from '../storage/qa-store';
+import { randomDelayMs, sleep } from './delays';
+
+export interface RunDeps {
+  config: Config;
+  portal: Portal;
+  answer: QuestionAnswerer;
+  applications: Pick<ApplicationStore, 'append' | 'appliedIds'>;
+  qaStore: Pick<QaStore, 'append'>;
+  log: Logger;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => Date;
+  shouldStop?: () => boolean;
+}
+
+export interface RunSummary {
+  runId: string;
+  applied: number;
+  skipped: number;
+  failed: number;
+  stoppedBecause?: string;
+}
+
+export function makeRunId(now: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `${date}-${time}`;
+}
+
+export function exclusionReason(job: JobRef, excludeTitleKeywords: string[], excludeCompanies: string[]): string | undefined {
+  const title = job.title.toLowerCase();
+  const company = job.company.toLowerCase();
+  const titleHit = excludeTitleKeywords.find((k) => title.includes(k.toLowerCase()));
+  if (titleHit) return `excluded_title:${titleHit}`;
+  const companyHit = excludeCompanies.find((c) => company.includes(c.toLowerCase()));
+  if (companyHit) return `excluded_company:${companyHit}`;
+  return undefined;
+}
+
+export async function runApply(deps: RunDeps): Promise<RunSummary> {
+  const { config, portal, log } = deps;
+  const now = deps.now ?? (() => new Date());
+  const wait = deps.sleep ?? sleep;
+  const runId = makeRunId(now());
+  const summary: RunSummary = { runId, applied: 0, skipped: 0, failed: 0 };
+  const cap = config.run.maxApplicationsPerRun;
+  const applied = await deps.applications.appliedIds(portal.id);
+  let countedTowardCap = 0;
+  let consecutiveFailures = 0;
+
+  log.info(`run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, ${applied.size} jobs already applied`);
+
+  try {
+    await portal.ensureLoggedIn();
+    for await (const job of portal.search(config.naukri.filters)) {
+      if (countedTowardCap >= cap) {
+        summary.stoppedBecause = 'cap reached';
+        break;
+      }
+      if (deps.shouldStop?.()) {
+        summary.stoppedBecause = 'interrupted';
+        break;
+      }
+      if (applied.has(job.id)) {
+        log.debug(`skip ${job.id}: applied in an earlier run`);
+        continue;
+      }
+
+      const excluded = exclusionReason(job, config.naukri.excludeTitleKeywords, config.naukri.excludeCompanies);
+      const startedAt = now().toISOString();
+      let outcome: ApplyOutcome;
+      if (excluded) {
+        outcome = { status: 'skipped', reason: excluded, qa: [] };
+      } else {
+        log.info(`applying: ${job.title} at ${job.company} (${job.id})`);
+        try {
+          outcome = await portal.apply(job, deps.answer, { runId });
+        } catch (err) {
+          outcome = { status: 'failed', reason: `unexpected error: ${err instanceof Error ? err.message : String(err)}`, qa: [] };
+        }
+      }
+      const finishedAt = now().toISOString();
+
+      const applicationId = `${portal.id}:${job.id}`;
+      const record: ApplicationRecord = {
+        id: applicationId,
+        runId,
+        portal: portal.id,
+        job,
+        status: outcome.status,
+        reason: outcome.reason,
+        questionsAsked: outcome.qa.length,
+        dryRun: config.run.dryRun,
+        startedAt,
+        finishedAt,
+        screenshot: outcome.screenshot,
+      };
+      await deps.applications.append(record);
+      for (const pair of outcome.qa) {
+        await deps.qaStore.append({ applicationId, runId, question: pair.question, answer: pair.answer, at: finishedAt });
+      }
+
+      summary[outcome.status] += 1;
+      log.info(`${outcome.status}: ${job.title} at ${job.company}${outcome.reason ? ` (${outcome.reason})` : ''}`);
+
+      if (outcome.status === 'applied') applied.add(job.id);
+      if (outcome.status === 'applied' || outcome.reason === 'dry_run') countedTowardCap += 1;
+
+      if (outcome.status === 'failed') {
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= config.run.maxConsecutiveFailures) {
+          summary.stoppedBecause = `${consecutiveFailures} consecutive failures, Naukri selectors may have changed`;
+          log.error(`run ${runId}: ${summary.stoppedBecause}`);
+          break;
+        }
+      } else {
+        consecutiveFailures = 0;
+      }
+
+      if (outcome.stopRequested) {
+        summary.stoppedBecause = 'stopped by user';
+        break;
+      }
+      if (!excluded) await wait(randomDelayMs(config.run.minDelayMs, config.run.maxDelayMs));
+    }
+  } finally {
+    await portal.close();
+  }
+
+  log.info(
+    `run ${runId}: applied ${summary.applied}, skipped ${summary.skipped}, failed ${summary.failed}` +
+      (summary.stoppedBecause ? `, stopped: ${summary.stoppedBecause}` : ''),
+  );
+  return summary;
+}
