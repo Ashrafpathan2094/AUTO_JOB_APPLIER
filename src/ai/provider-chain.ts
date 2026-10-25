@@ -123,7 +123,6 @@ export class ProviderChain {
 
   private async attempt(provider: AiProviderConfig, messages: ChatMessage[], options: CompleteOptions): Promise<ChatResult> {
     const entry = this.entry(provider.name);
-    const now = this.now();
     entry.totals.calls += 1;
     let text = '';
     let failure: ProviderError | undefined;
@@ -139,8 +138,9 @@ export class ProviderChain {
           ? err
           : new ProviderError(provider.name, 'transient', err instanceof Error ? err.message : String(err));
     }
+    const settledAt = this.now();
     if (failure) {
-      this.recordFailure(provider.name, entry, failure, now);
+      this.recordFailure(provider.name, entry, failure, settledAt);
       await this.persist();
       this.opts.log?.warn(`ai: ${provider.name} failed (${failure.kind}): ${failure.message}`);
       throw failure;
@@ -148,7 +148,7 @@ export class ProviderChain {
     entry.totals.successes += 1;
     entry.consecutiveRateLimits = 0;
     entry.cooldownUntil = null;
-    entry.lastSuccessAt = now.toISOString();
+    entry.lastSuccessAt = settledAt.toISOString();
     await this.persist();
     this.opts.log?.debug(`ai: ${provider.name} answered`);
     return { text, provider: provider.name, model: provider.model };

@@ -1,17 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { cooldownSeconds, ProviderChain } from '../../../src/ai/provider-chain';
 import type { ProviderStateFile, ProviderStatePersistence } from '../../../src/ai/provider-state';
 import { AllProvidersExhausted, ProviderError, type ChatClient, type ProviderErrorKind } from '../../../src/ai/types';
 import type { AiProviderConfig } from '../../../src/config/env';
+import type { Logger } from '../../../src/core/logger';
 
-type Scripted = string | ProviderError;
+type Scripted = string | ProviderError | (() => string | ProviderError);
 
 class FakeClient implements ChatClient {
   calls: string[] = [];
   constructor(private readonly script: Record<string, Scripted[]>) {}
   async complete(provider: AiProviderConfig): Promise<string> {
     this.calls.push(provider.name);
-    const next = this.script[provider.name]?.shift();
+    const scripted = this.script[provider.name]?.shift();
+    const next = typeof scripted === 'function' ? scripted() : scripted;
     if (next === undefined) throw new ProviderError(provider.name, 'transient', 'no scripted reply');
     if (next instanceof ProviderError) throw next;
     return next;
@@ -40,13 +42,14 @@ const fail = (name: string, kind: ProviderErrorKind, retryAfterSeconds?: number)
   new ProviderError(name, kind, kind, undefined, retryAfterSeconds);
 const messages = [{ role: 'user' as const, content: 'hi' }];
 
-async function makeChain(script: Record<string, Scripted[]>, clock = { now: new Date('2026-10-25T10:00:00Z') }, store = new MemoryStore()) {
+async function makeChain(script: Record<string, Scripted[]>, clock = { now: new Date('2026-10-25T10:00:00Z') }, store = new MemoryStore(), log?: Logger) {
   const client = new FakeClient(script);
   const chain = new ProviderChain(providers, client, store, {
     baseCooldownSeconds: 60,
     maxCooldownSeconds: 3600,
     timeoutMs: 1000,
     now: () => clock.now,
+    log,
   });
   await chain.init();
   return { chain, client, store, clock };
@@ -175,9 +178,13 @@ describe('ProviderChain', () => {
   });
 
   it('a save failure does not discard a successful reply', async () => {
-    const { chain, client } = await makeChain({ groq: ['hello'] }, undefined, new FailingSaveStore());
+    const warn = vi.fn();
+    const log: Logger = { level: 'debug', debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() };
+    const { chain, client } = await makeChain({ groq: ['hello'] }, undefined, new FailingSaveStore(), log);
     expect(await chain.complete(messages)).toEqual({ text: 'hello', provider: 'groq', model: 'groq-model' });
     expect(client.calls).toEqual(['groq']);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not save provider state'));
   });
 
   it('a save failure does not mask a provider error', async () => {
@@ -191,5 +198,19 @@ describe('ProviderChain', () => {
     const error = await chain.complete(messages).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(AllProvidersExhausted);
     expect((error as Error).message).not.toContain('undefined');
+  });
+
+  it('anchors the cooldown to when the failed call settled, not when it started', async () => {
+    const clock = { now: new Date('2026-10-25T10:00:00Z') };
+    const timesOut = () => {
+      clock.now = new Date('2026-10-25T10:00:30Z');
+      return fail('groq', 'transient');
+    };
+    const { chain, client, store } = await makeChain({ groq: [timesOut], gemini: ['g1', 'g2'] }, clock);
+    await chain.complete(messages);
+    expect(store.state.providers.groq.cooldownUntil).toBe('2026-10-25T10:01:00.000Z');
+    clock.now = new Date('2026-10-25T10:00:45Z');
+    expect((await chain.complete(messages)).text).toBe('g2');
+    expect(client.calls).toEqual(['groq', 'gemini', 'gemini']);
   });
 });
