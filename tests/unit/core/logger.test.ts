@@ -35,6 +35,13 @@ describe('createLogger', () => {
     expect(message).toMatch(/^x +y$/);
   });
 
+  it('keeps the newline in a multi-line string argument', () => {
+    const s = sink();
+    createLogger('debug', s).info('first line\nsecond line');
+    const [, message] = s.info.mock.calls[0];
+    expect(message).toBe('first line\nsecond line');
+  });
+
   it('leaves non-string arguments untouched', () => {
     const s = sink();
     const detail = { note: 'kept' };

@@ -19,6 +19,17 @@ describe('stripTerminalControls', () => {
     expect(cleaned).toMatch(/^a +b +c +d +e +f$/);
   });
 
+  it('keeps newline and tab so multi-line text stays readable', () => {
+    expect(stripTerminalControls('a\nb\tc')).toBe('a\nb\tc');
+  });
+
+  it('replaces carriage return and the other C0 bytes around the kept newline and tab', () => {
+    const afterCarriageReturn = stripTerminalControls('a\rb');
+    expect(afterCarriageReturn).not.toContain('\r');
+    expect(afterCarriageReturn).toMatch(/^a +b$/);
+    expect(stripTerminalControls('a\u0008b\u000bc\u000cd\u001be')).toMatch(/^a +b +c +d +e$/);
+  });
+
   it('leaves plain text unchanged and neither collapses whitespace nor truncates', () => {
     expect(stripTerminalControls('Plain text, 100% fine: yes/no?')).toBe('Plain text, 100% fine: yes/no?');
     expect(stripTerminalControls('two  spaces')).toBe('two  spaces');
