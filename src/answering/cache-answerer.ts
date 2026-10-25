@@ -22,7 +22,7 @@ export class CacheAnswerer implements Answerer {
       const options = question.options ?? [];
       const chosenTexts = (previous.answer.optionIndexes ?? []).map((i) => normalizeText(previousOptions[i] ?? ''));
       const indexes = chosenTexts.map((text) => options.findIndex((option) => normalizeText(option) === text));
-      if (chosenTexts.length === 0 || indexes.some((i) => i < 0)) return undefined;
+      if (chosenTexts.length === 0 || chosenTexts.some((t) => !t) || indexes.some((i) => i < 0)) return undefined;
       return { kind: 'answer', answer: { optionIndexes: indexes, source: 'cache' } };
     }
 

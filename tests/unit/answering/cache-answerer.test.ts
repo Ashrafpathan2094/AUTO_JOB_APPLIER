@@ -36,4 +36,10 @@ describe('CacheAnswerer', () => {
     expect(await new CacheAnswerer(cache, 0.6).answer(different, context)).toBeUndefined();
     expect(await new CacheAnswerer(new Map(), 0.6).answer(choice, context)).toBeUndefined();
   });
+
+  it('falls through when a cached index is out of range and would map to a blank option', async () => {
+    const cache = new Map([[choice.key, record(choice, { optionIndexes: [5], source: 'rule' })]]);
+    const withBlank: Question = { ...choice, options: ['', 'A', 'B'] };
+    expect(await new CacheAnswerer(cache, 0.6).answer(withBlank, context)).toBeUndefined();
+  });
 });

@@ -17,7 +17,8 @@ export function matchOption(options: string[], answer: string): number | undefin
   const normalized = options.map(normalizeText);
   const exact = normalized.findIndex((option) => option === wanted);
   if (exact >= 0) return exact;
-  const contained = normalized.findIndex((option) => wholeWord(wanted).test(option) || wholeWord(option).test(wanted));
+  const wantedWord = wholeWord(wanted);
+  const contained = normalized.findIndex((option) => option !== '' && (wantedWord.test(option) || wholeWord(option).test(wanted)));
   return contained >= 0 ? contained : undefined;
 }
 
