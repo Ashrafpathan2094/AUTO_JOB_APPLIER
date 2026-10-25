@@ -14,8 +14,10 @@ import {
 import { SessionLostError } from '../../../../src/portals/naukri/page-state';
 import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
 import { fixturePath, hasFixture, loadFixture, useBrowser } from '../../../helpers/browser';
+import { useLoginServer } from '../../../helpers/login-server';
 
 const getPage = useBrowser();
+const getLoginUrl = useLoginServer();
 const filters: SearchFilters = { keywords: ['react developer'], locations: ['Bengaluru', 'Remote'], maxPages: 2 };
 
 describe('slugify', () => {
@@ -239,15 +241,13 @@ describe('loadSearchPage', () => {
   it('throws SessionLostError when the search redirects to the login page', async () => {
     const page = getPage();
     const searchUrl = buildSearchUrl('react', { keywords: ['react'], locations: [], maxPages: 1 }, 1);
+    // The redirect goes to the local login page: a redirect target is not routed, so naukri.com would be reached for real.
     await page.route('https://www.naukri.com/**', (route) => {
-      const url = route.request().url();
-      if (url === searchUrl) return route.fulfill({ status: 302, headers: { location: NAUKRI_URLS.login } });
-      if (url === NAUKRI_URLS.login) {
-        return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body><p>Log in</p></body></html>' });
-      }
+      if (route.request().url() === searchUrl) return route.fulfill({ status: 302, headers: { location: getLoginUrl() } });
       return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
     });
     await expect(loadSearchPage(page, searchUrl, { captureTimeoutMs: 200 })).rejects.toBeInstanceOf(SessionLostError);
+    expect(page.url()).toBe(getLoginUrl());
   });
 
   it('returns the jobs from the captured search API response', async () => {

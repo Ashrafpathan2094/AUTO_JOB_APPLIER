@@ -11,11 +11,12 @@ import {
   outcomeFromQuestionnaire,
   SessionLostError,
 } from '../../../../src/portals/naukri/apply';
-import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
 import { DRY_RUN_REASON } from '../../../../src/portals/portal';
 import { fixtureFileUrl, hasFixture, useBrowser } from '../../../helpers/browser';
+import { useLoginServer } from '../../../helpers/login-server';
 
 const getPage = useBrowser();
+const getLoginUrl = useLoginServer();
 const answer: QuestionAnswerer = async () => ({ kind: 'unanswered' });
 let dir: string;
 beforeEach(async () => {
@@ -180,13 +181,10 @@ describe('applyToJob', () => {
 
   it('throws a login SessionLostError and keeps the login page open when the job redirects to login', async () => {
     const page = getPage();
+    // The redirect goes to the local login page: a redirect target is not routed, so naukri.com would be reached for real.
     await page.route('https://www.naukri.com/**', (route) => {
-      const url = route.request().url();
-      if (url === 'https://www.naukri.com/job-listings-x-9') {
-        return route.fulfill({ status: 302, headers: { location: NAUKRI_URLS.login } });
-      }
-      if (url === NAUKRI_URLS.login) {
-        return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body><p>Log in</p></body></html>' });
+      if (route.request().url() === 'https://www.naukri.com/job-listings-x-9') {
+        return route.fulfill({ status: 302, headers: { location: getLoginUrl() } });
       }
       return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
     });
@@ -194,7 +192,7 @@ describe('applyToJob', () => {
     const error = await rejectionOf(applyToJob(page, job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 }));
     expect(error).toBeInstanceOf(SessionLostError);
     expect(error).toMatchObject({ kind: 'login' });
-    expect(page.url()).toBe(NAUKRI_URLS.login);
+    expect(page.url()).toBe(getLoginUrl());
   });
 });
 
