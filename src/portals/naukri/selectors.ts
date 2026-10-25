@@ -1,6 +1,7 @@
 export const NAUKRI_URLS = {
   home: 'https://www.naukri.com/',
   login: 'https://www.naukri.com/nlogin/login',
+  loginPath: '/nlogin/',
   /** Substring of the XHR Naukri's search page calls for results. */
   searchApiPath: '/jobapi/v3/search',
   /** Substring that every Naukri job API request URL contains. The spike filters on it. */

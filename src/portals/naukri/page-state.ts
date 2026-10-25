@@ -1,5 +1,5 @@
 import type { Page } from 'playwright';
-import { SELECTORS, TEXT } from './selectors';
+import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
 
 export type JobPageState = 'already_applied' | 'external_apply' | 'no_apply_button' | 'can_apply';
 
@@ -12,7 +12,7 @@ async function firstVisible(page: Page, selector: string): Promise<boolean> {
 }
 
 export function isLoginRedirect(url: string): boolean {
-  return /\/nlogin\//i.test(url);
+  return url.toLowerCase().includes(NAUKRI_URLS.loginPath);
 }
 
 export async function isCaptchaVisible(page: Page): Promise<boolean> {
