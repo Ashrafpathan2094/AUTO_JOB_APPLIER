@@ -1,7 +1,27 @@
 import { CHOICE_TYPES, type Answer, type AnswerContext, type AnswerResult, type Question } from '../core/types';
 import type { Answerer } from './types';
 
+/**
+ * Asks the operator one question and resolves with the raw line they typed.
+ * It must reject when input closes (for example at end of stdin), so the answerer can stop instead of waiting forever.
+ */
 export type PromptFn = (text: string) => Promise<string>;
+
+const MAX_INVALID_REPLIES = 5;
+const MAX_DISPLAY_LENGTH = 300;
+const ANSI_CSI_SEQUENCE = /\u001b\[[0-?]*[ -\/]*[@-~]/g;
+const UNSAFE_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * Makes scraped text safe to print: escape sequences and control or bidi override characters become spaces,
+ * whitespace is collapsed, and text longer than 300 characters is cut to 300 and followed by an ellipsis.
+ */
+export function sanitizeForTerminal(text: string): string {
+  const cleaned = text.replace(ANSI_CSI_SEQUENCE, ' ').replace(UNSAFE_CHARACTERS, ' ').replace(/\s+/g, ' ').trim();
+  const characters = [...cleaned];
+  if (characters.length <= MAX_DISPLAY_LENGTH) return cleaned;
+  return `${characters.slice(0, MAX_DISPLAY_LENGTH).join('')}\u2026`;
+}
 
 export function parseHumanInput(raw: string, question: Question): Pick<Answer, 'optionIndexes' | 'text'> | undefined {
   const input = raw.trim();
@@ -33,18 +53,30 @@ export class HumanAnswerer implements Answerer {
 
     this.out('');
     this.out('The bot could not answer this question:');
-    this.out(`  ${question.text}`);
+    this.out(`  ${sanitizeForTerminal(question.text)}`);
     const isChoice = CHOICE_TYPES.has(question.type);
-    if (isChoice) (question.options ?? []).forEach((option, i) => this.out(`  ${i + 1}. ${option}`));
+    if (isChoice) (question.options ?? []).forEach((option, i) => this.out(`  ${i + 1}. ${sanitizeForTerminal(option)}`));
     const hint = isChoice ? (question.type === 'multi' ? 'option numbers separated by commas' : 'one option number') : 'your answer';
 
+    let invalid = 0;
     for (;;) {
-      const raw = await this.prompt(`Type ${hint}, s to skip this job, or q to stop after this job: `);
+      let raw: string;
+      try {
+        raw = await this.prompt(`Type ${hint}, s to skip this job, or q to stop after this job: `);
+      } catch {
+        this.out('Input closed, stopping after this job.');
+        return { kind: 'stop_run' };
+      }
       const command = raw.trim().toLowerCase();
       if (command === 's') return { kind: 'skip_job' };
       if (command === 'q') return { kind: 'stop_run' };
       const parsed = parseHumanInput(raw, question);
       if (parsed) return { kind: 'answer', answer: { ...parsed, source: 'human' } };
+      invalid += 1;
+      if (invalid >= MAX_INVALID_REPLIES) {
+        this.out('Too many invalid answers, skipping this job.');
+        return { kind: 'skip_job' };
+      }
       this.out('That answer is not valid for this question, try again.');
     }
   }

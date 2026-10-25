@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HumanAnswerer, parseHumanInput } from '../../../src/answering/human-answerer';
+import { HumanAnswerer, parseHumanInput, sanitizeForTerminal } from '../../../src/answering/human-answerer';
 import type { Question } from '../../../src/core/types';
 
 const context = { job: { portal: 'naukri' as const, id: '1', title: 'Dev', company: 'Co', url: 'https://x' } };
@@ -13,7 +13,9 @@ function scripted(...replies: string[]) {
   const prompts: string[] = [];
   const prompt = async (p: string) => {
     prompts.push(p);
-    return queue.shift() ?? '';
+    const reply = queue.shift();
+    if (reply === undefined) throw new Error('input closed');
+    return reply;
   };
   return { prompt, prompts };
 }
@@ -64,5 +66,64 @@ describe('HumanAnswerer', () => {
   it('maps s and q to skip and stop', async () => {
     expect(await new HumanAnswerer(scripted('s').prompt, true, () => {}).answer(text, context)).toEqual({ kind: 'skip_job' });
     expect(await new HumanAnswerer(scripted('Q').prompt, true, () => {}).answer(text, context)).toEqual({ kind: 'stop_run' });
+  });
+});
+
+describe('HumanAnswerer input limits', () => {
+  it('stops the run when the prompt rejects because input closed', async () => {
+    const lines: string[] = [];
+    const closed = async () => {
+      throw new Error('input closed');
+    };
+    const result = await new HumanAnswerer(closed, true, (l) => lines.push(l)).answer(text, context);
+    expect(result).toEqual({ kind: 'stop_run' });
+    expect(lines).toContain('Input closed, stopping after this job.');
+  });
+
+  it('skips the job after five invalid replies in a row', async () => {
+    const lines: string[] = [];
+    const { prompt, prompts } = scripted('9', '9', '9', '9', '9', '1');
+    const result = await new HumanAnswerer(prompt, true, (l) => lines.push(l)).answer(single, context);
+    expect(result).toEqual({ kind: 'skip_job' });
+    expect(prompts).toHaveLength(5);
+    expect(lines).toContain('Too many invalid answers, skipping this job.');
+  });
+});
+
+describe('sanitizeForTerminal', () => {
+  it('removes escape sequences so the text reads as plain words', () => {
+    const cleaned = sanitizeForTerminal('a\u001b[2Jb');
+    expect(cleaned).not.toContain('\u001b');
+    expect(cleaned).toBe('a b');
+  });
+
+  it('replaces other control and bidi override characters, collapses whitespace and trims', () => {
+    expect(sanitizeForTerminal('  one\t\ttwo\u0007\n\u202ethree\u2069  ')).toBe('one two three');
+  });
+
+  it('truncates to 300 characters and appends an ellipsis', () => {
+    expect(sanitizeForTerminal('x'.repeat(300))).toBe('x'.repeat(300));
+    expect(sanitizeForTerminal('x'.repeat(400))).toBe(`${'x'.repeat(300)}\u2026`);
+  });
+});
+
+describe('HumanAnswerer terminal output', () => {
+  it('prints scraped question text without the escape sequence', async () => {
+    const lines: string[] = [];
+    const { prompt } = scripted('1');
+    const hostile: Question = { ...single, text: 'Notice?\u001b[2J' };
+    await new HumanAnswerer(prompt, true, (l) => lines.push(l)).answer(hostile, context);
+    expect(lines.join('\n')).not.toContain('\u001b[2J');
+    expect(lines).toContain('  Notice?');
+  });
+
+  it('prints scraped option labels without control characters and keeps the answer index', async () => {
+    const lines: string[] = [];
+    const { prompt } = scripted('1');
+    const hostile: Question = { ...single, options: ['Immediate\u001b[31m', '30 days'] };
+    const result = await new HumanAnswerer(prompt, true, (l) => lines.push(l)).answer(hostile, context);
+    expect(lines.join('\n')).not.toContain('\u001b');
+    expect(lines).toContain('  1. Immediate');
+    expect(result).toEqual({ kind: 'answer', answer: { optionIndexes: [0], source: 'human' } });
   });
 });

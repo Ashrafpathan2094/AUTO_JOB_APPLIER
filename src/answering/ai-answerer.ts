@@ -30,10 +30,14 @@ export class AiAnswerer implements Answerer {
     for (let attempt = 0; attempt < MAX_PROVIDERS_PER_QUESTION; attempt += 1) {
       let first: ChatResult;
       try {
-        first = await this.chain.complete(messages, { exclude });
+        first = await this.chain.complete(messages, { exclude: [...exclude] });
       } catch (err) {
         if (err instanceof AllProvidersExhausted) {
-          if (!this.warnedExhausted) {
+          // Only an empty exclude list means every provider is unavailable. After a failed correction, the
+          // exclusions alone can leave nothing to try, which says nothing about the other providers.
+          if (exclude.length > 0) {
+            this.log?.debug(`ai: no other provider could answer this question (excluded: ${exclude.join(', ')}): ${err.message}`);
+          } else if (!this.warnedExhausted) {
             this.log?.warn(`ai: every provider is unavailable, questions will fall through: ${err.message}`);
             this.warnedExhausted = true;
           }

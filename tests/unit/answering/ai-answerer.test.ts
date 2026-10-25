@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AiAnswerer, type ChainLike } from '../../../src/answering/ai-answerer';
 import { AllProvidersExhausted, type ChatMessage, type ChatResult } from '../../../src/ai/types';
 import type { Question } from '../../../src/core/types';
@@ -77,5 +77,26 @@ describe('AiAnswerer', () => {
   it('returns undefined when confidence is below the minimum', async () => {
     const chain = new FakeChain([reply('groq', '{"optionIndexes":[1],"confidence":0.3}')]);
     expect(await new AiAnswerer(chain, '', 0.6).answer(question, context)).toBeUndefined();
+  });
+});
+
+describe('AiAnswerer exhaustion warning', () => {
+  const recordingLogger = () => ({ level: 'debug' as const, debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+
+  it('warns once per run when every provider is unavailable from the start', async () => {
+    const log = recordingLogger();
+    const chain = new FakeChain([new AllProvidersExhausted('none'), new AllProvidersExhausted('none')]);
+    const answerer = new AiAnswerer(chain, '', 0.6, log);
+    expect(await answerer.answer(question, context)).toBeUndefined();
+    expect(await answerer.answer(question, context)).toBeUndefined();
+    expect(log.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not warn when a failed correction leaves no provider to retry with', async () => {
+    const log = recordingLogger();
+    const chain = new FakeChain([reply('groq', 'bad'), new AllProvidersExhausted('none')], [reply('groq', 'bad again')]);
+    expect(await new AiAnswerer(chain, '', 0.6, log).answer(question, context)).toBeUndefined();
+    expect(chain.completeCalls[1].exclude).toEqual(['groq']);
+    expect(log.warn).not.toHaveBeenCalled();
   });
 });
