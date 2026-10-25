@@ -41,4 +41,25 @@ describe('QaStore', () => {
     expect(latest.get('k1')?.answer).toEqual({ text: 'new', source: 'human' });
     expect(latest.get('k2')?.answer.text).toBe('x');
   });
+
+  it('prefers the later timestamp when precisions differ', async () => {
+    const store = new QaStore(join(dir, 'qa-log.jsonl'));
+    await store.append(qa('naukri:1', 'k1', { text: 'older', source: 'rule' }, '2026-10-25T10:00:00Z'));
+    await store.append(qa('naukri:2', 'k1', { text: 'newer', source: 'rule' }, '2026-10-25T10:00:00.500Z'));
+    expect((await store.latestByKey()).get('k1')?.answer.text).toBe('newer');
+  });
+
+  it('keeps the newest record when appends arrive out of order', async () => {
+    const store = new QaStore(join(dir, 'qa-log.jsonl'));
+    await store.append(qa('naukri:2', 'k1', { text: 'newer', source: 'rule' }, '2026-10-25T10:00:00.500Z'));
+    await store.append(qa('naukri:1', 'k1', { text: 'older', source: 'rule' }, '2026-10-25T10:00:00Z'));
+    expect((await store.latestByKey()).get('k1')?.answer.text).toBe('newer');
+  });
+
+  it('breaks equal timestamps in favour of the later record in the file', async () => {
+    const store = new QaStore(join(dir, 'qa-log.jsonl'));
+    await store.append(qa('naukri:1', 'k1', { text: 'first', source: 'rule' }, '2026-10-25T10:00:00Z'));
+    await store.append(qa('naukri:2', 'k1', { text: 'second', source: 'rule' }, '2026-10-25T10:00:00Z'));
+    expect((await store.latestByKey()).get('k1')?.answer.text).toBe('second');
+  });
 });

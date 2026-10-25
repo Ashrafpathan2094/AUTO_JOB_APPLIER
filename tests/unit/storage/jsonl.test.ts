@@ -38,4 +38,14 @@ describe('jsonl', () => {
     expect(await readJsonl(path, onBadLine)).toEqual([{ n: 1 }]);
     expect(onBadLine).toHaveBeenCalledWith('{"n":2', 2);
   });
+
+  it('starts a new line instead of gluing onto a torn last line', async () => {
+    const path = join(dir, 'log.jsonl');
+    await writeFile(path, '{"n":1}\n{"n":2', 'utf8');
+    await appendJsonl(path, { n: 3 });
+    const onBadLine = vi.fn();
+    expect(await readJsonl(path, onBadLine)).toEqual([{ n: 1 }, { n: 3 }]);
+    expect(onBadLine).toHaveBeenCalledTimes(1);
+    expect(onBadLine).toHaveBeenCalledWith('{"n":2', 2);
+  });
 });

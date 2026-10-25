@@ -27,7 +27,10 @@ export class QaStore {
     for (const record of await this.readAll()) {
       if (record.answer.source === 'cache') continue;
       const existing = latest.get(record.question.key);
-      if (!existing || existing.at <= record.at) latest.set(record.question.key, record);
+      // Ties and unparseable timestamps keep the later record in the file.
+      if (!existing || !(Date.parse(record.at) < Date.parse(existing.at))) {
+        latest.set(record.question.key, record);
+      }
     }
     return latest;
   }
