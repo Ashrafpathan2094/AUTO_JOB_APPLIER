@@ -115,7 +115,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       if (outcome.status === 'failed') {
         consecutiveFailures += 1;
         if (consecutiveFailures >= config.run.maxConsecutiveFailures) {
-          summary.stoppedBecause = `${consecutiveFailures} consecutive failures, ${portal.id} selectors may have changed`;
+          // The reason is cut to one clean line: this text is printed as it is when the run ends.
+          const last = (outcome.reason && describeFailure(outcome.reason)) || 'no reason given';
+          summary.stoppedBecause = `${consecutiveFailures} consecutive failures (last: ${last}), ${portal.id} selectors may have changed`;
           log.error(`run ${runId}: ${summary.stoppedBecause}`);
           break;
         }

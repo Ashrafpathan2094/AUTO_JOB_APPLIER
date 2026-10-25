@@ -165,12 +165,36 @@ describe('runApply', () => {
     expect(reason).not.toContain('\u001b');
   });
 
-  it('aborts after the consecutive failure limit', async () => {
+  it('aborts after the consecutive failure limit and names the last failing reason', async () => {
     const failed: ApplyOutcome = { status: 'failed', reason: 'no_outcome', qa: [] };
     const portal = new FakePortal([job('1'), job('2'), job('3')], { '1': failed, '2': failed, '3': failed });
     const summary = await runApply(deps(portal, config({ MAX_CONSECUTIVE_FAILURES: '2' })));
     expect(portal.applied).toEqual(['1', '2']);
-    expect(summary.stoppedBecause).toBe('2 consecutive failures, naukri selectors may have changed');
+    expect(summary.stoppedBecause).toBe('2 consecutive failures (last: no_outcome), naukri selectors may have changed');
+  });
+
+  it('names the last reason, not the first, when the failures differ', async () => {
+    const portal = new FakePortal([job('1'), job('2')], {
+      '1': { status: 'failed', reason: 'no_outcome', qa: [] },
+      '2': { status: 'failed', reason: 'unanswered_question', qa: [] },
+    });
+    const summary = await runApply(deps(portal, config({ MAX_CONSECUTIVE_FAILURES: '2' })));
+    expect(summary.stoppedBecause).toBe('2 consecutive failures (last: unanswered_question), naukri selectors may have changed');
+  });
+
+  it('says so when the last failure came without a reason', async () => {
+    const portal = new FakePortal([job('1')], { '1': { status: 'failed', qa: [] } });
+    const summary = await runApply(deps(portal, config({ MAX_CONSECUTIVE_FAILURES: '1' })));
+    expect(summary.stoppedBecause).toBe('1 consecutive failures (last: no reason given), naukri selectors may have changed');
+  });
+
+  it('keeps the last reason on one line, without terminal controls or a call log', async () => {
+    const portal = new FakePortal([job('1')], {
+      '1': { status: 'failed', reason: 'error: boom\u001b[31m\nCall log:\n  - fill("secret-answer-42")', qa: [] },
+    });
+    const summary = await runApply(deps(portal, config({ MAX_CONSECUTIVE_FAILURES: '1' })));
+    expect(summary.stoppedBecause).toBe('1 consecutive failures (last: error: boom), naukri selectors may have changed');
+    expect(summary.stoppedBecause).not.toContain('secret-answer-42');
   });
 
   it('resets the failure counter after a success', async () => {

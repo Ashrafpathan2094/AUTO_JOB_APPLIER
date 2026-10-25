@@ -62,8 +62,10 @@ export class HumanAnswerer implements Answerer {
       let raw: string;
       try {
         raw = await this.prompt(`Type ${hint}, s to skip this job, or q to stop after this job: `);
-      } catch {
-        this.out('Input closed, stopping after this job.');
+      } catch (err) {
+        // Ctrl+C at the prompt rejects with "interrupted"; any other rejection means the input went away.
+        const interrupted = (err instanceof Error ? err.message : String(err)).includes('interrupted');
+        this.out(interrupted ? 'Interrupted, stopping after this job.' : 'Input closed, stopping after this job.');
         return { kind: 'stop_run' };
       }
       const command = raw.trim().toLowerCase();
