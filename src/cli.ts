@@ -1,7 +1,7 @@
 type CommandModule = { run(): Promise<void> };
 
 const COMMANDS: Record<string, () => Promise<CommandModule>> = {
-  // Each entry is added by the task that implements the command.
+  'test-ai': () => import('./commands/test-ai'),
 };
 
 function usage(): string {

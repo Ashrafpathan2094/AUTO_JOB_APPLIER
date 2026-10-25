@@ -1,0 +1,68 @@
+import { join } from 'node:path';
+import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
+import { parseAnswer } from '../ai/parse-answer';
+import { buildMessages } from '../ai/prompt';
+import { ProviderChain } from '../ai/provider-chain';
+import { ProviderStateStore } from '../ai/provider-state';
+import { loadConfig } from '../config/env';
+import { createLogger } from '../core/logger';
+import { questionKey } from '../core/question-key';
+import type { Question } from '../core/types';
+
+const SAMPLE_OPTIONS = ['Immediate', '15 days', '30 days', '60 days or more'];
+
+export const SAMPLE_QUESTION: Question = {
+  key: questionKey('What is your notice period?', 'single', SAMPLE_OPTIONS),
+  text: 'What is your notice period?',
+  type: 'single',
+  options: SAMPLE_OPTIONS,
+  required: true,
+};
+
+const SAMPLE_PROFILE_YAML = ['experience:', '  totalYears: 2', '  noticePeriodDays: 30'].join('\n');
+
+export async function runTestAi(deps: { chain: ProviderChain; out: (line: string) => void }): Promise<void> {
+  const { chain, out } = deps;
+  const messages = buildMessages({
+    profileYaml: SAMPLE_PROFILE_YAML,
+    job: { title: 'Test job', company: 'Test company' },
+    question: SAMPLE_QUESTION,
+  });
+  const result = await chain.complete(messages);
+  const parsed = parseAnswer(result.text, SAMPLE_QUESTION);
+
+  out(`Provider: ${result.provider} (${result.model})`);
+  out(`Raw reply: ${result.text.trim()}`);
+  if (parsed.ok) {
+    const index = parsed.optionIndexes?.[0] ?? -1;
+    out(`Parsed: option ${index} = "${SAMPLE_OPTIONS[index]}", confidence ${parsed.confidence}`);
+  } else {
+    out(`Parse problem: ${parsed.problem}`);
+  }
+  out('');
+  out('Provider state:');
+  for (const row of chain.snapshot()) {
+    out(
+      `  ${row.provider.padEnd(12)} model=${row.model} calls=${row.calls} successes=${row.successes} rateLimits=${row.rateLimits} failures=${row.failures}` +
+        ` cooldownUntil=${row.cooldownUntil ?? '-'} disabled=${row.disabled ?? '-'}`,
+    );
+  }
+}
+
+export async function run(): Promise<void> {
+  const config = loadConfig();
+  const log = createLogger(config.run.logLevel);
+  const chain = new ProviderChain(
+    config.ai.providers,
+    new OpenAiCompatibleClient(),
+    new ProviderStateStore(join(config.run.dataDir, 'ai-state.json')),
+    {
+      baseCooldownSeconds: config.ai.baseCooldownSeconds,
+      maxCooldownSeconds: config.ai.maxCooldownSeconds,
+      timeoutMs: config.ai.timeoutMs,
+      log,
+    },
+  );
+  await chain.init();
+  await runTestAi({ chain, out: (line) => console.log(line) });
+}
