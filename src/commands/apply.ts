@@ -17,6 +17,7 @@ import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pau
 import { runApply } from '../runner/run';
 import { ApplicationStore } from '../storage/application-store';
 import { QaStore } from '../storage/qa-store';
+import { warnIfHeadless } from './headless-warning';
 
 /**
  * The answerer the portal calls for each question. A choice question with no options cannot be filled, so it is reported
@@ -63,6 +64,7 @@ export function buildAnswerTiers(deps: {
 export async function run(): Promise<void> {
   const config = loadConfig();
   const log = createLogger(config.run.logLevel);
+  warnIfHeadless(config.run.headless, log);
   const profile = loadProfile(config.profilePath);
   const dataDir = config.run.dataDir;
 

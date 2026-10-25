@@ -4,6 +4,7 @@ import { naukriPaths } from '../portals/naukri/naukri-portal';
 import { NAUKRI_URLS } from '../portals/naukri/selectors';
 import { ensureLoggedIn, isLoggedIn, launchNaukri } from '../portals/naukri/session';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
+import { warnIfHeadless } from './headless-warning';
 
 export interface CheckLoginDeps {
   config: Config;
@@ -17,9 +18,7 @@ export interface CheckLoginDeps {
 /** Opens the saved browser profile and checks the Naukri session, asking for a login when there is none. The browser is always closed. */
 export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
   const { config, log, out } = deps;
-  if (config.run.headless) {
-    log.warn('HEADLESS=true: you cannot log in manually in a headless browser. Set HEADLESS=false for the first login.');
-  }
+  warnIfHeadless(config.run.headless, log);
   const launch = deps.launch ?? launchNaukri;
   const { context, page } = await launch({ userDataDir: naukriPaths(config.run.dataDir).userDataDir, headless: config.run.headless });
   try {

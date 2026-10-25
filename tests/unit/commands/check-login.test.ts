@@ -1,6 +1,7 @@
 import type { BrowserContext, Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { checkLogin, loadCheckLoginConfig } from '../../../src/commands/check-login';
+import { HEADLESS_WARNING } from '../../../src/commands/headless-warning';
 import { parseConfig } from '../../../src/config/env';
 import { createLogger } from '../../../src/core/logger';
 import { NaukriPortal } from '../../../src/portals/naukri/naukri-portal';
@@ -30,6 +31,7 @@ async function runCheckLogin(
 ) {
   const state = { loggedIn: options.loggedIn };
   await page.route('https://www.naukri.com/**', (route) => {
+    // The logged-in marker markup must follow SELECTORS.loggedInMarker in selectors.ts. Update it when the spike changes it.
     const body = state.loggedIn ? '<div class="nI-gNb-drawer__icon">menu</div>' : '<a href="#">Login</a>';
     return route.fulfill({ status: 200, contentType: 'text/html', body: `<html><body>${body}</body></html>` });
   });
@@ -66,7 +68,7 @@ describe('checkLogin', () => {
     const applyPaths = new NaukriPortal({ config: run.config, log: createLogger('error'), waitForEnter: async () => {} }).paths;
     // No handleSignals here: check-login has no Ctrl+C handler of its own, so Playwright closing the browser is right.
     expect(run.launches).toEqual([{ userDataDir: applyPaths.userDataDir, headless: true }]);
-    expect(run.warnings.some((line) => line.includes('HEADLESS=true'))).toBe(true);
+    expect(run.warnings.some((line) => line.includes(HEADLESS_WARNING))).toBe(true);
   });
 
   it('asks you to log in when there is no session, reports success after you do, and closes the browser', async () => {

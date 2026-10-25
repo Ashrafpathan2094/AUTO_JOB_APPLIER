@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 function runCli(...args: string[]) {
   return spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args], {
@@ -32,6 +34,27 @@ describe('cli', () => {
     expect(result.status).toBe(1);
     expect(result.stdout.trim().split(/\r?\n/)).toEqual([expect.stringContaining('No AI providers are configured')]);
     expect(result.stderr).toBe('');
+  });
+
+  describe('apply start-up', () => {
+    // PROFILE_PATH points at a file that does not exist, so apply stops at loading the profile: nothing is launched or
+    // opened, whatever a .env file holds.
+    const noProfile = join(tmpdir(), 'jaa-no-such-folder', 'profile.yaml');
+    const settings = { NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: 'none', PROFILE_PATH: noProfile };
+
+    it('warns first that a headless run cannot deal with a captcha or a login', () => {
+      const result = runCliWithEnv({ ...settings, HEADLESS: 'true' }, 'apply');
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('HEADLESS=true');
+      expect(result.stderr.indexOf('HEADLESS=true')).toBeLessThan(result.stderr.indexOf('cannot read profile'));
+    });
+
+    it('does not warn when the browser is visible', () => {
+      const result = runCliWithEnv({ ...settings, HEADLESS: 'false' }, 'apply');
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('cannot read profile');
+      expect(result.stderr).not.toContain('HEADLESS=true');
+    });
   });
 
   it('prints usage and exits with 2 for an unknown command', () => {
