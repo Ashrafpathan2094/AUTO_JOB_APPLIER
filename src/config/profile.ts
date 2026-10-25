@@ -15,7 +15,7 @@ const defaultAnswerSchema = z.object({
     { message: 'must be a valid regular expression' },
   ),
   answer: z.string().min(1),
-});
+}).strict();
 
 export const profileSchema = z.object({
   personal: z.object({
@@ -25,7 +25,7 @@ export const profileSchema = z.object({
     currentLocation: z.string().min(1),
     preferredLocations: z.array(z.string()).default([]),
     willingToRelocate: z.boolean().default(false),
-  }),
+  }).strict(),
   experience: z.object({
     totalYears: z.number().min(0),
     currentTitle: z.string().optional(),
@@ -34,14 +34,14 @@ export const profileSchema = z.object({
     expectedCtcLpa: z.number().min(0).optional(),
     noticePeriodDays: z.number().int().min(0).optional(),
     servingNotice: z.boolean().default(false),
-  }),
+  }).strict(),
   skills: z.array(z.string()).default([]),
   education: z
-    .array(z.object({ degree: z.string(), institute: z.string().optional(), year: z.number().int().optional() }))
+    .array(z.object({ degree: z.string(), institute: z.string().optional(), year: z.number().int().optional() }).strict())
     .default([]),
   summary: z.string().optional(),
   defaultAnswers: z.array(defaultAnswerSchema).default([]),
-});
+}).strict();
 
 export type Profile = z.infer<typeof profileSchema>;
 
@@ -57,7 +57,8 @@ export function parseProfile(yamlText: string): Profile {
   try {
     data = parseYaml(yamlText);
   } catch (err) {
-    throw new ProfileError([`not valid YAML: ${err instanceof Error ? err.message : String(err)}`]);
+    const message = err instanceof Error ? err.message : String(err);
+    throw new ProfileError([`not valid YAML: ${message.split('\n')[0]}`]);
   }
   const result = profileSchema.safeParse(data);
   if (!result.success) {
@@ -70,8 +71,13 @@ export function loadProfile(path: string): Profile {
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
-  } catch {
-    throw new ProfileError([`cannot read profile at ${path}. Copy profile/profile.example.yaml to that path and fill it in.`]);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') {
+      throw new ProfileError([`cannot read profile at ${path}. Copy profile/profile.example.yaml to that path and fill it in.`]);
+    }
+    const reason = code ?? (err instanceof Error ? err.message : String(err));
+    throw new ProfileError([`cannot read profile at ${path}: ${reason}`]);
   }
   return parseProfile(text);
 }

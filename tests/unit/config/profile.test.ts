@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { parseProfile, ProfileError, renderProfileForPrompt } from '../../../src/config/profile';
+import { loadProfile, parseProfile, ProfileError, renderProfileForPrompt } from '../../../src/config/profile';
 
 const example = readFileSync('profile/profile.example.yaml', 'utf8');
+
+function problemsFrom(load: () => unknown): string[] {
+  try {
+    load();
+  } catch (err) {
+    expect(err).toBeInstanceOf(ProfileError);
+    return (err as ProfileError).problems;
+  }
+  throw new Error('expected ProfileError');
+}
 
 describe('parseProfile', () => {
   it('accepts the example profile and applies defaults', () => {
@@ -42,6 +52,47 @@ experience:
 
   it('rejects an invalid regex in defaultAnswers', () => {
     expect(() => parseProfile(example.replace('match: "notice period"', 'match: "(unclosed"'))).toThrowError(/defaultAnswers\.0\.match/);
+  });
+
+  it('rejects unknown keys at the root and inside personal', () => {
+    const problems = problemsFrom(() =>
+      parseProfile(`
+personal:
+  fullName: A
+  email: a@example.com
+  phone: "1"
+  currentLocation: Pune
+  nickname: J
+experience:
+  totalYears: 1
+notes: hello
+`),
+    );
+    expect(problems).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^\(root\): .*notes/), expect.stringMatching(/^personal: .*nickname/)]),
+    );
+  });
+
+  it('keeps only the first line of a YAML syntax error', () => {
+    const problems = problemsFrom(() => parseProfile('personal: [unclosed'));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^not valid YAML:/);
+    expect(problems[0]).not.toContain('\n');
+    expect(problems[0]).not.toContain('personal: [unclosed');
+  });
+});
+
+describe('loadProfile', () => {
+  it('suggests copying the example when the file does not exist', () => {
+    const problems = problemsFrom(() => loadProfile('profile/does-not-exist.yaml'));
+    expect(problems.join('\n')).toContain('profile.example.yaml');
+  });
+
+  it('reports the error code, not the copy hint, when the path cannot be read for another reason', () => {
+    const problems = problemsFrom(() => loadProfile('profile'));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^cannot read profile at profile: EISDIR/);
+    expect(problems[0]).not.toContain('profile.example.yaml');
   });
 });
 
