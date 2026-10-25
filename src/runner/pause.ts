@@ -6,6 +6,7 @@ export type PromptFn = (text: string) => Promise<string>;
 
 export function createTerminalPrompt(input: Readable = process.stdin, output: Writable = process.stdout): PromptFn {
   return async (text) => {
+    if (!input.readable) throw new Error('input closed');
     const rl = createInterface({ input, output });
     let onClose: () => void = () => {};
     const closed = new Promise<never>((_, reject) => {

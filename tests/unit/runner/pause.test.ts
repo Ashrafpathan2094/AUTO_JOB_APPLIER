@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { createTerminalPrompt, waitForEnter } from '../../../src/runner/pause';
 
@@ -22,6 +23,23 @@ describe('createTerminalPrompt', () => {
     const pending = prompt('Answer? ');
     input.end();
     await expect(pending).rejects.toThrow('input closed');
+  });
+
+  it('rejects when input has already ended before the prompt is called', async () => {
+    const input = new PassThrough();
+    const ended = once(input, 'end');
+    input.end();
+    input.resume();
+    await ended;
+    const prompt = createTerminalPrompt(input, new PassThrough());
+    await expect(prompt('Answer? ')).rejects.toThrow('input closed');
+  });
+
+  it('rejects when input has been destroyed before the prompt is called', async () => {
+    const input = new PassThrough();
+    input.destroy();
+    const prompt = createTerminalPrompt(input, new PassThrough());
+    await expect(prompt('Answer? ')).rejects.toThrow('input closed');
   });
 });
 
