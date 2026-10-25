@@ -103,8 +103,34 @@ describe('OpenAiCompatibleClient', () => {
     expect((await failure(async () => jsonResponse(200, { choices: [] }))).kind).toBe('empty');
   });
 
-  it('never puts the api key in the error message', async () => {
-    const err = await failure(async () => jsonResponse(500, { error: 'boom' }));
-    expect(err.message).not.toContain('test-key');
+  it('treats a JSON null reply as empty', async () => {
+    expect((await failure(async () => new Response('null', { status: 200 }))).kind).toBe('empty');
+  });
+
+  it('redacts the api key from network error text', async () => {
+    const err = await failure(async () => {
+      throw new TypeError(`Headers.append: "Bearer ${provider.apiKey}" is an invalid header value`);
+    });
+    expect(err.kind).toBe('transient');
+    expect(err.message).not.toContain(provider.apiKey);
+    expect(err.message).toContain('[redacted]');
+  });
+
+  it('redacts the api key echoed back in an error body', async () => {
+    const err = await failure(async () => jsonResponse(401, { error: `bad key ${provider.apiKey}` }));
+    expect(err.kind).toBe('bad_key');
+    expect(err.message).not.toContain(provider.apiKey);
+  });
+
+  it('times out a body that stalls after a 200 status', async () => {
+    const err = await failure(async () => new Response(new ReadableStream({ start() {} }), { status: 200 }), 20);
+    expect(err.kind).toBe('transient');
+    expect(err.message).toContain('timed out');
+  });
+
+  it('times out a body that stalls after an error status and stays transient', async () => {
+    const err = await failure(async () => new Response(new ReadableStream({ start() {} }), { status: 500 }), 20);
+    expect(err.kind).toBe('transient');
+    expect(err.message).toContain('timed out');
   });
 });

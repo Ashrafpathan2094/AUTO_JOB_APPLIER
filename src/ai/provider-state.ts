@@ -27,6 +27,8 @@ export function emptyProviderState(): ProviderStateEntry {
 }
 
 export class ProviderStateStore implements ProviderStatePersistence {
+  private queue: Promise<void> = Promise.resolve();
+
   constructor(private readonly path: string) {}
 
   async load(): Promise<ProviderStateFile> {
@@ -48,7 +50,13 @@ export class ProviderStateStore implements ProviderStatePersistence {
     return { providers: {} };
   }
 
-  async save(state: ProviderStateFile): Promise<void> {
+  save(state: ProviderStateFile): Promise<void> {
+    // Saves are chained: overlapping writes to the shared temp file corrupt it.
+    this.queue = this.queue.catch(() => {}).then(() => this.writeAtomic(state));
+    return this.queue;
+  }
+
+  private async writeAtomic(state: ProviderStateFile): Promise<void> {
     await mkdir(dirname(this.path), { recursive: true });
     const tmp = `${this.path}.tmp`;
     await writeFile(tmp, JSON.stringify(state, null, 2), 'utf8');

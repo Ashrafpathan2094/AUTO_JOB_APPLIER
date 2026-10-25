@@ -19,6 +19,20 @@ export function parseRetryAfter(header: string | null, now: Date = new Date()): 
   return Math.max(1, Math.ceil((at - now.getTime()) / 1000));
 }
 
+function scrub(text: string, apiKey: string): string {
+  return apiKey ? text.replaceAll(apiKey, '[redacted]') : text;
+}
+
+// Rejects as soon as the signal aborts, even when `pending` never settles.
+function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('aborted', 'AbortError'));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 interface ChatCompletionResponse {
   choices?: Array<{ message?: { content?: unknown } }>;
 }
@@ -30,52 +44,57 @@ export class OpenAiCompatibleClient implements ChatClient {
     const url = `${provider.baseUrl.replace(/\/+$/, '')}/chat/completions`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.timeoutMs);
-    let response: Response;
+    const timedOut = () => new ProviderError(provider.name, 'transient', `timed out after ${options.timeoutMs}ms`);
     try {
-      response = await this.fetchFn(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${provider.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: provider.model,
-          messages,
-          temperature: options.temperature ?? 0.1,
-          max_tokens: options.maxTokens ?? 200,
-        }),
-        signal: controller.signal,
-      });
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      const detail = controller.signal.aborted ? `timed out after ${options.timeoutMs}ms` : `network error: ${reason}`;
-      throw new ProviderError(provider.name, 'transient', detail);
+      let response: Response;
+      try {
+        response = await this.fetchFn(url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${provider.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: provider.model,
+            messages,
+            temperature: options.temperature ?? 0.1,
+            max_tokens: options.maxTokens ?? 200,
+          }),
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (controller.signal.aborted) throw timedOut();
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new ProviderError(provider.name, 'transient', `network error: ${scrub(reason, provider.apiKey)}`);
+      }
+
+      if (!response.ok) {
+        const body = await untilAborted(response.text(), controller.signal).catch(() => '');
+        if (controller.signal.aborted) throw timedOut();
+        const kind = classifyHttpError(response.status, body);
+        throw new ProviderError(
+          provider.name,
+          kind,
+          `HTTP ${response.status}: ${scrub(body, provider.apiKey).slice(0, 200)}`,
+          response.status,
+          parseRetryAfter(response.headers.get('retry-after')),
+        );
+      }
+
+      let json: ChatCompletionResponse;
+      try {
+        json = (await untilAborted(response.json(), controller.signal)) as ChatCompletionResponse;
+      } catch {
+        if (controller.signal.aborted) throw timedOut();
+        throw new ProviderError(provider.name, 'empty', 'reply body was not JSON', response.status);
+      }
+      const content = json?.choices?.[0]?.message?.content;
+      if (typeof content !== 'string' || content.trim() === '') {
+        throw new ProviderError(provider.name, 'empty', 'reply had no content', response.status);
+      }
+      return content;
     } finally {
       clearTimeout(timer);
     }
-
-    if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      const kind = classifyHttpError(response.status, body);
-      throw new ProviderError(
-        provider.name,
-        kind,
-        `HTTP ${response.status}: ${body.slice(0, 200)}`,
-        response.status,
-        parseRetryAfter(response.headers.get('retry-after')),
-      );
-    }
-
-    let json: ChatCompletionResponse;
-    try {
-      json = (await response.json()) as ChatCompletionResponse;
-    } catch {
-      throw new ProviderError(provider.name, 'empty', 'reply body was not JSON', response.status);
-    }
-    const content = json.choices?.[0]?.message?.content;
-    if (typeof content !== 'string' || content.trim() === '') {
-      throw new ProviderError(provider.name, 'empty', 'reply had no content', response.status);
-    }
-    return content;
   }
 }
