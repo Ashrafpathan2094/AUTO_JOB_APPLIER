@@ -58,6 +58,13 @@ describe('dashboard server', () => {
     expect(await res.text()).toContain('Dashboard');
   });
 
+  it('serves the real page assets', () =>
+    withServer(createDashboardServer(storeDeps([record], [qa], { publicDir: join(process.cwd(), 'src', 'dashboard', 'public') })), async (url) => {
+      expect((await fetch(`${url}/app.js`)).status).toBe(200);
+      expect((await fetch(`${url}/style.css`)).status).toBe(200);
+      expect(await (await fetch(`${url}/`)).text()).toContain('Applications per day');
+    }));
+
   it('lists applications with filters', async () => {
     expect(await (await fetch(`${base}/api/applications`)).json()).toEqual([record]);
     expect(await (await fetch(`${base}/api/applications?status=failed`)).json()).toEqual([]);
