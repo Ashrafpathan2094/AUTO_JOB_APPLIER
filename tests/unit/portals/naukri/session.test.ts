@@ -1,8 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { createLogger, type Logger } from '../../../../src/core/logger';
 import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
-import { ensureLoggedIn, isLoggedIn } from '../../../../src/portals/naukri/session';
+import { ensureLoggedIn, isLoggedIn, launchNaukri } from '../../../../src/portals/naukri/session';
 import { hasFixture, loadFixture, useBrowser } from '../../../helpers/browser';
 
 const getPage = useBrowser();
@@ -46,6 +49,26 @@ function captureLogger(): { log: Logger; warnings: string[]; lines: string[] } {
     lines,
   };
 }
+
+describe('launchNaukri', () => {
+  it('defines the __name helper tsx adds to named functions in every page of the context', async () => {
+    const userDataDir = await mkdtemp(join(tmpdir(), 'jaa-profile-'));
+    const { context, page } = await launchNaukri({ userDataDir, headless: true });
+    try {
+      await page.goto('data:text/html,<p>first</p>');
+      expect(await page.evaluate('typeof globalThis.__name')).toBe('function');
+      // tsx writes __name(fn, "name") around a named function and runs what the call returns.
+      expect(await page.evaluate('globalThis.__name(() => 7, "seven")()')).toBe(7);
+
+      const later = await context.newPage();
+      await later.goto('data:text/html,<p>later</p>');
+      expect(await later.evaluate('typeof globalThis.__name')).toBe('function');
+    } finally {
+      await context.close();
+      await rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+});
 
 describe('isLoggedIn', () => {
   it.skipIf(!hasFixture('home-logged-in.html'))('is true on the logged-in header', async () => {

@@ -15,6 +15,8 @@ export async function launchNaukri(options: SessionOptions): Promise<{ context: 
     viewport: { width: 1280, height: 900 },
   });
   try {
+    // tsx wraps named functions with a __name helper that page scripts do not have; a string, as tsx would rewrite a function.
+    await context.addInitScript({ content: 'globalThis.__name = globalThis.__name || ((f) => f);' });
     const page = context.pages()[0] ?? (await context.newPage());
     return { context, page };
   } catch (error) {
