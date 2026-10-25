@@ -1,4 +1,4 @@
-import type { Locator, Page } from 'playwright';
+import type { ElementHandle, Locator, Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import { normalizeText, questionKey } from '../../core/question-key';
@@ -57,6 +57,10 @@ const POLL_INTERVAL_MS = 400;
 const PROBE_TIMEOUT_MS = 2000;
 /** Pause after an option click, so the drawer can settle before the next one. */
 const OPTION_CLICK_PAUSE_MS = 150;
+/** Gap between two reads of the drawer. A question is answered only once two reads in a row give the same key. */
+const STABLE_READ_GAP_MS = 250;
+/** How often to look, after a submit, whether the answered widget has gone. */
+const WIDGET_POLL_MS = 100;
 
 /** The drawer is the first visible match, as is every single control read or used below, so a hidden twin cannot stand in. */
 function drawer(page: Page): Locator {
@@ -301,15 +305,20 @@ export async function drawerState(page: Page): Promise<DrawerState> {
   return 'pending';
 }
 
-/** Runs the probe until it returns a value or the time is up. The probe always runs at least once. */
-async function pollUntil<T>(page: Page, timeoutMs: number, probe: () => Promise<T | undefined>): Promise<T | undefined> {
+/** Runs the probe every `intervalMs` until it returns a value or the time is up. The probe always runs at least once. */
+async function pollUntil<T>(
+  page: Page,
+  timeoutMs: number,
+  probe: () => Promise<T | undefined>,
+  intervalMs = POLL_INTERVAL_MS,
+): Promise<T | undefined> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const found = await probe();
     if (found !== undefined) return found;
     const remaining = deadline - Date.now();
     if (remaining <= 0) return undefined;
-    await page.waitForTimeout(Math.min(POLL_INTERVAL_MS, remaining));
+    await page.waitForTimeout(Math.min(intervalMs, remaining));
   }
 }
 
@@ -325,20 +334,82 @@ async function waitForDrawer(page: Page, timeoutMs: number): Promise<'success' |
 
 type QuestionWait = { kind: 'question'; read: DrawerRead } | { kind: 'success' } | { kind: 'closed' } | { kind: 'timeout' };
 
+/** One line for the debug log: the read's type, text, and options. */
+function describeRead(read: DrawerRead): string {
+  const { type, text, options } = read.question;
+  return `${type}: ${text}${options ? ` [${options.join(' | ')}]` : ''}`;
+}
+
 /**
  * Waits for a readable question. A closed drawer only counts as an outcome once an answer was submitted: before that, the
- * drawer may simply not be mounted yet. A widget that shows before its question can be read keeps the wait going.
+ * drawer may simply not be mounted yet. A widget that shows before its question can be read keeps the wait going. A read
+ * is returned only when the read before it, STABLE_READ_GAP_MS earlier, gave the same question key, so a drawer caught
+ * between two states (options still being drawn, say) is not answered. Every read goes to the debug log.
  */
-async function waitForQuestion(page: Page, timeoutMs: number, closedEnds: boolean): Promise<QuestionWait> {
-  const found = await pollUntil<QuestionWait>(page, timeoutMs, async () => {
-    const state = await drawerState(page);
-    if (state === 'success') return { kind: 'success' };
-    if (state === 'closed') return closedEnds ? { kind: 'closed' } : undefined;
-    if (state === 'pending') return undefined;
-    const read = await readCurrentQuestion(page);
-    return read ? { kind: 'question', read } : undefined;
-  });
+async function waitForQuestion(page: Page, timeoutMs: number, closedEnds: boolean, log?: Logger): Promise<QuestionWait> {
+  let previous: DrawerRead | undefined;
+  const found = await pollUntil<QuestionWait>(
+    page,
+    timeoutMs,
+    async () => {
+      const state = await drawerState(page);
+      if (state === 'success') return { kind: 'success' };
+      if (state === 'closed' && closedEnds) return { kind: 'closed' };
+      // Anything but a read (a closed or pending drawer, or a question that cannot be read yet) breaks the run of reads.
+      const read = state === 'question' ? await readCurrentQuestion(page) : undefined;
+      if (read) log?.debug(`naukri: read ${describeRead(read)}`);
+      const agreed = read !== undefined && previous?.question.key === read.question.key;
+      previous = read;
+      return agreed ? { kind: 'question', read } : undefined;
+    },
+    STABLE_READ_GAP_MS,
+  );
   return found ?? { kind: 'timeout' };
+}
+
+type WidgetElement = ElementHandle;
+
+/**
+ * The elements a read was taken from: the option labels it read for a radio or checkbox group, otherwise the control
+ * itself. Taken before a submit, they show afterwards whether the drawer has moved on from the question.
+ */
+async function widgetElements(page: Page, read: DrawerRead): Promise<WidgetElement[]> {
+  const root = drawer(page);
+  if (read.widget === 'radio' || read.widget === 'checkbox') {
+    const labels = await root
+      .locator(read.widget === 'radio' ? SELECTORS.radioOption : SELECTORS.checkboxOption)
+      .elementHandles()
+      .catch(() => [] as WidgetElement[]);
+    const answeredLabels = new Set(read.optionDomIndexes.map((index) => labels[index]).filter((label) => label !== undefined));
+    for (const label of labels) if (!answeredLabels.has(label)) await label.dispose().catch(() => {});
+    return [...answeredLabels];
+  }
+  const selector = read.widget === 'select' ? SELECTORS.dropdown : read.widget === 'date' ? SELECTORS.datePicker : SELECTORS.textInput;
+  return firstVisible(root.locator(selector))
+    .elementHandles()
+    .catch(() => [] as WidgetElement[]);
+}
+
+/**
+ * True once the answered widget is gone: each of its elements detached or hidden. A text box or date input also counts as
+ * gone once it is empty, since a chat drawer may clear its input and reuse it for the next question.
+ */
+async function widgetGone(widget: Widget, elements: WidgetElement[]): Promise<boolean> {
+  for (const element of elements) {
+    if (!(await element.isVisible().catch(() => false))) continue;
+    if (widget !== 'text' && widget !== 'date') return false;
+    const content = await element
+      .evaluate((node) => (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement ? node.value : (node as HTMLElement).innerText))
+      .catch(() => '');
+    if (content.trim() !== '') return false;
+  }
+  return true;
+}
+
+/** Waits up to `timeoutMs` for the answered widget to go. Returns false when it is still showing. */
+async function waitForWidgetToGo(page: Page, widget: Widget, elements: WidgetElement[], timeoutMs: number): Promise<boolean> {
+  const gone = await pollUntil(page, timeoutMs, async () => ((await widgetGone(widget, elements)) ? true : undefined), WIDGET_POLL_MS);
+  return gone === true;
 }
 
 async function countBotMessages(root: Locator): Promise<number> {
@@ -367,6 +438,7 @@ interface AnsweredQuestion {
 export async function runQuestionnaire(page: Page, options: QuestionnaireOptions): Promise<QuestionnaireResult> {
   const timeoutMs = options.stepTimeoutMs ?? 15000;
   const graceMs = Math.min(timeoutMs, BEHAVIOUR.drawerCloseGraceMs);
+  const detachMs = Math.min(timeoutMs, BEHAVIOUR.widgetDetachMs);
   const qa: QaPair[] = [];
 
   // The drawer can mount after the Apply click returns, so before the first question a missing drawer is not an outcome.
@@ -378,7 +450,7 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
   let last: AnsweredQuestion | undefined;
 
   for (let step = 0; step < MAX_STEPS_PER_JOB; step += 1) {
-    const next = await waitForQuestion(page, timeoutMs, submitted);
+    const next = await waitForQuestion(page, timeoutMs, submitted, options.log);
     if (next.kind === 'success') return { end: 'success', qa };
     if (next.kind === 'timeout') return { end: 'timeout', qa };
     if (next.kind === 'closed') {
@@ -424,11 +496,22 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
     }
     if (options.dryRun) return { end: 'dry_run', qa };
 
-    await submitAnswer(page);
-    submitted = true;
-    // Whatever the drawer did, the next step re-reads it: a new question, the same one again, a closed drawer, or success.
-    const progress = await waitForProgress(page, read.botMessageCount, timeoutMs);
-    options.log?.debug(`naukri: after the submit the drawer reported ${progress}`);
+    // Taken before the submit: once these elements go, the drawer has moved on from the question just answered.
+    const answered = await widgetElements(page, read);
+    try {
+      await submitAnswer(page);
+      submitted = true;
+      // Whatever the drawer did, the next step re-reads it: a new question, the same one again, a closed drawer, or success.
+      const progress = await waitForProgress(page, read.botMessageCount, timeoutMs);
+      options.log?.debug(`naukri: after the submit the drawer reported ${progress}`);
+      // The next bot message can arrive while the answered widget is still on screen, and a read taken then would pair the
+      // new question with the old options. So the next read waits, within limits, for that widget to go.
+      if (progress !== 'success' && progress !== 'closed' && !(await waitForWidgetToGo(page, read.widget, answered, detachMs))) {
+        options.log?.debug('naukri: the answered widget is still showing, reading the drawer anyway');
+      }
+    } finally {
+      for (const element of answered) await element.dispose().catch(() => {});
+    }
   }
   return { end: 'timeout', qa };
 }

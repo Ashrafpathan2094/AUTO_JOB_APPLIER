@@ -92,4 +92,10 @@ export const BEHAVIOUR = {
    * with the next question. Hypothesis until the spike shows how long the site takes.
    */
   drawerCloseGraceMs: 3000,
+  /**
+   * How long to wait, after an answer is sent, for the answered question's widget to go (its option elements detached or
+   * hidden, or its text box emptied or replaced) before the drawer is read again. Hypothesis until the spike shows how the
+   * drawer moves from one question to the next.
+   */
+  widgetDetachMs: 3000,
 } as const;

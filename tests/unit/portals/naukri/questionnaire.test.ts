@@ -73,6 +73,13 @@ const REVERSE_OPTIONS =
   "const texts = Array.from(container.querySelectorAll('label')).map((label) => label.textContent.trim()).reverse(); " +
   `container.innerHTML = texts.map((text, i) => '<label><input type="radio" name="g" value="' + i + '">' + text + '</label>').join(''); }`;
 
+/** Page script: after `delayMs`, renders the radio group again, as new elements, with the given labels and nothing checked. */
+function replaceOptionsLater(labels: string[], delayMs: number): string {
+  const items = labels.map((text, i) => `<label><input type="radio" name="h" value="${i}">${text}</label>`).join('');
+  const html = JSON.stringify(`<div class="radio-btn-container">${items}</div>`);
+  return `setTimeout(() => { document.querySelector('.radio-btn-container').outerHTML = ${html}; }, ${delayMs});`;
+}
+
 /** Reads a value the page script stored on window. */
 async function pageValue<T>(name: string): Promise<T> {
   const value = await getPage().evaluate((key) => (window as unknown as Record<string, unknown>)[key], name);
@@ -727,6 +734,65 @@ describe('runQuestionnaire', () => {
     });
   });
 
+  describe('between questions', () => {
+    it('waits for the answered options to go before reading the next question, so it never offers the old options', async () => {
+      // The next bot message arrives at once, while the previous question's option chips stay about 500 ms before they are
+      // replaced with the new question's options.
+      await load(
+        drawer('What is your notice period?', group('radio', ['Immediate', '30 days']) + SEND),
+        'window.submitted = []; ' +
+          onSend(
+            `${RECORD_PICKED} if (window.sends === 1) { ${addMessage('Are you willing to relocate?')} ` +
+              `${replaceOptionsLater(['Yes', 'No'], 500)} return; } ${SHOW_SUCCESS}`,
+          ),
+      );
+      const { asked, answer } = recorder((question) => rule({ optionIndexes: [(question.options?.length ?? 1) - 1] }));
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 2000 });
+      expect(asked.map((q) => [q.text, q.options])).toEqual([
+        ['What is your notice period?', ['Immediate', '30 days']],
+        ['Are you willing to relocate?', ['Yes', 'No']],
+      ]);
+      expect(await pageValue<string[]>('submitted')).toEqual(['30 days', 'No']);
+      expect(result.end).toBe('success');
+    });
+
+    it('asks a question whose reads agree exactly once, and logs each read with its options', async () => {
+      const debug: string[] = [];
+      const log: Logger = {
+        level: 'debug',
+        debug: (...args) => {
+          debug.push(args.join(' '));
+        },
+        info() {},
+        warn() {},
+        error() {},
+      };
+      await load(drawer('Notice period?', group('radio', ['Immediate', '30 days']) + SEND), onSend(SHOW_SUCCESS));
+      const { asked, answer } = recorder(() => rule({ optionIndexes: [1] }));
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 1500, log });
+      expect(result.end).toBe('success');
+      expect(asked).toHaveLength(1);
+      expect(await pageValue<number>('sends')).toBe(1);
+      const reads = debug.filter((line) => line.startsWith('naukri: read'));
+      expect(reads.length).toBeGreaterThanOrEqual(2);
+      for (const line of reads) expect(line).toBe('naukri: read single: Notice period? [Immediate | 30 days]');
+    });
+
+    it('does not answer a question until two reads agree, so options still being drawn are not missed', async () => {
+      // The second option shows 150 ms after the first, so a read taken at once sees only one of them.
+      await load(
+        drawer('Preferred shift?', group('radio', ['Day']) + SEND),
+        "setTimeout(() => { document.querySelector('.radio-btn-container').insertAdjacentHTML('beforeend', " +
+          '\'<label><input type="radio" name="g" value="1">Night</label>\'); }, 150);',
+      );
+      const { asked, answer } = recorder(() => rule({ optionIndexes: [1] }));
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: true, stepTimeoutMs: 2000 });
+      expect(asked.map((q) => q.options)).toEqual([['Day', 'Night']]);
+      expect(result.end).toBe('dry_run');
+      expect(await checkedValues()).toEqual(['1']);
+    });
+  });
+
   describe('failed fills', () => {
     it('ends with fill_not_accepted and keeps the qa so far when a text answer has no text', async () => {
       await load(drawer('Your name?', TEXT_BOX + SEND), onSend(''));
@@ -775,6 +841,7 @@ describe('runQuestionnaire', () => {
   });
 
   describe('the question cap', () => {
+    // Twenty-five questions, each read twice before it is answered, take about ten seconds: hence the longer timeout.
     it('stops with timeout after 25 answered questions, without asking a 26th', async () => {
       await load(
         drawer('Question 1?', TEXT_BOX + SEND),
@@ -791,7 +858,7 @@ describe('runQuestionnaire', () => {
       expect(result.end).toBe('timeout');
       expect(result.qa).toHaveLength(25);
       expect(await pageValue<number>('sends')).toBe(25);
-    });
+    }, 40000);
   });
 
   describe('endings', () => {
