@@ -433,3 +433,17 @@ describe('runApply with the real application store', () => {
     expect(second.applied).toEqual(['B', 'C']);
   });
 });
+
+describe('runApply in a dry run', () => {
+  it('stops with an error when the portal reports an application, after writing its record', async () => {
+    const { log, errors } = captureLog();
+    const portal = new FakePortal([job('1', 'React Dev', 'Acme'), job('2')]);
+    const s = stores();
+    const summary = await runApply(deps(portal, config({ DRY_RUN: 'true' }), s, { log }));
+    expect(portal.applied).toEqual(['1']);
+    expect(summary.stoppedBecause).toBe('dry run submitted an application');
+    expect(s.applications.map((r) => [r.id, r.status, r.dryRun])).toEqual([['naukri:1', 'applied', true]]);
+    expect(errors.join('\n')).toContain('dry run submitted an application');
+    expect(errors.join('\n')).toContain('React Dev at Acme');
+  });
+});

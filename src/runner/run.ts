@@ -122,6 +122,14 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         log.warn(`outcome unknown after Apply, counted toward the cap; check on Naukri: ${job.title} at ${job.company}`);
       }
 
+      if (config.run.dryRun && outcome.status === 'applied') {
+        // A dry run must never submit. This one did (the Apply click submitted by itself, against the portal's setting),
+        // so nothing more is tried.
+        summary.stoppedBecause = 'dry run submitted an application';
+        log.error(`run ${runId}: dry run submitted an application to ${job.title} at ${job.company}, stopping the run`);
+        break;
+      }
+
       if (outcome.status === 'failed') {
         consecutiveFailures += 1;
         if (consecutiveFailures >= config.run.maxConsecutiveFailures) {
