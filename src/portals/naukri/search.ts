@@ -2,10 +2,12 @@ import type { Page } from 'playwright';
 import type { Logger } from '../../core/logger';
 import type { JobRef, SearchFilters } from '../../core/types';
 import { isLoginRedirect, SessionLostError } from './page-state';
-import { NAUKRI_URLS, SELECTORS } from './selectors';
+import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
 
 export interface SearchOptions {
   captureTimeoutMs?: number;
+  /** How long to wait for result cards when the API gave nothing usable. Defaults to 10 seconds. */
+  domWaitMs?: number;
   log?: Logger;
 }
 
@@ -48,6 +50,22 @@ interface SearchApiJob {
   createdDate?: number;
 }
 
+/** Resolves a job href against the Naukri home page. Returns undefined when the href cannot be parsed. */
+function absoluteJobUrl(href: string): string | undefined {
+  try {
+    return new URL(href, NAUKRI_URLS.home).href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Formats a millisecond timestamp as ISO text. Returns undefined unless it is a finite number that makes a valid date. */
+function isoDate(ms: unknown): string | undefined {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return undefined;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 export function parseSearchApiResponse(body: unknown): JobRef[] {
   const details = (body as { jobDetails?: unknown } | null)?.jobDetails;
   if (!Array.isArray(details)) return [];
@@ -55,52 +73,65 @@ export function parseSearchApiResponse(body: unknown): JobRef[] {
   for (const raw of details as SearchApiJob[]) {
     const id = raw?.jobId === undefined || raw.jobId === null ? undefined : String(raw.jobId);
     if (!id || !raw.title || !raw.jdURL) continue;
+    const url = absoluteJobUrl(raw.jdURL);
+    if (!url) continue;
     const placeholder = (type: string) => raw.placeholders?.find((p) => p.type === type)?.label;
     jobs.push({
       portal: 'naukri',
       id,
       title: raw.title,
       company: raw.companyName ?? 'Unknown',
-      url: raw.jdURL.startsWith('http') ? raw.jdURL : `https://www.naukri.com${raw.jdURL.startsWith('/') ? '' : '/'}${raw.jdURL}`,
+      url,
       location: placeholder('location'),
       experience: placeholder('experience'),
       salary: placeholder('salary'),
-      postedAt: typeof raw.createdDate === 'number' ? new Date(raw.createdDate).toISOString() : undefined,
+      postedAt: isoDate(raw.createdDate),
     });
   }
   return jobs;
 }
 
+// The callback below runs in the browser. Keep named functions out of it: tsx rewrites them with a helper the page lacks.
 export async function parseJobCards(page: Page): Promise<JobRef[]> {
-  return page.evaluate((sel) => {
-    const out: Array<{
-      portal: 'naukri';
-      id: string;
-      title: string;
-      company: string;
-      url: string;
-      location?: string;
-      experience?: string;
-      salary?: string;
-    }> = [];
-    for (const card of Array.from(document.querySelectorAll(sel.jobCard))) {
-      const link = card.querySelector<HTMLAnchorElement>(sel.jobCardTitle);
-      const href = link?.getAttribute('href') ?? '';
-      const id = card.getAttribute('data-job-id') ?? href.match(/-(\d+)(?:\?|$)/)?.[1];
-      if (!link || !id) continue;
-      out.push({
-        portal: 'naukri',
-        id,
-        title: link.textContent?.trim() ?? '',
-        company: card.querySelector(sel.jobCardCompany)?.textContent?.trim() || 'Unknown',
-        url: href.startsWith('http') ? href : `https://www.naukri.com${href}`,
-        location: card.querySelector(sel.jobCardLocation)?.textContent?.trim() || undefined,
-        experience: card.querySelector(sel.jobCardExperience)?.textContent?.trim() || undefined,
-        salary: card.querySelector(sel.jobCardSalary)?.textContent?.trim() || undefined,
-      });
-    }
-    return out;
-  }, SELECTORS);
+  return page.evaluate(
+    (arg) => {
+      const { sel, idAttribute, idPattern, base } = arg;
+      const out: Array<{
+        portal: 'naukri';
+        id: string;
+        title: string;
+        company: string;
+        url: string;
+        location?: string;
+        experience?: string;
+        salary?: string;
+      }> = [];
+      for (const card of Array.from(document.querySelectorAll(sel.jobCard))) {
+        const link = card.querySelector<HTMLAnchorElement>(sel.jobCardTitle);
+        const href = link?.getAttribute('href') ?? '';
+        const id = card.getAttribute(idAttribute) || href.match(new RegExp(idPattern))?.[1];
+        if (!link || !id || !href) continue;
+        let url: string;
+        try {
+          url = new URL(href, base).href;
+        } catch {
+          continue;
+        }
+        out.push({
+          portal: 'naukri',
+          id,
+          title: link.textContent?.trim() ?? '',
+          company: card.querySelector(sel.jobCardCompany)?.textContent?.trim() || 'Unknown',
+          url,
+          location: card.querySelector(sel.jobCardLocation)?.textContent?.trim() || undefined,
+          experience: card.querySelector(sel.jobCardExperience)?.textContent?.trim() || undefined,
+          salary: card.querySelector(sel.jobCardSalary)?.textContent?.trim() || undefined,
+        });
+      }
+      return out;
+    },
+    { sel: SELECTORS, idAttribute: SELECTORS.jobCardIdAttribute, idPattern: TEXT.jobUrlId.source, base: NAUKRI_URLS.home },
+  );
 }
 
 export async function loadSearchPage(page: Page, url: string, options: SearchOptions = {}): Promise<JobRef[]> {
@@ -114,16 +145,20 @@ export async function loadSearchPage(page: Page, url: string, options: SearchOpt
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   if (isLoginRedirect(page.url())) throw new SessionLostError();
   const fromApi = await capture;
-  if (fromApi) {
+  if (fromApi?.length) {
     options.log?.debug(`naukri: search api returned ${fromApi.length} jobs`);
     return fromApi;
   }
 
-  options.log?.debug('naukri: search api capture missed, reading result cards from the DOM');
+  options.log?.debug(
+    fromApi
+      ? 'naukri: search api returned nothing usable, reading result cards from the DOM'
+      : 'naukri: search api capture missed, reading result cards from the DOM',
+  );
   await page
     .locator(SELECTORS.jobCard)
     .first()
-    .waitFor({ timeout: 10000 })
+    .waitFor({ timeout: options.domWaitMs ?? 10000 })
     .catch(() => {});
   return parseJobCards(page);
 }

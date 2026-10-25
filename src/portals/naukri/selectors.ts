@@ -31,6 +31,8 @@ export const SELECTORS = {
   jobCardLocation: '.locWdth, .loc span',
   jobCardExperience: '.expwdth, .exp span',
   jobCardSalary: '.sal-wrap span, .sal span',
+  /** Attribute on a result card that holds the job id. The card's href is the fallback. */
+  jobCardIdAttribute: 'data-job-id',
 
   // Job page
   applyButton: '#apply-button, button.apply-button',
@@ -55,6 +57,8 @@ export const TEXT = {
   applySuccess: /successfully applied|application sent|you have applied/i,
   externalApply: /company site|company website/i,
   alreadyApplied: /^applied$/i,
+  /** Captures the job id at the end of a job url, such as 123 in /job-listings-react-dev-co-123?src=x. */
+  jobUrlId: /-(\d+)(?:\?|$)/,
 } as const;
 
 export const BEHAVIOUR = {

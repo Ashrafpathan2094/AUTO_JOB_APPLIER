@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import type { Page } from 'playwright';
 import type { SearchFilters } from '../../../../src/core/types';
 import {
   buildSearchUrl,
@@ -7,6 +8,7 @@ import {
   loadSearchPage,
   parseJobCards,
   parseSearchApiResponse,
+  searchJobs,
   slugify,
 } from '../../../../src/portals/naukri/search';
 import { SessionLostError } from '../../../../src/portals/naukri/page-state';
@@ -89,6 +91,40 @@ describe('parseSearchApiResponse', () => {
     expect(parseSearchApiResponse({ jobDetails: 'nope' })).toEqual([]);
   });
 
+  it('resolves slashless, protocol-relative and absolute job urls against the naukri home page', () => {
+    const jobs = parseSearchApiResponse({
+      jobDetails: [
+        { jobId: 1, title: 'Slashless', jdURL: 'job-listings-slashless-1' },
+        { jobId: 2, title: 'Protocol relative', jdURL: '//www.naukri.com/job-listings-proto-2' },
+        { jobId: 3, title: 'Absolute', jdURL: 'https://www.naukri.com/job-listings-absolute-3' },
+      ],
+    });
+    expect(jobs.map((j) => j.url)).toEqual([
+      'https://www.naukri.com/job-listings-slashless-1',
+      'https://www.naukri.com/job-listings-proto-2',
+      'https://www.naukri.com/job-listings-absolute-3',
+    ]);
+  });
+
+  it('keeps a job with an out-of-range createdDate and leaves postedAt unset', () => {
+    const jobs = parseSearchApiResponse({
+      jobDetails: [{ jobId: 9, title: 'Odd date', jdURL: '/job-listings-odd-date-9', createdDate: 1e20 }],
+    });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.id).toBe('9');
+    expect(jobs[0]?.postedAt).toBeUndefined();
+  });
+
+  it('skips a job whose url cannot be parsed and keeps the rest', () => {
+    const jobs = parseSearchApiResponse({
+      jobDetails: [
+        { jobId: 4, title: 'Broken url', jdURL: 'http://[bad' },
+        { jobId: 5, title: 'Fine', jdURL: '/job-listings-fine-5' },
+      ],
+    });
+    expect(jobs.map((j) => j.id)).toEqual(['5']);
+  });
+
   it.skipIf(!hasFixture('search-api-1.json'))('parses the captured response', () => {
     const jobs = parseSearchApiResponse(JSON.parse(readFileSync(fixturePath('search-api-1.json'), 'utf8')));
     expect(jobs.length).toBeGreaterThan(0);
@@ -117,7 +153,87 @@ describe('parseJobCards', () => {
     await getPage().setContent('<html><body><p>No jobs</p></body></html>');
     expect(await parseJobCards(getPage())).toEqual([]);
   });
+
+  it('falls back to the href id when data-job-id is empty', async () => {
+    await getPage().setContent(
+      '<html><body><div class="srp-jobtuple-wrapper" data-job-id=""><a class="title" href="/job-listings-empty-attr-555?src=x">Empty attr</a></div></body></html>',
+    );
+    const jobs = await parseJobCards(getPage());
+    expect(jobs.map((j) => [j.id, j.url])).toEqual([['555', 'https://www.naukri.com/job-listings-empty-attr-555?src=x']]);
+  });
+
+  it('skips cards whose link has no href or an unparseable href', async () => {
+    await getPage().setContent(`<html><body>
+      <div class="srp-jobtuple-wrapper" data-job-id="1"><a class="title">No link</a></div>
+      <div class="srp-jobtuple-wrapper" data-job-id="2"><a class="title" href="http://[bad">Broken</a></div>
+      <div class="srp-jobtuple-wrapper" data-job-id="3"><a class="title" href="/job-listings-ok-3">Fine</a></div>
+    </body></html>`);
+    expect((await parseJobCards(getPage())).map((j) => j.id)).toEqual(['3']);
+  });
 });
+
+const nodeFilters: SearchFilters = { keywords: ['node'], locations: [], maxPages: 5 };
+const routedOptions = { captureTimeoutMs: 3000, domWaitMs: 300 };
+
+/** The path buildSearchUrl gives for a page, so each route matches the request the code makes. */
+function searchPath(pageNo: number): string {
+  return new URL(buildSearchUrl('node', nodeFilters, pageNo)).pathname;
+}
+
+function apiBody(ids: number[]): { jobDetails: unknown[] } {
+  return {
+    jobDetails: ids.map((id) => ({ jobId: id, title: `Job ${id}`, companyName: 'Acme', jdURL: `/job-listings-job-${id}` })),
+  };
+}
+
+function resultCard(id: number): string {
+  return `<div class="srp-jobtuple-wrapper" data-job-id="${id}"><a class="title" href="/job-listings-card-${id}">Card ${id}</a><a class="comp-name">Acme</a></div>`;
+}
+
+/** A results document. When apiPage is set, an inline script calls the search API for that page. */
+function resultsDocument(apiPage: number | undefined, cards: string[] = []): string {
+  const call = apiPage === undefined ? '' : `<script>fetch('https://www.naukri.com${NAUKRI_URLS.searchApiPath}?page=${apiPage}')</script>`;
+  return `<!doctype html><html><body>${call}${cards.join('')}</body></html>`;
+}
+
+/** Three result pages: page 1 has jobs 1 and 2, page 2 has jobs 2 and 3, page 3 is empty. */
+function threePages(): { documents: Record<string, string>; apiBodies: Record<string, unknown> } {
+  return {
+    documents: {
+      [searchPath(1)]: resultsDocument(1),
+      [searchPath(2)]: resultsDocument(2),
+      [searchPath(3)]: resultsDocument(3),
+    },
+    apiBodies: { 1: apiBody([1, 2]), 2: apiBody([2, 3]), 3: apiBody([]) },
+  };
+}
+
+/**
+ * Fulfils every naukri.com request so nothing reaches the network. A document is served from `documents` by path,
+ * a search API call gets the body for its `page` query value, and anything else gets a 404.
+ * Returns a function that reports how many documents the code has requested.
+ */
+async function serveNaukri(
+  page: Page,
+  documents: Record<string, string>,
+  apiBodies: Record<string, unknown> = {},
+): Promise<() => number> {
+  let documentRequests = 0;
+  await page.route('https://www.naukri.com/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.resourceType() === 'document') {
+      documentRequests += 1;
+      const html = documents[url.pathname];
+      if (html !== undefined) return route.fulfill({ status: 200, contentType: 'text/html', body: html });
+    } else if (request.url().includes(NAUKRI_URLS.searchApiPath)) {
+      const body = apiBodies[url.searchParams.get('page') ?? ''];
+      if (body !== undefined) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    }
+    return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+  });
+  return () => documentRequests;
+}
 
 describe('loadSearchPage', () => {
   it('throws SessionLostError when the search redirects to the login page', async () => {
@@ -132,5 +248,57 @@ describe('loadSearchPage', () => {
       return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
     });
     await expect(loadSearchPage(page, searchUrl, { captureTimeoutMs: 200 })).rejects.toBeInstanceOf(SessionLostError);
+  });
+
+  it('returns the jobs from the captured search API response', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: apiBody([1, 2]) });
+    const jobs = await loadSearchPage(page, buildSearchUrl('node', nodeFilters, 1), routedOptions);
+    expect(jobs.map((j) => [j.id, j.url])).toEqual([
+      ['1', 'https://www.naukri.com/job-listings-job-1'],
+      ['2', 'https://www.naukri.com/job-listings-job-2'],
+    ]);
+  });
+
+  it('reads the result cards when no search API call is made', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(undefined, [resultCard(7), resultCard(8)]) });
+    const jobs = await loadSearchPage(page, buildSearchUrl('node', nodeFilters, 1), { captureTimeoutMs: 300, domWaitMs: 300 });
+    expect(jobs.map((j) => [j.id, j.title, j.company])).toEqual([
+      ['7', 'Card 7', 'Acme'],
+      ['8', 'Card 8', 'Acme'],
+    ]);
+  });
+
+  it('reads the result cards when the search API returns no jobs', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1, [resultCard(7)]) }, { 1: { jobDetails: [] } });
+    const jobs = await loadSearchPage(page, buildSearchUrl('node', nodeFilters, 1), routedOptions);
+    expect(jobs.map((j) => j.id)).toEqual(['7']);
+  });
+});
+
+describe('searchJobs', () => {
+  it('yields each job once across pages and stops at the first empty page', async () => {
+    const page = getPage();
+    const { documents, apiBodies } = threePages();
+    const documentRequests = await serveNaukri(page, documents, apiBodies);
+    const ids: string[] = [];
+    for await (const job of searchJobs(page, nodeFilters, routedOptions)) ids.push(job.id);
+    expect(ids).toEqual(['1', '2', '3']);
+    expect(documentRequests()).toBe(3);
+  });
+
+  it('opens no further pages once the consumer stops', async () => {
+    const page = getPage();
+    const { documents, apiBodies } = threePages();
+    const documentRequests = await serveNaukri(page, documents, apiBodies);
+    const ids: string[] = [];
+    for await (const job of searchJobs(page, nodeFilters, routedOptions)) {
+      ids.push(job.id);
+      break;
+    }
+    expect(ids).toEqual(['1']);
+    expect(documentRequests()).toBe(1);
   });
 });
