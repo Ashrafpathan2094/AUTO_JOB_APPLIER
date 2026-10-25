@@ -25,44 +25,71 @@ export interface RunSummaryRow {
   failed: number;
 }
 
-const dayOf = (iso: string) => iso.slice(0, 10);
+const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export function filterApplications(records: ApplicationRecord[], filter: ApplicationFilter): ApplicationRecord[] {
+// Calendar day (YYYY-MM-DD) of an ISO timestamp in the given zone; undefined means the machine's zone.
+// An unparseable timestamp keeps its raw date prefix instead of throwing, as the aggregates did before.
+function dayKeyOf(timeZone?: string): (iso: string) => string {
+  const format = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  return (iso) => {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) ? iso.slice(0, 10) : format.format(date);
+  };
+}
+
+// One record per application id: the latest finishedAt wins, and on a tie the later record in the input wins.
+export function latestPerJob(records: ApplicationRecord[]): ApplicationRecord[] {
+  const latest = new Map<string, ApplicationRecord>();
+  for (const r of records) {
+    const current = latest.get(r.id);
+    if (!current || r.finishedAt.localeCompare(current.finishedAt) >= 0) latest.set(r.id, r);
+  }
+  return [...latest.values()];
+}
+
+export function filterApplications(records: ApplicationRecord[], filter: ApplicationFilter, timeZone?: string): ApplicationRecord[] {
+  const dayKey = dayKeyOf(timeZone);
   const q = filter.q?.trim().toLowerCase();
-  return records
+  return latestPerJob(records)
     .filter((r) => !filter.status || r.status === filter.status)
-    .filter((r) => !filter.from || dayOf(r.finishedAt) >= filter.from)
-    .filter((r) => !filter.to || dayOf(r.finishedAt) <= filter.to)
+    .filter((r) => !filter.from || dayKey(r.finishedAt) >= filter.from)
+    .filter((r) => !filter.to || dayKey(r.finishedAt) <= filter.to)
     .filter((r) => !q || `${r.job.title} ${r.job.company} ${r.reason ?? ''}`.toLowerCase().includes(q))
     .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
 }
 
-export function computeStats(records: ApplicationRecord[], qa: QaRecord[], state: ProviderStateFile): DashboardStats {
-  const totals = { all: records.length, applied: 0, skipped: 0, failed: 0 };
+export function computeStats(records: ApplicationRecord[], qa: QaRecord[], state: ProviderStateFile, timeZone?: string): DashboardStats {
+  const dayKey = dayKeyOf(timeZone);
+  const jobs = latestPerJob(records);
+  const totals = { all: jobs.length, applied: 0, skipped: 0, failed: 0 };
   const days = new Map<string, { day: string; applied: number; skipped: number; failed: number }>();
-  for (const r of records) {
+  for (const r of jobs) {
     totals[r.status] += 1;
-    const day = dayOf(r.finishedAt);
+    const day = dayKey(r.finishedAt);
     const row = days.get(day) ?? { day, applied: 0, skipped: 0, failed: 0 };
     row[r.status] += 1;
     days.set(day, row);
   }
 
-  const bySource: Record<string, number> = {};
-  const byProvider: Record<string, number> = {};
+  // Null-prototype maps, so a name such as "constructor" counts like any other key.
+  const bySource: Record<string, number> = Object.create(null);
+  const byProvider: Record<string, number> = Object.create(null);
   for (const record of qa) {
     bySource[record.answer.source] = (bySource[record.answer.source] ?? 0) + 1;
     if (record.answer.provider) byProvider[record.answer.provider] = (byProvider[record.answer.provider] ?? 0) + 1;
   }
 
-  const providers = Object.entries(state.providers).map(([provider, entry]) => ({
-    provider,
-    cooldownUntil: entry.cooldownUntil,
-    calls: entry.totals.calls,
-    successes: entry.totals.successes,
-    rateLimits: entry.totals.rateLimits,
-    failures: entry.totals.failures,
-  }));
+  // A hand-edited or partly written state file can hold entries with no totals object; skip them.
+  const providers = Object.entries(state.providers)
+    .filter(([, entry]) => isObject(entry) && isObject(entry.totals))
+    .map(([provider, entry]) => ({
+      provider,
+      cooldownUntil: entry.cooldownUntil,
+      calls: entry.totals.calls,
+      successes: entry.totals.successes,
+      rateLimits: entry.totals.rateLimits,
+      failures: entry.totals.failures,
+    }));
 
   return {
     totals,
@@ -73,7 +100,9 @@ export function computeStats(records: ApplicationRecord[], qa: QaRecord[], state
   };
 }
 
-export function runSummaries(records: ApplicationRecord[]): RunSummaryRow[] {
+// Every record counts here, because each run row describes that run's attempts.
+// timeZone is accepted for parity with the other aggregates; run rows have no day buckets.
+export function runSummaries(records: ApplicationRecord[], timeZone?: string): RunSummaryRow[] {
   const runs = new Map<string, RunSummaryRow>();
   for (const r of records) {
     const row = runs.get(r.runId) ?? { runId: r.runId, startedAt: r.startedAt, dryRun: r.dryRun, applied: 0, skipped: 0, failed: 0 };
