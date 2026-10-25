@@ -5,15 +5,27 @@ import { NAUKRI_URLS, SELECTORS } from './selectors';
 export interface SessionOptions {
   userDataDir: string;
   headless: boolean;
+  /**
+   * Whether Playwright keeps its own SIGINT, SIGTERM and SIGHUP handlers, which close the browser at once. Defaults to true.
+   * A caller with a Ctrl+C handler of its own (the apply command, through NaukriPortal) passes false, so the first Ctrl+C
+   * can finish the job in hand instead of closing the browser underneath it.
+   */
+  handleSignals?: boolean;
 }
 
 const LOGIN_TIMEOUT_MS = 15000;
 
-export async function launchNaukri(options: SessionOptions): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await chromium.launchPersistentContext(options.userDataDir, {
+/** The options for Playwright's persistent context. Its signal handling stays at the defaults unless `handleSignals` is false. */
+export function naukriLaunchOptions(options: SessionOptions): NonNullable<Parameters<typeof chromium.launchPersistentContext>[1]> {
+  return {
     headless: options.headless,
     viewport: { width: 1280, height: 900 },
-  });
+    ...(options.handleSignals === false ? { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false } : {}),
+  };
+}
+
+export async function launchNaukri(options: SessionOptions): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await chromium.launchPersistentContext(options.userDataDir, naukriLaunchOptions(options));
   try {
     // tsx wraps named functions with a __name helper that page scripts do not have; a string, as tsx would rewrite a function.
     await context.addInitScript({ content: 'globalThis.__name = globalThis.__name || ((f) => f);' });

@@ -5,7 +5,7 @@ import type { Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { createLogger, type Logger } from '../../../../src/core/logger';
 import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
-import { ensureLoggedIn, isLoggedIn, launchNaukri } from '../../../../src/portals/naukri/session';
+import { ensureLoggedIn, isLoggedIn, launchNaukri, naukriLaunchOptions } from '../../../../src/portals/naukri/session';
 import { hasFixture, loadFixture, useBrowser } from '../../../helpers/browser';
 
 const getPage = useBrowser();
@@ -67,6 +67,30 @@ describe('launchNaukri', () => {
       await context.close();
       await rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
+  });
+});
+
+describe('naukriLaunchOptions', () => {
+  const base = { userDataDir: 'profile', headless: true };
+
+  it('passes the headless flag and a fixed viewport', () => {
+    expect(naukriLaunchOptions(base)).toMatchObject({ headless: true, viewport: { width: 1280, height: 900 } });
+    expect(naukriLaunchOptions({ ...base, headless: false })).toMatchObject({ headless: false });
+  });
+
+  it.each([undefined, true])('leaves Playwright signal handling at its defaults when handleSignals is %s', (handleSignals) => {
+    const options = naukriLaunchOptions({ ...base, handleSignals });
+    expect(options.handleSIGINT).not.toBe(false);
+    expect(options.handleSIGTERM).not.toBe(false);
+    expect(options.handleSIGHUP).not.toBe(false);
+  });
+
+  it('turns Playwright SIGINT, SIGTERM and SIGHUP handling off when handleSignals is false', () => {
+    expect(naukriLaunchOptions({ ...base, handleSignals: false })).toMatchObject({
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    });
   });
 });
 

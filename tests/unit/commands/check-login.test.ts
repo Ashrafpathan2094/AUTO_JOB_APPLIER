@@ -64,6 +64,7 @@ describe('checkLogin', () => {
     expect(run.prompts).toEqual([]);
     expect(run.closes()).toBe(1);
     const applyPaths = new NaukriPortal({ config: run.config, log: createLogger('error'), waitForEnter: async () => {} }).paths;
+    // No handleSignals here: check-login has no Ctrl+C handler of its own, so Playwright closing the browser is right.
     expect(run.launches).toEqual([{ userDataDir: applyPaths.userDataDir, headless: true }]);
     expect(run.warnings.some((line) => line.includes('HEADLESS=true'))).toBe(true);
   });

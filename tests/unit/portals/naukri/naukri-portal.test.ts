@@ -143,7 +143,8 @@ describe('NaukriPortal', () => {
     const h = build(getPage(), { config: configFor(tempDir, { HEADLESS: 'true' }) });
     await h.portal.ensureLoggedIn();
     await h.portal.ensureLoggedIn();
-    expect(h.launches).toEqual([{ userDataDir: h.portal.paths.userDataDir, headless: true }]);
+    // The apply command has its own SIGINT handler, so the portal's browser must not close itself on Ctrl+C.
+    expect(h.launches).toEqual([{ userDataDir: h.portal.paths.userDataDir, headless: true, handleSignals: false }]);
     expect(h.probes()).toBe(2);
   });
 

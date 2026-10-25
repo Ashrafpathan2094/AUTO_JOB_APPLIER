@@ -40,7 +40,12 @@ export class NaukriPortal implements Portal {
   async ensureLoggedIn(): Promise<void> {
     if (!this.page) {
       const launch = this.deps.launch ?? launchNaukri;
-      const { context, page } = await launch({ userDataDir: this.paths.userDataDir, headless: this.deps.config.run.headless });
+      // The apply command handles Ctrl+C itself, so Playwright must not close the browser under a job on the first one.
+      const { context, page } = await launch({
+        userDataDir: this.paths.userDataDir,
+        headless: this.deps.config.run.headless,
+        handleSignals: false,
+      });
       this.context = context;
       this.page = page;
     }
