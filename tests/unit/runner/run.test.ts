@@ -420,6 +420,18 @@ describe('runApply with the real application store', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it('does not apply again to a job applied to in an earlier run', async () => {
+    const store = new ApplicationStore(join(dir, 'applications.jsonl'));
+    const first = new FakePortal([job('A')]);
+    await runApply(deps(first, config(), stores(), { applications: store }));
+    const second = new FakePortal([job('A')]);
+    const summary = await runApply(deps(second, config(), stores(), { applications: store }));
+    expect(first.applied).toEqual(['A']);
+    expect(second.applied).toEqual([]);
+    expect(summary).toMatchObject({ applied: 0, skipped: 0, failed: 0 });
+    expect((await store.readAll()).map((r) => [r.id, r.status])).toEqual([['naukri:A', 'applied']]);
+  });
+
   it('keeps a job whose outcome was unknown after the Apply click out of a later run, and retries an earlier failure', async () => {
     const store = new ApplicationStore(join(dir, 'applications.jsonl'));
     const first = new FakePortal([job('A'), job('B')], {
