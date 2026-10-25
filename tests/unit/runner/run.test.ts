@@ -88,6 +88,17 @@ function deps(portal: FakePortal, cfg = config(), s = stores(), extra: Partial<R
   };
 }
 
+/** Records every inter-job wait, and how many apply calls had been made when each wait started. */
+function recordWaits(portal: FakePortal) {
+  const waits: number[] = [];
+  const appliesBeforeWait: number[] = [];
+  const sleep = async (ms: number) => {
+    waits.push(ms);
+    appliesBeforeWait.push(portal.applied.length);
+  };
+  return { waits, appliesBeforeWait, sleep };
+}
+
 describe('makeRunId', () => {
   it('formats local date and time', () => {
     expect(makeRunId(new Date(2026, 9, 25, 9, 5, 7))).toBe('20261025-090507');
@@ -147,7 +158,7 @@ describe('runApply', () => {
     const portal = new FakePortal([job('1'), job('2'), job('3')], { '1': failed, '2': failed, '3': failed });
     const summary = await runApply(deps(portal, config({ MAX_CONSECUTIVE_FAILURES: '2' })));
     expect(portal.applied).toEqual(['1', '2']);
-    expect(summary.stoppedBecause).toContain('2 consecutive failures');
+    expect(summary.stoppedBecause).toBe('2 consecutive failures, naukri selectors may have changed');
   });
 
   it('resets the failure counter after a success', async () => {
@@ -167,12 +178,13 @@ describe('runApply', () => {
     expect(summary.stoppedBecause).toBe('stopped by user');
   });
 
-  it('stops when shouldStop reports an interrupt', async () => {
+  it('stops when shouldStop reports an interrupt, without waiting first', async () => {
     const portal = new FakePortal([job('1'), job('2')]);
-    let calls = 0;
-    const summary = await runApply(deps(portal, config(), stores(), { shouldStop: () => calls++ > 0 }));
+    const rec = recordWaits(portal);
+    const summary = await runApply(deps(portal, config(), stores(), { sleep: rec.sleep, shouldStop: () => portal.applied.length > 0 }));
     expect(portal.applied).toEqual(['1']);
     expect(summary.stoppedBecause).toBe('interrupted');
+    expect(rec.waits).toEqual([]);
   });
 
   it('writes qa records with the application id and run id', async () => {
@@ -207,5 +219,61 @@ describe('runApply', () => {
     await expect(runApply(deps(portal, config()))).rejects.toThrowError('login abandoned');
     expect(portal.closed).toBe(true);
     expect(portal.applied).toEqual([]);
+  });
+
+  it('closes the portal when the applications ledger cannot be read', async () => {
+    const portal = new FakePortal([job('1')]);
+    const applications = {
+      append: async () => {},
+      appliedIds: async (): Promise<Set<string>> => {
+        throw new Error('ledger unreadable');
+      },
+    };
+    await expect(runApply(deps(portal, config(), stores(), { applications }))).rejects.toThrowError('ledger unreadable');
+    expect(portal.closed).toBe(true);
+    expect(portal.applied).toEqual([]);
+  });
+
+  it('waits once between two applications and not after the one that reaches the cap', async () => {
+    const portal = new FakePortal([job('1'), job('2'), job('3')]);
+    const rec = recordWaits(portal);
+    const cfg = config({ MAX_APPLICATIONS_PER_RUN: '2', MIN_DELAY_MS: '250', MAX_DELAY_MS: '250' });
+    const summary = await runApply(deps(portal, cfg, stores(), { sleep: rec.sleep }));
+    expect(portal.applied).toEqual(['1', '2']);
+    expect(summary.stoppedBecause).toBe('cap reached');
+    expect(rec.waits).toEqual([250]);
+    expect(rec.appliesBeforeWait).toEqual([1]);
+  });
+
+  it('does not wait after an excluded job', async () => {
+    const portal = new FakePortal([job('1', 'Senior Dev'), job('2')]);
+    const rec = recordWaits(portal);
+    const cfg = config({ NAUKRI_EXCLUDE_TITLE_KEYWORDS: 'senior', MIN_DELAY_MS: '250', MAX_DELAY_MS: '250' });
+    await runApply(deps(portal, cfg, stores(), { sleep: rec.sleep }));
+    expect(portal.applied).toEqual(['2']);
+    expect(rec.waits).toEqual([250]);
+    expect(rec.appliesBeforeWait).toEqual([1]);
+  });
+
+  it('does not wait after a stop-requested outcome', async () => {
+    const portal = new FakePortal([job('1'), job('2')], {
+      '1': { status: 'skipped', reason: 'stopped_by_user', qa: [], stopRequested: true },
+    });
+    const rec = recordWaits(portal);
+    const cfg = config({ MIN_DELAY_MS: '250', MAX_DELAY_MS: '250' });
+    const summary = await runApply(deps(portal, cfg, stores(), { sleep: rec.sleep }));
+    expect(summary.stoppedBecause).toBe('stopped by user');
+    expect(rec.waits).toEqual([]);
+  });
+
+  it('does not wait after the job that trips the failure limit', async () => {
+    const failed: ApplyOutcome = { status: 'failed', reason: 'no_outcome', qa: [] };
+    const portal = new FakePortal([job('1'), job('2'), job('3')], { '1': failed, '2': failed, '3': failed });
+    const rec = recordWaits(portal);
+    const cfg = config({ MAX_CONSECUTIVE_FAILURES: '2', MIN_DELAY_MS: '250', MAX_DELAY_MS: '250' });
+    await runApply(deps(portal, cfg, stores(), { sleep: rec.sleep }));
+    expect(portal.applied).toEqual(['1', '2']);
+    expect(rec.waits).toEqual([250]);
+    expect(rec.appliesBeforeWait).toEqual([1]);
   });
 });

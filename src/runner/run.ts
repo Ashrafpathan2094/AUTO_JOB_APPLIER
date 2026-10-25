@@ -50,13 +50,12 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const runId = makeRunId(now());
   const summary: RunSummary = { runId, applied: 0, skipped: 0, failed: 0 };
   const cap = config.run.maxApplicationsPerRun;
-  const applied = await deps.applications.appliedIds(portal.id);
   let countedTowardCap = 0;
   let consecutiveFailures = 0;
 
-  log.info(`run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, ${applied.size} jobs already applied`);
-
   try {
+    const applied = await deps.applications.appliedIds(portal.id);
+    log.info(`run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, ${applied.size} jobs already applied`);
     await portal.ensureLoggedIn();
     for await (const job of portal.search(config.naukri.filters)) {
       if (countedTowardCap >= cap) {
@@ -115,7 +114,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       if (outcome.status === 'failed') {
         consecutiveFailures += 1;
         if (consecutiveFailures >= config.run.maxConsecutiveFailures) {
-          summary.stoppedBecause = `${consecutiveFailures} consecutive failures, Naukri selectors may have changed`;
+          summary.stoppedBecause = `${consecutiveFailures} consecutive failures, ${portal.id} selectors may have changed`;
           log.error(`run ${runId}: ${summary.stoppedBecause}`);
           break;
         }
@@ -125,6 +124,14 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
 
       if (outcome.stopRequested) {
         summary.stoppedBecause = 'stopped by user';
+        break;
+      }
+      if (countedTowardCap >= cap) {
+        summary.stoppedBecause = 'cap reached';
+        break;
+      }
+      if (deps.shouldStop?.()) {
+        summary.stoppedBecause = 'interrupted';
         break;
       }
       if (!excluded) await wait(randomDelayMs(config.run.minDelayMs, config.run.maxDelayMs));
