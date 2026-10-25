@@ -80,6 +80,12 @@ function replaceOptionsLater(labels: string[], delayMs: number): string {
   return `setTimeout(() => { document.querySelector('.radio-btn-container').outerHTML = ${html}; }, ${delayMs});`;
 }
 
+/** A checkbox group whose labels point at sibling inputs through `for`, rather than wrapping them. Input values are positions. */
+function labelForGroup(labels: string[]): string {
+  const items = labels.map((text, i) => `<input type="checkbox" id="c${i}" value="${i}"><label for="c${i}">${text}</label>`);
+  return `<div class="checkbox-btn-container">${items.join('')}</div>`;
+}
+
 /** Reads a value the page script stored on window. */
 async function pageValue<T>(name: string): Promise<T> {
   const value = await getPage().evaluate((key) => (window as unknown as Record<string, unknown>)[key], name);
@@ -403,6 +409,27 @@ describe('fillAnswer', () => {
     expect(await checkedValues()).toEqual(['0', '2']);
   });
 
+  it('leaves checked options checked when the labels point at sibling inputs through for', async () => {
+    const page = getPage();
+    await load(drawer('Pick any?', labelForGroup(['A', 'B', 'C'])));
+    const read = (await readCurrentQuestion(page))!;
+    await fillAnswer(page, read, { optionIndexes: [0, 2], source: 'rule' });
+    await fillAnswer(page, read, { optionIndexes: [0, 2], source: 'rule' });
+    expect(await checkedValues()).toEqual(['0', '2']);
+  });
+
+  it('clicks an option label that has no input every time it is filled', async () => {
+    const page = getPage();
+    await load(
+      drawer('Pick one?', '<div class="radio-btn-container"><label>A</label><label>B</label></div>'),
+      "window.clicks = 0; document.querySelectorAll('label').forEach((label) => label.addEventListener('click', () => { window.clicks += 1; }));",
+    );
+    const read = (await readCurrentQuestion(page))!;
+    await fillAnswer(page, read, { optionIndexes: [1], source: 'rule' });
+    await fillAnswer(page, read, { optionIndexes: [1], source: 'rule' });
+    expect(await pageValue<number>('clicks')).toBe(2);
+  });
+
   it('keeps a chosen radio option chosen when the same answer is filled again', async () => {
     const page = getPage();
     await load(drawer('Pick one?', group('radio', ['A', 'B'])));
@@ -692,6 +719,20 @@ describe('runQuestionnaire', () => {
       );
       const { asked, answer } = recorder(() => rule({ optionIndexes: [0, 2] }));
       const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 800 });
+      expect(result.end).toBe('fill_not_accepted');
+      expect(asked).toHaveLength(1);
+      expect(await pageValue<string[]>('snapshots')).toEqual(['0,2', '0,2']);
+      expect(await checkedValues()).toEqual(['0', '2']);
+    });
+
+    it('leaves the chosen checkboxes checked when it retries a group whose labels point at sibling inputs', async () => {
+      await load(
+        drawer('Which frameworks?', labelForGroup(['React', 'Vue', 'Angular']) + SEND),
+        'window.snapshots = []; ' +
+          onSend("window.snapshots.push(Array.from(document.querySelectorAll('input:checked')).map((el) => el.value).join(','));"),
+      );
+      const { asked, answer } = recorder(() => rule({ optionIndexes: [0, 2] }));
+      const result = await runQuestionnaire(getPage(), { answer, job, dryRun: false, stepTimeoutMs: 600 });
       expect(result.end).toBe('fill_not_accepted');
       expect(asked).toHaveLength(1);
       expect(await pageValue<string[]>('snapshots')).toEqual(['0,2', '0,2']);

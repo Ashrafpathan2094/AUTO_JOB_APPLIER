@@ -230,13 +230,23 @@ export function remapOptionIndexes(answer: Answer, from: readonly string[] | und
   return { ...answer, optionIndexes };
 }
 
-/** Clicks an option label unless its input is already checked, so filling the same answer twice leaves it chosen. */
+/**
+ * Clicks an option label unless its input is already checked, so filling the same answer twice leaves it chosen. The input
+ * is the label's own control (a nested input, or a sibling named by its `for`), else a nested input; with neither, the
+ * label is clicked.
+ */
 async function chooseOption(page: Page, label: Locator): Promise<void> {
-  const inputs = label.locator('input');
-  if ((await inputs.count().catch(() => 0)) > 0) {
-    const checked = await inputs.first().isChecked({ timeout: PROBE_TIMEOUT_MS }).catch(() => undefined);
-    if (checked) return;
-  }
+  const checked = await label
+    .evaluate(
+      (element) => {
+        const control = (element as HTMLLabelElement).control ?? element.querySelector('input');
+        return control instanceof HTMLInputElement ? control.checked : null;
+      },
+      undefined,
+      { timeout: PROBE_TIMEOUT_MS },
+    )
+    .catch(() => null);
+  if (checked) return;
   await label.click();
   await page.waitForTimeout(OPTION_CLICK_PAUSE_MS);
 }
