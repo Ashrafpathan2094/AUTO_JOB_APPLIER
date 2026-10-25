@@ -88,6 +88,8 @@ export class NaukriPortal implements Portal {
       screenshotDir: this.paths.screenshotDir,
       runId: run.runId,
       log: this.deps.log,
+      // The link is trusted, but a redirect can still land off naukri.com: such a page is skipped before any click.
+      requireTrustedLanding: true,
     };
 
     let clickedEarlier = false;

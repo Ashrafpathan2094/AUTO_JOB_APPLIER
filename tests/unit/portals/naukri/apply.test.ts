@@ -1,8 +1,9 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { describeFailure as sharedDescribeFailure } from '../../../../src/core/failure-text';
 import type { QuestionAnswerer } from '../../../../src/core/types';
 import {
@@ -266,6 +267,76 @@ describe('applyToJob with a hidden twin or a blocked button', () => {
     expect(outcome.reason).toMatch(/^error: .*Timeout 500ms exceeded/);
     expect(outcome.submitAttempted).toBeUndefined();
     expect(Date.now() - started).toBeLessThan(10000);
+  });
+});
+
+/**
+ * A local page with an apply button, standing in for a site off naukri.com that a job link redirects to. page.route does
+ * not see the target of a redirect, so the target has to be served for real.
+ */
+function useOffSitePage(html: string): () => string {
+  let server: HttpServer | undefined;
+  let url: string | undefined;
+  beforeAll(async () => {
+    const created = createHttpServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(html);
+    });
+    server = created;
+    await new Promise<void>((resolve) => created.listen(0, '127.0.0.1', () => resolve()));
+    url = `http://127.0.0.1:${(created.address() as AddressInfo).port}/elsewhere`;
+  });
+  afterAll(async () => {
+    const closing = server;
+    if (!closing) return;
+    closing.closeAllConnections();
+    await new Promise<void>((resolve) => closing.close(() => resolve()));
+  });
+  return () => {
+    if (!url) throw new Error('the off-site page is only available inside a test');
+    return url;
+  };
+}
+
+describe('applyToJob landing check', () => {
+  const getOffSiteUrl = useOffSitePage(`<html><body>${clickSpyButton}</body></html>`);
+  const jobUrl = 'https://www.naukri.com/job-listings-x-21';
+  const job = { portal: 'naukri' as const, id: '21', title: 'Dev', company: 'Co', url: jobUrl };
+
+  /** Redirects the job link to the off-site page and counts clicks on its apply button. */
+  async function redirectOffSite() {
+    const page = getPage();
+    const clicks = { count: 0 };
+    await page.exposeFunction('recordClick', () => {
+      clicks.count += 1;
+    });
+    await page.route('https://www.naukri.com/**', (route) => {
+      if (route.request().url() === jobUrl) return route.fulfill({ status: 302, headers: { location: getOffSiteUrl() } });
+      return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+    });
+    return { page, clicks };
+  }
+
+  it('skips a job whose page lands off naukri.com before clicking anything, when a trusted landing is required', async () => {
+    const { page, clicks } = await redirectOffSite();
+    const outcome = await applyToJob(page, job, {
+      answer,
+      dryRun: false,
+      screenshotDir: dir,
+      runId: 'r',
+      stepTimeoutMs: 500,
+      requireTrustedLanding: true,
+    });
+    expect(outcome).toEqual({ status: 'skipped', reason: 'redirected_off_site', qa: [] });
+    expect(clicks.count).toBe(0);
+    expect(page.url()).toBe('about:blank');
+  });
+
+  it('follows the redirect when no trusted landing is required, as tests with local pages need', async () => {
+    const { page, clicks } = await redirectOffSite();
+    const outcome = await applyToJob(page, job, { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 });
+    expect(outcome).toMatchObject({ status: 'failed', reason: 'no_outcome' });
+    expect(clicks.count).toBe(1);
   });
 });
 

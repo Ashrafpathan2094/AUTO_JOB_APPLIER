@@ -171,6 +171,8 @@ describe('NaukriPortal', () => {
       screenshotDir: h.portal.paths.screenshotDir,
       runId: 'run-9',
       log,
+      // A job link checked before the navigation can still redirect elsewhere, so the landing page is checked too.
+      requireTrustedLanding: true,
     });
   });
 });

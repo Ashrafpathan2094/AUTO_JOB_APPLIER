@@ -5,7 +5,7 @@ import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
 import { DRY_RUN_REASON, type ApplyOutcome } from '../portal';
-import { detectJobPageState, firstVisible, isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
+import { detectJobPageState, firstVisible, isCaptchaVisible, isLoginRedirect, isNaukriJobUrl, SessionLostError } from './page-state';
 import { runQuestionnaire, type QuestionnaireResult } from './questionnaire';
 import { BEHAVIOUR, SELECTORS } from './selectors';
 
@@ -28,6 +28,11 @@ export interface ApplyOptions {
   stepTimeoutMs?: number;
   /** How long the job page may take to load before the attempt fails. Defaults to 30 seconds. */
   navigationTimeoutMs?: number;
+  /**
+   * When true, a job page that ends up anywhere but an https naukri.com address after its redirects is skipped as
+   * `redirected_off_site` before anything on it is clicked. NaukriPortal sets it; tests that use local pages leave it off.
+   */
+  requireTrustedLanding?: boolean;
 }
 
 export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutcome {
@@ -78,6 +83,12 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       timeout: options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS,
     });
     if (isLoginRedirect(page.url())) throw new SessionLostError('login');
+    // The job link was checked before the navigation, but a redirect can still land elsewhere. Nothing there is clicked,
+    // and its address is not logged.
+    if (options.requireTrustedLanding && !isNaukriJobUrl(page.url())) {
+      options.log?.warn(`naukri: job ${job.id} redirected away from naukri.com, skipping it`);
+      return { status: 'skipped', reason: 'redirected_off_site', qa: [] };
+    }
     if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
     await page
       .locator(JOB_PAGE_MARKERS)
