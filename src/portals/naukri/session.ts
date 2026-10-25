@@ -1,4 +1,5 @@
 import { chromium, type BrowserContext, type Page } from 'playwright';
+import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import { anyVisible, firstVisible } from './page-state';
 import { NAUKRI_URLS, SELECTORS } from './selectors';
@@ -54,9 +55,8 @@ export interface LoginOptions {
   loginTimeoutMs?: number;
 }
 
-function describeError(error: unknown): { name: string; message: string } {
-  if (error instanceof Error) return { name: error.name, message: error.message };
-  return { name: 'unknown error', message: String(error) };
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : 'unknown error';
 }
 
 async function probeSession(page: Page): Promise<boolean> {
@@ -71,8 +71,8 @@ async function safeProbe(page: Page, probe: () => Promise<boolean>, log: Logger)
     return await probe();
   } catch (error) {
     if (page.isClosed()) throw error;
-    const { name, message } = describeError(error);
-    log.warn(`naukri: could not check the session (${name}: ${message}), asking you instead`);
+    // Only the first line: a Playwright message can carry a multi-line call log.
+    log.warn(`naukri: could not check the session (${errorName(error)}: ${describeFailure(error)}), asking you instead`);
     return false;
   }
 }
@@ -103,7 +103,7 @@ async function tryLoginForm(
     return true;
   } catch (error) {
     // Playwright's messages can echo the values passed to fill(), so only the step and the error name are logged.
-    log.warn(`naukri: scripted login stopped at "${step}" (${describeError(error).name}), handing over to you`);
+    log.warn(`naukri: scripted login stopped at "${step}" (${errorName(error)}), handing over to you`);
     return false;
   }
 }

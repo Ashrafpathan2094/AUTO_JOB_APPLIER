@@ -173,6 +173,29 @@ describe('ensureLoggedIn', () => {
     expect(failed[0]).toContain('net::ERR_ABORTED');
   });
 
+  it('logs only the first line of a failed session check, without its call log', async () => {
+    const { log, warnings } = captureLogger();
+    let probes = 0;
+    await ensureLoggedIn(getPage(), {
+      waitForEnter: async () => {},
+      log,
+      probe: async () => {
+        probes += 1;
+        if (probes === 1) {
+          throw new Error(
+            'page.goto: net::ERR_ABORTED at https://www.naukri.com/\nCall log:\n  - navigating to "https://www.naukri.com/", waiting until "domcontentloaded"',
+          );
+        }
+        return true;
+      },
+    });
+    const failed = warnings.filter((w) => w.includes('could not check the session'));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toContain('net::ERR_ABORTED');
+    expect(failed[0]).not.toContain('Call log');
+    expect(failed[0]).not.toContain('\n');
+  });
+
   it('rethrows a session-check failure once the page is closed', async () => {
     const page = getPage();
     await page.close();
