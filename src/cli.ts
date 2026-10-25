@@ -3,6 +3,7 @@ import { sanitizeLogText } from './core/terminal-text';
 type CommandModule = { run(): Promise<void> };
 
 const COMMANDS: Record<string, () => Promise<CommandModule>> = {
+  dashboard: () => import('./commands/dashboard'),
   'test-ai': () => import('./commands/test-ai'),
 };
 
