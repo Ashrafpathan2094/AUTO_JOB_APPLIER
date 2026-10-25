@@ -212,13 +212,15 @@ function threePages(): { documents: Record<string, string>; apiBodies: Record<st
 
 /**
  * Fulfils every naukri.com request so nothing reaches the network. A document is served from `documents` by path,
- * a search API call gets the body for its `page` query value, and anything else gets a 404.
- * Returns a function that reports how many documents the code has requested.
+ * a search API call gets the body for its `page` query value, and anything else gets a 404. A path in `loggedOut`
+ * redirects to the local login page instead, which a test lifts by removing the path from the set.
+ * Returns a function that reports how many documents the code has requested from naukri.com.
  */
 async function serveNaukri(
   page: Page,
   documents: Record<string, string>,
   apiBodies: Record<string, unknown> = {},
+  loggedOut: ReadonlySet<string> = new Set(),
 ): Promise<() => number> {
   let documentRequests = 0;
   await page.route('https://www.naukri.com/**', async (route) => {
@@ -226,6 +228,7 @@ async function serveNaukri(
     const url = new URL(request.url());
     if (request.resourceType() === 'document') {
       documentRequests += 1;
+      if (loggedOut.has(url.pathname)) return route.fulfill({ status: 302, headers: { location: getLoginUrl() } });
       const html = documents[url.pathname];
       if (html !== undefined) return route.fulfill({ status: 200, contentType: 'text/html', body: html });
     } else if (request.url().includes(NAUKRI_URLS.searchApiPath)) {
@@ -299,6 +302,64 @@ describe('searchJobs', () => {
       break;
     }
     expect(ids).toEqual(['1']);
+    expect(documentRequests()).toBe(1);
+  });
+});
+
+describe('searchJobs session recovery', () => {
+  const onePage: SearchFilters = { ...nodeFilters, maxPages: 1 };
+
+  async function idsFrom(page: Page, filters: SearchFilters, options: Parameters<typeof searchJobs>[2]): Promise<string[]> {
+    const ids: string[] = [];
+    for await (const job of searchJobs(page, filters, options)) ids.push(job.id);
+    return ids;
+  }
+
+  it('asks onSessionLost to restore the session, then loads the same page again', async () => {
+    const page = getPage();
+    const loggedOut = new Set([searchPath(1)]);
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: apiBody([1]) }, loggedOut);
+    let restored = 0;
+    const onSessionLost = async () => {
+      restored += 1;
+      loggedOut.clear();
+    };
+    expect(await idsFrom(page, onePage, { ...routedOptions, onSessionLost })).toEqual(['1']);
+    expect(restored).toBe(1);
+  });
+
+  it('lets a second session loss on the same page propagate after one recovery attempt', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: apiBody([1]) }, new Set([searchPath(1)]));
+    let restored = 0;
+    const onSessionLost = async () => {
+      restored += 1;
+    };
+    await expect(idsFrom(page, onePage, { ...routedOptions, onSessionLost })).rejects.toBeInstanceOf(SessionLostError);
+    expect(restored).toBe(1);
+  });
+
+  it('allows one recovery for each page', async () => {
+    const page = getPage();
+    const { documents, apiBodies } = threePages();
+    const loggedOut = new Set([searchPath(1), searchPath(2)]);
+    await serveNaukri(page, documents, apiBodies, loggedOut);
+    let restored = 0;
+    const onSessionLost = async () => {
+      restored += 1;
+      // The session comes back for one page at a time, so the next page has to ask again.
+      const [next] = loggedOut;
+      if (next !== undefined) loggedOut.delete(next);
+    };
+    expect(await idsFrom(page, { ...nodeFilters, maxPages: 3 }, { ...routedOptions, onSessionLost })).toEqual(['1', '2', '3']);
+    expect(restored).toBe(2);
+  });
+
+  it('propagates a session loss at once when there is no onSessionLost', async () => {
+    const page = getPage();
+    const documentRequests = await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: apiBody([1]) }, new Set([searchPath(1)]));
+    await expect(idsFrom(page, onePage, routedOptions)).rejects.toBeInstanceOf(SessionLostError);
+    // One request to naukri.com: the login page it redirected to is served locally, and the search page is not tried again.
     expect(documentRequests()).toBe(1);
   });
 });

@@ -8,6 +8,11 @@ export interface SearchOptions {
   captureTimeoutMs?: number;
   /** How long to wait for result cards when the API gave nothing usable. Defaults to 10 seconds. */
   domWaitMs?: number;
+  /**
+   * Called when a results page redirects to the login page. It should restore the session, after which the same page is
+   * loaded once more. A second loss on that page is not recovered, so it reaches the caller.
+   */
+  onSessionLost?: () => Promise<void>;
   log?: Logger;
 }
 
@@ -163,13 +168,25 @@ export async function loadSearchPage(page: Page, url: string, options: SearchOpt
   return parseJobCards(page);
 }
 
+/** Loads one results page. A lost session is handed to `onSessionLost` once, then the same page is loaded again. */
+async function loadWithRecovery(page: Page, url: string, options: SearchOptions): Promise<JobRef[]> {
+  try {
+    return await loadSearchPage(page, url, options);
+  } catch (err) {
+    if (!(err instanceof SessionLostError) || !options.onSessionLost) throw err;
+    options.log?.warn('naukri: the session was lost during the search, asking you to log in again');
+    await options.onSessionLost();
+    return loadSearchPage(page, url, options);
+  }
+}
+
 export async function* searchJobs(page: Page, filters: SearchFilters, options: SearchOptions = {}): AsyncGenerator<JobRef> {
   const seen = new Set<string>();
   for (const keyword of filters.keywords) {
     for (let pageNo = 1; pageNo <= filters.maxPages; pageNo += 1) {
       const url = buildSearchUrl(keyword, filters, pageNo);
       options.log?.info(`naukri: searching "${keyword}" page ${pageNo}`);
-      const jobs = await loadSearchPage(page, url, options);
+      const jobs = await loadWithRecovery(page, url, options);
       if (jobs.length === 0) {
         options.log?.info(`naukri: no results for "${keyword}" on page ${pageNo}`);
         break;
