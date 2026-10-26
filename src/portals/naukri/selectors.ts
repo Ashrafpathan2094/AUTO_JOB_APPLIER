@@ -2,26 +2,41 @@ export const NAUKRI_URLS = {
   home: 'https://www.naukri.com/',
   /** A cheap public results page; its search API reply reports whether the browser is logged in (confirmed 2026-10-26). */
   sessionProbe: 'https://www.naukri.com/software-jobs?k=software',
+  /** Loads directly, with the login form (confirmed 2026-10-26). */
   login: 'https://www.naukri.com/nlogin/login',
+  /** Compared in lower case: Naukri's own login redirect goes to login.naukri.com/nLogin/Login.php, capitals and all (confirmed 2026-10-26). */
   loginPath: '/nlogin/',
-  /** Substring of the XHR Naukri's search page calls for results. */
+  /**
+   * Substring of the XHR Naukri's results page calls (confirmed 2026-10-26). The reply is JSON with noOfJobs, jobDetails
+   * (20 to a page) and isLoggedIn (a boolean). Each job has title, jobId (a string), companyName, jdURL (relative),
+   * placeholders (a list of { type, label }) and createdDate (epoch milliseconds).
+   */
   searchApiPath: '/jobapi/v3/search',
   /** Substring that every Naukri job API request URL contains. The spike filters on it. */
   apiPathPrefix: '/jobapi/',
 } as const;
 
 /**
- * Every CSS selector the Naukri portal uses. Comma-separated alternatives are
- * tried together by Playwright. Confirm each against the live site with
- * scripts/naukri-spike.ts before trusting it.
+ * Every CSS selector the Naukri portal uses. Comma-separated alternatives are tried together by Playwright.
+ *
+ * A live check of the public pages on 2026-10-26 (logged out, no account) confirmed what is marked "confirmed" below.
+ * Everything else is still a hypothesis. The logged-in header, the questionnaire drawer, and the external-apply,
+ * already-applied and success markers cannot be checked without an account: capture them with scripts/naukri-spike.ts
+ * while logged in, then replace the hypotheses here.
  */
 export const SELECTORS = {
-  // Home page, logged-in detection
+  // Header. The session check reads the search reply's isLoggedIn flag first and uses these only when that gives no answer.
+  /** Hypothesis: whether it shows when logged in has not been checked. It is absent when logged out (confirmed 2026-10-26). */
   loggedInMarker: '[class*="nI-gNb-drawer__icon"], [class*="nI-gNb-drawer__bars"]',
-  loggedOutMarker: 'a[href*="nlogin/login"], #login_Layer',
+  /**
+   * The header login link is a.nI-gNb-lg-rg__login, with the address login.naukri.com/nLogin/Login.php (confirmed
+   * 2026-10-26). The address has capital letters, so its match ignores case. #login_Layer is a hypothesis.
+   */
+  loggedOutMarker: 'a.nI-gNb-lg-rg__login, a[href*="nlogin/login" i], #login_Layer',
   /**
    * Captcha challenges. Google's invisible reCAPTCHA badge is not one: its anchor frame is skipped, and so are the badge
    * and its logo, which both carry "captcha" in their class names. Hidden token inputs are skipped by the id alternative.
+   * A hidden element with a captcha class exists on live results pages (confirmed 2026-10-26), so only visible matches count.
    */
   captchaMarker: [
     'iframe[src*="captcha"]:not([src*="/anchor"])',
@@ -29,29 +44,37 @@ export const SELECTORS = {
     '[class*="captcha"]:not(.grecaptcha-badge):not(.grecaptcha-logo)',
   ].join(', '),
 
-  // Login form
+  // Login form. Confirmed 2026-10-26 on /nlogin/login: both fields, and two submit buttons (Login first, then Use OTP).
   loginEmail: '#usernameField',
   loginPassword: '#passwordField',
   loginSubmit: 'button[type="submit"]',
 
-  // Search results (DOM fallback when the API capture misses)
+  // Search results (DOM fallback when the API capture misses). Confirmed 2026-10-26 on a results page, on all 20 cards:
+  // .srp-jobtuple-wrapper, a.title, a.comp-name, .locWdth and .expwdth. No card had a salary element, so that selector
+  // matched nothing. The other alternatives are hypotheses.
   jobCard: '.srp-jobtuple-wrapper, article.jobTuple',
   jobCardTitle: 'a.title',
   jobCardCompany: 'a.comp-name, a.subTitle',
   jobCardLocation: '.locWdth, .loc span',
   jobCardExperience: '.expwdth, .exp span',
   jobCardSalary: '.sal-wrap span, .sal span',
-  /** Attribute on a result card that holds the job id. The card's href is the fallback. */
+  /** Attribute on a result card that holds the job id (confirmed 2026-10-26: .srp-jobtuple-wrapper[data-job-id]). The card's href is the fallback. */
   jobCardIdAttribute: 'data-job-id',
 
   // Job page
+  /**
+   * An element with the id and the class apply-button exists on a live job page (confirmed 2026-10-26). A logged-out visitor
+   * only has the copy in the sticky header, inside a display:none container, while the visible slot shows "Continue with Google".
+   */
   applyButton: '#apply-button, button.apply-button',
+  // Hypotheses: these three need an account to check.
   externalApplyButton: '#company-site-button, button.company-site-button',
   alreadyAppliedMarker: '#already-applied, .already-applied',
   applySuccessMarker: '.apply-message, .apply-status-header, [class*="apply-message"]',
 
-  // Chatbot questionnaire drawer. Everything below `drawer` is resolved from the drawer element with locator(), which
-  // never counts the drawer itself as an ancestor, so none of these may start with an ancestor of the drawer.
+  // Chatbot questionnaire drawer. A hypothesis throughout: it needs an account to check. Everything below `drawer` is
+  // resolved from the drawer element with locator(), which never counts the drawer itself as an ancestor, so none of these
+  // may start with an ancestor of the drawer.
   drawer: '[class*="chatbot_Drawer"]',
   botMessage: '[class*="botMsg"], .botMsg',
   radioOption: '[class*="radio-btn-container"] label',
@@ -65,14 +88,18 @@ export const SELECTORS = {
 } as const;
 
 export const TEXT = {
+  // Hypotheses: these three texts need an account to check.
   applySuccess: /successfully applied|application sent|you have applied/i,
   externalApply: /company site|company website/i,
   alreadyApplied: /^applied$/i,
-  /** Captures the job id at the end of a job url, such as 123 in /job-listings-react-dev-co-123?src=x. */
+  /**
+   * Captures the job id at the end of a job url, such as 123 in /job-listings-react-dev-co-123?src=x. Live job urls look
+   * like https://www.naukri.com/job-listings-...-<id> (confirmed 2026-10-26).
+   */
   jobUrlId: /-(\d+)(?:\?|$)/,
-  /** The title of the page Naukri's edge serves to a browser it refuses (headless Chromium got it on 2026-10-26). */
+  /** The title of the "Access Denied" page Naukri's edge showed headless Chromium on every page on 2026-10-26. */
   accessDeniedTitle: /^access denied$/i,
-  /** A phrase in that page's text. Both must match, so a page that only mentions access is not taken for the wall. */
+  /** A phrase from the text of that page. Both must match, so a page that only mentions access is not taken for the wall. */
   accessDeniedBody: /permission to access/i,
   /**
    * Marks a text box as numeric when it appears in the question text or the box's placeholder. Unit words such as lakhs

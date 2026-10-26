@@ -23,6 +23,31 @@ describe('SELECTORS', () => {
   });
 });
 
+describe('SELECTORS.loggedOutMarker', () => {
+  // The markup follows the header as the live check of 2026-10-26 found it: the login link has its own class, and its
+  // address is login.naukri.com/nLogin/Login.php, with capital letters.
+  it.each([
+    ['the header login link, by its class', '<a class="nI-gNb-lg-rg__login" href="#">Login</a>'],
+    ['a login link by its address, whatever the case of its letters', '<a href="https://login.naukri.com/nLogin/Login.php">Login</a>'],
+    ['the login layer', '<div id="login_Layer">Login</div>'],
+  ])('matches %s', async (_label, markup) => {
+    await getPage().setContent(`<html><body>${markup}</body></html>`);
+    expect(await getPage().locator(SELECTORS.loggedOutMarker).count()).toBe(1);
+  });
+
+  it('does not match a link to another part of the site', async () => {
+    await getPage().setContent('<html><body><a href="https://www.naukri.com/mnjuser/homepage">My Naukri</a></body></html>');
+    expect(await getPage().locator(SELECTORS.loggedOutMarker).count()).toBe(0);
+  });
+
+  it('shows no logged-in marker in the header it matches, which is how the live check found a logged-out header', async () => {
+    await getPage().setContent(
+      '<html><body><a class="nI-gNb-lg-rg__login" href="https://login.naukri.com/nLogin/Login.php">Login</a></body></html>',
+    );
+    expect(await getPage().locator(SELECTORS.loggedInMarker).count()).toBe(0);
+  });
+});
+
 describe('NAUKRI_URLS', () => {
   it('keeps the session probe on the same site as the home page, and not on an address that reads as the login page', () => {
     expect(new URL(NAUKRI_URLS.sessionProbe).origin).toBe(new URL(NAUKRI_URLS.home).origin);

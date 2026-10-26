@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sanitizeLogText } from '../../../../src/core/terminal-text';
 import {
   AccessDeniedError,
   detectJobPageState,
@@ -19,6 +20,10 @@ describe('isLoginRedirect', () => {
   it('recognises the login url', () => {
     expect(isLoginRedirect('https://www.naukri.com/nlogin/login?URL=...')).toBe(true);
     expect(isLoginRedirect('https://www.naukri.com/job-listings-x-123')).toBe(false);
+  });
+
+  it('recognises the address Naukri itself redirects to, with its capital letters', () => {
+    expect(isLoginRedirect('https://login.naukri.com/nLogin/Login.php')).toBe(true);
   });
 });
 
@@ -238,6 +243,11 @@ describe('AccessDeniedError', () => {
     expect(error.message).toBe(
       'Naukri refused the automated browser (Access Denied). Naukri blocks headless browsers: set HEADLESS=false and run again.',
     );
+  });
+
+  it('is one clean line, so the command line prints it as it is', () => {
+    const { message } = new AccessDeniedError();
+    expect(sanitizeLogText(message)).toBe(message);
   });
 
   it('is not a lost session, so nothing treats it as a reason to ask for a login', () => {
