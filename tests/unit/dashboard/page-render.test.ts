@@ -502,3 +502,24 @@ describe('dashboard page posted tooltip', () => {
       expect(await page.evaluate(() => (window as Window & { __pwned?: unknown }).__pwned)).toBeUndefined();
     }));
 });
+
+describe('dashboard page under its content security policy', () => {
+  it('is sent the policy, and loads, draws the bars, and opens a Q&A panel without a violation', () =>
+    withPage(depsFor(records), async (page, origin) => {
+      await page.addInitScript(() => {
+        const seen: string[] = [];
+        (window as Window & { __violations?: string[] }).__violations = seen;
+        document.addEventListener('securitypolicyviolation', (event) => seen.push(`${event.violatedDirective} ${event.blockedURI}`));
+      });
+      const response = await page.goto(`${origin}/`, { waitUntil: 'load' });
+      expect(response?.headers()['content-security-policy']).toBe("default-src 'self'");
+      await page.waitForSelector('#applications tbody tr', { timeout: 5000 });
+      await page.locator('#applications tbody tr', { hasText: 'Designer' }).locator('button.link').click();
+      await page.waitForSelector('#applications tr.qa dl', { timeout: 5000 });
+      expect(await page.evaluate(() => (window as Window & { __violations?: string[] }).__violations)).toEqual([]);
+      // The segment heights are set through the CSSOM, which the policy allows.
+      const heights = await page.$$eval('#bars .seg', (segs) => segs.map((seg) => (seg as HTMLElement).offsetHeight));
+      expect(heights.length).toBeGreaterThan(0);
+      expect(heights.every((height) => height > 0)).toBe(true);
+    }));
+});

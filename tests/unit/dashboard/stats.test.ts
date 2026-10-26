@@ -82,7 +82,7 @@ describe('counting jobs, not attempts', () => {
   });
 
   it('still counts the failed attempt in its own run', () => {
-    expect(runSummaries(retried, 'UTC')).toEqual([
+    expect(runSummaries(retried)).toEqual([
       { runId: 'run-2', startedAt: '2026-10-26T09:00:00.000Z', dryRun: false, applied: 1, skipped: 0, failed: 0 },
       { runId: 'run-1', startedAt: '2026-10-25T10:00:00.000Z', dryRun: false, applied: 0, skipped: 0, failed: 1 },
     ]);
@@ -143,6 +143,21 @@ describe('computeStats', () => {
     expect(computeStats([], [], state, 'UTC').providers.map((p) => p.provider)).toEqual(['groq']);
   });
 
+  it('counts a provider total that is not a finite number as 0, so the page never shows undefined or [object Object]', () => {
+    const state = {
+      providers: {
+        groq: validGroq,
+        broken: { cooldownUntil: null, totals: { calls: 'x', successes: undefined, rateLimits: null, failures: { n: 1 } } },
+        unbounded: { cooldownUntil: null, totals: { calls: Infinity, successes: Number.NaN, rateLimits: -Infinity, failures: 2 } },
+      },
+    } as unknown as ProviderStateFile;
+    expect(computeStats([], [], state, 'UTC').providers).toEqual([
+      { provider: 'groq', cooldownUntil: null, calls: 1, successes: 1, rateLimits: 0, failures: 0 },
+      { provider: 'broken', cooldownUntil: null, calls: 0, successes: 0, rateLimits: 0, failures: 0 },
+      { provider: 'unbounded', cooldownUntil: null, calls: 0, successes: 0, rateLimits: 0, failures: 2 },
+    ]);
+  });
+
   it('counts a provider named like an inherited key', () => {
     const named: QaRecord[] = [
       { applicationId: 'naukri:9', runId: 'run-1', question: { key: 'd', text: 'Q', type: 'text', required: true }, answer: { text: 'w', source: 'ai', provider: 'constructor' }, at: '2026-10-25T11:00:00Z' },
@@ -172,7 +187,7 @@ describe('local calendar days', () => {
 
 describe('runSummaries', () => {
   it('groups by run id, newest first, with the earliest start per run', () => {
-    expect(runSummaries(records, 'UTC')).toEqual([
+    expect(runSummaries(records)).toEqual([
       { runId: 'run-2', startedAt: '2026-10-25T08:00:00.000Z', dryRun: true, applied: 1, skipped: 2, failed: 0 },
       { runId: 'run-1', startedAt: '2026-10-24T09:00:00.000Z', dryRun: false, applied: 1, skipped: 0, failed: 1 },
       { runId: 'run-0', startedAt: '2026-10-23T15:00:00.000Z', dryRun: false, applied: 1, skipped: 0, failed: 0 },

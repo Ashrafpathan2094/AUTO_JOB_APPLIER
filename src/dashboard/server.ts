@@ -19,10 +19,15 @@ export interface DashboardDeps {
   timeZone?: string;
 }
 
+// Sent with the page only. Nothing from another origin loads and no inline script runs, even if page data were ever
+// rendered as markup. The page's own script and stylesheet are same-origin, and app.js sets sizes through the CSSOM,
+// which this policy allows.
+const PAGE_HEADERS: OutgoingHttpHeaders = { 'content-security-policy': "default-src 'self'" };
+
 // A Map, not an object literal: a plain object would answer a lookup such as "__proto__" with an inherited value.
-const STATIC_FILES = new Map<string, { file: string; type: string }>([
-  ['/', { file: 'index.html', type: 'text/html; charset=utf-8' }],
-  ['/index.html', { file: 'index.html', type: 'text/html; charset=utf-8' }],
+const STATIC_FILES = new Map<string, { file: string; type: string; headers?: OutgoingHttpHeaders }>([
+  ['/', { file: 'index.html', type: 'text/html; charset=utf-8', headers: PAGE_HEADERS }],
+  ['/index.html', { file: 'index.html', type: 'text/html; charset=utf-8', headers: PAGE_HEADERS }],
   ['/app.js', { file: 'app.js', type: 'text/javascript; charset=utf-8' }],
   ['/style.css', { file: 'style.css', type: 'text/css; charset=utf-8' }],
 ]);
@@ -64,7 +69,7 @@ async function handle(deps: DashboardDeps, req: IncomingMessage, res: ServerResp
       sendJson(res, 404, { error: 'not found' });
       return;
     }
-    res.writeHead(200, { 'content-type': staticFile.type, 'cache-control': 'no-store' });
+    res.writeHead(200, { 'content-type': staticFile.type, 'cache-control': 'no-store', ...staticFile.headers });
     res.end(body);
     return;
   }
@@ -106,7 +111,7 @@ async function handle(deps: DashboardDeps, req: IncomingMessage, res: ServerResp
 
   if (path === '/api/runs') {
     const records = await readApplications(deps.applications, deps.logger);
-    sendJson(res, 200, runSummaries(records, deps.timeZone));
+    sendJson(res, 200, runSummaries(records));
     return;
   }
 

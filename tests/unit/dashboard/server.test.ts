@@ -280,6 +280,10 @@ describe('dashboard server warns about skipped records', () => {
     ['job is null', { ...record, id: 'naukri:9', job: null }],
     ['job.id is missing', { ...record, id: 'naukri:10', job: without(record.job, 'id') }],
     ['dryRun is not a boolean', { ...record, id: 'naukri:11', dryRun: 'no' }],
+    ['reason is a number', { ...record, id: 'naukri:13', reason: 42 }],
+    ['reason is null', { ...record, id: 'naukri:14', reason: null }],
+    ['questionsAsked is a string', { ...record, id: 'naukri:15', questionsAsked: '1' }],
+    ['questionsAsked is missing', { ...without(record, 'questionsAsked'), id: 'naukri:16' }],
   ])('skips a record where %s', (_label, malformed) => {
     const { logger, warnings } = recordingLogger();
     return withServer(createDashboardServer(storeDeps([record, malformed], [qa], { logger })), async (url) => {
@@ -294,6 +298,15 @@ describe('dashboard server warns about skipped records', () => {
     return withServer(createDashboardServer(storeDeps([record, malformed], [qa], { logger })), async (url) => {
       expect(await (await fetch(`${url}/api/applications`)).json()).toEqual([record]);
       expect(warnings).toEqual(['dashboard: skipped 1 malformed application record']);
+    });
+  });
+
+  it('keeps a record with a text reason, and a record that asked no questions', () => {
+    const { logger, warnings } = recordingLogger();
+    const noQuestions = { ...record, id: 'naukri:17', reason: 'Location', questionsAsked: 0 };
+    return withServer(createDashboardServer(storeDeps([record, noQuestions], [qa], { logger })), async (url) => {
+      expect(await (await fetch(`${url}/api/applications`)).json()).toEqual([record, noQuestions]);
+      expect(warnings).toEqual([]);
     });
   });
 
@@ -511,5 +524,11 @@ describe('dashboard server headers and errors', () => {
       expect(res.headers.get('x-content-type-options')).toBe('nosniff');
       await res.text();
     }
+  });
+
+  it.each(['/', '/index.html'])('sends a content security policy with the page at %s', async (path) => {
+    const res = await fetch(`${base}${path}`);
+    expect(res.headers.get('content-security-policy')).toBe("default-src 'self'");
+    await res.text();
   });
 });

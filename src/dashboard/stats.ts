@@ -1,5 +1,6 @@
 import type { ProviderStateFile } from '../ai/provider-state';
 import type { ApplicationRecord, QaRecord } from '../core/types';
+import { isObject } from './records';
 
 export interface ApplicationFilter {
   status?: string;
@@ -25,7 +26,9 @@ export interface RunSummaryRow {
   failed: number;
 }
 
-const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null && !Array.isArray(value);
+// A hand-edited state file can hold anything as a total. The page prints these numbers, so a value that is not a
+// finite number counts as 0.
+const finiteOrZero = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 
 // Calendar day (YYYY-MM-DD) of an ISO timestamp in the given zone; undefined means the machine's zone.
 // An unparseable timestamp keeps its raw date prefix instead of throwing, as the aggregates did before.
@@ -85,10 +88,10 @@ export function computeStats(records: ApplicationRecord[], qa: QaRecord[], state
     .map(([provider, entry]) => ({
       provider,
       cooldownUntil: entry.cooldownUntil,
-      calls: entry.totals.calls,
-      successes: entry.totals.successes,
-      rateLimits: entry.totals.rateLimits,
-      failures: entry.totals.failures,
+      calls: finiteOrZero(entry.totals.calls),
+      successes: finiteOrZero(entry.totals.successes),
+      rateLimits: finiteOrZero(entry.totals.rateLimits),
+      failures: finiteOrZero(entry.totals.failures),
     }));
 
   return {
@@ -101,8 +104,7 @@ export function computeStats(records: ApplicationRecord[], qa: QaRecord[], state
 }
 
 // Every record counts here, because each run row describes that run's attempts.
-// timeZone is accepted for parity with the other aggregates; run rows have no day buckets.
-export function runSummaries(records: ApplicationRecord[], timeZone?: string): RunSummaryRow[] {
+export function runSummaries(records: ApplicationRecord[]): RunSummaryRow[] {
   const runs = new Map<string, RunSummaryRow>();
   for (const r of records) {
     const row = runs.get(r.runId) ?? { runId: r.runId, startedAt: r.startedAt, dryRun: r.dryRun, applied: 0, skipped: 0, failed: 0 };
