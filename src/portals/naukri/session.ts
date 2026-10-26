@@ -2,7 +2,8 @@ import { chromium, type BrowserContext, type Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import { FatalPortalError } from '../portal';
-import { AccessDeniedError, anyVisible, firstVisible, isAccessDenied } from './page-state';
+import { AccessDeniedError, anyVisible, firstVisible, isAccessDenied, isLoginRedirect } from './page-state';
+import { readLoginFlag, readSearchReply } from './search';
 import { NAUKRI_URLS, SELECTORS } from './selectors';
 
 export interface SessionOptions {
@@ -17,6 +18,10 @@ export interface SessionOptions {
 }
 
 const LOGIN_TIMEOUT_MS = 15000;
+/** How long the session check waits for the search API's reply to the probe page. */
+const PROBE_TIMEOUT_MS = 15000;
+/** How long the header gets to settle before its marker is read, when no search reply answered. */
+const MARKER_SETTLE_MS = 1500;
 
 /** The options for Playwright's persistent context. Its signal handling stays at the defaults unless `handleSignals` is false. */
 export function naukriLaunchOptions(options: SessionOptions): NonNullable<Parameters<typeof chromium.launchPersistentContext>[1]> {
@@ -50,7 +55,7 @@ export interface LoginOptions {
   password?: string;
   waitForEnter: (message: string) => Promise<void>;
   log: Logger;
-  /** Overrides the "open home and check" probe. Tests use it; production leaves it undefined. */
+  /** Overrides the session check (probeSession). Tests use it; production leaves it undefined. */
   probe?: () => Promise<boolean>;
   /** How long the scripted login waits for the logged-in marker after it submits the form. */
   loginTimeoutMs?: number;
@@ -60,12 +65,39 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : 'unknown error';
 }
 
-/** Opens the home page and reports whether the browser is logged in. Throws AccessDeniedError when Naukri refuses the browser. */
-export async function probeSession(page: Page): Promise<boolean> {
-  await page.goto(NAUKRI_URLS.home, { waitUntil: 'domcontentloaded' });
+export interface ProbeOptions {
+  /** How long to wait for the search API's reply to the probe page. Defaults to 15 seconds. */
+  probeTimeoutMs?: number;
+  /** Where to say, at debug level, which source answered. */
+  log?: Logger;
+}
+
+/**
+ * Reports whether the browser is logged in. It opens a cheap public results page and reads the `isLoggedIn` flag in the
+ * search API's reply, which Naukri fills in from the session itself, so how the page looks cannot change the answer. Only
+ * when no reply with that flag arrives does it fall back to the header marker. Throws AccessDeniedError when Naukri refuses
+ * the browser.
+ */
+export async function probeSession(page: Page, options: ProbeOptions = {}): Promise<boolean> {
+  // A search call still in flight from the page that is open now could answer the wait below, and the body of a reply from
+  // a page that has gone is never delivered. A blank page first leaves no such call behind.
+  await page.goto('about:blank');
+  // Started before the navigation, so the reply to the probe page's own call cannot slip past it.
+  const reply = readSearchReply(page, options.probeTimeoutMs ?? PROBE_TIMEOUT_MS);
+  await page.goto(NAUKRI_URLS.sessionProbe, { waitUntil: 'domcontentloaded' });
   if (await isAccessDenied(page)) throw new AccessDeniedError();
-  await page.waitForTimeout(1500);
-  return isLoggedIn(page);
+  // A redirect to the login page answers the question, and no search reply will follow it.
+  if (isLoginRedirect(page.url())) return false;
+
+  const flag = readLoginFlag(await reply);
+  if (flag !== undefined) {
+    options.log?.debug(`naukri: the search reply says the browser is ${flag ? 'logged in' : 'logged out'}`);
+    return flag;
+  }
+  await page.waitForTimeout(MARKER_SETTLE_MS);
+  const marker = await isLoggedIn(page);
+  options.log?.debug(`naukri: no search reply to read, the header marker says the browser is ${marker ? 'logged in' : 'logged out'}`);
+  return marker;
 }
 
 /**
@@ -114,15 +146,30 @@ async function tryLoginForm(
   }
 }
 
+/** Puts the window on the home page, where the Login link is. A navigation that fails is ignored: the person can still go there. */
+async function showHomePage(page: Page): Promise<void> {
+  try {
+    await page.goto(NAUKRI_URLS.home, { waitUntil: 'domcontentloaded' });
+  } catch (error) {
+    if (page.isClosed()) throw error;
+  }
+}
+
 export async function ensureLoggedIn(page: Page, options: LoginOptions): Promise<void> {
-  const probe = options.probe ?? (() => probeSession(page));
+  const probe = options.probe ?? (() => probeSession(page, { log: options.log }));
   if (await safeProbe(page, probe, options.log)) return;
 
+  let formTried = false;
   if (options.email && options.password) {
     options.log.info('naukri: no session, trying the login form once');
     const timeoutMs = options.loginTimeoutMs ?? LOGIN_TIMEOUT_MS;
     if (await tryLoginForm(page, options.email, options.password, options.log, timeoutMs)) return;
+    formTried = true;
   }
+
+  // The session check leaves the window on a results page, so before the first prompt it is moved to the home page, which
+  // has the Login link. Not after the login form was tried: the page that stopped it (an OTP step, say) is where to go on.
+  if (!formTried) await showHomePage(page);
 
   for (;;) {
     await options.waitForEnter('Log in to Naukri in the browser window.');

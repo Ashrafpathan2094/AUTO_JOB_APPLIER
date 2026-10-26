@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { describeFailure } from '../../../../src/core/failure-text';
-import { SELECTORS } from '../../../../src/portals/naukri/selectors';
+import { isLoginRedirect } from '../../../../src/portals/naukri/page-state';
+import { NAUKRI_URLS, SELECTORS } from '../../../../src/portals/naukri/selectors';
 import { useBrowser } from '../../../helpers/browser';
 
 const getPage = useBrowser();
@@ -19,5 +20,13 @@ describe('SELECTORS', () => {
         .catch((error: unknown) => invalid.push(`${name}: ${describeFailure(error)}`));
     }
     expect(invalid).toEqual([]);
+  });
+});
+
+describe('NAUKRI_URLS', () => {
+  it('keeps the session probe on the same site as the home page, and not on an address that reads as the login page', () => {
+    expect(new URL(NAUKRI_URLS.sessionProbe).origin).toBe(new URL(NAUKRI_URLS.home).origin);
+    // probeSession reads a login address as "logged out" at once, so a probe address that looked like one would always say so.
+    expect(isLoginRedirect(NAUKRI_URLS.sessionProbe)).toBe(false);
   });
 });

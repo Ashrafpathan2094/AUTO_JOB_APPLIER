@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import type { BrowserContext, Page } from 'playwright';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parseConfig, type Config } from '../../../../src/config/env';
 import { createLogger, type Logger } from '../../../../src/core/logger';
 import type { JobRef, QuestionAnswerer } from '../../../../src/core/types';
@@ -14,11 +14,15 @@ import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
 import type { SessionOptions } from '../../../../src/portals/naukri/session';
 import type { ApplyOutcome } from '../../../../src/portals/portal';
 import { accessDeniedDocument } from '../../../helpers/access-denied';
-import { useBrowser } from '../../../helpers/browser';
+import { keepOffline, useBrowser } from '../../../helpers/browser';
 import { useLoginServer } from '../../../helpers/login-server';
 
 const getPage = useBrowser();
 const getLoginUrl = useLoginServer();
+// ensureLoggedIn shows the home page before it asks for a login, so no page in this file may be left to reach the real site.
+beforeEach(async () => {
+  await keepOffline(getPage());
+});
 const silent = createLogger('error', { debug() {}, info() {}, warn() {}, error() {} });
 
 let tempDir: string;
@@ -525,5 +529,37 @@ describe('NaukriPortal when Naukri refuses the browser', () => {
     expect(h.waits).toEqual([]);
     // Only the start-up check: the error did not send the portal back to the login.
     expect(h.probes()).toBe(1);
+  });
+});
+
+describe('NaukriPortal session check', () => {
+  it('reads the session from the probe page search reply when no check is injected, and asks once when it says logged out', async () => {
+    const page = getPage();
+    let loggedIn = false;
+    const pages: string[] = [];
+    await page.route('https://www.naukri.com/**', (route) => {
+      const url = route.request().url();
+      if (url.includes(NAUKRI_URLS.searchApiPath)) {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ isLoggedIn: loggedIn }) });
+      }
+      pages.push(url);
+      const call = `<script>fetch('${NAUKRI_URLS.searchApiPath}')</script>`;
+      return route.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><html><body>${call}</body></html>` });
+    });
+    const waits: string[] = [];
+    const portal = new NaukriPortal({
+      config: configFor(tempDir),
+      log: silent,
+      waitForEnter: async (message) => {
+        waits.push(message);
+        loggedIn = true;
+      },
+      launch: async () => ({ context: { close: async () => {} } as unknown as BrowserContext, page }),
+    });
+    await portal.ensureLoggedIn();
+    expect(waits).toEqual([LOGIN_MESSAGE]);
+    // The probe page, the home page the person logs in from, then the probe page again once they say they have.
+    expect(pages).toEqual([NAUKRI_URLS.sessionProbe, NAUKRI_URLS.home, NAUKRI_URLS.sessionProbe]);
+    await portal.close();
   });
 });

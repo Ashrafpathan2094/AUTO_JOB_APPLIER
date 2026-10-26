@@ -74,6 +74,37 @@ function isoDate(ms: unknown): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
+/**
+ * The login flag in a search API reply: `isLoggedIn` when the reply holds one as a boolean, otherwise undefined. Naukri fills
+ * it in from the session itself, so how a page looks cannot change it (confirmed 2026-10-26).
+ */
+export function readLoginFlag(body: unknown): boolean | undefined {
+  const flag = (body as { isLoggedIn?: unknown } | null | undefined)?.isLoggedIn;
+  return typeof flag === 'boolean' ? flag : undefined;
+}
+
+/**
+ * The JSON of the next 200 reply from the search API, or undefined when none can be read within `timeoutMs`. Call it before
+ * the navigation that triggers the reply. The read is bounded as well as the wait: the body of a reply from a page that has
+ * gone is never delivered, and must not hold the caller up for good.
+ */
+export async function readSearchReply(page: Page, timeoutMs: number): Promise<unknown> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), timeoutMs);
+  });
+  const read = page
+    .waitForResponse((r) => r.url().includes(NAUKRI_URLS.searchApiPath) && r.status() === 200, { timeout: timeoutMs })
+    .then((response) => response.json() as Promise<unknown>);
+  try {
+    return await Promise.race([read, limit]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function parseSearchApiResponse(body: unknown): JobRef[] {
   const details = (body as { jobDetails?: unknown } | null)?.jobDetails;
   if (!Array.isArray(details)) return [];
@@ -143,19 +174,18 @@ export async function parseJobCards(page: Page): Promise<JobRef[]> {
 }
 
 export async function loadSearchPage(page: Page, url: string, options: SearchOptions = {}): Promise<JobRef[]> {
-  const capture = page
-    .waitForResponse((r) => r.url().includes(NAUKRI_URLS.searchApiPath) && r.status() === 200, {
-      timeout: options.captureTimeoutMs ?? 15000,
-    })
-    .then(async (response) => parseSearchApiResponse(await response.json()))
-    .catch(() => undefined);
+  // The reply is kept as it came: it holds the login flag as well as the jobs.
+  const capture = readSearchReply(page, options.captureTimeoutMs ?? 15000);
 
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   if (isLoginRedirect(page.url())) throw new SessionLostError();
   if (await isAccessDenied(page)) throw new AccessDeniedError();
   // A captcha page has no results, so it goes to the person now instead of after waits for results that will not come.
   if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
-  const fromApi = await capture;
+  const body = await capture;
+  // A results page reached while logged out is a lost session, whatever it lists: those jobs cannot be applied to.
+  if (readLoginFlag(body) === false) throw new SessionLostError('login');
+  const fromApi = body === undefined ? undefined : parseSearchApiResponse(body);
   if (fromApi?.length) {
     options.log?.debug(`naukri: search api returned ${fromApi.length} jobs`);
     return fromApi;

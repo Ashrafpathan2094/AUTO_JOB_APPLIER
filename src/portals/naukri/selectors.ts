@@ -1,5 +1,7 @@
 export const NAUKRI_URLS = {
   home: 'https://www.naukri.com/',
+  /** A cheap public results page; its search API reply reports whether the browser is logged in (confirmed 2026-10-26). */
+  sessionProbe: 'https://www.naukri.com/software-jobs?k=software',
   login: 'https://www.naukri.com/nlogin/login',
   loginPath: '/nlogin/',
   /** Substring of the XHR Naukri's search page calls for results. */

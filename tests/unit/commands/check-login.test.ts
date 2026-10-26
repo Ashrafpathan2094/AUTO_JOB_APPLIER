@@ -6,6 +6,7 @@ import { parseConfig } from '../../../src/config/env';
 import { createLogger } from '../../../src/core/logger';
 import { NaukriPortal } from '../../../src/portals/naukri/naukri-portal';
 import { AccessDeniedError } from '../../../src/portals/naukri/page-state';
+import { NAUKRI_URLS } from '../../../src/portals/naukri/selectors';
 import type { SessionOptions } from '../../../src/portals/naukri/session';
 import { accessDeniedDocument } from '../../helpers/access-denied';
 import { useBrowser } from '../../helpers/browser';
@@ -24,20 +25,26 @@ function configFor(extra: Record<string, string> = {}) {
 }
 
 /**
- * Runs checkLogin against a page whose home page shows the logged-in marker only while `state.loggedIn` is true, or shows
- * Naukri's Access Denied page when `denied` is set. Every naukri.com request is fulfilled, so nothing reaches the network.
- * The prompt is a stand-in that can log in.
+ * Runs checkLogin against a site whose search API reports a logged-in browser only while `state.loggedIn` is true, or whose
+ * every page is Naukri's Access Denied page when `denied` is set. Every naukri.com request is fulfilled, so nothing reaches
+ * the network. The prompt is a stand-in that can log in. `requested` lists the pages (not the API calls) that were opened.
  */
 async function runCheckLogin(
   page: Page,
   options: { loggedIn: boolean; denied?: boolean; headless?: boolean; onPrompt?: (state: { loggedIn: boolean }) => void | Promise<void> },
 ) {
   const state = { loggedIn: options.loggedIn };
+  const requested: string[] = [];
   await page.route('https://www.naukri.com/**', (route) => {
+    const url = route.request().url();
     if (options.denied) return route.fulfill({ status: 200, contentType: 'text/html', body: accessDeniedDocument() });
-    // The logged-in marker markup must follow SELECTORS.loggedInMarker in selectors.ts. Update it when the spike changes it.
-    const body = state.loggedIn ? '<div class="nI-gNb-drawer__icon">menu</div>' : '<a href="#">Login</a>';
-    return route.fulfill({ status: 200, contentType: 'text/html', body: `<html><body>${body}</body></html>` });
+    // The session probe page calls the search API, whose reply carries the flag that says whether the browser is logged in.
+    if (url.includes(NAUKRI_URLS.searchApiPath)) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ isLoggedIn: state.loggedIn }) });
+    }
+    requested.push(url);
+    const call = `<script>fetch('${NAUKRI_URLS.searchApiPath}')</script>`;
+    return route.fulfill({ status: 200, contentType: 'text/html', body: `<html><body>${call}</body></html>` });
   });
   const config = configFor(options.headless ? { HEADLESS: 'true' } : {});
   const out: string[] = [];
@@ -59,7 +66,7 @@ async function runCheckLogin(
       return { context: { close: async () => void (closes += 1) } as unknown as BrowserContext, page };
     },
   });
-  return { outcome, out, warnings, prompts, launches, closes: () => closes, config };
+  return { outcome, out, warnings, prompts, launches, requested, closes: () => closes, config };
 }
 
 describe('checkLogin', () => {
@@ -69,6 +76,8 @@ describe('checkLogin', () => {
     expect(run.out).toEqual(['Naukri session is valid.']);
     expect(run.prompts).toEqual([]);
     expect(run.closes()).toBe(1);
+    // The session was read from the probe page's search reply, with no home page opened.
+    expect(run.requested).toEqual([NAUKRI_URLS.sessionProbe]);
     const applyPaths = new NaukriPortal({ config: run.config, log: createLogger('error'), waitForEnter: async () => {} }).paths;
     // No handleSignals here: check-login has no Ctrl+C handler of its own, so Playwright closing the browser is right.
     expect(run.launches).toEqual([{ userDataDir: applyPaths.userDataDir, headless: true }]);
@@ -87,6 +96,9 @@ describe('checkLogin', () => {
     expect(run.prompts).toHaveLength(1);
     expect(run.prompts[0]).toContain('Log in to Naukri');
     expect(run.closes()).toBe(1);
+    // The check opens the probe page, and the window is moved to the home page before it asks.
+    expect(run.requested[0]).toBe(NAUKRI_URLS.sessionProbe);
+    expect(run.requested).toContain(NAUKRI_URLS.home);
   });
 
   it('closes the browser when the prompt is interrupted', async () => {

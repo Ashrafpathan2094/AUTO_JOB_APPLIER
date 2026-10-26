@@ -21,7 +21,7 @@ export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
   const launch = deps.launch ?? launchNaukri;
   const { context, page } = await launch({ userDataDir: naukriPaths(config.run.dataDir).userDataDir, headless: config.run.headless });
   try {
-    if (await probeSession(page)) {
+    if (await probeSession(page, { log })) {
       out('Naukri session is valid.');
       return;
     }

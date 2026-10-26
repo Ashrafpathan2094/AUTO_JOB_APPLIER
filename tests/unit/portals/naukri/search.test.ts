@@ -9,6 +9,8 @@ import {
   loadSearchPage,
   parseJobCards,
   parseSearchApiResponse,
+  readLoginFlag,
+  readSearchReply,
   searchJobs,
   slugify,
 } from '../../../../src/portals/naukri/search';
@@ -513,5 +515,96 @@ describe('searches when Naukri refuses the browser', () => {
     const ids: string[] = [];
     await expect(collect(page, nodeFilters, routedOptions, ids)).rejects.toBeInstanceOf(AccessDeniedError);
     expect(ids).toEqual(['1', '2']);
+  });
+});
+
+describe('readLoginFlag', () => {
+  it.each([
+    [{ isLoggedIn: true }, true],
+    [{ isLoggedIn: false }, false],
+    [{ isLoggedIn: false, noOfJobs: 0, jobDetails: [] }, false],
+  ])('reads %j as %s', (body, expected) => {
+    expect(readLoginFlag(body)).toBe(expected);
+  });
+
+  it.each([[null], [undefined], ['text'], [7], [[]], [{}], [{ jobDetails: [] }], [{ isLoggedIn: 'true' }], [{ isLoggedIn: 1 }], [{ isLoggedIn: null }]])(
+    'gives undefined for %j, since it holds no boolean isLoggedIn',
+    (body) => {
+      expect(readLoginFlag(body)).toBeUndefined();
+    },
+  );
+});
+
+describe('loadSearchPage and the login flag in the search reply', () => {
+  const url = () => buildSearchUrl('node', nodeFilters, 1);
+
+  it('throws a login SessionLostError when the reply says the browser is logged out, even with jobs in it', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: { ...apiBody([1, 2]), isLoggedIn: false } });
+    const error = await loadSearchPage(page, url(), routedOptions).then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(SessionLostError);
+    // The page was reached before any Apply click, so nothing can have been submitted.
+    expect(error).toMatchObject({ kind: 'login', submitAttempted: false });
+  });
+
+  it('does not fall back to the result cards on the page when the reply says logged out', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1, [resultCard(7)]) }, { 1: { ...apiBody([]), isLoggedIn: false } });
+    await expect(loadSearchPage(page, url(), routedOptions)).rejects.toMatchObject({ kind: 'login' });
+  });
+
+  it('returns the jobs when the reply says the browser is logged in', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: { ...apiBody([1, 2]), isLoggedIn: true } });
+    const jobs = await loadSearchPage(page, url(), routedOptions);
+    expect(jobs.map((job) => job.id)).toEqual(['1', '2']);
+  });
+
+  it('asks onSessionLost for a login when the reply says logged out, then loads the same page again', async () => {
+    const page = getPage();
+    const apiBodies: Record<string, unknown> = { 1: { ...apiBody([1]), isLoggedIn: false } };
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, apiBodies);
+    const kinds: string[] = [];
+    const onSessionLost = async (error: SessionLostError) => {
+      kinds.push(error.kind);
+      // The person logged in, so the reply changes.
+      apiBodies[1] = { ...apiBody([1]), isLoggedIn: true };
+    };
+    const ids: string[] = [];
+    for await (const job of searchJobs(page, { ...nodeFilters, maxPages: 1 }, { ...routedOptions, onSessionLost })) ids.push(job.id);
+    expect(ids).toEqual(['1']);
+    expect(kinds).toEqual(['login']);
+  });
+});
+
+describe('readSearchReply', () => {
+  it('gives the JSON of the next 200 reply from the search API', async () => {
+    const page = getPage();
+    const body = { ...apiBody([4]), isLoggedIn: true };
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, { 1: body });
+    const reply = readSearchReply(page, 3000);
+    await page.goto(buildSearchUrl('node', nodeFilters, 1), { waitUntil: 'domcontentloaded' });
+    expect(await reply).toEqual(body);
+  });
+
+  it('gives undefined when the search API answers with anything but a 200 before the timeout', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: resultsDocument(1) }, {});
+    const reply = readSearchReply(page, 300);
+    await page.goto(buildSearchUrl('node', nodeFilters, 1), { waitUntil: 'domcontentloaded' });
+    expect(await reply).toBeUndefined();
+  });
+
+  it('gives undefined, within the timeout, when the body of the reply never finishes arriving', async () => {
+    // The body of a reply from a page that has gone is never delivered. A real browser cannot be made to do that on cue, so
+    // the page is a stand-in whose reply never finishes.
+    const neverFinishes = { json: () => new Promise<never>(() => {}) };
+    const standIn = { waitForResponse: async () => neverFinishes } as unknown as Page;
+    const started = Date.now();
+    expect(await readSearchReply(standIn, 200)).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 });
