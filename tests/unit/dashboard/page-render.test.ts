@@ -213,6 +213,15 @@ describe('dashboard page accessibility', () => {
       );
     }));
 
+  // A display:none region is left out of the accessibility tree, so a message written into it later is not announced.
+  it('keeps the empty alert regions laid out, so a message that arrives later is announced', () =>
+    withPage(depsFor(records), async (page, origin) => {
+      await openApp(page, origin);
+      for (const selector of ['#stats-error', '#runs-error', '#applications-error']) {
+        expect(await page.locator(selector).evaluate((el) => getComputedStyle(el).display), selector).not.toBe('none');
+      }
+    }));
+
   it('says there are no applications when the bars are empty', () =>
     withPage(depsFor([]), async (page, origin) => {
       await page.goto(`${origin}/`, { waitUntil: 'load' });

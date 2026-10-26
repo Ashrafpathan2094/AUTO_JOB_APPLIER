@@ -67,4 +67,5 @@ a { color: var(--accent); }
 .qa .src { font-size: 12px; color: var(--muted); }
 
 .error { color: var(--error-text); font-weight: 600; }
-.error:empty { display: none; }
+/* An empty alert keeps its place in the accessibility tree (display: none would drop it), but takes no space. */
+.error:empty { margin: 0; }
