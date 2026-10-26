@@ -67,10 +67,11 @@ describe('cli', () => {
     const noProfile = join(tmpdir(), 'jaa-no-such-folder', 'profile.yaml');
     const settings = { NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: 'none', PROFILE_PATH: noProfile };
 
-    it('warns first that a headless run cannot deal with a captcha or a login', () => {
+    it('warns first that Naukri refuses a headless browser', () => {
       const result = runCliWithEnv({ ...settings, HEADLESS: 'true' }, 'apply');
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('HEADLESS=true');
+      expect(result.stderr).toContain('HEADLESS=true: Naukri refuses headless browsers (Access Denied)');
+      expect(result.stderr).toContain('Set HEADLESS=false.');
       expect(result.stderr.indexOf('HEADLESS=true')).toBeLessThan(result.stderr.indexOf('cannot read profile'));
     });
 

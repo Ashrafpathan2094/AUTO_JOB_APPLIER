@@ -73,6 +73,8 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 - Ctrl+C finishes the current job, writes its record, and exits.
 - A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.
 
+If the tool stops with "Access Denied", Naukri refused the automated browser. This always happens with `HEADLESS=true`, so set `HEADLESS=false` and run again. The login check reads Naukri's own search reply, so a changed page layout does not make the tool think you are logged out when you are not. It looks for a sign-in marker on the page only when that reply cannot be read.
+
 ## When Naukri changes
 
 If every job is skipped with the reason `no_apply_button`, or every job fails with the reason `no_outcome`, Naukri has probably changed its pages. To fix it:

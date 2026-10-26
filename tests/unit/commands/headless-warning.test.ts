@@ -14,7 +14,12 @@ describe('warnIfHeadless', () => {
     warnIfHeadless(true, log);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain(HEADLESS_WARNING);
-    expect(HEADLESS_WARNING).toContain('HEADLESS=true');
+  });
+
+  it('says that Naukri refuses headless browsers, and what to set instead', () => {
+    expect(HEADLESS_WARNING).toBe(
+      'HEADLESS=true: Naukri refuses headless browsers (Access Denied) and you cannot log in without a window. Set HEADLESS=false.',
+    );
   });
 
   it('stays silent when the browser is visible', () => {
