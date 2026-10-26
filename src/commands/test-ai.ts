@@ -60,7 +60,8 @@ export async function runTestAi(deps: { chain: ProviderChain; out: (line: string
 }
 
 export async function run(): Promise<number> {
-  const config = loadConfig();
+  // test-ai does not search, so NAUKRI_KEYWORDS may be missing. The AI settings are still required.
+  const config = loadConfig({ requireKeywords: false });
   const log = createLogger(config.run.logLevel);
   const chain = new ProviderChain(
     config.ai.providers,
