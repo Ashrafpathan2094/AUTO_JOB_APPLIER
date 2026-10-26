@@ -1,6 +1,8 @@
+import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { HumanAnswerer, parseHumanInput, sanitizeForTerminal } from '../../../src/answering/human-answerer';
 import type { Question } from '../../../src/core/types';
+import { createTerminalPrompt } from '../../../src/runner/pause';
 
 const context = { job: { portal: 'naukri' as const, id: '1', title: 'Dev', company: 'Co', url: 'https://x' } };
 const single: Question = { key: 'k', text: 'Notice?', type: 'single', options: ['Immediate', '30 days'], required: true };
@@ -78,6 +80,38 @@ describe('HumanAnswerer input limits', () => {
     const result = await new HumanAnswerer(closed, true, (l) => lines.push(l)).answer(text, context);
     expect(result).toEqual({ kind: 'stop_run' });
     expect(lines).toContain('Input closed, stopping after this job.');
+  });
+
+  it('says it was interrupted, and stops the run, when the prompt rejects with interrupted', async () => {
+    const lines: string[] = [];
+    const interrupted = async () => {
+      throw new Error('interrupted');
+    };
+    const result = await new HumanAnswerer(interrupted, true, (l) => lines.push(l)).answer(text, context);
+    expect(result).toEqual({ kind: 'stop_run' });
+    expect(lines).toContain('Interrupted, stopping after this job.');
+    expect(lines).not.toContain('Input closed, stopping after this job.');
+  });
+
+  it('keeps the input-closed line for any other rejection', async () => {
+    const lines: string[] = [];
+    const broken = async () => {
+      throw new Error('the stream broke');
+    };
+    const result = await new HumanAnswerer(broken, true, (l) => lines.push(l)).answer(text, context);
+    expect(result).toEqual({ kind: 'stop_run' });
+    expect(lines).toContain('Input closed, stopping after this job.');
+    expect(lines).not.toContain('Interrupted, stopping after this job.');
+  });
+
+  it('prints the interrupted line when Ctrl+C is pressed at the real terminal prompt', async () => {
+    const input = new PassThrough();
+    const lines: string[] = [];
+    const prompt = createTerminalPrompt(input, new PassThrough(), { terminal: true });
+    const pending = new HumanAnswerer(prompt, true, (l) => lines.push(l)).answer(text, context);
+    input.write('\u0003');
+    expect(await pending).toEqual({ kind: 'stop_run' });
+    expect(lines).toContain('Interrupted, stopping after this job.');
   });
 
   it('skips the job after five invalid replies in a row', async () => {

@@ -1,0 +1,236 @@
+import type { Page } from 'playwright';
+import { describeFailure } from '../../core/failure-text';
+import type { Logger } from '../../core/logger';
+import type { JobRef, SearchFilters } from '../../core/types';
+import { isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
+import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
+
+export interface SearchOptions {
+  captureTimeoutMs?: number;
+  /** How long to wait for result cards when the API gave nothing usable. Defaults to 10 seconds. */
+  domWaitMs?: number;
+  /**
+   * Called when a results page redirects to the login page or shows a captcha; the error's `kind` says which. It should put
+   * that right (log in again, or wait for the captcha to be solved in the page that is still open), after which the same
+   * page is loaded once more. A second loss on that page is not recovered, so it reaches the caller.
+   */
+  onSessionLost?: (error: SessionLostError) => Promise<void>;
+  log?: Logger;
+}
+
+export const CTC_BUCKETS = ['0to3', '3to6', '6to10', '10to15', '15to25', '25to50', '50to75', '75to100', '100to500'] as const;
+
+export function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function ctcBucketsAtOrAbove(minLpa: number): string[] {
+  return CTC_BUCKETS.filter((bucket) => Number(bucket.split('to')[1]) > minLpa);
+}
+
+export function buildSearchUrl(keyword: string, filters: SearchFilters, pageNo: number): string {
+  const keywordSlug = slugify(keyword);
+  const locationSlug = filters.locations.map(slugify).filter(Boolean).join('-');
+  let path = locationSlug ? `/${keywordSlug}-jobs-in-${locationSlug}` : `/${keywordSlug}-jobs`;
+  if (pageNo > 1) path += `-${pageNo}`;
+
+  const params = new URLSearchParams();
+  params.set('k', keyword);
+  if (filters.locations.length) params.set('l', filters.locations.join(', '));
+  if (filters.experienceYears !== undefined) params.set('experience', String(filters.experienceYears));
+  if (filters.jobAgeDays !== undefined) params.set('jobAge', String(filters.jobAgeDays));
+  if (filters.salaryMinLpa !== undefined) {
+    for (const bucket of ctcBucketsAtOrAbove(filters.salaryMinLpa)) params.append('ctcFilter', bucket);
+  }
+  return `https://www.naukri.com${path}?${params.toString()}`;
+}
+
+interface SearchApiJob {
+  jobId?: string | number;
+  title?: string;
+  companyName?: string;
+  jdURL?: string;
+  placeholders?: Array<{ type?: string; label?: string }>;
+  createdDate?: number;
+}
+
+/** Resolves a job href against the Naukri home page. Returns undefined when the href cannot be parsed. */
+function absoluteJobUrl(href: string): string | undefined {
+  try {
+    return new URL(href, NAUKRI_URLS.home).href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Formats a millisecond timestamp as ISO text. Returns undefined unless it is a finite number that makes a valid date. */
+function isoDate(ms: unknown): string | undefined {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return undefined;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+export function parseSearchApiResponse(body: unknown): JobRef[] {
+  const details = (body as { jobDetails?: unknown } | null)?.jobDetails;
+  if (!Array.isArray(details)) return [];
+  const jobs: JobRef[] = [];
+  for (const raw of details as SearchApiJob[]) {
+    const id = raw?.jobId === undefined || raw.jobId === null ? undefined : String(raw.jobId);
+    if (!id || !raw.title || !raw.jdURL) continue;
+    const url = absoluteJobUrl(raw.jdURL);
+    if (!url) continue;
+    const placeholder = (type: string) => raw.placeholders?.find((p) => p.type === type)?.label;
+    jobs.push({
+      portal: 'naukri',
+      id,
+      title: raw.title,
+      company: raw.companyName ?? 'Unknown',
+      url,
+      location: placeholder('location'),
+      experience: placeholder('experience'),
+      salary: placeholder('salary'),
+      postedAt: isoDate(raw.createdDate),
+    });
+  }
+  return jobs;
+}
+
+// The callback below runs in the browser. Keep named functions out of it: tsx rewrites them with a helper the page lacks.
+export async function parseJobCards(page: Page): Promise<JobRef[]> {
+  return page.evaluate(
+    (arg) => {
+      const { sel, idAttribute, idPattern, base } = arg;
+      const out: Array<{
+        portal: 'naukri';
+        id: string;
+        title: string;
+        company: string;
+        url: string;
+        location?: string;
+        experience?: string;
+        salary?: string;
+      }> = [];
+      for (const card of Array.from(document.querySelectorAll(sel.jobCard))) {
+        const link = card.querySelector<HTMLAnchorElement>(sel.jobCardTitle);
+        const href = link?.getAttribute('href') ?? '';
+        const id = card.getAttribute(idAttribute) || href.match(new RegExp(idPattern))?.[1];
+        if (!link || !id || !href) continue;
+        let url: string;
+        try {
+          url = new URL(href, base).href;
+        } catch {
+          continue;
+        }
+        out.push({
+          portal: 'naukri',
+          id,
+          title: link.textContent?.trim() ?? '',
+          company: card.querySelector(sel.jobCardCompany)?.textContent?.trim() || 'Unknown',
+          url,
+          location: card.querySelector(sel.jobCardLocation)?.textContent?.trim() || undefined,
+          experience: card.querySelector(sel.jobCardExperience)?.textContent?.trim() || undefined,
+          salary: card.querySelector(sel.jobCardSalary)?.textContent?.trim() || undefined,
+        });
+      }
+      return out;
+    },
+    { sel: SELECTORS, idAttribute: SELECTORS.jobCardIdAttribute, idPattern: TEXT.jobUrlId.source, base: NAUKRI_URLS.home },
+  );
+}
+
+export async function loadSearchPage(page: Page, url: string, options: SearchOptions = {}): Promise<JobRef[]> {
+  const capture = page
+    .waitForResponse((r) => r.url().includes(NAUKRI_URLS.searchApiPath) && r.status() === 200, {
+      timeout: options.captureTimeoutMs ?? 15000,
+    })
+    .then(async (response) => parseSearchApiResponse(await response.json()))
+    .catch(() => undefined);
+
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  if (isLoginRedirect(page.url())) throw new SessionLostError();
+  // A captcha page has no results, so it goes to the person now instead of after waits for results that will not come.
+  if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
+  const fromApi = await capture;
+  if (fromApi?.length) {
+    options.log?.debug(`naukri: search api returned ${fromApi.length} jobs`);
+    return fromApi;
+  }
+
+  options.log?.debug(
+    fromApi
+      ? 'naukri: search api returned nothing usable, reading result cards from the DOM'
+      : 'naukri: search api capture missed, reading result cards from the DOM',
+  );
+  await page
+    .locator(SELECTORS.jobCard)
+    .first()
+    .waitFor({ timeout: options.domWaitMs ?? 10000 })
+    .catch(() => {});
+  return parseJobCards(page);
+}
+
+/** Longest to wait, after a results page failed to load, for the navigation the failure leaves behind. */
+const SETTLE_TIMEOUT_MS = 2000;
+
+/**
+ * Waits, within SETTLE_TIMEOUT_MS, for the tab's next navigation to land. Chromium commits its error page a moment after a
+ * failed load is reported, and a navigation started before that would be cut short by it.
+ */
+async function nextNavigation(page: Page): Promise<void> {
+  await page
+    .waitForEvent('framenavigated', { predicate: (frame) => frame === page.mainFrame(), timeout: SETTLE_TIMEOUT_MS })
+    .catch(() => {});
+}
+
+/**
+ * Loads one results page. A lost session or a captcha is handed to `onSessionLost` once, then the same page is loaded
+ * again; a second loss, or an error from `onSessionLost`, reaches the caller. Any other failure to load the page is
+ * logged and gives undefined, so the search can go on with the next keyword, unless the page itself has been closed.
+ */
+async function loadWithRecovery(page: Page, url: string, options: SearchOptions, where: string): Promise<JobRef[] | undefined> {
+  const load = async (): Promise<JobRef[] | undefined> => {
+    try {
+      return await loadSearchPage(page, url, options);
+    } catch (err) {
+      if (err instanceof SessionLostError || page.isClosed()) throw err;
+      // Started before the warning, so the error page's commit cannot slip past it.
+      const settled = nextNavigation(page);
+      options.log?.warn(`naukri: could not load the results for ${where} (${describeFailure(err)}), going on with the next keyword`);
+      await settled;
+      return undefined;
+    }
+  };
+  try {
+    return await load();
+  } catch (err) {
+    if (!(err instanceof SessionLostError) || !options.onSessionLost) throw err;
+    const problem = err.kind === 'captcha' ? 'a captcha is showing' : 'the session was lost';
+    options.log?.warn(`naukri: ${problem} during the search, asking you to deal with it`);
+    await options.onSessionLost(err);
+    return load();
+  }
+}
+
+export async function* searchJobs(page: Page, filters: SearchFilters, options: SearchOptions = {}): AsyncGenerator<JobRef> {
+  const seen = new Set<string>();
+  for (const keyword of filters.keywords) {
+    for (let pageNo = 1; pageNo <= filters.maxPages; pageNo += 1) {
+      const url = buildSearchUrl(keyword, filters, pageNo);
+      options.log?.info(`naukri: searching "${keyword}" page ${pageNo}`);
+      const jobs = await loadWithRecovery(page, url, options, `"${keyword}" page ${pageNo}`);
+      if (jobs === undefined) break;
+      if (jobs.length === 0) {
+        options.log?.info(`naukri: no results for "${keyword}" on page ${pageNo}`);
+        break;
+      }
+      for (const job of jobs) {
+        if (seen.has(job.id)) continue;
+        seen.add(job.id);
+        yield job;
+      }
+    }
+  }
+}

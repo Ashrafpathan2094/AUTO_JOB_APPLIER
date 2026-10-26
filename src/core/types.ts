@@ -71,6 +71,8 @@ export interface ApplicationRecord {
   startedAt: string;
   finishedAt: string;
   screenshot?: string;
+  /** True when the Apply button was clicked, so the job may have been submitted even if the outcome is a failure. */
+  submitAttempted?: boolean;
 }
 
 export interface QaRecord {
@@ -79,4 +81,6 @@ export interface QaRecord {
   question: Question;
   answer: Answer;
   at: string;
+  /** True when the portal would not take this answer. A rejected answer is never reused from the cache. */
+  rejected?: boolean;
 }

@@ -136,3 +136,75 @@ describe('parseConfig', () => {
     expect(() => parseConfig({ ...base, LOG_LEVEL: 'loud' })).toThrowError(/LOG_LEVEL/);
   });
 });
+
+describe('parseConfig with AI_PROVIDERS=none', () => {
+  it.each(['none', 'NONE', ' none '])('treats %j as no providers and asks for no keys', (value) => {
+    const c = parseConfig({ NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: value });
+    expect(c.ai.providers).toEqual([]);
+  });
+
+  it('still reads the other AI settings', () => {
+    const c = parseConfig({ NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: 'none', AI_MIN_CONFIDENCE: '0.8' });
+    expect(c.ai.minConfidence).toBe(0.8);
+  });
+
+  it('keeps rejecting a list without names, and a blank value still means the default list', () => {
+    expect(problemsOf({ NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: ' , ' })).toEqual([expect.stringContaining('AI_PROVIDERS')]);
+    expect(problemsOf({ NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: '' })).toEqual(
+      expect.arrayContaining([expect.stringContaining('AI_GROQ_API_KEY')]),
+    );
+  });
+});
+
+describe('parseConfig without AI settings', () => {
+  it('parses a config with only NAUKRI_KEYWORDS and has no providers when requireAi is false', () => {
+    const c = parseConfig({ NAUKRI_KEYWORDS: 'dev' }, { requireAi: false });
+    expect(c.ai.providers).toEqual([]);
+    expect(c.naukri.filters.keywords).toEqual(['dev']);
+  });
+
+  it('still reports the missing AI settings by default', () => {
+    expect(problemsOf({ NAUKRI_KEYWORDS: 'dev' })).toEqual(
+      expect.arrayContaining([expect.stringContaining('AI_GROQ_API_KEY'), expect.stringContaining('AI_GROQ_MODEL')]),
+    );
+  });
+
+  it('ignores listed providers when requireAi is false, complete or not', () => {
+    expect(parseConfig({ NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: 'groq,custom' }, { requireAi: false }).ai.providers).toEqual([]);
+    expect(parseConfig(base, { requireAi: false }).ai.providers).toEqual([]);
+  });
+
+  it('does not ask for a provider list either when requireAi is false', () => {
+    expect(parseConfig({ NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: ' , ' }, { requireAi: false }).ai.providers).toEqual([]);
+  });
+});
+
+describe('parseConfig without search settings', () => {
+  it('needs neither keywords nor AI settings when both requirements are relaxed', () => {
+    const c = parseConfig({}, { requireAi: false, requireKeywords: false });
+    expect(c.naukri.filters.keywords).toEqual([]);
+    expect(c.ai.providers).toEqual([]);
+    expect(c.run.dataDir).toBe('./data');
+  });
+
+  it('still needs NAUKRI_KEYWORDS when only requireAi is false', () => {
+    expect(() => parseConfig({}, { requireAi: false })).toThrowError(/NAUKRI_KEYWORDS/);
+  });
+
+  it('still needs AI settings when only requireKeywords is false', () => {
+    const problems: string[] = [];
+    try {
+      parseConfig({}, { requireKeywords: false });
+    } catch (err) {
+      if (err instanceof ConfigError) problems.push(...err.problems);
+    }
+    expect(problems).toEqual(expect.arrayContaining([expect.stringContaining('AI_GROQ_API_KEY')]));
+    expect(problems).not.toEqual(expect.arrayContaining([expect.stringContaining('NAUKRI_KEYWORDS')]));
+  });
+
+  it('still reports malformed values when the requirements are relaxed', () => {
+    expect(() => parseConfig({ MAX_APPLICATIONS_PER_RUN: 'ten' }, { requireAi: false, requireKeywords: false })).toThrowError(
+      /MAX_APPLICATIONS_PER_RUN/,
+    );
+  });
+});

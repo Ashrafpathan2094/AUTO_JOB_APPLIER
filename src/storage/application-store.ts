@@ -18,10 +18,16 @@ export class ApplicationStore {
     );
   }
 
+  /**
+   * The ids of the jobs a run must not try again: those applied to, and those that failed after their Apply click
+   * (`submitAttempted`). Such a job may have been submitted, so it is left for the person to check instead of retried.
+   */
   async appliedIds(portal: PortalId): Promise<Set<string>> {
     const ids = new Set<string>();
     for (const record of await this.readAll()) {
-      if (record.portal === portal && record.status === 'applied') ids.add(record.job.id);
+      if (record.portal !== portal) continue;
+      const unknownAfterApply = record.status === 'failed' && record.submitAttempted === true;
+      if (record.status === 'applied' || unknownAfterApply) ids.add(record.job.id);
     }
     return ids;
   }

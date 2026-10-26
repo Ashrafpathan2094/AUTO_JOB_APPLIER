@@ -1,0 +1,138 @@
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Page } from 'playwright';
+import { describeFailure } from '../../core/failure-text';
+import type { Logger } from '../../core/logger';
+import type { JobRef, QuestionAnswerer } from '../../core/types';
+import { DRY_RUN_REASON, type ApplyOutcome } from '../portal';
+import { detectJobPageState, firstVisible, isCaptchaVisible, isLoginRedirect, isNaukriJobUrl, SessionLostError } from './page-state';
+import { runQuestionnaire, type QuestionnaireResult } from './questionnaire';
+import { BEHAVIOUR, SELECTORS } from './selectors';
+
+export { SessionLostError } from './page-state';
+export { describeFailure } from '../../core/failure-text';
+
+const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
+const SCREENSHOT_TIMEOUT_MS = 5000;
+/** Longest the Apply click may wait for its button when no step timeout is given. Playwright's default is 30 seconds. */
+const APPLY_CLICK_TIMEOUT_MS = 10000;
+/** The three job-page markers. Whichever one is visible first settles the page state, so none of them is waited for alone. */
+const JOB_PAGE_MARKERS = [SELECTORS.applyButton, SELECTORS.externalApplyButton, SELECTORS.alreadyAppliedMarker].join(', ');
+
+export interface ApplyOptions {
+  answer: QuestionAnswerer;
+  dryRun: boolean;
+  screenshotDir: string;
+  runId: string;
+  log?: Logger;
+  stepTimeoutMs?: number;
+  /** How long the job page may take to load before the attempt fails. Defaults to 30 seconds. */
+  navigationTimeoutMs?: number;
+  /**
+   * When true, a job page that ends up anywhere but an https naukri.com address after its redirects is skipped as
+   * `redirected_off_site` before anything on it is clicked. NaukriPortal sets it; tests that use local pages leave it off.
+   */
+  requireTrustedLanding?: boolean;
+}
+
+export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutcome {
+  const { qa } = result;
+  switch (result.end) {
+    case 'success':
+      return { status: 'applied', qa };
+    case 'dry_run':
+      return { status: 'skipped', reason: DRY_RUN_REASON, qa };
+    case 'skip_job':
+      return { status: 'skipped', reason: 'skipped_by_user', qa };
+    case 'stop_run':
+      return { status: 'skipped', reason: 'stopped_by_user', qa, stopRequested: true };
+    case 'unanswered':
+      return { status: 'failed', reason: 'unanswered_question', qa };
+    case 'fill_not_accepted':
+      return { status: 'failed', reason: 'fill_not_accepted', qa };
+    case 'drawer_closed':
+    case 'timeout':
+      return { status: 'failed', reason: 'no_outcome', qa };
+  }
+}
+
+/** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a scraped id cannot add a path segment. */
+function safeFilePart(value: string): string {
+  return value.replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+export async function captureScreenshot(page: Page, dir: string, fileName: string): Promise<string | undefined> {
+  try {
+    await mkdir(dir, { recursive: true });
+    await page.screenshot({ path: join(dir, fileName), fullPage: false, timeout: SCREENSHOT_TIMEOUT_MS });
+    return `screenshots/${fileName}`;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions): Promise<ApplyOutcome> {
+  const shotName = `${safeFilePart(options.runId)}-${safeFilePart(job.id)}.png`;
+  let keepPage = false;
+  // Set once the Apply click has gone through. From then on the job may have been submitted, whatever the page shows, so
+  // every outcome after it says so, failures included.
+  let clicked = false;
+  try {
+    await page.goto(job.url, {
+      waitUntil: 'domcontentloaded',
+      timeout: options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS,
+    });
+    if (isLoginRedirect(page.url())) throw new SessionLostError('login');
+    // The job link was checked before the navigation, but a redirect can still land elsewhere. Nothing there is clicked,
+    // and its address is not logged.
+    if (options.requireTrustedLanding && !isNaukriJobUrl(page.url())) {
+      options.log?.warn(`naukri: job ${job.id} redirected away from naukri.com, skipping it`);
+      return { status: 'skipped', reason: 'redirected_off_site', qa: [] };
+    }
+    if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
+    await page
+      .locator(JOB_PAGE_MARKERS)
+      .filter({ visible: true })
+      .first()
+      .waitFor({ timeout: Math.min(options.stepTimeoutMs ?? 15000, 10000) })
+      .catch(() => {});
+
+    const state = await detectJobPageState(page);
+    if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [] };
+
+    if (options.dryRun && BEHAVIOUR.applyClickSubmitsImmediately) {
+      options.log?.info(`naukri: dry run, would click Apply on ${job.id}`);
+      return { status: 'skipped', reason: DRY_RUN_REASON, qa: [] };
+    }
+
+    // The first visible button, as detectJobPageState found it: a hidden twin ahead of it would make the click wait in vain.
+    await firstVisible(page.locator(SELECTORS.applyButton)).click({ timeout: options.stepTimeoutMs ?? APPLY_CLICK_TIMEOUT_MS });
+    clicked = true;
+    const result = await runQuestionnaire(page, {
+      answer: options.answer,
+      job,
+      dryRun: options.dryRun,
+      stepTimeoutMs: options.stepTimeoutMs,
+      log: options.log,
+    });
+    const outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), submitAttempted: true };
+    if (outcome.status === 'failed') {
+      // A session can end after the Apply click, so it is checked again before a failure is recorded.
+      if (isLoginRedirect(page.url())) throw new SessionLostError('login', { submitAttempted: true });
+      if (await isCaptchaVisible(page)) throw new SessionLostError('captcha', { submitAttempted: true });
+      outcome.screenshot = await captureScreenshot(page, options.screenshotDir, shotName);
+    }
+    return outcome;
+  } catch (err) {
+    if (err instanceof SessionLostError) {
+      // The person needs this page to log in or solve the captcha, so the tab is left where it is.
+      keepPage = true;
+      throw err;
+    }
+    const screenshot = await captureScreenshot(page, options.screenshotDir, shotName);
+    const failed: ApplyOutcome = { status: 'failed', reason: `error: ${describeFailure(err)}`, qa: [], screenshot };
+    return clicked ? { ...failed, submitAttempted: true } : failed;
+  } finally {
+    if (!keepPage) await page.goto('about:blank').catch(() => {});
+  }
+}

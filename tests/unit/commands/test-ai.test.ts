@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runTestAi, SAMPLE_QUESTION } from '../../../src/commands/test-ai';
+import { NO_PROVIDERS_LINE, runTestAi, SAMPLE_QUESTION } from '../../../src/commands/test-ai';
 import { ProviderChain } from '../../../src/ai/provider-chain';
 import type { ProviderStateFile, ProviderStatePersistence } from '../../../src/ai/provider-state';
 import type { ChatClient } from '../../../src/ai/types';
@@ -62,5 +62,33 @@ describe('runTestAi', () => {
     expect(rawLine).toBeDefined();
     expect(rawLine).not.toContain('\n');
     expect(rawLine).toBe('Raw reply: {"optionIndexes":[2], "confidence":0.9}');
+  });
+});
+
+describe('runTestAi exit codes', () => {
+  const chainOptions = { baseCooldownSeconds: 60, maxCooldownSeconds: 3600, timeoutMs: 1000 };
+
+  it('prints one line and returns 1, without calling anyone, when no AI providers are configured', async () => {
+    let calls = 0;
+    const client: ChatClient = {
+      complete: async () => {
+        calls += 1;
+        return '';
+      },
+    };
+    const chain = new ProviderChain([], client, new MemoryStore(), chainOptions);
+    await chain.init();
+    const lines: string[] = [];
+    expect(await runTestAi({ chain, out: (l) => lines.push(l) })).toBe(1);
+    expect(lines).toEqual([NO_PROVIDERS_LINE]);
+    expect(NO_PROVIDERS_LINE).toContain('No AI providers are configured');
+    expect(calls).toBe(0);
+  });
+
+  it('returns 0 after testing a provider', async () => {
+    const client: ChatClient = { complete: async () => '{"optionIndexes":[2],"confidence":0.9}' };
+    const chain = new ProviderChain([{ name: 'groq', baseUrl: 'https://groq.test/v1', apiKey: 'k', model: 'm' }], client, new MemoryStore(), chainOptions);
+    await chain.init();
+    expect(await runTestAi({ chain, out: () => {} })).toBe(0);
   });
 });

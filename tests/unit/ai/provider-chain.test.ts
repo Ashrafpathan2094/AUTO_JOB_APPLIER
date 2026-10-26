@@ -161,6 +161,16 @@ describe('ProviderChain', () => {
     await expect(chain.complete(messages)).rejects.toThrowError(/groq: cooling down.*gemini: cooling down.*openrouter: cooling down/s);
   });
 
+  it('throws AllProvidersExhausted at once, without calling anyone, when no providers are configured', async () => {
+    const client = new FakeClient({});
+    const chain = new ProviderChain([], client, new MemoryStore(), { baseCooldownSeconds: 60, maxCooldownSeconds: 3600, timeoutMs: 1000 });
+    await chain.init();
+    await expect(chain.complete(messages)).rejects.toBeInstanceOf(AllProvidersExhausted);
+    await expect(chain.complete(messages)).rejects.toThrow(/no providers configured/);
+    expect(client.calls).toEqual([]);
+    expect(chain.snapshot()).toEqual([]);
+  });
+
   it('targets a single provider with completeWith', async () => {
     const { chain, client } = await makeChain({ gemini: ['only gemini'] });
     expect((await chain.completeWith('gemini', messages)).text).toBe('only gemini');

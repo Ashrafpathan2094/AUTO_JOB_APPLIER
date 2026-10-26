@@ -1,0 +1,36 @@
+import type { Answer, ApplicationStatus, JobRef, PortalId, Question, QuestionAnswerer, SearchFilters } from '../core/types';
+
+/** The outcome reason recorded when a dry run stops before submitting. */
+export const DRY_RUN_REASON = 'dry_run';
+
+export interface QaPair {
+  question: Question;
+  answer: Answer;
+  /** True when the drawer would not take this answer (the questionnaire ended with fill_not_accepted on it). */
+  rejected?: boolean;
+}
+
+export interface ApplyOutcome {
+  status: ApplicationStatus;
+  reason?: string;
+  qa: QaPair[];
+  screenshot?: string;
+  stopRequested?: boolean;
+  /**
+   * True when the Apply button was clicked for this job. After the click the job may have been submitted whatever the
+   * outcome reads, so a failure that carries this flag counts toward the run's cap and is not tried again automatically.
+   */
+  submitAttempted?: boolean;
+}
+
+export interface ApplyRunContext {
+  runId: string;
+}
+
+export interface Portal {
+  readonly id: PortalId;
+  ensureLoggedIn(): Promise<void>;
+  search(filters: SearchFilters): AsyncIterable<JobRef>;
+  apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome>;
+  close(): Promise<void>;
+}
