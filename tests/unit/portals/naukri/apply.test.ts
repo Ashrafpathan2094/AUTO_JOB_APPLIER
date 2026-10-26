@@ -348,7 +348,12 @@ describe('applyToJob submit attempts', () => {
     const options = { answer, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 };
     const noButton = await applyToJob(page, { ...base, id: '30', url: jobPage('<p>no button here</p>') }, { ...options, dryRun: false });
     const dryRun = await applyToJob(page, { ...base, id: '31', url: jobPage(applyingButton) }, { ...options, dryRun: true });
-    const unreachable = await applyToJob(page, { ...base, id: '32', url: 'http://127.0.0.1:1/unreachable' }, { ...options, dryRun: false });
+    // A loopback that drops instead of refusing would wait out the 30 second default, past the 20 second test timeout.
+    const unreachable = await applyToJob(
+      page,
+      { ...base, id: '32', url: 'http://127.0.0.1:1/unreachable' },
+      { ...options, dryRun: false, navigationTimeoutMs: 5000 },
+    );
     expect([noButton, dryRun, unreachable].map((o) => [o.status, o.reason?.split(':')[0], o.submitAttempted])).toEqual([
       ['skipped', 'no_apply_button', undefined],
       ['skipped', DRY_RUN_REASON, undefined],

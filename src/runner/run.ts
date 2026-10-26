@@ -121,9 +121,11 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       log.info(`${outcome.status}: ${job.title} at ${job.company}${outcome.reason ? ` (${outcome.reason})` : ''}`);
 
       const dryRunSkip = outcome.status === 'skipped' && outcome.reason === DRY_RUN_REASON;
-      // A failure after the Apply click may still have submitted the job, so for the cap it counts like an application.
-      const unknownAfterApply = outcome.status === 'failed' && outcome.submitAttempted === true;
-      if (outcome.status === 'applied' || unknownAfterApply) applied.add(job.id);
+      // After the Apply click the job may have been submitted, whatever the outcome reads (a skip can follow a lost session
+      // too). So any other outcome that carries submitAttempted counts toward the cap like an application.
+      const unknownAfterApply = outcome.status !== 'applied' && outcome.submitAttempted === true;
+      // Only an applied job, or a failure after the click, is kept out of this run's later attempts, as the ledger does.
+      if (outcome.status === 'applied' || (outcome.status === 'failed' && unknownAfterApply)) applied.add(job.id);
       if (outcome.status === 'applied' || dryRunSkip || unknownAfterApply) countedTowardCap += 1;
       if (unknownAfterApply) {
         log.warn(`outcome unknown after Apply, counted toward the cap; check on Naukri: ${job.title} at ${job.company}`);

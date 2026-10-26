@@ -380,6 +380,42 @@ describe('runApply with outcomes that are unknown after the Apply click', () => 
     expect(portal.applied).toEqual(['1', '2']);
     expect(summary).toMatchObject({ applied: 1, failed: 1, stoppedBecause: 'cap reached' });
   });
+
+  it('counts a skip that carries submitAttempted toward the cap, and warns once', async () => {
+    const { log, warnings } = captureLog();
+    const skippedAfterClick: ApplyOutcome = { status: 'skipped', reason: 'already_applied', qa: [], submitAttempted: true };
+    const portal = new FakePortal([job('1', 'React Dev', 'Acme'), job('2')], {
+      '1': skippedAfterClick,
+      '2': { status: 'failed', reason: 'no_outcome', qa: [] },
+    });
+    const summary = await runApply(deps(portal, config({ MAX_APPLICATIONS_PER_RUN: '1', MAX_CONSECUTIVE_FAILURES: '1' }), stores(), { log }));
+    expect(portal.applied).toEqual(['1']);
+    expect(summary).toMatchObject({ applied: 0, skipped: 1, failed: 0, stoppedBecause: 'cap reached' });
+    const unknownWarnings = warnings.filter((line) => line.includes('outcome unknown'));
+    expect(unknownWarnings).toHaveLength(1);
+    expect(unknownWarnings[0]).toContain('outcome unknown after Apply, counted toward the cap; check on Naukri: React Dev at Acme');
+  });
+
+  it('leaves the failure counter alone after such a skip, so a later failure is the first one', async () => {
+    const skippedAfterClick: ApplyOutcome = { status: 'skipped', reason: 'already_applied', qa: [], submitAttempted: true };
+    const portal = new FakePortal([job('1'), job('2'), job('3')], {
+      '1': skippedAfterClick,
+      '2': { status: 'failed', reason: 'no_outcome', qa: [] },
+    });
+    const summary = await runApply(deps(portal, config({ MAX_APPLICATIONS_PER_RUN: '2', MAX_CONSECUTIVE_FAILURES: '2' })));
+    expect(portal.applied).toEqual(['1', '2', '3']);
+    expect(summary).toMatchObject({ applied: 1, skipped: 1, failed: 1, stoppedBecause: 'cap reached' });
+  });
+
+  it('does not count a skip without submitAttempted toward the cap, and does not warn about it', async () => {
+    const { log, warnings } = captureLog();
+    const skipped: ApplyOutcome = { status: 'skipped', reason: 'already_applied', qa: [] };
+    const portal = new FakePortal([job('1'), job('2')], { '1': skipped });
+    const summary = await runApply(deps(portal, config({ MAX_APPLICATIONS_PER_RUN: '1' }), stores(), { log }));
+    expect(portal.applied).toEqual(['1', '2']);
+    expect(summary).toMatchObject({ applied: 1, skipped: 1, stoppedBecause: 'cap reached' });
+    expect(warnings.filter((line) => line.includes('outcome unknown'))).toEqual([]);
+  });
 });
 
 describe('runApply consecutive failures and skips', () => {
