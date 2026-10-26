@@ -73,6 +73,7 @@ export class NaukriPortal implements Portal {
    * session is lost again the job fails as `session_lost` and the run goes on. When the person cannot be asked (the
    * prompt was interrupted or its input closed) the run is asked to stop, because every later job would hit the same wall.
    * A session lost after the Apply click may follow a submission, so whatever this returns then is marked submitAttempted.
+   * A fatal portal error, such as Naukri refusing the browser, is not handled here: it reaches the runner and ends the run.
    */
   async apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome> {
     // The link came from a scraped page, so it is checked before the browser is pointed at it.

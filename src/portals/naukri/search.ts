@@ -11,9 +11,10 @@ export interface SearchOptions {
   /** How long to wait for result cards when the API gave nothing usable. Defaults to 10 seconds. */
   domWaitMs?: number;
   /**
-   * Called when a results page redirects to the login page or shows a captcha; the error's `kind` says which. It should put
-   * that right (log in again, or wait for the captcha to be solved in the page that is still open), after which the same
-   * page is loaded once more. A second loss on that page is not recovered, so it reaches the caller.
+   * Called when a results page redirects to the login page, says in its search reply that the browser is logged out, or
+   * shows a captcha; the error's `kind` says which (`login` for the first two). It should put that right (log in again, or
+   * wait for the captcha to be solved in the page that is still open), after which the same page is loaded once more. A
+   * second loss on that page is not recovered, so it reaches the caller.
    */
   onSessionLost?: (error: SessionLostError) => Promise<void>;
   log?: Logger;

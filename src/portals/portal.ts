@@ -39,6 +39,7 @@ export interface Portal {
   readonly id: PortalId;
   ensureLoggedIn(): Promise<void>;
   search(filters: SearchFilters): AsyncIterable<JobRef>;
+  /** An error thrown here becomes a failed record for the job, unless it is a FatalPortalError, which ends the run with no record. */
   apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome>;
   close(): Promise<void>;
 }
