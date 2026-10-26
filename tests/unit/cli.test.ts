@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -61,6 +62,23 @@ describe('cli', () => {
     const result = runCli('bogus');
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('bogus');
+  });
+
+  describe('dashboard start-up', () => {
+    it('prints one line and exits 1 when its port is already in use, with no AI or search settings', async () => {
+      const busy = createServer();
+      await new Promise<void>((resolve) => busy.listen(0, '127.0.0.1', () => resolve()));
+      const port = (busy.address() as AddressInfo).port;
+      try {
+        const result = runCliWithEnv({ DASHBOARD_PORT: String(port) }, 'dashboard');
+        expect(result.status).toBe(1);
+        expect(result.stderr.trim().split(/\r?\n/)).toEqual([
+          `Port ${port} is already in use. Stop the other program or set DASHBOARD_PORT.`,
+        ]);
+      } finally {
+        await new Promise<void>((resolve) => busy.close(() => resolve()));
+      }
+    });
   });
 
   it('prints usage and exits with 2 for an inherited property name', () => {
