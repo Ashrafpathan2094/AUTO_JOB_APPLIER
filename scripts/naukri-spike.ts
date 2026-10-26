@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { config as loadDotenv } from 'dotenv';
 import { chromium } from 'playwright';
+import { stripTerminalControls } from '../src/core/terminal-text';
 import { NAUKRI_URLS } from '../src/portals/naukri/selectors';
 
 loadDotenv({ quiet: true });
@@ -26,6 +27,14 @@ function stripHtml(html: string): string {
     .replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '');
 }
 
+/**
+ * An error's message without terminal controls. Page text, URLs, and error messages can carry escape sequences, so every
+ * one of them is printed through stripTerminalControls.
+ */
+function errorText(err: unknown): string {
+  return stripTerminalControls(err instanceof Error ? err.message : String(err));
+}
+
 const context = await chromium.launchPersistentContext(join(dataDir, 'browser-profile'), {
   headless: false,
   viewport: { width: 1280, height: 900 },
@@ -36,7 +45,7 @@ let apiCount = 0;
 page.on('response', async (response) => {
   const url = response.url();
   if (!url.includes(NAUKRI_URLS.apiPathPrefix)) return;
-  console.log(`[api] ${response.status()} ${url}`);
+  console.log(`[api] ${response.status()} ${stripTerminalControls(url)}`);
   if (url.includes(NAUKRI_URLS.searchApiPath) && response.status() === 200) {
     apiCount += 1;
     try {
@@ -45,7 +54,7 @@ page.on('response', async (response) => {
       await writeFile(path, redact(JSON.stringify(body, null, 2)), 'utf8');
       console.log(`[saved] ${path}`);
     } catch (err) {
-      console.log(`[api] could not save body: ${err instanceof Error ? err.message : String(err)}`);
+      console.log(`[api] could not save body: ${errorText(err)}`);
     }
   }
 });
@@ -97,11 +106,11 @@ try {
     try {
       if (command === 'quit') break;
       if (command === 'url') {
-        console.log(page.url());
+        console.log(stripTerminalControls(page.url()));
       } else if (command === 'count' && selector) {
         console.log(await page.locator(selector).count());
       } else if (command === 'text' && selector) {
-        console.log(await page.locator(selector).first().innerText());
+        console.log(stripTerminalControls(await page.locator(selector).first().innerText()));
       } else if (command === 'save' && first) {
         if (!FIXTURE_NAME.test(first)) {
           console.log('invalid fixture name (letters, digits, - and _ only)');
@@ -117,7 +126,7 @@ try {
         console.log('unknown command');
       }
     } catch (err) {
-      console.log(`error: ${err instanceof Error ? err.message : String(err)}`);
+      console.log(`error: ${errorText(err)}`);
     }
   }
 } finally {
