@@ -1,56 +1,97 @@
 # Job Auto Applier
 
-Applies to Naukri jobs that match filters from `.env`, answers screening questions from your profile, a cache, and free-tier AI, and logs everything to local files with a dashboard on top. Indeed and Wellfound are planned as further portals.
+Applies to matching jobs on Naukri, using the search settings in `.env`. It answers application questions from your profile, from answers saved in earlier runs, and optionally from free AI services. It writes everything to files on your computer, and a dashboard in your browser shows the results.
+
+Naukri is the only job site supported so far. Indeed and Wellfound are planned.
 
 ## Setup
 
-1. Node.js 22 or newer.
-2. `npm install` then `npx playwright install chromium`.
-3. `cp .env.example .env` and edit it. `NAUKRI_KEYWORDS` is required.
-4. `cp profile/profile.example.yaml profile/profile.yaml` and fill in your details and default answers.
-5. Get at least one free-tier AI key (see the spec's Appendix A in `docs/superpowers/specs/`) and set `AI_<NAME>_API_KEY` plus `AI_<NAME>_MODEL`. Then set `AI_PROVIDERS` to that provider's name (see AI providers below).
+Run every command from the project folder, the one that holds `.env` and `data/`.
 
-`.env`, `profile/`, and `data/` are gitignored. Keys are sent only to the provider they belong to.
+1. Install Node.js 22 or newer.
+2. Run `npm install`, then `npx playwright install chromium`. The second command installs the browser the tool drives.
+3. Copy `.env.example` to `.env` and edit it. `NAUKRI_KEYWORDS` (the words to search jobs for) must be set before `npm run apply` will run.
+4. Copy `profile/profile.example.yaml` to `profile/profile.yaml` and fill in your details and default answers, which are the answers the tool gives to common questions.
+5. Optional: for AI answers, get a free-tier key from one AI provider and set it up as described under AI answers below.
 
-## AI providers
+`.env`, `data/`, and `profile/profile.yaml` are gitignored. Keys are sent only to the provider they belong to.
 
-`AI_PROVIDERS` is a comma-separated list of providers, tried in the order listed. Each listed provider needs its own `AI_<NAME>_API_KEY` and `AI_<NAME>_MODEL`. If one is missing, the tool stops with a configuration error. `.env.example` lists four providers, so with a single key, set `AI_PROVIDERS` to that one name, for example `AI_PROVIDERS=groq`. A provider name the tool does not know also needs `AI_<NAME>_BASE_URL`.
+## AI answers
 
-If no provider can answer a question, the terminal asks you (see During a run).
+AI is optional. The tool tries your profile and your saved answers first, and asks an AI provider only when those cannot answer. An AI provider is an online AI service with a free tier.
+
+- `AI_PROVIDERS` lists the providers to try, in the order listed.
+- Each listed provider needs its own key (`AI_<NAME>_API_KEY`) and model (`AI_<NAME>_MODEL`). If one is missing, the tool stops with a configuration error and does nothing else.
+- With one key, set `AI_PROVIDERS` to that one provider name. This example uses Groq:
+
+  ```
+  AI_PROVIDERS=groq
+  AI_GROQ_API_KEY=paste-your-key-here
+  AI_GROQ_MODEL=llama-3.3-70b-versatile
+  ```
+
+- To run without AI, set `AI_PROVIDERS=none`. Each question that your profile and saved answers cannot settle then goes to the terminal prompt, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default).
+- A provider name the tool does not know also needs `AI_<NAME>_BASE_URL`, the provider's API address.
+- Model names change. The names below are the ones in `.env.example`, checked against each provider's model page on 2026-10-26. Confirm a name on that page before you use it.
+
+| Provider | Key setting | Model setting |
+| --- | --- | --- |
+| groq | `AI_GROQ_API_KEY` | `AI_GROQ_MODEL=llama-3.3-70b-versatile` |
+| gemini | `AI_GEMINI_API_KEY` | `AI_GEMINI_MODEL=gemini-3.5-flash-lite` |
+| openrouter | `AI_OPENROUTER_API_KEY` | `AI_OPENROUTER_MODEL=openrouter/free` |
+| cerebras | `AI_CEREBRAS_API_KEY` | `AI_CEREBRAS_MODEL=qwen-3.8-27b` |
 
 ## Commands
 
-| Command | Does |
+| Command | What it does |
 | --- | --- |
-| `npm run check-login` | Opens the browser, lets you log in once, saves the session |
-| `npm run test-ai` | Sends one sample question through the provider chain |
-| `npm run apply` | Searches and applies, within the caps in `.env` |
-| `npm run dashboard` | Serves the dashboard on `http://127.0.0.1:3000` |
-| `npm test` | Offline test suite |
-| `npm run spike:naukri` | Fixture capture tool for when Naukri changes its markup |
+| `npm run check-login` | Opens the browser so you can log in to Naukri once. The login is saved for later runs. No AI keys are needed. |
+| `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
+| `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. |
+| `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
+| `npm test` | Runs the test suite. No network connection is needed. |
+| `npm run spike:naukri` | Saves copies of Naukri pages for the tests. Use it when Naukri changes its pages. |
 
-The dashboard listens on `127.0.0.1` only, so other devices on your network cannot open it.
+The dashboard listens on `127.0.0.1` only, so other devices on your network cannot open it. It reads `applications.jsonl`, `qa-log.jsonl`, and `ai-state.json` from your data folder. Refresh the page to see new results.
 
 ## First run, in this order
 
-1. `npm run check-login`
-2. `npm run test-ai`
-3. `npm run apply` with `DRY_RUN=true`
-4. `npm run apply` with `DRY_RUN=false` and `MAX_APPLICATIONS_PER_RUN=1`
-5. Raise the cap.
+1. `npm run check-login`. Log in to Naukri in the browser window.
+2. `npm run test-ai`. Skip this step if you set `AI_PROVIDERS=none`.
+3. `npm run apply` with `DRY_RUN=true`.
+4. `npm run apply` with `DRY_RUN=false`, `MAX_APPLICATIONS_PER_RUN=1`, and `MAX_CONSECUTIVE_FAILURES=1`. The last setting stops the run at the first failed job.
+5. When that run looks right, raise the limits.
 
-`.env.example` sets `DRY_RUN=true`, and it should stay on for the first runs. The code treats a missing `DRY_RUN` as `false`, so keep the line in `.env`.
+`.env.example` sets `DRY_RUN=true`, and it should stay on for the first runs. In a dry run the tool does not submit applications. Jobs it would apply to are recorded as skipped with the reason `dry_run`. The code treats a missing `DRY_RUN` as `false`, so keep the line in `.env`.
+
+Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visible browser to log in and to solve a captcha, the "prove you are not a robot" check that Naukri sometimes shows.
 
 ## During a run
 
-- When no tier can answer a question, the terminal asks you. Type an option number or text, `s` to skip the job, `q` to stop after this job.
+- If your profile, your saved answers, and the AI providers cannot answer a question, the terminal asks you, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default). Type an option number or text. Type `s` to skip this job, or `q` to stop after this job.
+- With `PAUSE_ON_UNKNOWN_QUESTION=false`, a job with a question nothing can answer is marked failed instead of asking you.
 - Ctrl+C finishes the current job, writes its record, and exits.
-- Every failed job leaves a screenshot in `data/screenshots/`.
+- A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.
 
 ## When Naukri changes
 
-Failures on every job with `no_apply_button` or `no_outcome` mean a selector drifted. Run `npm run spike:naukri`. It saves redacted captures to `data/fixtures-raw/`. Review them, then move the affected fixture into `tests/fixtures/naukri/`. Update `src/portals/naukri/selectors.ts` to match, and run `npm test`.
+If every job is skipped with the reason `no_apply_button`, or every job fails with the reason `no_outcome`, Naukri has probably changed its pages. To fix it:
 
-## Layout
+1. Run `npm run spike:naukri`. A browser window opens. Browse to the page you need, then type `save <name>` to save its HTML. Use `save <name> <CSS selector>` to save one part of the page, where a CSS selector names the part, such as `h1`. The tool also saves search results on its own. Type `quit` when you are done. Captures go to `data/fixtures-raw/`.
+2. Each capture has email addresses and mobile numbers masked, but names and other personal details are not removed. Open each one and remove anything personal.
+3. Move each checked file into `tests/fixtures/naukri/`, which holds saved copies of Naukri pages that the tests use. Keep the same file name.
+4. Update `src/portals/naukri/selectors.ts` to match the new pages. That file lists the page locations the tool reads and clicks.
+5. Run `npm test`.
 
-See `docs/superpowers/specs/2026-10-25-naukri-auto-applier-design.md` for the design and `docs/superpowers/plans/` for the implementation plans.
+## Where things are
+
+- `.env`: your settings. Copy it from `.env.example`. Gitignored.
+- `profile/profile.yaml`: your details and default answers. Gitignored. The example file beside it is committed.
+- `data/`: everything the tool writes. Gitignored.
+  - `applications.jsonl`: one line for each job the tool handled.
+  - `qa-log.jsonl`: each question, its answer, and where the answer came from.
+  - `ai-state.json`: the state of each AI provider.
+  - `screenshots/`: screenshots of failed jobs.
+  - `browser-profile/`: the saved Naukri login.
+  - `fixtures-raw/`: captures from `npm run spike:naukri`.
+- `src/`: the code. `tests/`: the tests.
