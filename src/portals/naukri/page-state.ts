@@ -1,4 +1,5 @@
 import type { Locator, Page } from 'playwright';
+import { FatalPortalError } from '../portal';
 import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
 
 export class SessionLostError extends Error {
@@ -12,6 +13,17 @@ export class SessionLostError extends Error {
     this.name = 'SessionLostError';
     this.kind = kind;
     this.submitAttempted = options.submitAttempted ?? false;
+  }
+}
+
+/**
+ * Naukri's edge refused this browser (its "Access Denied" page). Logging in or trying again cannot change that, so the run
+ * stops with this message instead of reading the page as a missing session or an empty list of results.
+ */
+export class AccessDeniedError extends FatalPortalError {
+  constructor() {
+    super('Naukri refused the automated browser (Access Denied). Naukri blocks headless browsers: set HEADLESS=false and run again.');
+    this.name = 'AccessDeniedError';
   }
 }
 
@@ -35,6 +47,25 @@ export async function anyVisible(locator: Locator): Promise<boolean> {
 
 export function isLoginRedirect(url: string): boolean {
   return url.toLowerCase().includes(NAUKRI_URLS.loginPath);
+}
+
+/**
+ * True when the page is the "Access Denied" wall Naukri's edge shows a browser it refuses: its title and its text both
+ * match. Both are read in one call, and a page that is closed or navigating cannot be read, which counts as not denied.
+ */
+export async function isAccessDenied(page: Page): Promise<boolean> {
+  // The callback below runs in the browser. Keep named functions out of it: tsx rewrites them with a helper the page lacks.
+  return page
+    .evaluate(
+      (patterns) =>
+        new RegExp(patterns.title.source, patterns.title.flags).test(document.title) &&
+        new RegExp(patterns.body.source, patterns.body.flags).test(document.body?.innerText ?? ''),
+      {
+        title: { source: TEXT.accessDeniedTitle.source, flags: TEXT.accessDeniedTitle.flags },
+        body: { source: TEXT.accessDeniedBody.source, flags: TEXT.accessDeniedBody.flags },
+      },
+    )
+    .catch(() => false);
 }
 
 const NAUKRI_HOST = 'naukri.com';

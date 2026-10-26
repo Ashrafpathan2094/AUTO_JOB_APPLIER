@@ -68,6 +68,10 @@ export const TEXT = {
   alreadyApplied: /^applied$/i,
   /** Captures the job id at the end of a job url, such as 123 in /job-listings-react-dev-co-123?src=x. */
   jobUrlId: /-(\d+)(?:\?|$)/,
+  /** The title of the page Naukri's edge serves to a browser it refuses (headless Chromium got it on 2026-10-26). */
+  accessDeniedTitle: /^access denied$/i,
+  /** A phrase in that page's text. Both must match, so a page that only mentions access is not taken for the wall. */
+  accessDeniedBody: /permission to access/i,
   /**
    * Marks a text box as numeric when it appears in the question text or the box's placeholder. Unit words such as lakhs
    * and lpa count; plain "number" and "digits" do not, so "mobile number" stays text.

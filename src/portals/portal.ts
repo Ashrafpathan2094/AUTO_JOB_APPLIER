@@ -3,6 +3,14 @@ import type { Answer, ApplicationStatus, JobRef, PortalId, Question, QuestionAns
 /** The outcome reason recorded when a dry run stops before submitting. */
 export const DRY_RUN_REASON = 'dry_run';
 
+/** An error no login or retry can fix; the run stops and the message is shown as is. */
+export class FatalPortalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FatalPortalError';
+  }
+}
+
 export interface QaPair {
   question: Question;
   answer: Answer;

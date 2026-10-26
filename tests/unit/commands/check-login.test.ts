@@ -5,7 +5,9 @@ import { HEADLESS_WARNING } from '../../../src/commands/headless-warning';
 import { parseConfig } from '../../../src/config/env';
 import { createLogger } from '../../../src/core/logger';
 import { NaukriPortal } from '../../../src/portals/naukri/naukri-portal';
+import { AccessDeniedError } from '../../../src/portals/naukri/page-state';
 import type { SessionOptions } from '../../../src/portals/naukri/session';
+import { accessDeniedDocument } from '../../helpers/access-denied';
 import { useBrowser } from '../../helpers/browser';
 
 const getPage = useBrowser();
@@ -22,15 +24,17 @@ function configFor(extra: Record<string, string> = {}) {
 }
 
 /**
- * Runs checkLogin against a page whose home page shows the logged-in marker only while `state.loggedIn` is true.
- * Every naukri.com request is fulfilled, so nothing reaches the network. The prompt is a stand-in that can log in.
+ * Runs checkLogin against a page whose home page shows the logged-in marker only while `state.loggedIn` is true, or shows
+ * Naukri's Access Denied page when `denied` is set. Every naukri.com request is fulfilled, so nothing reaches the network.
+ * The prompt is a stand-in that can log in.
  */
 async function runCheckLogin(
   page: Page,
-  options: { loggedIn: boolean; headless?: boolean; onPrompt?: (state: { loggedIn: boolean }) => void | Promise<void> },
+  options: { loggedIn: boolean; denied?: boolean; headless?: boolean; onPrompt?: (state: { loggedIn: boolean }) => void | Promise<void> },
 ) {
   const state = { loggedIn: options.loggedIn };
   await page.route('https://www.naukri.com/**', (route) => {
+    if (options.denied) return route.fulfill({ status: 200, contentType: 'text/html', body: accessDeniedDocument() });
     // The logged-in marker markup must follow SELECTORS.loggedInMarker in selectors.ts. Update it when the spike changes it.
     const body = state.loggedIn ? '<div class="nI-gNb-drawer__icon">menu</div>' : '<a href="#">Login</a>';
     return route.fulfill({ status: 200, contentType: 'text/html', body: `<html><body>${body}</body></html>` });
@@ -95,6 +99,16 @@ describe('checkLogin', () => {
     await expect(run.outcome).rejects.toThrow('interrupted');
     expect(run.out).toEqual(['No Naukri session yet.']);
     expect(run.closes()).toBe(1);
+  });
+
+  it('stops with the Access Denied error when Naukri refuses the browser, prints nothing, and closes the browser', async () => {
+    const run = await runCheckLogin(getPage(), { loggedIn: false, denied: true, headless: true });
+    await expect(run.outcome).rejects.toBeInstanceOf(AccessDeniedError);
+    expect(run.out).toEqual([]);
+    expect(run.prompts).toEqual([]);
+    expect(run.closes()).toBe(1);
+    // A headless run is warned about before the browser opens, so the warning still comes first.
+    expect(run.warnings.some((line) => line.includes(HEADLESS_WARNING))).toBe(true);
   });
 });
 

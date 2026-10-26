@@ -12,8 +12,9 @@ import {
   searchJobs,
   slugify,
 } from '../../../../src/portals/naukri/search';
-import { SessionLostError } from '../../../../src/portals/naukri/page-state';
+import { AccessDeniedError, SessionLostError } from '../../../../src/portals/naukri/page-state';
 import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
+import { accessDeniedDocument } from '../../../helpers/access-denied';
 import { fixturePath, hasFixture, loadFixture, useBrowser } from '../../../helpers/browser';
 import { useLoginServer } from '../../../helpers/login-server';
 
@@ -463,5 +464,54 @@ describe('searchJobs session recovery', () => {
     await expect(idsFrom(page, onePage, routedOptions)).rejects.toBeInstanceOf(SessionLostError);
     // One request to naukri.com: the login page it redirected to is served locally, and the search page is not tried again.
     expect(documentRequests()).toBe(1);
+  });
+});
+
+describe('searches when Naukri refuses the browser', () => {
+  const twoKeywords: SearchFilters = { keywords: ['node', 'react'], locations: [], maxPages: 2 };
+  const reactPath = new URL(buildSearchUrl('react', twoKeywords, 1)).pathname;
+
+  /** Collects the ids into `ids` as they come, so a test can see what was yielded before an error ended the search. */
+  async function collect(page: Page, filters: SearchFilters, options: Parameters<typeof searchJobs>[2], ids: string[]): Promise<void> {
+    for await (const job of searchJobs(page, filters, options)) ids.push(job.id);
+  }
+
+  it('makes loadSearchPage throw AccessDeniedError, with the denied page left in front', async () => {
+    const page = getPage();
+    await serveNaukri(page, { [searchPath(1)]: accessDeniedDocument() }, { 1: apiBody([1]) });
+    const error = await loadSearchPage(page, buildSearchUrl('node', nodeFilters, 1), routedOptions).then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(AccessDeniedError);
+    expect(new URL(page.url()).pathname).toBe(searchPath(1));
+  });
+
+  it('ends the search with the error rather than moving on to the next keyword or asking for a login', async () => {
+    const page = getPage();
+    const documentRequests = await serveNaukri(
+      page,
+      { [searchPath(1)]: accessDeniedDocument(), [reactPath]: resultsDocument(1) },
+      { 1: apiBody([1]) },
+    );
+    let asked = 0;
+    const onSessionLost = async () => {
+      asked += 1;
+    };
+    const ids: string[] = [];
+    await expect(collect(page, twoKeywords, { ...routedOptions, onSessionLost }, ids)).rejects.toBeInstanceOf(AccessDeniedError);
+    expect(ids).toEqual([]);
+    // Only the first keyword's page was opened.
+    expect(documentRequests()).toBe(1);
+    expect(asked).toBe(0);
+  });
+
+  it('yields the jobs found before the wall, then ends with the error', async () => {
+    const page = getPage();
+    const { documents, apiBodies } = threePages();
+    await serveNaukri(page, { ...documents, [searchPath(2)]: accessDeniedDocument() }, apiBodies);
+    const ids: string[] = [];
+    await expect(collect(page, nodeFilters, routedOptions, ids)).rejects.toBeInstanceOf(AccessDeniedError);
+    expect(ids).toEqual(['1', '2']);
   });
 });

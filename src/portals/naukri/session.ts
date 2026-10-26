@@ -1,7 +1,8 @@
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
-import { anyVisible, firstVisible } from './page-state';
+import { FatalPortalError } from '../portal';
+import { AccessDeniedError, anyVisible, firstVisible, isAccessDenied } from './page-state';
 import { NAUKRI_URLS, SELECTORS } from './selectors';
 
 export interface SessionOptions {
@@ -59,18 +60,23 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : 'unknown error';
 }
 
-async function probeSession(page: Page): Promise<boolean> {
+/** Opens the home page and reports whether the browser is logged in. Throws AccessDeniedError when Naukri refuses the browser. */
+export async function probeSession(page: Page): Promise<boolean> {
   await page.goto(NAUKRI_URLS.home, { waitUntil: 'domcontentloaded' });
+  if (await isAccessDenied(page)) throw new AccessDeniedError();
   await page.waitForTimeout(1500);
   return isLoggedIn(page);
 }
 
-/** A check that fails (a navigation error, say) counts as "not logged in", unless the page itself has been closed. */
+/**
+ * A check that fails (a navigation error, say) counts as "not logged in". A closed page, or a fatal portal error such as
+ * Naukri refusing the browser, is not a missing session: no login would fix it, so it is rethrown.
+ */
 async function safeProbe(page: Page, probe: () => Promise<boolean>, log: Logger): Promise<boolean> {
   try {
     return await probe();
   } catch (error) {
-    if (page.isClosed()) throw error;
+    if (page.isClosed() || error instanceof FatalPortalError) throw error;
     // Only the first line: a Playwright message can carry a multi-line call log.
     log.warn(`naukri: could not check the session (${errorName(error)}: ${describeFailure(error)}), asking you instead`);
     return false;

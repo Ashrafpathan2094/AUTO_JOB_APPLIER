@@ -2,7 +2,7 @@ import type { Config } from '../config/env';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
 import type { ApplicationRecord, JobRef, Question, QuestionAnswerer } from '../core/types';
-import { DRY_RUN_REASON, type ApplyOutcome, type Portal } from '../portals/portal';
+import { DRY_RUN_REASON, FatalPortalError, type ApplyOutcome, type Portal } from '../portals/portal';
 import type { ApplicationStore } from '../storage/application-store';
 import type { QaStore } from '../storage/qa-store';
 import { randomDelayMs, sleep } from './delays';
@@ -90,6 +90,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         try {
           outcome = await portal.apply(job, deps.answer, { runId });
         } catch (err) {
+          // No login or retry can fix a fatal error, and a failed record would only hide it. The run ends with it, and the
+          // finally below closes the portal.
+          if (err instanceof FatalPortalError) throw err;
           outcome = { status: 'failed', reason: `unexpected error: ${describeFailure(err)}`, qa: [] };
         }
       }

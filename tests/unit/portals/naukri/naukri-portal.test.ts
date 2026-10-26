@@ -8,11 +8,12 @@ import { createLogger, type Logger } from '../../../../src/core/logger';
 import type { JobRef, QuestionAnswerer } from '../../../../src/core/types';
 import type { ApplyOptions, applyToJob } from '../../../../src/portals/naukri/apply';
 import { NaukriPortal } from '../../../../src/portals/naukri/naukri-portal';
-import { SessionLostError } from '../../../../src/portals/naukri/page-state';
+import { AccessDeniedError, SessionLostError } from '../../../../src/portals/naukri/page-state';
 import { buildSearchUrl } from '../../../../src/portals/naukri/search';
 import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
 import type { SessionOptions } from '../../../../src/portals/naukri/session';
 import type { ApplyOutcome } from '../../../../src/portals/portal';
+import { accessDeniedDocument } from '../../../helpers/access-denied';
 import { useBrowser } from '../../../helpers/browser';
 import { useLoginServer } from '../../../helpers/login-server';
 
@@ -468,6 +469,61 @@ describe('NaukriPortal with the real apply and search flows', () => {
     expect(ids).toEqual(['5']);
     expect(h.waits).toEqual([CAPTCHA_MESSAGE]);
     // A captcha is not a login: the only session check is the one at start-up.
+    expect(h.probes()).toBe(1);
+  });
+});
+
+describe('NaukriPortal when Naukri refuses the browser', () => {
+  const notFound = { status: 404, contentType: 'text/plain', body: 'not found' };
+
+  it('lets the error from applyJob propagate, from the first attempt or the retry, without asking for a login', async () => {
+    const denied = new AccessDeniedError();
+    const first = scriptedApply([denied]);
+    const a = build(getPage(), { applyJob: first.applyJob });
+    await a.portal.ensureLoggedIn();
+    await expect(a.portal.apply(trustedJob, unanswered, { runId: 'r' })).rejects.toBe(denied);
+    expect(first.calls).toHaveLength(1);
+    expect(a.waits).toEqual([]);
+
+    const retry = scriptedApply([new SessionLostError('captcha'), denied]);
+    const b = build(getPage(), { applyJob: retry.applyJob });
+    await b.portal.ensureLoggedIn();
+    await expect(b.portal.apply(trustedJob, unanswered, { runId: 'r' })).rejects.toBe(denied);
+    expect(retry.calls).toHaveLength(2);
+    expect(b.waits).toEqual([CAPTCHA_MESSAGE]);
+  });
+
+  it('stops on a denied job page with the error, without asking for a login', async () => {
+    const page = getPage();
+    await page.route('https://www.naukri.com/**', (route) => {
+      if (route.request().url() !== trustedJob.url) return route.fulfill(notFound);
+      return route.fulfill({ status: 200, contentType: 'text/html', body: accessDeniedDocument() });
+    });
+    const h = build(page);
+    await h.portal.ensureLoggedIn();
+    await expect(h.portal.apply(trustedJob, unanswered, { runId: 'r' })).rejects.toBeInstanceOf(AccessDeniedError);
+    expect(h.waits).toEqual([]);
+  });
+
+  it('ends a search on a denied results page with the error, without asking for a login', async () => {
+    const page = getPage();
+    const cfg = configFor(tempDir, { NAUKRI_MAX_PAGES: '1' });
+    const searchPath = new URL(buildSearchUrl('dev', cfg.naukri.filters, 1)).pathname;
+    await page.route('https://www.naukri.com/**', (route) => {
+      const request = route.request();
+      if (request.resourceType() === 'document' && new URL(request.url()).pathname === searchPath) {
+        return route.fulfill({ status: 200, contentType: 'text/html', body: accessDeniedDocument() });
+      }
+      return route.fulfill(notFound);
+    });
+    const h = build(page, { config: cfg });
+    await h.portal.ensureLoggedIn();
+    const search = async () => {
+      for await (const _job of h.portal.search(cfg.naukri.filters)) break;
+    };
+    await expect(search()).rejects.toBeInstanceOf(AccessDeniedError);
+    expect(h.waits).toEqual([]);
+    // Only the start-up check: the error did not send the portal back to the login.
     expect(h.probes()).toBe(1);
   });
 });

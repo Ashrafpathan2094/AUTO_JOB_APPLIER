@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { createLogger, type Logger } from '../../../../src/core/logger';
+import { AccessDeniedError } from '../../../../src/portals/naukri/page-state';
 import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
-import { ensureLoggedIn, isLoggedIn, launchNaukri, naukriLaunchOptions } from '../../../../src/portals/naukri/session';
+import { ensureLoggedIn, isLoggedIn, launchNaukri, naukriLaunchOptions, probeSession } from '../../../../src/portals/naukri/session';
+import { accessDeniedDocument } from '../../../helpers/access-denied';
 import { hasFixture, loadFixture, useBrowser } from '../../../helpers/browser';
 
 const getPage = useBrowser();
@@ -302,5 +304,72 @@ describe('ensureLoggedIn', () => {
     expect(lines.join('\n')).not.toContain('secret-pass-123');
     const url = new URL(page.url());
     expect(`${url.origin}${url.pathname}`).toBe(FORM_TARGET);
+  });
+});
+
+describe('the session check when Naukri refuses the browser', () => {
+  /** Every naukri.com request gets the Access Denied page, as it does for a browser Naukri refuses. */
+  async function serveDenied(page: Page): Promise<void> {
+    await page.route('https://www.naukri.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: accessDeniedDocument() }));
+  }
+
+  it('makes probeSession throw AccessDeniedError', async () => {
+    const page = getPage();
+    await serveDenied(page);
+    await expect(probeSession(page)).rejects.toBeInstanceOf(AccessDeniedError);
+  });
+
+  it('makes ensureLoggedIn rethrow it without prompting, even though the page is still open', async () => {
+    const page = getPage();
+    await serveDenied(page);
+    const prompts: string[] = [];
+    await expect(
+      ensureLoggedIn(page, {
+        waitForEnter: async (m) => {
+          prompts.push(m);
+        },
+        log: silent,
+      }),
+    ).rejects.toBeInstanceOf(AccessDeniedError);
+    expect(prompts).toEqual([]);
+  });
+
+  it('rethrows a fatal error from an injected check at once, without prompting or logging it as a failed check', async () => {
+    const { log, warnings } = captureLogger();
+    const denied = new AccessDeniedError();
+    const prompts: string[] = [];
+    await expect(
+      ensureLoggedIn(getPage(), {
+        waitForEnter: async (m) => {
+          prompts.push(m);
+        },
+        log,
+        probe: async () => {
+          throw denied;
+        },
+      }),
+    ).rejects.toBe(denied);
+    expect(prompts).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('rethrows it too when it comes from the check that follows a prompt', async () => {
+    const denied = new AccessDeniedError();
+    const prompts: string[] = [];
+    let probes = 0;
+    await expect(
+      ensureLoggedIn(getPage(), {
+        waitForEnter: async (m) => {
+          prompts.push(m);
+        },
+        log: silent,
+        probe: async () => {
+          probes += 1;
+          if (probes === 2) throw denied;
+          return false;
+        },
+      }),
+    ).rejects.toBe(denied);
+    expect(prompts).toHaveLength(1);
   });
 });

@@ -4,8 +4,17 @@ import type { Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
-import { DRY_RUN_REASON, type ApplyOutcome } from '../portal';
-import { detectJobPageState, firstVisible, isCaptchaVisible, isLoginRedirect, isNaukriJobUrl, SessionLostError } from './page-state';
+import { DRY_RUN_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
+import {
+  AccessDeniedError,
+  detectJobPageState,
+  firstVisible,
+  isAccessDenied,
+  isCaptchaVisible,
+  isLoginRedirect,
+  isNaukriJobUrl,
+  SessionLostError,
+} from './page-state';
 import { runQuestionnaire, type QuestionnaireResult } from './questionnaire';
 import { BEHAVIOUR, SELECTORS } from './selectors';
 
@@ -89,6 +98,8 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       options.log?.warn(`naukri: job ${job.id} redirected away from naukri.com, skipping it`);
       return { status: 'skipped', reason: 'redirected_off_site', qa: [] };
     }
+    // After the landing check on purpose: another site's own block page is not Naukri refusing the browser.
+    if (await isAccessDenied(page)) throw new AccessDeniedError();
     if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
     await page
       .locator(JOB_PAGE_MARKERS)
@@ -124,8 +135,9 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
     }
     return outcome;
   } catch (err) {
-    if (err instanceof SessionLostError) {
-      // The person needs this page to log in or solve the captcha, so the tab is left where it is.
+    if (err instanceof SessionLostError || err instanceof FatalPortalError) {
+      // The person needs this page to log in or solve the captcha, so the tab is left where it is. A fatal error ends the
+      // run (no record, no screenshot), and the page it stopped on is left in front too.
       keepPage = true;
       throw err;
     }

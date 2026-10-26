@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AccessDeniedError,
   detectJobPageState,
+  isAccessDenied,
   isApplySuccessVisible,
   isCaptchaVisible,
   isLoginRedirect,
   isNaukriJobUrl,
   SessionLostError,
 } from '../../../../src/portals/naukri/page-state';
+import { FatalPortalError } from '../../../../src/portals/portal';
+import { accessDeniedDocument } from '../../../helpers/access-denied';
 import { hasFixture, loadFixture, useBrowser } from '../../../helpers/browser';
 
 const getPage = useBrowser();
@@ -174,5 +178,70 @@ describe('SessionLostError', () => {
   it('says whether the session was lost after the Apply click, defaulting to before it', () => {
     expect(new SessionLostError().submitAttempted).toBe(false);
     expect(new SessionLostError('captcha', { submitAttempted: true }).submitAttempted).toBe(true);
+  });
+});
+
+describe('isAccessDenied', () => {
+  it('is true on the page Naukri serves to a browser it refuses', async () => {
+    await getPage().setContent(accessDeniedDocument());
+    expect(await isAccessDenied(getPage())).toBe(true);
+  });
+
+  it('matches the title whatever its letter case', async () => {
+    await getPage().setContent(accessDeniedDocument().replace('<title>Access Denied</title>', '<title>ACCESS DENIED</title>'));
+    expect(await isAccessDenied(getPage())).toBe(true);
+  });
+
+  it('is false on a normal page', async () => {
+    await getPage().setContent('<html><head><title>Software Jobs</title></head><body><p>20 jobs found</p></body></html>');
+    expect(await isAccessDenied(getPage())).toBe(false);
+  });
+
+  it('is false on an empty page', async () => {
+    await getPage().setContent('<html><body></body></html>');
+    expect(await isAccessDenied(getPage())).toBe(false);
+  });
+
+  it('is false when only the title says Access Denied', async () => {
+    await getPage().setContent('<html><head><title>Access Denied</title></head><body><p>Sorry, something else went wrong.</p></body></html>');
+    expect(await isAccessDenied(getPage())).toBe(false);
+  });
+
+  it('is false when only the body talks about permission to access', async () => {
+    await getPage().setContent(
+      "<html><head><title>React Developer</title></head><body><p>You don't have permission to access this job until you log in.</p></body></html>",
+    );
+    expect(await isAccessDenied(getPage())).toBe(false);
+  });
+
+  it('is false once the page has been closed', async () => {
+    const page = getPage();
+    await page.close();
+    expect(await isAccessDenied(page)).toBe(false);
+  });
+});
+
+describe('FatalPortalError', () => {
+  it('keeps its message as given and names itself', () => {
+    const error = new FatalPortalError('no login or retry can fix this');
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe('FatalPortalError');
+    expect(error.message).toBe('no login or retry can fix this');
+  });
+});
+
+describe('AccessDeniedError', () => {
+  it('is a fatal portal error that says what to change', () => {
+    const error = new AccessDeniedError();
+    expect(error).toBeInstanceOf(FatalPortalError);
+    expect(error.name).toBe('AccessDeniedError');
+    expect(error.message).toBe(
+      'Naukri refused the automated browser (Access Denied). Naukri blocks headless browsers: set HEADLESS=false and run again.',
+    );
+  });
+
+  it('is not a lost session, so nothing treats it as a reason to ask for a login', () => {
+    expect(new AccessDeniedError()).not.toBeInstanceOf(SessionLostError);
+    expect(new SessionLostError()).not.toBeInstanceOf(FatalPortalError);
   });
 });

@@ -13,7 +13,9 @@ import {
   outcomeFromQuestionnaire,
   SessionLostError,
 } from '../../../../src/portals/naukri/apply';
+import { AccessDeniedError } from '../../../../src/portals/naukri/page-state';
 import { DRY_RUN_REASON } from '../../../../src/portals/portal';
+import { accessDeniedDocument } from '../../../helpers/access-denied';
 import { fixtureFileUrl, hasFixture, useBrowser } from '../../../helpers/browser';
 import { useLoginServer } from '../../../helpers/login-server';
 
@@ -41,13 +43,17 @@ async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
   throw new Error('expected the promise to reject');
 }
 
+/** A data: address for a whole html document. The html is percent-encoded so the # in a selector cannot cut the url short. */
+function documentUrl(html: string): string {
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
 /**
  * Job pages for the click tests. The markup follows the selector hypotheses in selectors.ts (#apply-button and
- * .apply-message), so it must change with them. The html is percent-encoded so the # in a selector cannot cut the url short.
+ * .apply-message), so it must change with them.
  */
 function jobPage(body: string): string {
-  const html = `<html><body>${body}</body></html>`;
-  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+  return documentUrl(`<html><body>${body}</body></html>`);
 }
 
 const clickSpyButton = `<button id="apply-button">Apply</button>
@@ -401,5 +407,65 @@ describe('applyToJob job page markers', () => {
     const outcome = await applyToJob(getPage(), job, { answer, dryRun: false, screenshotDir: dir, runId: 'r' });
     expect(outcome).toEqual({ status: 'skipped', reason, qa: [] });
     expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe('applyToJob when Naukri refuses the browser', () => {
+  // The page carries an Apply button, so a click on it would show up in the count.
+  const deniedJob = { portal: 'naukri' as const, id: '50', title: 'Dev', company: 'Co', url: documentUrl(accessDeniedDocument(clickSpyButton)) };
+
+  it.each([false, true])('throws AccessDeniedError without a click or a screenshot, and leaves the denied page open (dry run: %s)', async (dryRun) => {
+    const page = getPage();
+    let clicks = 0;
+    await page.exposeFunction('recordClick', () => {
+      clicks += 1;
+    });
+    const error = await rejectionOf(applyToJob(page, deniedJob, { answer, dryRun, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500 }));
+    expect(error).toBeInstanceOf(AccessDeniedError);
+    expect(clicks).toBe(0);
+    // Nothing was clicked, so nothing can have been submitted.
+    expect(error).not.toHaveProperty('submitAttempted');
+    expect(page.url()).toBe(deniedJob.url);
+    // The run ends with this error and no record is written, so a screenshot would have nothing to belong to.
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('throws for a denied page on naukri.com when a trusted landing is required, as the portal requires', async () => {
+    const page = getPage();
+    const url = 'https://www.naukri.com/job-listings-x-52';
+    await page.route('https://www.naukri.com/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html', body: accessDeniedDocument(clickSpyButton) }),
+    );
+    let clicks = 0;
+    await page.exposeFunction('recordClick', () => {
+      clicks += 1;
+    });
+    const job = { ...deniedJob, id: '52', url };
+    const options = { answer, dryRun: false, screenshotDir: dir, runId: 'r', stepTimeoutMs: 500, requireTrustedLanding: true };
+    await expect(applyToJob(page, job, options)).rejects.toBeInstanceOf(AccessDeniedError);
+    expect(clicks).toBe(0);
+  });
+});
+
+describe('applyToJob landing on another site that refuses the browser', () => {
+  const getOffSiteUrl = useOffSitePage(accessDeniedDocument());
+
+  it('skips the job as redirected_off_site: another site refusing the browser is not Naukri refusing it', async () => {
+    const page = getPage();
+    const jobUrl = 'https://www.naukri.com/job-listings-x-51';
+    await page.route('https://www.naukri.com/**', (route) => {
+      if (route.request().url() === jobUrl) return route.fulfill({ status: 302, headers: { location: getOffSiteUrl() } });
+      return route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+    });
+    const job = { portal: 'naukri' as const, id: '51', title: 'Dev', company: 'Co', url: jobUrl };
+    const outcome = await applyToJob(page, job, {
+      answer,
+      dryRun: false,
+      screenshotDir: dir,
+      runId: 'r',
+      stepTimeoutMs: 500,
+      requireTrustedLanding: true,
+    });
+    expect(outcome).toEqual({ status: 'skipped', reason: 'redirected_off_site', qa: [] });
   });
 });

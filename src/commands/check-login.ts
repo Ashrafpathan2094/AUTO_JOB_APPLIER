@@ -1,8 +1,7 @@
 import { loadConfig, type Config } from '../config/env';
 import { createLogger, type Logger } from '../core/logger';
 import { naukriPaths } from '../portals/naukri/naukri-portal';
-import { NAUKRI_URLS } from '../portals/naukri/selectors';
-import { ensureLoggedIn, isLoggedIn, launchNaukri } from '../portals/naukri/session';
+import { ensureLoggedIn, launchNaukri, probeSession } from '../portals/naukri/session';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
 import { warnIfHeadless } from './headless-warning';
 
@@ -22,9 +21,7 @@ export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
   const launch = deps.launch ?? launchNaukri;
   const { context, page } = await launch({ userDataDir: naukriPaths(config.run.dataDir).userDataDir, headless: config.run.headless });
   try {
-    await page.goto(NAUKRI_URLS.home, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(1500);
-    if (await isLoggedIn(page)) {
+    if (await probeSession(page)) {
       out('Naukri session is valid.');
       return;
     }

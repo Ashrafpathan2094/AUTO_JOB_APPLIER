@@ -6,7 +6,8 @@ import { CacheAnswerer } from '../../../src/answering/cache-answerer';
 import { parseConfig } from '../../../src/config/env';
 import { createLogger } from '../../../src/core/logger';
 import type { ApplicationRecord, JobRef, QaRecord, Question, QuestionAnswerer, SearchFilters } from '../../../src/core/types';
-import type { ApplyOutcome, Portal } from '../../../src/portals/portal';
+import { AccessDeniedError } from '../../../src/portals/naukri/page-state';
+import { FatalPortalError, type ApplyOutcome, type Portal } from '../../../src/portals/portal';
 import { exclusionReason, makeRunId, runApply, type RunDeps } from '../../../src/runner/run';
 import { ApplicationStore } from '../../../src/storage/application-store';
 
@@ -530,5 +531,46 @@ describe('runApply with an answer the drawer rejected', () => {
     const portal = new FakePortal([job('1')], { '1': notTaken });
     await runApply(deps(portal, config(), stores(), { onRejectedAnswer: (question) => cache.forget(question.key) }));
     expect(await cache.answer(ctc, { job: job('2') })).toBeUndefined();
+  });
+});
+
+describe('runApply with a fatal portal error', () => {
+  it('rejects with that error, keeps the records already written, writes none for the job, and closes the portal', async () => {
+    const fatal = new FatalPortalError('no login or retry can fix this');
+    const portal = new FakePortal([job('1'), job('2'), job('3')], { '2': fatal });
+    const s = stores();
+    await expect(runApply(deps(portal, config(), s))).rejects.toBe(fatal);
+    // Job 3 was never tried, job 2 has no record, and job 1 keeps its own.
+    expect(portal.applied).toEqual(['1', '2']);
+    expect(s.applications.map((r) => [r.id, r.status])).toEqual([['naukri:1', 'applied']]);
+    expect(s.qa).toEqual([]);
+    expect(portal.closed).toBe(true);
+  });
+
+  it('does not wait before the error ends the run', async () => {
+    const portal = new FakePortal([job('1')], { '1': new FatalPortalError('stop') });
+    const rec = recordWaits(portal);
+    await expect(runApply(deps(portal, config({ MIN_DELAY_MS: '250', MAX_DELAY_MS: '250' }), stores(), { sleep: rec.sleep }))).rejects.toThrow('stop');
+    expect(rec.waits).toEqual([]);
+  });
+
+  it('stops for a portal-specific kind of it, such as the Access Denied error, and shows its message as it is', async () => {
+    const denied = new AccessDeniedError();
+    const portal = new FakePortal([job('1'), job('2')], { '1': denied });
+    const s = stores();
+    await expect(runApply(deps(portal, config(), s))).rejects.toThrow(denied.message);
+    expect(portal.applied).toEqual(['1']);
+    expect(s.applications).toEqual([]);
+    expect(portal.closed).toBe(true);
+  });
+
+  it('still turns any other thrown error into a failed record', async () => {
+    const portal = new FakePortal([job('1'), job('2')], { '1': new Error('not fatal') });
+    const s = stores();
+    await runApply(deps(portal, config(), s));
+    expect(s.applications.map((r) => [r.id, r.status])).toEqual([
+      ['naukri:1', 'failed'],
+      ['naukri:2', 'applied'],
+    ]);
   });
 });
