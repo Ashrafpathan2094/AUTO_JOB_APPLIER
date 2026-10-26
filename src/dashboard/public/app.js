@@ -122,12 +122,20 @@ function renderProviders(stats) {
   $('#sources').textContent = sources ? `Answers by source: ${sources}` : '';
 }
 
+// The panel describes the run of its row. Records of an older format may name another run, or none, and then every record of the job is shown.
+function forRun(records, runId) {
+  const own = records.filter((r) => r.runId === runId);
+  return own.length ? own : records;
+}
+
 function qaRow(records) {
   const dl = el('dl');
   for (const r of records) {
     const options = r.question.options ?? [];
     const answer = r.answer.text ?? (r.answer.optionIndexes ?? []).map((i) => options[i] ?? `#${i}`).join(', ');
-    const src = r.answer.provider ? `${r.answer.source} (${r.answer.provider})` : r.answer.source;
+    const source = r.answer.provider ? `${r.answer.source} (${r.answer.provider})` : r.answer.source;
+    // A rejected answer is one the form would not accept.
+    const src = r.rejected === true ? `${source} (rejected)` : source;
     dl.append(el('dt', { text: r.question.text }), el('dd', {}, [document.createTextNode(`${answer} `), el('span', { class: 'src', text: src })]));
   }
   if (!records.length) dl.append(el('dt', { class: 'muted', text: 'No questions were asked.' }), el('dd'));
@@ -140,7 +148,7 @@ function qaErrorRow(message) {
 }
 
 // A click closes an open panel. After a failed load, the next click replaces the error row and retries.
-async function toggleQa(row, button, id) {
+async function toggleQa(row, button, id, runId) {
   const next = row.nextElementSibling;
   if (next?.classList.contains('qa')) {
     next.remove();
@@ -150,7 +158,7 @@ async function toggleQa(row, button, id) {
   if (next?.classList.contains('qa-error')) next.remove();
   button.disabled = true;
   try {
-    row.after(qaRow(await getJson(`/api/applications/${encodeURIComponent(id)}/qa`)));
+    row.after(qaRow(forRun(await getJson(`/api/applications/${encodeURIComponent(id)}/qa`), runId)));
     button.setAttribute('aria-expanded', 'true');
   } catch (err) {
     row.after(qaErrorRow(`Could not load questions: ${errorText(err)}`));
@@ -166,6 +174,32 @@ function linkCell(url) {
   return el('td', {}, [el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: 'open' })]);
 }
 
+// A failed job whose Apply button was clicked may still have been submitted. The runner never tries it again, so the
+// owner has to check it on Naukri.
+function isUnknownOutcome(record) {
+  return record.status === 'failed' && record.submitAttempted === true;
+}
+
+function statusLabel(record) {
+  const label = isUnknownOutcome(record) ? 'failed (outcome unknown)' : record.status;
+  return label + (record.dryRun ? ' (dry)' : '');
+}
+
+function reasonCell(record) {
+  const cell = el('td', { text: record.reason ?? '' });
+  if (isUnknownOutcome(record)) {
+    if (cell.textContent) cell.append(' ');
+    cell.append(el('span', { class: 'note', text: 'check on Naukri' }));
+  }
+  return cell;
+}
+
+// The posted text comes from a scraped page and is not checked by the server, so it is only ever a tooltip, and only a
+// non-blank string becomes one.
+function postedTooltip(postedAt) {
+  return typeof postedAt === 'string' && postedAt.trim() !== '' ? `Posted ${postedAt}` : null;
+}
+
 function renderApplications(records) {
   const body = $('#applications tbody');
   body.replaceChildren();
@@ -174,16 +208,19 @@ function renderApplications(records) {
     const button = el('button', { type: 'button', class: 'link', 'aria-expanded': 'false', text: shown });
     // The name includes the job and the visible "N shown" text, so voice-control users can say what they see.
     button.setAttribute('aria-label', `Questions for ${r.job.title} at ${r.job.company}: ${shown}`);
+    const titleCell = el('td', { text: r.job.title });
+    const posted = postedTooltip(r.job.postedAt);
+    if (posted) titleCell.setAttribute('title', posted);
     const row = el('tr', {}, [
       el('td', { text: fmtWhen(r.finishedAt) }),
-      el('td', {}, [el('span', { class: `status ${r.status}`, text: r.status + (r.dryRun ? ' (dry)' : '') })]),
+      el('td', {}, [el('span', { class: `status ${r.status}`, text: statusLabel(r) })]),
       el('td', { text: r.job.company }),
-      el('td', { text: r.job.title }),
-      el('td', { text: r.reason ?? '' }),
+      titleCell,
+      reasonCell(r),
       el('td', {}, [button]),
       linkCell(r.job.url),
     ]);
-    button.addEventListener('click', () => toggleQa(row, button, r.id));
+    button.addEventListener('click', () => toggleQa(row, button, r.id, r.runId));
     body.append(row);
   }
   if (!records.length) body.append(el('tr', {}, [el('td', { colspan: '7', class: 'muted', text: 'No applications match.' })]));
@@ -204,6 +241,7 @@ function renderRuns(runs) {
       ]),
     );
   }
+  if (!runs.length) body.append(el('tr', {}, [el('td', { colspan: '6', class: 'muted', text: 'No runs yet.' })]));
 }
 
 let latestApplicationsRequest = 0;

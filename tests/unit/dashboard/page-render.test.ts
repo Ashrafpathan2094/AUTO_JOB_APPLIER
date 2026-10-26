@@ -56,6 +56,55 @@ const manyDays: ApplicationRecord[] = Array.from({ length: 40 }, (_, i) => {
   return application({ id: `naukri:d${i}`, job: jobRef(`d${i}`, `Role ${i}`, 'Sample', 'https://example.com/d'), finishedAt, startedAt: finishedAt });
 });
 
+// Failed after the Apply click, so the job may have been submitted. Plain Role failed before any click.
+const unknownOutcome: ApplicationRecord[] = [
+  application({ id: 'naukri:20', job: jobRef('20', 'Clicked Role', 'Click Co', 'https://www.naukri.com/job-listings-x-20'), status: 'failed', reason: 'no_outcome', submitAttempted: true, finishedAt: '2026-10-25T09:00:00.000Z' }),
+  application({ id: 'naukri:21', job: jobRef('21', 'Plain Role', 'Plain Co', 'https://www.naukri.com/job-listings-x-21'), status: 'failed', reason: 'no_apply_button', finishedAt: '2026-10-25T08:00:00.000Z' }),
+  // The reason is optional, and the note stands alone without it.
+  application({ id: 'naukri:22', job: jobRef('22', 'Silent Role', 'Silent Co', 'https://www.naukri.com/job-listings-x-22'), status: 'failed', submitAttempted: true, finishedAt: '2026-10-25T07:00:00.000Z' }),
+  // The flag is also set on a job that went through. That one needs no check.
+  application({ id: 'naukri:23', job: jobRef('23', 'Done Role', 'Done Co', 'https://www.naukri.com/job-listings-x-23'), status: 'applied', submitAttempted: true, finishedAt: '2026-10-25T06:00:00.000Z' }),
+];
+
+// One job with an answer the form would not take, and one it took.
+const rejectedRecords: ApplicationRecord[] = [
+  application({ id: 'naukri:30', job: jobRef('30', 'Rejected Role', 'Reject Co', 'https://www.naukri.com/job-listings-x-30'), questionsAsked: 2 }),
+];
+const rejectedQa: QaRecord[] = [
+  { applicationId: 'naukri:30', runId: 'run-1', question: { key: 'ctc', text: 'Expected CTC?', type: 'text', required: true }, answer: { text: '12', source: 'ai', provider: 'groq' }, at: '2026-10-24T09:01:00.000Z', rejected: true },
+  { applicationId: 'naukri:30', runId: 'run-1', question: { key: 'notice', text: 'Notice period?', type: 'text', required: true }, answer: { text: '30 days', source: 'rule' }, at: '2026-10-24T09:02:00.000Z' },
+];
+
+// Tried in run-1 and again in run-2: the row is the run-2 record, and the Q&A log holds the answers of both runs.
+const retriedRecords: ApplicationRecord[] = [
+  application({ id: 'naukri:40', runId: 'run-1', job: jobRef('40', 'Retried Role', 'Retry Co', 'https://www.naukri.com/job-listings-x-40'), status: 'failed', reason: 'Timed out', startedAt: '2026-10-24T09:00:00.000Z', finishedAt: '2026-10-24T09:05:00.000Z' }),
+  application({ id: 'naukri:40', runId: 'run-2', job: jobRef('40', 'Retried Role', 'Retry Co', 'https://www.naukri.com/job-listings-x-40'), startedAt: '2026-10-25T09:00:00.000Z', finishedAt: '2026-10-25T09:05:00.000Z' }),
+];
+const retriedQa: QaRecord[] = [
+  { applicationId: 'naukri:40', runId: 'run-1', question: { key: 'old', text: 'Old question?', type: 'text', required: true }, answer: { text: 'old answer', source: 'rule' }, at: '2026-10-24T09:01:00.000Z' },
+  { applicationId: 'naukri:40', runId: 'run-2', question: { key: 'new', text: 'New question?', type: 'text', required: true }, answer: { text: 'new answer', source: 'rule' }, at: '2026-10-25T09:01:00.000Z' },
+];
+
+// Older data: none of the Q&A records of this job carries the run id of its row, and one carries no run id at all.
+const olderRecords: ApplicationRecord[] = [
+  application({ id: 'naukri:50', runId: 'run-9', job: jobRef('50', 'Older Role', 'Old Co', 'https://www.naukri.com/job-listings-x-50'), questionsAsked: 3 }),
+];
+const olderQa: QaRecord[] = [
+  { applicationId: 'naukri:50', runId: 'run-7', question: { key: 'one', text: 'First question?', type: 'text', required: true }, answer: { text: 'first answer', source: 'rule' }, at: '2026-10-22T09:01:00.000Z' },
+  { applicationId: 'naukri:50', runId: 'run-8', question: { key: 'two', text: 'Second question?', type: 'text', required: true }, answer: { text: 'second answer', source: 'rule' }, at: '2026-10-23T09:01:00.000Z' },
+  { applicationId: 'naukri:50', question: { key: 'three', text: 'Third question?', type: 'text', required: true }, answer: { text: 'third answer', source: 'rule' }, at: '2026-10-21T09:01:00.000Z' } as unknown as QaRecord,
+];
+
+// postedAt as a scraped value can be: text, missing, empty, markup, or not a string at all. Newest first by finish time.
+const postedRecords: ApplicationRecord[] = [
+  application({ id: 'naukri:60', job: { ...jobRef('60', 'Dated Role', 'Date Co', 'https://www.naukri.com/job-listings-x-60'), postedAt: '3 days ago' }, finishedAt: '2026-10-25T12:00:00.000Z' }),
+  application({ id: 'naukri:61', job: jobRef('61', 'Undated Role', 'Date Co', 'https://www.naukri.com/job-listings-x-61'), finishedAt: '2026-10-25T11:00:00.000Z' }),
+  application({ id: 'naukri:62', job: { ...jobRef('62', 'Blank Role', 'Date Co', 'https://www.naukri.com/job-listings-x-62'), postedAt: '' }, finishedAt: '2026-10-25T10:00:00.000Z' }),
+  application({ id: 'naukri:65', job: { ...jobRef('65', 'Spaced Role', 'Date Co', 'https://www.naukri.com/job-listings-x-65'), postedAt: '   ' }, finishedAt: '2026-10-25T09:30:00.000Z' }),
+  application({ id: 'naukri:63', job: { ...jobRef('63', 'Markup Role', 'Date Co', 'https://www.naukri.com/job-listings-x-63'), postedAt: MARKUP_TITLE }, finishedAt: '2026-10-25T09:00:00.000Z' }),
+  application({ id: 'naukri:64', job: { ...jobRef('64', 'Numeric Role', 'Date Co', 'https://www.naukri.com/job-listings-x-64'), postedAt: 20261025 as unknown as string }, finishedAt: '2026-10-25T08:00:00.000Z' }),
+];
+
 function depsFor(applications: ApplicationRecord[], qa: QaRecord[] = qaRecords): DashboardDeps {
   return {
     applications: { readAll: async () => applications },
@@ -121,6 +170,19 @@ async function applyFiltersAndWait(page: Page): Promise<void> {
   const oldRow = await page.locator('#applications tbody tr').first().elementHandle();
   await page.click('#filters button[type=submit]');
   if (oldRow) await page.waitForFunction((row) => !row.isConnected, oldRow, { timeout: 5000 });
+}
+
+// Opens the Q&A panel of the row that holds the given title, and returns what the panel lists: each question with the
+// answer cell and the source label beside it.
+async function openQa(page: Page, title: string): Promise<Array<{ question: string; answer: string; source: string }>> {
+  await page.locator('#applications tbody tr', { hasText: title }).locator('button.link').click();
+  await page.waitForSelector('#applications tr.qa dl', { timeout: 5000 });
+  return page.$$eval('#applications tr.qa dt', (terms) =>
+    terms.map((term) => {
+      const answer = term.nextElementSibling;
+      return { question: term.textContent ?? '', answer: answer?.textContent ?? '', source: answer?.querySelector('.src')?.textContent ?? '' };
+    }),
+  );
 }
 
 // Parses the colors that getComputedStyle returns: rgb(...) and color(srgb ...) with channels from 0 to 1.
@@ -349,4 +411,94 @@ describe('dashboard page Q&A panels', () => {
       expect(await button.getAttribute('aria-expanded')).toBe('false');
     });
   });
+});
+
+describe('dashboard page unknown outcomes', () => {
+  it('flags a failed job whose Apply button was clicked, and no other row', () =>
+    withPage(depsFor(unknownOutcome), async (page, origin) => {
+      await openApp(page, origin);
+      const byTitle = Object.fromEntries((await rowTexts(page)).map((cells) => [cells[3], { badge: cells[1], reason: cells[4] }]));
+      expect(byTitle).toEqual({
+        'Clicked Role': { badge: 'failed (outcome unknown)', reason: 'no_outcome check on Naukri' },
+        'Plain Role': { badge: 'failed', reason: 'no_apply_button' },
+        'Silent Role': { badge: 'failed (outcome unknown)', reason: 'check on Naukri' },
+        'Done Role': { badge: 'applied', reason: '' },
+      });
+      expect(await page.locator('#applications .note').allTextContents()).toEqual(['check on Naukri', 'check on Naukri']);
+    }));
+
+  it('keeps the failed badge style on an unknown outcome, and the page inside its width', () =>
+    withPage(depsFor(unknownOutcome), async (page, origin) => {
+      await openApp(page, origin);
+      const badge = page.locator('#applications tbody tr', { hasText: 'Clicked Role' }).locator('.status');
+      expect(await badge.getAttribute('class')).toBe('status failed');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }));
+});
+
+describe('dashboard page Q&A panel contents', () => {
+  it('marks a rejected answer in its source label, and leaves an accepted one alone', () =>
+    withPage(depsFor(rejectedRecords, rejectedQa), async (page, origin) => {
+      await openApp(page, origin);
+      const shown = await openQa(page, 'Rejected Role');
+      expect(shown.map((q) => [q.question, q.source])).toEqual([
+        ['Expected CTC?', 'ai (groq) (rejected)'],
+        ['Notice period?', 'rule'],
+      ]);
+    }));
+
+  it('lists only the answers of the latest run for a job that was tried in two runs', () =>
+    withPage(depsFor(retriedRecords, retriedQa), async (page, origin) => {
+      await openApp(page, origin);
+      expect(await page.locator('#applications tbody tr', { hasText: 'Retried Role' }).locator('button.link').textContent()).toBe('1 shown');
+      expect((await openQa(page, 'Retried Role')).map((q) => q.question)).toEqual(['New question?']);
+    }));
+
+  it('lists every answer of a job when none of them belongs to the run of its row', () =>
+    withPage(depsFor(olderRecords, olderQa), async (page, origin) => {
+      await openApp(page, origin);
+      expect(await page.locator('#applications tbody tr', { hasText: 'Older Role' }).locator('button.link').textContent()).toBe('3 shown');
+      expect((await openQa(page, 'Older Role')).map((q) => q.question)).toEqual(['First question?', 'Second question?', 'Third question?']);
+    }));
+});
+
+describe('dashboard page runs table', () => {
+  it('says there are no runs yet when there are no records', () =>
+    withPage(depsFor([]), async (page, origin) => {
+      await openApp(page, origin);
+      expect(await page.locator('#runs tbody tr').allTextContents()).toEqual(['No runs yet.']);
+      expect(await page.getAttribute('#runs tbody td', 'colspan')).toBe('6');
+    }));
+
+  it('lists the runs without an empty-state row when there are some', () =>
+    withPage(depsFor(records), async (page, origin) => {
+      await openApp(page, origin);
+      const rows = await page.locator('#runs tbody tr').allTextContents();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toContain('run-1');
+      expect(rows[0]).not.toContain('No runs yet.');
+    }));
+});
+
+describe('dashboard page posted tooltip', () => {
+  it('puts the posted text in a tooltip on the title, only for a non-blank string, and never as markup', () =>
+    withPage(depsFor(postedRecords), async (page, origin) => {
+      await openApp(page, origin);
+      const cells = await page.$$eval('#applications tbody tr', (rows) =>
+        rows.map((row) => {
+          const cell = (row as HTMLTableRowElement).cells[3];
+          return { text: cell.textContent ?? '', title: cell.getAttribute('title') };
+        }),
+      );
+      expect(cells).toEqual([
+        { text: 'Dated Role', title: 'Posted 3 days ago' },
+        { text: 'Undated Role', title: null },
+        { text: 'Blank Role', title: null },
+        { text: 'Spaced Role', title: null },
+        { text: 'Markup Role', title: `Posted ${MARKUP_TITLE}` },
+        { text: 'Numeric Role', title: null },
+      ]);
+      expect(await page.locator('#applications img').count()).toBe(0);
+      expect(await page.evaluate(() => (window as Window & { __pwned?: unknown }).__pwned)).toBeUndefined();
+    }));
 });
