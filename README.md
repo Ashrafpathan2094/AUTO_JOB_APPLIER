@@ -12,7 +12,7 @@ Run every command from the project folder, the one that holds `.env` and `data/`
 2. Run `npm install`, then `npx playwright install chromium`. The second command installs the browser the tool drives.
 3. Copy `.env.example` to `.env` and edit it. `NAUKRI_KEYWORDS` (the words to search jobs for) must be set before `npm run apply` will run.
 4. Copy `profile/profile.example.yaml` to `profile/profile.yaml` and fill in your details and default answers, which are the answers the tool gives to common questions.
-5. Optional: for AI answers, get a free-tier key from one AI provider and set it up as described under AI answers below.
+5. Either get one free key from an AI provider and set it up as described under AI answers below, or set `AI_PROVIDERS=none` in `.env`. If you do neither, `npm run apply` and `npm run test-ai` stop with a configuration error.
 
 `.env`, `data/`, and `profile/profile.yaml` are gitignored. Keys are sent only to the provider they belong to.
 
@@ -77,9 +77,9 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 
 If every job is skipped with the reason `no_apply_button`, or every job fails with the reason `no_outcome`, Naukri has probably changed its pages. To fix it:
 
-1. Run `npm run spike:naukri`. A browser window opens. Browse to the page you need, then type `save <name>` to save its HTML. Use `save <name> <CSS selector>` to save one part of the page, where a CSS selector names the part, such as `h1`. The tool also saves search results on its own. Type `quit` when you are done. Captures go to `data/fixtures-raw/`.
-2. Each capture has email addresses and mobile numbers masked, but names and other personal details are not removed. Open each one and remove anything personal.
-3. Move each checked file into `tests/fixtures/naukri/`, which holds saved copies of Naukri pages that the tests use. Keep the same file name.
+1. Run `npm run spike:naukri`. A browser window opens. Browse to the page you need, then type `save <name>` to save its HTML. Use `save <name> <CSS selector>` to save one part of the page, where a CSS selector names the part, such as `h1`. Each capture must be saved under the exact file name that `tests/fixtures/naukri/README.md` lists, for example `search-results.html` (type `save search-results`). The tests look for those names, and when a file is missing under its name they skip that test without a warning, so a capture with another name is never tested. The tool also saves search results on its own. Type `quit` when you are done. Captures go to `data/fixtures-raw/`.
+2. Each capture has email addresses and 10-digit mobile numbers written without spaces masked. No other personal detail is removed. Names, phone numbers with spaces or dashes in them, and anything else personal stay in the file, so open each capture and remove them by hand.
+3. Move each checked file into `tests/fixtures/naukri/`, which holds saved copies of Naukri pages that the tests use. Keep the exact file name from that list.
 4. Update `src/portals/naukri/selectors.ts` to match the new pages. That file lists the page locations the tool reads and clicks.
 5. Run `npm test`.
 
