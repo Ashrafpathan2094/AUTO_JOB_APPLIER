@@ -1,0 +1,177 @@
+import type { IncomingMessage } from 'node:http';
+import { ANNOTATION_STAGES, type Annotation, type AnnotationStage } from '../core/types';
+import { isCalendarDay } from './aggregate';
+
+// Everything the dashboard writes comes through here. A request that changes data must say so with a header a browser page
+// from another site cannot add without the dashboard's agreement, must be JSON, and must be small; every field is checked,
+// trimmed, and cut to length before it reaches a file.
+
+export type WriteResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
+
+const fail = (status: number, error: string): { ok: false; status: number; error: string } => ({ ok: false, status, error });
+const succeed = <T>(value: T): { ok: true; value: T } => ({ ok: true, value });
+
+/** The value of the `X-Requested-With` header a request that writes must carry. */
+export const WRITE_HEADER_VALUE = 'job-auto-applier';
+export const MAX_BODY_BYTES = 16 * 1024;
+export const MAX_NOTE_CHARS = 4000;
+export const MAX_TAG_CHARS = 32;
+export const MAX_TAGS = 12;
+export const MAX_ID_CHARS = 200;
+/** The most answers one application can have flagged as wrong. */
+export const MAX_FLAGGED_ANSWERS = 100;
+
+/**
+ * Reads the JSON body of a request that writes. In this order: the `X-Requested-With: job-auto-applier` header is there
+ * (else 400), the content type is `application/json` (else 415), the body is at most 16 KB (else 413), and it is JSON (else
+ * 400). With `allowEmpty` a request with no body at all gives undefined.
+ */
+export function readWriteBody(req: IncomingMessage, options: { allowEmpty?: boolean } = {}): Promise<WriteResult<unknown>> {
+  if (req.headers['x-requested-with'] !== WRITE_HEADER_VALUE) {
+    return Promise.resolve(fail(400, 'the X-Requested-With header is required'));
+  }
+  const mediaType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  if (mediaType !== 'application/json') return Promise.resolve(fail(415, 'the content type must be application/json'));
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return Promise.resolve(fail(413, 'the body is too large'));
+
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    const settle = (result: WriteResult<unknown>) => {
+      if (settled) return;
+      settled = true;
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      // Whatever is still coming is read and dropped, so the answer can go out.
+      req.resume();
+      resolve(result);
+    };
+    const onData = (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) settle(fail(413, 'the body is too large'));
+      else chunks.push(chunk);
+    };
+    const onEnd = () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      if (text.trim() === '') {
+        settle(options.allowEmpty ? succeed(undefined) : fail(400, 'the body must be JSON'));
+        return;
+      }
+      try {
+        settle(succeed(JSON.parse(text) as unknown));
+      } catch {
+        settle(fail(400, 'the body is not valid JSON'));
+      }
+    };
+    const onError = () => settle(fail(400, 'the body could not be read'));
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+  });
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Text cut to at most `max` characters (not UTF-16 units, so a character is never split). */
+function capped(text: string, max: number): string {
+  const characters = Array.from(text);
+  return characters.length > max ? characters.slice(0, max).join('') : text;
+}
+
+// Control characters other than tab and newline, and the marks that reorder text, are dropped from what is stored.
+const CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
+
+/** A note as stored: line ends as newlines, no control characters, trimmed, at most 4000 characters. Empty gives null. */
+function cleanNote(text: string): string | null {
+  const note = capped(text.replace(/\r\n?/g, '\n').replace(CONTROLS, '').trim(), MAX_NOTE_CHARS).trim();
+  return note === '' ? null : note;
+}
+
+function cleanTags(value: unknown): WriteResult<string[] | null> {
+  if (value === null) return succeed(null);
+  if (!Array.isArray(value)) return fail(400, 'invalid tags');
+  if (value.length > MAX_TAGS) return fail(400, `at most ${MAX_TAGS} tags`);
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') return fail(400, 'invalid tags');
+    const tag = capped(item.replace(CONTROLS, ' ').replace(/\s+/g, ' ').trim(), MAX_TAG_CHARS).trim();
+    if (tag === '' || seen.has(tag.toLowerCase())) continue;
+    seen.add(tag.toLowerCase());
+    tags.push(tag);
+  }
+  return succeed(tags.length > 0 ? tags : null);
+}
+
+/** A name for a field in an error, when it is plain enough to print. */
+const describeField = (name: string): string => (/^\w{1,40}$/.test(name) ? `"${name}"` : '');
+
+export type AnnotationPatch = Pick<Annotation, 'stage' | 'note' | 'tags' | 'followUpAt' | 'starred'>;
+
+const ANNOTATION_FIELDS: ReadonlySet<string> = new Set(['stage', 'note', 'tags', 'followUpAt', 'starred']);
+const STAGES: readonly string[] = ANNOTATION_STAGES;
+
+/**
+ * Checks the body of an annotation change. Each of `stage`, `note`, `tags`, `followUpAt`, and `starred` is optional; one that
+ * is left out stays as it was and one set to null is cleared. Any other field, or a value that is not valid, is a 400.
+ */
+export function parseAnnotationBody(body: unknown): WriteResult<AnnotationPatch> {
+  if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
+  for (const name of Object.keys(body)) {
+    if (!ANNOTATION_FIELDS.has(name)) return fail(400, `unknown field ${describeField(name)}`.trim());
+  }
+  const patch: AnnotationPatch = {};
+
+  if (Object.hasOwn(body, 'stage')) {
+    const { stage } = body;
+    if (stage !== null && !(typeof stage === 'string' && STAGES.includes(stage))) return fail(400, 'invalid stage');
+    patch.stage = stage as AnnotationStage | null;
+  }
+  if (Object.hasOwn(body, 'note')) {
+    const { note } = body;
+    if (note !== null && typeof note !== 'string') return fail(400, 'invalid note');
+    patch.note = note === null ? null : cleanNote(note);
+  }
+  if (Object.hasOwn(body, 'tags')) {
+    const tags = cleanTags(body.tags);
+    if (!tags.ok) return tags;
+    patch.tags = tags.value;
+  }
+  if (Object.hasOwn(body, 'followUpAt')) {
+    const { followUpAt } = body;
+    if (followUpAt !== null && !(typeof followUpAt === 'string' && isCalendarDay(followUpAt))) return fail(400, 'invalid followUpAt');
+    patch.followUpAt = followUpAt;
+  }
+  if (Object.hasOwn(body, 'starred')) {
+    const { starred } = body;
+    if (starred !== null && typeof starred !== 'boolean') return fail(400, 'invalid starred');
+    patch.starred = starred;
+  }
+  if (Object.keys(patch).length === 0) return fail(400, 'no field to change');
+  return succeed(patch);
+}
+
+export interface FlagRequest {
+  applicationId: string;
+  questionKey: string;
+  wrong: boolean;
+}
+
+const isId = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= MAX_ID_CHARS;
+
+/** Checks the body of a request to flag an answer as wrong, or to take the flag off: `applicationId`, `questionKey`, `wrong`. */
+export function parseFlagBody(body: unknown): WriteResult<FlagRequest> {
+  if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
+  for (const name of Object.keys(body)) {
+    if (name !== 'applicationId' && name !== 'questionKey' && name !== 'wrong') return fail(400, `unknown field ${describeField(name)}`.trim());
+  }
+  const { applicationId, questionKey, wrong } = body;
+  if (!isId(applicationId)) return fail(400, 'invalid applicationId');
+  if (!isId(questionKey)) return fail(400, 'invalid questionKey');
+  if (typeof wrong !== 'boolean') return fail(400, 'invalid wrong');
+  return succeed({ applicationId, questionKey, wrong });
+}

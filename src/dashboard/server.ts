@@ -11,6 +11,7 @@ import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
 import { isAllowedRequest } from './request-guard';
 import { ROUTES } from './routes';
+import type { SyncRunner } from './sync-runner';
 
 /**
  * The part of the configuration the dashboard shows. It holds no key, no login, and nothing from the profile, so no route can
@@ -48,6 +49,8 @@ export interface DashboardDeps {
   settings: DashboardSettings;
   /** The skills the profile lists, or none when the profile cannot be read. Nothing else of the profile leaves the loader. */
   profileSkills: () => string[];
+  /** Runs the Naukri sync in this process, one at a time. */
+  sync: Pick<SyncRunner, 'start' | 'status'>;
   version: string;
   logger?: Logger;
   // Undefined means the machine's local zone.

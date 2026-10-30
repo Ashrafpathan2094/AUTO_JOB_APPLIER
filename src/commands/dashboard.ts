@@ -9,6 +9,7 @@ import { loadProfile } from '../config/profile';
 import { isRecord } from '../core/json-fields';
 import { createLogger, type Logger } from '../core/logger';
 import { createDashboardServer, type DashboardDeps, type DashboardSettings } from '../dashboard/server';
+import { SyncRunner } from '../dashboard/sync-runner';
 import { AnnotationStore } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
 import { NaukriStatusStore } from '../storage/naukri-status-store';
@@ -82,6 +83,15 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     dataDir,
     settings: dashboardSettings(config, env),
     profileSkills: profileSkillsReader(config.profilePath, log),
+    sync: new SyncRunner(
+      async () => {
+        // Loaded when a sync is asked for, so the dashboard does not load the browser library just to show its pages.
+        const { runSync, syncSummaryLines } = await import('./sync');
+        const summary = await runSync(config, log);
+        return { summary, lines: syncSummaryLines(summary) };
+      },
+      { log },
+    ),
     version: readVersion(),
     logger: log,
   };
