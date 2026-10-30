@@ -823,12 +823,15 @@ function naukriView(entry: JobEntry): NaukriView | null {
   };
 }
 
-/** The text of the options an answer picked, for an answer to a choice question. */
-function answerLabels(record: QaRecord): string[] {
+/** The text of the options an answer picked, as recorded, for an answer to a choice question. */
+function pickedOptions(record: QaRecord): string[] {
   const options = Array.isArray(record.question.options) ? record.question.options : [];
   const picked = Array.isArray(record.answer.optionIndexes) ? record.answer.optionIndexes : [];
-  return picked.flatMap((index) => (typeof options[index] === 'string' ? [redactContacts(options[index])] : []));
+  return picked.flatMap((index) => (typeof options[index] === 'string' ? [options[index]] : []));
 }
+
+/** The text of the options an answer picked, with contact details replaced. */
+const answerLabels = (record: QaRecord): string[] => pickedOptions(record).map(redactContacts);
 
 function qaView(dataset: Dataset, record: QaRecord): QaView {
   const options = stringList(record.question.options, 100);
@@ -1459,8 +1462,18 @@ export interface AnswerGroup {
   flaggedWrong: number;
   /** Nothing usable answers the question yet: it stopped an application and was not answered since, or every answer was flagged. */
   needsRule: boolean;
-  /** Two lines for `defaultAnswers` in the profile, or null when there is no wording to match on. */
+  /**
+   * Two lines for `defaultAnswers` in the profile: a match line and the answer line. Null when no answer fit to be written
+   * exists: none was given (the question only stopped applications), the most common one is flagged, was cut, or held a contact
+   * detail, or there is no wording to match on. An answer is never changed to make it fit, and never a placeholder.
+   */
   suggestedRule: string | null;
+  /**
+   * The pattern of the match line, as it goes between the quotes of `- match: "..."` (backslashes already doubled for YAML), or
+   * null when the question has no wording to match on. Given also when `suggestedRule` is null, so the page can show the
+   * pattern and ask the owner to write the answer.
+   */
+  suggestedMatch: string | null;
   lastAskedAt: string | null;
   applications: Array<{ id: string; title: string; company: string }>;
   applicationCount: number;
@@ -1476,47 +1489,104 @@ const STOP_WORDS = new Set(
 );
 
 const MAX_RULE_WORDS = 4;
-const PLACEHOLDER_ANSWER = '<your answer>';
+/** A straight or curly apostrophe, with a possessive "s" after it or alone. */
+const APOSTROPHE_S = new RegExp(`['${String.fromCharCode(0x2019)}]s\\b`, 'g');
+const APOSTROPHE = new RegExp(`['${String.fromCharCode(0x2019)}]`, 'g');
+/** The most an answer in a suggested rule may hold: the limit of a note. A longer answer is not suggested, since cutting it would change it. */
+const MAX_RULE_ANSWER_CHARS = 4000;
+/** The longest an answer is shown as one line in the distribution. */
+const MAX_LABEL_CHARS = 160;
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** Text for inside a double-quoted YAML string on one line. */
-const yamlQuoted = (text: string): string => text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
-/** The distinctive words of a question: no filler words and no numbers, the first few, in the order asked. */
+/** The characters a double-quoted YAML string must have written as escapes: a backslash, a quote, controls, and the line and paragraph separators. */
+const YAML_ESCAPED = new RegExp(`[\\\\"\\u0000-\\u001f\\u007f-\\u009f${String.fromCharCode(0x2028, 0x2029)}]`, 'g');
+
+/**
+ * Text for inside a double-quoted YAML string, exactly as it is: a backslash and a quote are escaped, and a line break, a tab,
+ * and any other control character are written as escapes, so the string reads back as the text it came from.
+ */
+function yamlQuoted(text: string): string {
+  return text.replace(YAML_ESCAPED, (char) => {
+    if (char === '\\') return '\\\\';
+    if (char === '"') return '\\"';
+    if (char === '\n') return '\\n';
+    if (char === '\r') return '\\r';
+    if (char === '\t') return '\\t';
+    return `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  });
+}
+
+/**
+ * The distinctive words of a question: no filler words and no numbers, the first few, in the order asked. A word of one letter
+ * counts (c, r) unless it is filler. An apostrophe is dropped with a possessive "s" ("manager's" is "manager"), so it never
+ * leaves a stray letter behind.
+ */
 function distinctiveWords(text: string): string[] {
   const words = text
     .toLowerCase()
+    .replace(APOSTROPHE_S, '')
+    .replace(APOSTROPHE, '')
     .replace(/[^a-z0-9+#.]+/g, ' ')
     .split(' ')
     .map((word) => word.replace(/^\.+|\.+$/g, ''))
-    .filter((word) => word !== '');
-  const distinctive = words.filter((word) => word.length >= 2 && !STOP_WORDS.has(word) && !/^\d/.test(word));
+    .filter((word) => /[a-z]/.test(word));
+  const distinctive = words.filter((word) => !STOP_WORDS.has(word) && !/^\d/.test(word));
   return (distinctive.length > 0 ? distinctive : words).slice(0, MAX_RULE_WORDS);
 }
 
 /**
- * A rule for `defaultAnswers` in the profile, as two lines of YAML: a case-insensitive pattern made of the question's
- * distinctive words, and the answer. A multiple-choice answer is the text of one option, as the rule answerer expects.
+ * The pattern of a suggested rule's match line: the question's distinctive words in order, each as a whole word, so it does not
+ * match inside a longer one (`go` is not in "Google", `sql` not in "NoSQL", and `c` not in "c++"). It is escaped for a
+ * double-quoted YAML string. Null when the question has no words to match on.
  */
-export function suggestRule(questionText: string, answer: string | null): string | null {
+export function suggestMatch(questionText: string): string | null {
   const words = distinctiveWords(questionText);
   if (words.length === 0) return null;
-  const pattern = words.map(escapeRegex).join('.*');
-  const given = answer !== null && answer.trim() !== '' ? answer.trim() : PLACEHOLDER_ANSWER;
-  return `- match: "${yamlQuoted(pattern)}"\n  answer: "${yamlQuoted(given.slice(0, 200))}"`;
+  const pattern = words.map((word) => `(?<![a-z0-9])${escapeRegex(word)}(?![a-z0-9+#])`).join('.*');
+  return yamlQuoted(pattern);
 }
 
-/** What an answer picked or said, as one line: the option texts for a choice question, the text otherwise. */
-function answerLabel(record: QaRecord): string {
-  const labels = answerLabels(record);
-  const label = labels.length > 0 ? labels.join('; ') : (redactedOrNull(record.answer.text) ?? '');
-  return label.length > 160 ? `${label.slice(0, 157)}...` : label;
+/**
+ * Whether an answer can go into a rule as it is: it is there, no longer than a rule answer may be, does not end in "..." (the
+ * mark of text cut short), and holds no email address or phone number, which a response replaces.
+ */
+function fitForRule(text: string): boolean {
+  return text !== '' && text.length <= MAX_RULE_ANSWER_CHARS && !text.endsWith('...') && redactContacts(text) === text;
 }
 
-/** For a rule: the text of one option when the answer picked several, since a rule picks one. */
-function ruleAnswer(record: QaRecord, label: string): string {
-  const [first] = answerLabels(record);
-  return first ?? label;
+/**
+ * A rule for `defaultAnswers` in the profile, as two lines of YAML: the match line and the answer line. Null when there is no
+ * pattern, or no answer, or the answer is not fit to be written as it is (see `fitForRule`): a rule never carries a changed
+ * answer or a placeholder.
+ */
+export function suggestRule(questionText: string, answer: string | null): string | null {
+  const match = suggestMatch(questionText);
+  if (match === null || answer === null || !fitForRule(answer)) return null;
+  return `- match: "${match}"\n  answer: "${yamlQuoted(answer)}"`;
+}
+
+/** What an answer picked or said, as recorded: the option texts joined for a choice question, the text otherwise. */
+function rawAnswer(record: QaRecord): string {
+  const picked = pickedOptions(record);
+  if (picked.length > 0) return picked.join('; ');
+  return typeof record.answer.text === 'string' ? record.answer.text.trim() : '';
+}
+
+/** An answer shown as one line: contact details replaced, and cut when long. */
+function answerLabel(raw: string): string {
+  const label = redactContacts(raw);
+  return label.length > MAX_LABEL_CHARS ? `${label.slice(0, MAX_LABEL_CHARS - 3)}...` : label;
+}
+
+/**
+ * What a rule would answer with: the one option picked (the first, when the answer picked several, since a rule picks one), or
+ * the text said, whole. Null when it is not fit to be written as it is.
+ */
+function ruleAnswer(record: QaRecord, raw: string): string | null {
+  const [first] = pickedOptions(record);
+  const text = (first ?? raw).trim();
+  return fitForRule(text) ? text : null;
 }
 
 const MAX_ANSWER_LABELS = 25;
@@ -1525,7 +1595,8 @@ const MAX_GROUP_APPLICATIONS = 200;
 export function buildAnswers(dataset: Dataset): AnswerGroup[] {
   interface Label {
     label: string;
-    ruleText: string;
+    /** What a rule would answer with, or null when this answer is not fit to be written into one. */
+    ruleText: string | null;
     count: number;
     flagged: number;
   }
@@ -1593,9 +1664,10 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
     if (typeof record.answer.confidence === 'number' && Number.isFinite(record.answer.confidence)) group.confidences.push(record.answer.confidence);
     const flagged = dataset.flagged.has(flaggedAnswerKey(record.applicationId, record.question.key));
     if (flagged) group.flagged += 1;
-    const label = answerLabel(record);
-    const labelKey = normalizeText(label);
-    const entry = group.labels.get(labelKey) ?? { label, ruleText: ruleAnswer(record, label), count: 0, flagged: 0 };
+    // Answers are told apart by what they say in full, not by the cut line that is shown.
+    const raw = rawAnswer(record);
+    const labelKey = normalizeText(raw);
+    const entry = group.labels.get(labelKey) ?? { label: answerLabel(raw), ruleText: ruleAnswer(record, raw), count: 0, flagged: 0 };
     entry.count += 1;
     if (flagged) entry.flagged += 1;
     group.labels.set(labelKey, entry);
@@ -1645,6 +1717,7 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
       flaggedWrong: group.flagged,
       needsRule,
       suggestedRule: suggestRule(group.text, best?.ruleText ?? null),
+      suggestedMatch: suggestMatch(group.text),
       lastAskedAt: group.lastAskedAt,
       applications: applications.slice(0, MAX_GROUP_APPLICATIONS),
       applicationCount: applications.length,
