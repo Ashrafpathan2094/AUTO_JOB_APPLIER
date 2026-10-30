@@ -81,7 +81,7 @@ function buildKpis(overview, { onAttention }) {
       spark: kpis.followUpsDue.spark,
       sparkLabel: 'Follow-ups, by date',
       caption: { text: 'due now', title: 'Follow-up dates that are today or earlier.' },
-      href: hrefFor('/applications', { followUp: 'due' }),
+      href: hrefFor('/applications', { followUp: 'due', range: 'all' }),
       title: 'Open the applications that are due for a follow-up',
     }),
   ];

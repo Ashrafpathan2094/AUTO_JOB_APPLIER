@@ -74,3 +74,26 @@ export function sourceDot(source) {
 export function monogram(name, { large = false } = {}) {
   return el('span', { class: ['monogram', large && 'monogram--lg'], 'aria-hidden': 'true', text: initials(name) });
 }
+
+/** Naukri's own 0 to 100 match as a short bar and the number. */
+export function matchBar(score) {
+  const value = Math.max(0, Math.min(100, score));
+  return el('span', { class: 'match', title: `Naukri match score: ${Math.round(value)} of 100` }, [
+    el('span', { class: 'match__track' }, el('span', { class: 'match__fill', style: { width: `${value}%` } })),
+    el('span', { class: 'num', text: String(Math.round(value)) }),
+  ]);
+}
+
+const SOURCE_ORDER = ['ai', 'rule', 'cache', 'human'];
+const MAX_DOTS = 4;
+
+/** Up to four small dots, one for each answer, coloured by source: AI accent, rule info, cache muted, human warn. */
+export function sourceDots(sources) {
+  const dots = SOURCE_ORDER.flatMap((source) => Array.from({ length: sources[source] ?? 0 }, () => source)).slice(0, MAX_DOTS);
+  return el('span', { class: 'dots', 'aria-hidden': 'true' }, dots.map((source) => sourceDot(source)));
+}
+
+/** A chip for a Naukri status text, toned by how far it says the application got. */
+export function statusChip(text) {
+  return chip(text, { tone: statusTone(text), title: text });
+}

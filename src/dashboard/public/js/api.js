@@ -104,3 +104,13 @@ export function createLoader(parentSignal) {
     },
   };
 }
+
+/** Saves a change to an application's annotation (stage, note, tags, followUpAt, starred; null clears a field). Answers with the annotation as it now stands. */
+export function saveAnnotation(applicationId, patch) {
+  return api.post(`/api/applications/${encodeURIComponent(applicationId)}/annotation`, patch);
+}
+
+/** Flags an answer as wrong, or takes the flag off. */
+export function flagAnswer(applicationId, questionKey, wrong) {
+  return api.post('/api/qa/flag', { applicationId, questionKey, wrong });
+}

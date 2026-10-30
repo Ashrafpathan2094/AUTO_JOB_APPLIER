@@ -148,3 +148,10 @@ const FOCUSABLE =
 export function focusableIn(container) {
   return [...container.querySelectorAll(FOCUSABLE)].filter((node) => !node.hidden && node.getClientRects().length > 0);
 }
+
+/** Replaces the contents of a container with `content`: a node, a string, or a list of them (null and false are skipped). */
+export function fill(container, content) {
+  container.replaceChildren();
+  appendChildren(container, [content]);
+  return container;
+}

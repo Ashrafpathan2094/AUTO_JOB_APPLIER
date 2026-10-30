@@ -1,6 +1,671 @@
-import { comingNext } from '../components/empty.js';
+// The applications page: a toolbar (search, filter chips, density, columns, export), the bar of applied filters, the table with
+// sorting and paging, and the detail panel that opens over it at #/applications/<id>.
 
-export function mount(root) {
-  root.replaceChildren(comingNext('Applications', 'The table of every application, with filters and a detail panel.'));
-  return {};
+import { api, createLoader, queryOf, saveAnnotation } from '../api.js';
+import { openApplicationPanel } from '../components/application-detail.js';
+import { chip, matchBar, monogram, sourceDots, stageLabel, stageTone, statusChip } from '../components/chip.js';
+import { button, iconButton, optionRow, selectControl } from '../components/controls.js';
+import { emptyState, errorCard, noApplicationsYet } from '../components/empty.js';
+import { appliedBar, filterChip, multiSelectContent, singleSelectContent } from '../components/filters.js';
+import { togglePopover } from '../components/popover.js';
+import { skeleton } from '../components/skeleton.js';
+import { DataTable } from '../components/table.js';
+import { toast } from '../components/toast.js';
+import { clear, el, icon, isTypingTarget, srOnly } from '../dom.js';
+import { dayKey, daysBetween, exactTime, formatDay, NO_VALUE, number, plural, relativeDay, relativeTime } from '../format.js';
+import { detailHref } from '../router.js';
+import { DEFAULT_KINDS, defaultApplications, KINDS, OPTIONAL_COLUMNS, rangeLabel, rangeParams, state } from '../state.js';
+
+const STAGES = ['applied', 'viewed', 'shortlisted', 'interview', 'offer', 'rejected', 'withdrawn'];
+const KIND_LABELS = { application: 'Applied by the tool', unknown: 'Unknown outcome', naukri_only: 'Naukri only', skipped: 'Skipped', failed: 'Failed' };
+const SOURCES = [
+  { value: 'ai', label: 'AI' },
+  { value: 'rule', label: 'Rule' },
+  { value: 'cache', label: 'Cache' },
+  { value: 'human', label: 'You' },
+];
+const COLUMN_LABELS = { location: 'Location', applied: 'Applied', status: 'Naukri status', match: 'Match', questions: 'Questions', stage: 'Stage', followUp: 'Follow-up' };
+const SKELETON_ROWS = 12;
+const SEARCH_DEBOUNCE_MS = 250;
+const AUTO = '__auto';
+
+const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
+
+// ---------------------------------------------------------------------------------------------------------------- cells
+
+function jobCell(row) {
+  return el('div', { class: 'job' }, [
+    monogram(row.company),
+    el('div', { class: 'job__text' }, [
+      el('a', { class: 'job__title', href: detailHref(row.id), title: row.title, text: row.title }),
+      el('span', { class: 'job__company', title: row.company, text: row.company || NO_VALUE }),
+    ]),
+  ]);
+}
+
+const jobSkeleton = () =>
+  el('div', { class: 'job' }, [
+    skeleton({ width: 28, height: 28, shape: 'circle' }),
+    el('div', { style: { flex: '1' } }, [skeleton({ width: '70%', height: 12 }), el('div', { style: { height: '5px' } }), skeleton({ width: '40%', height: 10 })]),
+  ]);
+
+const locationCell = (row) => (row.location ? el('span', { class: 'cell__text', title: row.location, text: row.location }) : muted(NO_VALUE));
+
+const appliedCell = (row) => el('span', { class: 'cell__text', title: exactTime(row.appliedAt), text: relativeTime(row.appliedAt) });
+
+function statusCell(row) {
+  if (row.naukri === null) {
+    if (row.kind === 'unknown') return chip('Outcome unknown', { tone: 'warn', title: 'Apply was clicked but no confirmation was seen, and Naukri has not been read for it.' });
+    if (row.kind === 'skipped' || row.kind === 'failed') return muted(NO_VALUE);
+    return muted('not synced', { title: 'Naukri has not been read for this application yet. Use Sync.' });
+  }
+  if (!row.naukri.status) return muted('no status yet');
+  return el('span', { class: 'cell' }, [
+    statusChip(row.naukri.status),
+    el('span', { class: 'cell__text muted', title: exactTime(row.naukri.statusAt), text: relativeTime(row.naukri.statusAt) }),
+  ]);
+}
+
+const matchCell = (row) => (row.naukri?.arsScore === null || row.naukri?.arsScore === undefined ? muted(NO_VALUE) : matchBar(row.naukri.arsScore));
+
+function questionsCell(row) {
+  if (row.kind === 'naukri_only') return chip('Naukri only', { className: 'chip--plain', title: 'Applied outside the tool, so no answers were recorded.' });
+  if (row.questionsAsked === 0) return muted(NO_VALUE, { title: 'No questions were asked.' });
+  const by = Object.entries(row.sources)
+    .filter(([, count]) => count > 0)
+    .map(([source, count]) => `${source} ${count}`)
+    .join(', ');
+  return el('span', { class: 'cell', title: by === '' ? undefined : `Answered by: ${by}` }, [
+    el('span', { class: 'num', text: String(row.questionsAsked) }),
+    sourceDots(row.sources),
+    by === '' ? null : srOnly(`answered by ${by}`),
+  ]);
+}
+
+function followUpCell(row) {
+  const day = row.annotation?.followUpAt;
+  if (!day) return muted(NO_VALUE);
+  const gap = daysBetween(dayKey(), day);
+  return el('span', { class: ['cell__text', gap < 0 && 'due--overdue', gap === 0 && 'due--today'], title: `Follow up ${relativeDay(day)}`, text: formatDay(day) });
+}
+
+const reasonCell = (row) => (row.reason ? el('span', { class: 'cell__text mono muted', title: row.reason, text: row.reason }) : muted(NO_VALUE));
+
+// ---------------------------------------------------------------------------------------------------------------- the query
+
+/** The filters of the table as the API's query. */
+function tableParams() {
+  const filters = state.get('applications');
+  return {
+    search: state.get('search') || undefined,
+    kind: filters.kinds,
+    stage: filters.stages,
+    status: filters.statuses,
+    company: filters.companies,
+    run: filters.runs,
+    source: filters.sources,
+    matchMin: filters.matchMin > 0 ? filters.matchMin : undefined,
+    questions: filters.questions ?? undefined,
+    starred: filters.starred ?? undefined,
+    followUp: filters.followUp ?? undefined,
+    ...rangeParams(),
+    sort: filters.sort,
+    dir: filters.dir,
+    page: state.get('page'),
+    pageSize: filters.pageSize,
+  };
+}
+
+const sameKinds = (kinds) => kinds.length === DEFAULT_KINDS.length && DEFAULT_KINDS.every((kind) => kinds.includes(kind));
+
+/** The filters (not the sort, page size, or columns) as they are when nothing is applied. */
+function clearedFilters() {
+  const { kinds, stages, statuses, companies, runs, sources, matchMin, questions, starred, followUp } = defaultApplications();
+  return { kinds, stages, statuses, companies, runs, sources, matchMin, questions, starred, followUp };
+}
+
+/**
+ * A link such as #/applications?followUp=due&range=all sets the filters it names (and clears the rest) and is then taken out of
+ * the address. Returns whether the address carried any.
+ */
+function consumeQuery(query, router) {
+  const keys = ['search', 'kind', 'stage', 'status', 'company', 'run', 'source', 'matchMin', 'questions', 'starred', 'followUp', 'range'];
+  if (!keys.some((key) => query.has(key))) return false;
+  const list = (name) => query.getAll(name).flatMap((value) => value.split(',')).filter(Boolean);
+  const next = clearedFilters();
+  if (query.has('kind')) next.kinds = list('kind').filter((kind) => KINDS.includes(kind));
+  if (next.kinds.length === 0) next.kinds = [...DEFAULT_KINDS];
+  next.stages = list('stage');
+  next.sources = list('source');
+  next.runs = list('run');
+  next.statuses = query.getAll('status').filter(Boolean);
+  next.companies = query.getAll('company').filter(Boolean);
+  next.matchMin = Number(query.get('matchMin')) || 0;
+  next.questions = query.get('questions');
+  next.starred = query.get('starred');
+  next.followUp = query.get('followUp');
+  state.patch('applications', next);
+  state.set('search', query.get('search') ?? '');
+  state.set('page', 1);
+  if (['7d', '30d', '90d', 'all'].includes(query.get('range'))) state.set('range', { preset: query.get('range'), from: null, to: null });
+  router.replaceQuery({});
+  return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the page
+
+const DEFAULT_DIR = { appliedAt: 'desc', statusAt: 'desc', match: 'desc', questions: 'desc', title: 'asc', company: 'asc', location: 'asc', stage: 'asc', followUp: 'asc' };
+
+/** Facet values (with counts) as options, plus any value that is selected but not in the facets, so it can be unticked. */
+function facetOptions(list, selected, labelOf = (value) => value) {
+  const seen = new Set(list.map((facet) => facet.value));
+  const options = list.map((facet) => ({ value: facet.value, label: labelOf(facet.value), count: facet.count }));
+  for (const value of selected) if (!seen.has(value)) options.push({ value, label: labelOf(value), count: 0 });
+  return options;
+}
+
+export function mount(root, ctx) {
+  const { signal, router } = ctx;
+  const loader = createLoader(signal);
+  let data = { rows: [], total: 0, page: 1, pageSize: 50, facets: { stages: [], statuses: [], companies: [] } };
+  let loaded = false;
+  let runs = null;
+  let panel = null;
+  let closingFromRoute = false;
+
+  const setFilters = (patch) => {
+    state.patch('applications', patch);
+    state.set('page', 1);
+  };
+
+  // Row actions: each saves one annotation field, says so, and brings that row up to date.
+  async function refreshRow(id) {
+    try {
+      const detail = await api.get(`/api/applications/${encodeURIComponent(id)}`);
+      table.updateRow(id, detail.row);
+    } catch {
+      // The next load brings the row up to date.
+    }
+  }
+
+  async function changeStage(row, value, select) {
+    const stage = value === AUTO ? null : value;
+    try {
+      await saveAnnotation(row.id, { stage });
+      toast.ok(stage === null ? `${row.title}: the stage is automatic again.` : `${row.title}: stage set to ${stageLabel(stage)}.`);
+    } catch (error) {
+      toast.error(error.message);
+      select.value = row.stage;
+      return;
+    }
+    await refreshRow(row.id);
+  }
+
+  async function toggleStar(row) {
+    const next = row.annotation?.starred !== true;
+    try {
+      await saveAnnotation(row.id, { starred: next });
+      toast.ok(next ? `Starred ${row.title}.` : `Removed the star from ${row.title}.`);
+    } catch (error) {
+      toast.error(error.message);
+    }
+    await refreshRow(row.id);
+  }
+
+  const starCell = (row) => {
+    const on = row.annotation?.starred === true;
+    return iconButton({ iconName: 'star', label: on ? `Remove the star from ${row.title}` : `Star ${row.title}`, pressed: on, className: 'icon-btn--star', onClick: () => toggleStar(row) });
+  };
+
+  function stageCell(row) {
+    const manual = row.annotation?.stage != null;
+    const options = [
+      ...(STAGES.includes(row.stage) ? [] : [{ value: row.stage, label: stageLabel(row.stage), disabled: true }]),
+      ...STAGES.map((value) => ({ value, label: stageLabel(value) })),
+      ...(manual ? [{ value: AUTO, label: 'Reset to automatic' }] : []),
+    ];
+    const title = manual ? `${stageLabel(row.stage)} (set manually)` : `${stageLabel(row.stage)}, worked out from Naukri. Pick a stage to set it yourself.`;
+    const select = el('select', { 'aria-label': `Stage of ${row.title}`, title }, options.map((option) => el('option', { value: option.value, disabled: option.disabled === true }, option.label)));
+    select.value = row.stage;
+    select.addEventListener('change', () => changeStage(row, select.value, select));
+    return el('span', { class: 'stage-select', dataset: { tone: stageTone(row.stage), manual: String(manual) } }, [select, icon('chevron')]);
+  }
+
+  const columns = [
+    { key: 'star', label: '', srLabel: 'Starred', width: 36, className: 'col-center', render: starCell, skeleton: () => skeleton({ width: 16, height: 16 }) },
+    { key: 'job', sorts: [{ key: 'title', label: 'Job' }, { key: 'company', label: 'Company' }], min: 200, render: jobCell, skeleton: jobSkeleton },
+    { key: 'location', label: 'Location', width: 100, optional: true, priority: 40, sort: 'location', render: locationCell },
+    { key: 'applied', label: 'Applied', width: 76, optional: true, priority: 90, sort: 'appliedAt', render: appliedCell },
+    { key: 'status', label: 'Naukri status', width: 176, optional: true, priority: 70, sort: 'statusAt', render: statusCell },
+    { key: 'match', label: 'Match', width: 80, optional: true, priority: 50, sort: 'match', render: matchCell },
+    { key: 'questions', label: 'Questions', width: 80, optional: true, priority: 30, sort: 'questions', render: questionsCell },
+    { key: 'stage', label: 'Stage', width: 116, optional: true, priority: 80, sort: 'stage', render: stageCell, skeleton: () => skeleton({ width: 84, height: 22, shape: 'pill' }) },
+    { key: 'followUp', label: 'Follow-up', width: 84, optional: true, priority: 20, sort: 'followUp', render: followUpCell },
+    { key: 'reason', label: 'Reason', width: 160, optional: true, priority: 95, render: reasonCell },
+  ];
+
+  const table = new DataTable({
+    caption: 'Applications',
+    columns,
+    getKey: (row) => row.id,
+    density: state.get('density'),
+    onOpen: (row) => router.navigate(['applications', row.id]),
+    onSort: (key) => {
+      const filters = state.get('applications');
+      const dir = filters.sort === key ? (filters.dir === 'asc' ? 'desc' : 'asc') : DEFAULT_DIR[key];
+      setFilters({ sort: key, dir });
+    },
+  });
+
+  // Toolbar: search, and the filter chips. Each chip opens a popover and shows how many values it applies.
+  const searchInput = el('input', { type: 'search', class: 'input', placeholder: 'Search title, company, location, or question', 'aria-label': 'Search applications', autocomplete: 'off', spellcheck: 'false', value: state.get('search') });
+  let searchTimer = 0;
+  const commitSearch = () => {
+    window.clearTimeout(searchTimer);
+    state.set('search', searchInput.value.trim());
+    state.set('page', 1);
+  };
+  searchInput.addEventListener('input', () => {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(commitSearch, SEARCH_DEBOUNCE_MS);
+  });
+  searchInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && searchInput.value !== '') {
+      searchInput.value = '';
+      commitSearch();
+    }
+  });
+  state.subscribe('search', (value) => {
+    if (document.activeElement !== searchInput && searchInput.value.trim() !== value) searchInput.value = value;
+  }, { signal });
+
+  const yesNo = (field, label, yes, no) => ({
+    key: field,
+    label,
+    count: (filters) => (filters[field] === null ? 0 : 1),
+    build: () =>
+      singleSelectContent({
+        label,
+        selected: state.get('applications')[field] ?? '',
+        options: [{ value: '', label: 'Any' }, { value: 'yes', label: yes }, ...(no ? [{ value: 'no', label: no }] : [])],
+        onChange: (value) => setFilters({ [field]: value === '' ? null : value }),
+      }),
+  });
+
+  const chipSpecs = [
+    {
+      key: 'kinds',
+      label: 'Kind',
+      count: (filters) => (sameKinds(filters.kinds) ? 0 : filters.kinds.length),
+      build: () => multiSelectContent({ label: 'Kind', minSelected: 1, selected: state.get('applications').kinds, options: KINDS.map((kind) => ({ value: kind, label: KIND_LABELS[kind] })), onChange: (kinds) => setFilters({ kinds }) }),
+    },
+    {
+      key: 'stages',
+      label: 'Stage',
+      count: (filters) => filters.stages.length,
+      build: () => {
+        const selected = state.get('applications').stages;
+        const extra = data.facets.stages.map((facet) => facet.value).filter((value) => !STAGES.includes(value));
+        const options = facetOptions([...STAGES.map((value) => ({ value, count: data.facets.stages.find((facet) => facet.value === value)?.count ?? 0 })), ...data.facets.stages.filter((facet) => extra.includes(facet.value))], selected, stageLabel);
+        return multiSelectContent({ label: 'Stage', selected, options, onChange: (stages) => setFilters({ stages }) });
+      },
+    },
+    {
+      key: 'statuses',
+      label: 'Naukri status',
+      count: (filters) => filters.statuses.length,
+      build: () => {
+        const selected = state.get('applications').statuses;
+        return multiSelectContent({ label: 'Naukri status', selected, options: facetOptions(data.facets.statuses, selected), onChange: (statuses) => setFilters({ statuses }) });
+      },
+    },
+    {
+      key: 'companies',
+      label: 'Company',
+      count: (filters) => filters.companies.length,
+      build: () => {
+        const selected = state.get('applications').companies;
+        return multiSelectContent({ label: 'Company', selected, searchable: true, searchLabel: 'Search companies', options: facetOptions(data.facets.companies, selected), onChange: (companies) => setFilters({ companies }) });
+      },
+    },
+    {
+      key: 'runs',
+      label: 'Run',
+      count: (filters) => filters.runs.length,
+      build: () => {
+        const selected = state.get('applications').runs;
+        const options = (runs ?? []).map((run) => ({ value: run.runId, label: `${run.runId}${run.dryRun ? ' (dry run)' : ''}`, count: run.counts.applied }));
+        for (const value of selected) if (!options.some((option) => option.value === value)) options.push({ value, label: value });
+        return multiSelectContent({ label: 'Run', selected, options, onChange: (next) => setFilters({ runs: next }) });
+      },
+    },
+    {
+      key: 'sources',
+      label: 'Answer source',
+      count: (filters) => filters.sources.length,
+      build: () => multiSelectContent({ label: 'Answer source', selected: state.get('applications').sources, options: SOURCES, onChange: (sources) => setFilters({ sources }) }),
+    },
+    {
+      key: 'matchMin',
+      label: 'Match score',
+      count: (filters) => (filters.matchMin > 0 ? 1 : 0),
+      build: () =>
+        singleSelectContent({
+          label: 'Match score',
+          selected: String(state.get('applications').matchMin),
+          options: [{ value: '0', label: 'Any' }, { value: '25', label: '25 or more' }, { value: '50', label: '50 or more' }, { value: '75', label: '75 or more' }],
+          onChange: (value) => setFilters({ matchMin: Number(value) }),
+        }),
+    },
+    yesNo('questions', 'Has questions', 'With questions', 'Without questions'),
+    yesNo('starred', 'Starred', 'Starred only', 'Not starred'),
+    {
+      key: 'followUp',
+      label: 'Follow-up',
+      count: (filters) => (filters.followUp === null ? 0 : 1),
+      build: () =>
+        singleSelectContent({
+          label: 'Follow-up',
+          selected: state.get('applications').followUp ?? '',
+          options: [{ value: '', label: 'Any' }, { value: 'due', label: 'Due or overdue' }],
+          onChange: (value) => setFilters({ followUp: value === '' ? null : value }),
+        }),
+    },
+  ];
+  const chips = chipSpecs.map((spec) => ({ spec, chip: filterChip({ label: spec.label, build: spec.build }) }));
+  const filtersRow = el('div', { class: 'filters', role: 'group', 'aria-label': 'Filters' }, chips.map(({ chip: item }) => item.root));
+
+  // Density, columns, and export.
+  const menuButton = (text, iconName, build, label) => {
+    const control = button({ text, iconName });
+    control.setAttribute('aria-haspopup', 'dialog');
+    control.setAttribute('aria-expanded', 'false');
+    control.addEventListener('click', () => togglePopover(control, build, { label, align: 'end' }));
+    return control;
+  };
+  const densityButton = menuButton(
+    'Density',
+    'rows',
+    () =>
+      singleSelectContent({
+        label: 'Row density',
+        selected: state.get('density'),
+        options: [{ value: 'comfortable', label: 'Comfortable (44px rows)' }, { value: 'compact', label: 'Compact (36px rows)' }],
+        onChange: (value) => state.set('density', value),
+      }),
+    'Row density',
+  );
+  const columnsButton = menuButton(
+    'Columns',
+    'columns',
+    () => {
+      const shown = state.get('applications').columns;
+      const body = el('div', { class: 'popover__body', role: 'group', 'aria-label': 'Columns' }, OPTIONAL_COLUMNS.map((key) =>
+        optionRow({ type: 'checkbox', value: key, label: COLUMN_LABELS[key], checked: shown[key], onChange: (checked) => state.patch('applications', { columns: { ...state.get('applications').columns, [key]: checked } }) }),
+      ));
+      const squeezed = table.hiddenForFit();
+      return [body, squeezed.length > 0 ? el('div', { class: 'popover__footer' }, el('span', { class: 'muted', text: `Hidden to fit this window: ${squeezed.join(', ')}` })) : null];
+    },
+    'Columns',
+  );
+  const exportButton = button({
+    text: 'Export',
+    iconName: 'download',
+    title: 'Download the applications that match the filters as a CSV file',
+    onClick: () => {
+      const { page, pageSize, ...filters } = tableParams();
+      const link = el('a', { href: `/api/export.csv${queryOf(filters)}`, download: 'applications.csv' });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      toast.info(`Exporting ${plural(data.total, 'application')} as a CSV file.`);
+    },
+  });
+
+  // The bar of applied filters.
+  const appliedHost = el('div');
+  function tokens() {
+    const filters = state.get('applications');
+    const range = state.get('range');
+    const search = state.get('search');
+    const list = [];
+    const add = (label, remove) => list.push({ label, remove });
+    if (range.preset !== 'all') add(`Applied: ${rangeLabel(range)}`, () => state.set('range', { preset: 'all', from: null, to: null }));
+    if (search !== '') add(`Search: \u201c${search}\u201d`, () => state.set('search', ''));
+    if (!sameKinds(filters.kinds)) add(`Kind: ${filters.kinds.map((kind) => KIND_LABELS[kind]).join(', ')}`, () => setFilters({ kinds: [...DEFAULT_KINDS] }));
+    const each = (field, values, labelOf, prefix) => values.forEach((value) => add(`${prefix}: ${labelOf(value)}`, () => setFilters({ [field]: values.filter((other) => other !== value) })));
+    each('stages', filters.stages, stageLabel, 'Stage');
+    each('statuses', filters.statuses, (value) => value, 'Naukri status');
+    each('companies', filters.companies, (value) => value, 'Company');
+    each('runs', filters.runs, (value) => value, 'Run');
+    each('sources', filters.sources, (value) => SOURCES.find((source) => source.value === value)?.label ?? value, 'Answer source');
+    if (filters.matchMin > 0) add(`Match score: ${filters.matchMin} or more`, () => setFilters({ matchMin: 0 }));
+    if (filters.questions !== null) add(filters.questions === 'yes' ? 'With questions' : 'Without questions', () => setFilters({ questions: null }));
+    if (filters.starred !== null) add(filters.starred === 'yes' ? 'Starred only' : 'Not starred', () => setFilters({ starred: null }));
+    if (filters.followUp !== null) add('Follow-up due', () => setFilters({ followUp: null }));
+    return list;
+  }
+
+  function clearAll() {
+    window.clearTimeout(searchTimer);
+    state.patch('applications', clearedFilters());
+    state.set('search', '');
+    state.set('range', { preset: 'all', from: null, to: null });
+    state.set('page', 1);
+  }
+
+  function renderApplied() {
+    clear(appliedHost);
+    const bar = appliedBar({ tokens: tokens(), onClearAll: clearAll });
+    if (bar) appliedHost.append(bar);
+  }
+
+  function refreshChips() {
+    const filters = state.get('applications');
+    for (const { spec, chip: item } of chips) item.setCount(spec.count(filters));
+  }
+
+  // The footer: the range shown, the page size, and previous and next.
+  const footerHost = el('div', { class: 'table-footer', hidden: true });
+  function renderFooter() {
+    const { total, page, pageSize } = data;
+    const first = total === 0 ? 0 : (page - 1) * pageSize + 1;
+    const last = Math.min(total, page * pageSize);
+    const size = selectControl({
+      label: 'Rows per page',
+      small: true,
+      value: String(pageSize),
+      options: [25, 50, 100].map((value) => ({ value: String(value), label: `${value} per page` })),
+      onChange: (value) => setFilters({ pageSize: Number(value) }),
+    });
+    const move = (to) => {
+      state.set('page', to);
+      ctx.shell.main.scrollTop = 0;
+    };
+    const previous = button({ text: 'Previous', iconName: 'chevron', small: true, onClick: () => move(page - 1), disabled: page <= 1 });
+    previous.querySelector('.icon').classList.add('icon--prev');
+    const next = button({ text: 'Next', iconName: 'chevron', small: true, onClick: () => move(page + 1), disabled: last >= total });
+    next.append(next.querySelector('.icon'));
+    footerHost.hidden = false;
+    footerHost.replaceChildren(
+      el('span', { class: 'num', 'aria-live': 'polite', text: total === 0 ? '0 applications' : `${number(first)}\u2013${number(last)} of ${number(total)}` }),
+      el('div', { class: 'table-footer__group' }, [size, previous, next]),
+    );
+  }
+
+  // Nothing to show: either there is nothing at all, or the filters leave nothing.
+  let emptySerial = 0;
+  async function emptyMessage() {
+    emptySerial += 1;
+    const mine = emptySerial;
+    const known = ctx.shell.sync.summary()?.applications;
+    const everything = known ?? (await api.get('/api/applications', { pageSize: 1 }).then((result) => result.total).catch(() => 1));
+    if (mine !== emptySerial) return null;
+    if (everything === 0) return noApplicationsYet();
+    const range = state.get('range');
+    return emptyState({
+      icon: 'filter',
+      title: 'No applications match these filters',
+      text: range.preset === 'all' ? 'Try removing a filter, or clear them all.' : `Nothing matches in ${rangeLabel(range).toLowerCase()}. Clear the filters, or look further back.`,
+      actions: [button({ text: 'Clear all', variant: 'primary', onClick: clearAll })],
+    });
+  }
+
+  async function load({ quiet = false } = {}) {
+    const size = state.get('applications').pageSize;
+    if (!quiet || !loaded) table.setLoading(Math.min(size, SKELETON_ROWS));
+    try {
+      const result = await loader.run((s) => api.get('/api/applications', tableParams(), { signal: s }));
+      if (result === null) return;
+      data = result.value;
+      loaded = true;
+      const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
+      if (data.page > lastPage) {
+        state.set('page', lastPage);
+        return;
+      }
+      if (data.rows.length === 0) {
+        const message = await emptyMessage();
+        if (message === null) return;
+        table.setMessage(message);
+      } else {
+        table.setRows(data.rows);
+      }
+      table.setSelected(panel?.id ?? null);
+      renderFooter();
+      renderApplied();
+      refreshChips();
+    } catch (error) {
+      if (quiet && loaded) return;
+      table.setMessage(errorCard({ title: 'Could not load the applications', message: error.message, onRetry: () => load() }));
+      footerHost.replaceChildren();
+      footerHost.hidden = true;
+    }
+  }
+
+  let scheduled = false;
+  function scheduleLoad() {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      void load();
+    });
+  }
+
+  function applyTableState() {
+    const filters = state.get('applications');
+    table.setSort({ key: filters.sort, dir: filters.dir });
+    table.setHiddenColumns(OPTIONAL_COLUMNS.filter((key) => !filters.columns[key]));
+    table.setColumnEnabled('reason', filters.kinds.includes('skipped') || filters.kinds.includes('failed'));
+    refreshChips();
+    renderApplied();
+  }
+
+  state.subscribe('applications', () => {
+    applyTableState();
+    scheduleLoad();
+  }, { signal });
+  state.subscribe('search', () => {
+    renderApplied();
+    scheduleLoad();
+  }, { signal });
+  state.subscribe('range', () => {
+    renderApplied();
+    scheduleLoad();
+  }, { signal });
+  state.subscribe('page', scheduleLoad, { signal });
+  state.subscribe('density', (value) => table.setDensity(value), { signal });
+  ctx.onDataChanged(() => load({ quiet: true }));
+
+  // The detail panel opens over the table at #/applications/<id> and closes back to the list.
+  function handlePanelClosed(id) {
+    const key = panel?.id ?? id;
+    panel = null;
+    table.setSelected(null);
+    ctx.setCrumb(null);
+    if (!closingFromRoute) {
+      const previous = router.previous;
+      if (previous?.name === 'applications' && !previous.params.id) window.history.back();
+      else router.navigate('/applications', { replace: true });
+    }
+    table.focusRow(key);
+  }
+
+  function openPanelFor(id) {
+    panel = openApplicationPanel({
+      id,
+      onChanged: (row) => table.updateRow(row.id, row),
+      onLoaded: (detail) => {
+        if (panel?.id === detail.row.id) ctx.setCrumb(`${detail.row.title} \u00b7 ${detail.row.company}`);
+      },
+      onClose: () => handlePanelClosed(id),
+    });
+    table.setSelected(id);
+  }
+
+  function syncRoute(route) {
+    const id = route.params.id ?? null;
+    if (id === null) {
+      if (panel?.isOpen) {
+        closingFromRoute = true;
+        panel.close();
+        closingFromRoute = false;
+      }
+      return;
+    }
+    if (panel?.isOpen) {
+      if (panel.id !== id) {
+        ctx.setCrumb(null);
+        void panel.show(id);
+        table.setSelected(id);
+      }
+    } else {
+      openPanelFor(id);
+    }
+  }
+
+  // j and k move between rows from anywhere on the page that is not a field.
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (panel?.isOpen || isTypingTarget(event.target) || table.element.contains(event.target)) return;
+      if (event.key === 'j' || event.key === 'k') {
+        event.preventDefault();
+        table.moveFocus(event.key === 'j' ? 1 : -1, null);
+      }
+    },
+    { signal },
+  );
+
+  root.replaceChildren(
+    el('div', { class: 'apps' }, [
+      el('div', { class: 'toolbar' }, [
+        el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), searchInput]),
+        el('div', { class: 'toolbar__actions' }, [densityButton, columnsButton, exportButton]),
+      ]),
+      filtersRow,
+      appliedHost,
+      el('div', { class: 'table-card' }, [table.element, footerHost]),
+    ]),
+  );
+
+  consumeQuery(ctx.route.query, router);
+  applyTableState();
+  api.get('/api/runs', undefined, { signal }).then((list) => { runs = list; }).catch(() => {});
+  void load();
+  if (ctx.route.params.id) openPanelFor(ctx.route.params.id);
+
+  return {
+    update(route) {
+      if (consumeQuery(route.query, router)) return;
+      syncRoute(route);
+    },
+    unmount() {
+      closingFromRoute = true;
+      panel?.close();
+      table.destroy();
+    },
+  };
 }

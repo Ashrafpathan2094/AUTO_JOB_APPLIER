@@ -32,6 +32,16 @@ export function exactTime(value) {
   return Number.isNaN(time) ? '' : DATE_TIME.format(time);
 }
 
+const SHORT_TIME = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const LONG_TIME = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** A date and time in few characters: "30 Oct, 17:20", with the year when it is not this one. Empty when the value is no time. */
+export function formatDateTime(value) {
+  const time = parseTime(value);
+  if (Number.isNaN(time)) return '';
+  return (new Date(time).getFullYear() === new Date().getFullYear() ? SHORT_TIME : LONG_TIME).format(time);
+}
+
 /** The date alone: "12 Oct", with the year when it is not this one. */
 export function shortDate(time) {
   const date = new Date(time);
