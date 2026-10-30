@@ -1313,6 +1313,12 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     const due = row.annotation?.followUpAt;
     return due != null && due <= dataset.today;
   });
+  // The day of each item is worked out once, not once for every day of the range times every item. A follow-up already is a
+  // calendar day, so it is counted on that day as it stands.
+  const attentionByDay = tally(
+    attention.map((item) => (item.at === null ? null : item.kind === 'follow_up' ? item.at : dataset.dayKey(item.at))),
+  );
+  const followUpsByDay = tally(followUps.map((row) => row.annotation?.followUpAt ?? null));
 
   const scoped = tracked.filter(inRange);
   const responders = scoped.filter((row) => (row.kind === 'application' || row.kind === 'naukri_only') && RANK[row.reached] >= RANK.viewed);
@@ -1347,12 +1353,12 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
       attention: {
         value: attention.length,
         previous: null,
-        spark: compress(days.map((day) => attention.filter((item) => item.at !== null && dataset.dayKey(item.at) === day).length)),
+        spark: compress(days.map((day) => attentionByDay.get(day) ?? 0)),
       },
       followUpsDue: {
         value: followUps.length,
         previous: null,
-        spark: compress(days.map((day) => followUps.filter((row) => row.annotation?.followUpAt === day).length)),
+        spark: compress(days.map((day) => followUpsByDay.get(day) ?? 0)),
       },
     },
     series: {
