@@ -1,0 +1,363 @@
+/*
+ * The shell: a sidebar, a top bar, and one scrolling content region. The page never scrolls; the content region does, so the
+ * sidebar and the top bar stay where they are. The sidebar width is set from <html data-sidebar="collapsed"> (js/boot.js sets
+ * it before the first paint, so the width does not jump on load).
+ */
+
+.shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  transition: grid-template-columns var(--motion);
+}
+
+:root[data-sidebar="collapsed"] .shell {
+  --sidebar-w: var(--sidebar-w-collapsed);
+}
+
+/* Sidebar */
+.sidebar {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  z-index: var(--z-sidebar);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.sidebar__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--topbar-h);
+  padding: 0 var(--space-3) 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--radius-card);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.sidebar__brand-name {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.sidebar__nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-3) var(--space-2);
+  overflow-y: auto;
+}
+
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color var(--motion), color var(--motion);
+}
+
+.nav-item:hover {
+  background: var(--hover);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.nav-item[aria-current="page"] {
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.nav-item[aria-current="page"] .icon {
+  color: var(--accent);
+}
+
+.nav-item__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar__footer {
+  padding: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.sidebar__collapse-icon {
+  transition: transform var(--motion);
+}
+
+:root[data-sidebar="collapsed"] .sidebar__collapse-icon {
+  transform: rotate(180deg);
+}
+
+:root[data-sidebar="collapsed"] .sidebar__brand {
+  padding-left: 11px;
+}
+
+:root[data-sidebar="collapsed"] .sidebar__brand-name,
+:root[data-sidebar="collapsed"] .nav-item__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:root[data-sidebar="collapsed"] .nav-item {
+  justify-content: center;
+  padding: 0;
+}
+
+/* A count becomes a dot on the icon when the labels are gone */
+:root[data-sidebar="collapsed"] .nav-item .badge {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  overflow: hidden;
+  color: transparent;
+  font-size: 0;
+}
+
+/* Top bar */
+.topbar {
+  grid-column: 2;
+  grid-row: 1;
+  z-index: var(--z-topbar);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: 0 var(--page-pad);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.topbar__title {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.topbar__heading {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar__crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-base);
+}
+
+.topbar__crumb > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar__controls {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* Content */
+.content {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.content:focus {
+  outline: none;
+}
+
+.page {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--page-pad);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--page-pad);
+}
+
+/* Two columns of charts: 2/3 and 1/3 on wide screens, one column on narrow ones */
+.dash-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.dash-grid--flip {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+
+/* Side panel */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-scrim);
+  background: var(--scrim);
+  opacity: 0;
+  transition: opacity var(--motion);
+}
+
+.scrim.is-open {
+  opacity: 1;
+}
+
+.panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-panel);
+  display: flex;
+  flex-direction: column;
+  width: min(var(--panel-w), 100vw);
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+  transform: translateX(100%);
+  transition: transform var(--motion);
+}
+
+.panel.is-open {
+  transform: none;
+}
+
+.panel:focus {
+  outline: none;
+}
+
+.panel__header {
+  flex: none;
+  padding: var(--space-4) var(--space-4) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel__heading {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.panel__titles {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.panel__title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.panel__subtitle {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.panel__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+}
+
+/* Responsive: desktop first, usable below */
+@media (max-width: 1200px) {
+  .dash-grid,
+  .dash-grid--flip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1000px) {
+  .topbar {
+    gap: var(--space-3);
+  }
+}
+
+/* Only the attention badge survives as a dot when the sidebar is icon-only */
+:root[data-sidebar="collapsed"] .nav-item .badge:not(.badge--warn) {
+  display: none;
+}

@@ -1,72 +1,30 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Job Auto Applier Dashboard</title>
-    <link rel="stylesheet" href="/style.css" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Job Applier</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/base.css" />
+    <link rel="stylesheet" href="/css/layout.css" />
+    <link rel="stylesheet" href="/css/components.css" />
+    <link rel="stylesheet" href="/css/charts.css" />
+    <script src="/js/boot.js"></script>
+    <script type="module" src="/js/app.js"></script>
   </head>
   <body>
-    <header>
-      <h1>Job Auto Applier</h1>
-      <p class="muted">Reads the run logs in the configured data folder. Refresh to see a run in progress.</p>
-    </header>
-
-    <main>
-      <p class="error" id="stats-error" role="alert"></p>
-      <section class="stats" id="stats" aria-label="Totals"></section>
-
-      <section>
-        <h2>Applications per day</h2>
-        <div class="bars" id="bars" role="img" aria-label="Applications per day"></div>
-      </section>
-
-      <section>
-        <h2>AI providers</h2>
-        <table id="providers">
-          <thead>
-            <tr><th>Provider</th><th>Calls</th><th>Successes</th><th>Rate limits</th><th>Failures</th><th>Cooldown until</th><th>Answers</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-        <p class="muted" id="sources"></p>
-      </section>
-
-      <section>
-        <h2>Applications</h2>
-        <form id="filters" class="filters">
-          <label>Status
-            <select name="status">
-              <option value="">all</option>
-              <option value="applied">applied</option>
-              <option value="skipped">skipped</option>
-              <option value="failed">failed</option>
-            </select>
-          </label>
-          <label>From <input type="date" name="from" /></label>
-          <label>To <input type="date" name="to" /></label>
-          <label>Search <input type="search" name="q" placeholder="title, company, reason" /></label>
-          <button type="submit">Apply filters</button>
-        </form>
-        <p class="error" id="applications-error" role="alert"></p>
-        <table id="applications">
-          <thead>
-            <tr><th>When</th><th>Status</th><th>Company</th><th>Title</th><th>Reason</th><th>Q&amp;A</th><th>Link</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </section>
-
-      <section>
-        <h2>Runs</h2>
-        <p class="error" id="runs-error" role="alert"></p>
-        <table id="runs">
-          <thead><tr><th>Run</th><th>Started</th><th>Mode</th><th>Applied</th><th>Skipped</th><th>Failed</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </section>
-    </main>
-
-    <script src="/app.js"></script>
+    <!-- The same grid as the real shell, so nothing moves when the script replaces it. -->
+    <div id="app" aria-busy="true">
+      <div class="shell" aria-hidden="true">
+        <aside class="sidebar">
+          <div class="sidebar__brand"><span class="brand-mark">JA</span><span class="sidebar__brand-name">Job Applier</span></div>
+        </aside>
+        <header class="topbar"></header>
+        <main class="content"></main>
+      </div>
+    </div>
+    <noscript><p class="noscript-note">This dashboard needs JavaScript. Turn it on for this page and reload.</p></noscript>
   </body>
 </html>

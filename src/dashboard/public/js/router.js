@@ -1,0 +1,129 @@
+// Hash routes: #/overview, #/applications, #/applications/<id>, and so on, with an optional query after a question mark
+// (#/applications?search=acme). The route table is here because the sidebar is built from it too.
+
+export const ROUTES = [
+  { name: 'overview', path: '/overview', title: 'Overview', icon: 'overview', range: true, load: () => import('./pages/overview.js') },
+  { name: 'applications', path: '/applications/:id?', title: 'Applications', icon: 'applications', range: true, load: () => import('./pages/applications.js') },
+  { name: 'pipeline', path: '/pipeline', title: 'Pipeline', icon: 'pipeline', range: false, load: () => import('./pages/pipeline.js') },
+  { name: 'companies', path: '/companies', title: 'Companies', icon: 'companies', range: false, load: () => import('./pages/companies.js') },
+  { name: 'answers', path: '/answers', title: 'Answers', icon: 'answers', range: false, load: () => import('./pages/answers.js') },
+  { name: 'runs', path: '/runs', title: 'Runs', icon: 'runs', range: false, load: () => import('./pages/runs.js') },
+  { name: 'visibility', path: '/visibility', title: 'Visibility', icon: 'visibility', range: false, load: () => import('./pages/visibility.js') },
+  { name: 'health', path: '/health', title: 'Health', icon: 'health', range: false, load: () => import('./pages/health.js') },
+];
+
+const DEFAULT_PATH = '/overview';
+
+function safeDecode(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** The link for a path (a string, or a list of segments that are encoded here) and an optional query object. */
+export function hrefFor(path, query) {
+  const segments = Array.isArray(path) ? path : path.split('/').filter(Boolean);
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(query ?? {})) {
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item !== undefined && item !== null && item !== '') search.append(key, String(item));
+    }
+  }
+  const text = search.toString();
+  return `#/${segments.map((segment) => encodeURIComponent(segment)).join('/')}${text === '' ? '' : `?${text}`}`;
+}
+
+/** The link to the detail panel of one application. */
+export const detailHref = (id) => hrefFor(['applications', id]);
+
+function matchPattern(pattern, segments) {
+  const parts = pattern.split('/').filter(Boolean);
+  const params = {};
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    if (part.startsWith(':')) {
+      const optional = part.endsWith('?');
+      const name = part.slice(1, optional ? -1 : undefined);
+      if (segments[index] === undefined) {
+        if (!optional) return null;
+      } else {
+        params[name] = segments[index];
+      }
+    } else if (segments[index] !== part) {
+      return null;
+    }
+  }
+  return segments.length > parts.length ? null : params;
+}
+
+/** Reads a hash into its path segments, the route it matches (null when none does), its params, and its query. */
+export function resolveHash(hash, routes = ROUTES) {
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
+  const mark = raw.indexOf('?');
+  const pathText = mark === -1 ? raw : raw.slice(0, mark);
+  const query = new URLSearchParams(mark === -1 ? '' : raw.slice(mark + 1));
+  const segments = pathText.split('/').filter(Boolean).map(safeDecode);
+  for (const route of routes) {
+    const params = matchPattern(route.path, segments);
+    if (params !== null) return { route, name: route.name, params, query, segments, path: `/${segments.join('/')}` };
+  }
+  return { route: null, name: 'not-found', params: {}, query, segments, path: `/${segments.join('/')}` };
+}
+
+export function createRouter({ routes = ROUTES } = {}) {
+  let current = null;
+  let previous = null;
+  const listeners = new Set();
+
+  function dispatch() {
+    previous = current;
+    current = resolveHash(window.location.hash, routes);
+    for (const listener of [...listeners]) listener(current, previous);
+  }
+
+  window.addEventListener('hashchange', dispatch);
+
+  return {
+    get current() {
+      return current;
+    },
+    get previous() {
+      return previous;
+    },
+
+    start() {
+      const hash = window.location.hash;
+      if (hash === '' || hash === '#' || hash === '#/') window.history.replaceState(null, '', `#${DEFAULT_PATH}`);
+      dispatch();
+    },
+
+    /** Calls `listener(route, previousRoute)` after every navigation. */
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+
+    /** Goes to a path. With `replace` the current history entry is replaced instead of a new one added. */
+    navigate(path, { query, replace = false } = {}) {
+      const hash = hrefFor(path, query);
+      if (replace) {
+        window.history.replaceState(window.history.state, '', hash);
+        dispatch();
+      } else if (window.location.hash === hash) {
+        dispatch();
+      } else {
+        window.location.hash = hash;
+      }
+    },
+
+    /** Rewrites the query of the current address without adding a history entry or running the route again. */
+    replaceQuery(query) {
+      if (current === null) return;
+      const hash = hrefFor(current.segments, query);
+      window.history.replaceState(window.history.state, '', hash);
+      current = resolveHash(hash, routes);
+    },
+  };
+}

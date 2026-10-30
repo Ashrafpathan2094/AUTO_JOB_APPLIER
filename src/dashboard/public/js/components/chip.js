@@ -1,0 +1,76 @@
+// Chips, badges, and the small marks that stand for a company or an answer's source. Colour means status: the tone of a chip
+// says how far the application got, never decoration.
+
+import { el, icon } from '../dom.js';
+import { initials } from '../format.js';
+
+/** A small pill. `tone` is neutral (default), accent, ok, warn, danger, or info. */
+export function chip(text, { tone = 'neutral', iconName, title, className } = {}) {
+  return el('span', { class: ['chip', tone !== 'neutral' && `chip--${tone}`, className], title }, [
+    iconName ? icon(iconName) : null,
+    el('span', { text }),
+  ]);
+}
+
+export const STAGE_LABELS = {
+  applied: 'Applied',
+  viewed: 'Viewed',
+  shortlisted: 'Shortlisted',
+  interview: 'Interview',
+  offer: 'Offer',
+  rejected: 'Rejected',
+  withdrawn: 'Withdrawn',
+  unknown: 'Unknown',
+  none: 'No stage',
+};
+
+const STAGE_TONES = {
+  applied: 'neutral',
+  viewed: 'info',
+  shortlisted: 'ok',
+  interview: 'ok',
+  offer: 'ok',
+  rejected: 'danger',
+  withdrawn: 'neutral',
+  unknown: 'warn',
+  none: 'neutral',
+};
+
+export const stageLabel = (stage) => STAGE_LABELS[stage] ?? String(stage);
+export const stageTone = (stage) => STAGE_TONES[stage] ?? 'neutral';
+
+const REJECTED = /reject|not shortlisted|declined/i;
+
+/** The tone of a Naukri status text, read the way the API reads it: a rejection first, then interview, shortlist, and viewed. */
+export function statusTone(text) {
+  if (typeof text !== 'string' || text === '') return 'neutral';
+  if (REJECTED.test(text)) return 'danger';
+  if (/\bclosed\b/i.test(text)) return 'neutral';
+  if (/interview|shortlist|contact/i.test(text)) return 'ok';
+  if (/viewed/i.test(text)) return 'info';
+  return 'neutral';
+}
+
+/** A chip for a stage. `manual` marks a stage the owner set by hand, in the tooltip. */
+export function stageChip(stage, { manual = false } = {}) {
+  return chip(stageLabel(stage), { tone: stageTone(stage), title: manual ? `${stageLabel(stage)} (set manually)` : undefined });
+}
+
+export const SOURCE_LABELS = { ai: 'AI', rule: 'Rule', cache: 'Cache', human: 'You' };
+const SOURCE_TONES = { ai: 'accent', rule: 'info', cache: 'neutral', human: 'warn' };
+
+export const sourceLabel = (source) => SOURCE_LABELS[source] ?? String(source);
+
+export function sourceChip(source) {
+  return chip(sourceLabel(source), { tone: SOURCE_TONES[source] ?? 'neutral', title: `Answered by: ${sourceLabel(source)}` });
+}
+
+/** A 6px dot coloured by answer source: AI accent, rule info, cache muted, human warn. */
+export function sourceDot(source) {
+  return el('span', { class: ['dot', `dot--${source}`], 'aria-hidden': 'true' });
+}
+
+/** The company's first letters on a muted circle. There are no remote logos. */
+export function monogram(name, { large = false } = {}) {
+  return el('span', { class: ['monogram', large && 'monogram--lg'], 'aria-hidden': 'true', text: initials(name) });
+}

@@ -1,0 +1,182 @@
+// The Sync button, the "synced 12 min ago" caption, and the run indicator, and the polling behind them. Every 10 seconds the page
+// reads the overview (with no date range) for the totals the sidebar shows, the last sync, and whether a run is in progress.
+// A sync that was started polls the sync status every 2 seconds until it ends.
+
+import { api } from '../api.js';
+import { el, icon } from '../dom.js';
+import { exactTime, plural, relativeTime } from '../format.js';
+import { emit } from '../state.js';
+import { toast } from './toast.js';
+
+const SUMMARY_MS = 10_000;
+const STATUS_MS = 2_000;
+const CAPTION_MS = 30_000;
+const MAX_CHANGES_SHOWN = 3;
+const ARROW = '\u2192';
+
+export function createSyncControls() {
+  const caption = el('span', { class: 'sync__caption', text: 'checking\u2026' });
+  const syncIcon = icon('sync');
+  const label = el('span', { text: 'Sync' });
+  const button = el(
+    'button',
+    { type: 'button', class: 'btn', title: 'Pull the latest statuses and profile performance from Naukri. A browser window opens for a few seconds.' },
+    [syncIcon, label],
+  );
+  const root = el('div', { class: 'sync' }, [caption, button]);
+  const indicator = el('div', { class: 'run-indicator', 'aria-live': 'polite', 'aria-atomic': 'true', 'data-active': 'false' });
+
+  let summary = null;
+  let unreachable = 0;
+  let syncing = false;
+  let statusTimer = 0;
+  let notice = null;
+
+  function renderCaption() {
+    if (unreachable >= 2) {
+      caption.textContent = 'server not responding';
+      caption.title = 'The dashboard server did not answer the last two checks.';
+    } else if (summary?.lastSync) {
+      caption.textContent = `synced ${relativeTime(summary.lastSync.at)}`;
+      caption.title = `Last sync: ${exactTime(summary.lastSync.at)}`;
+    } else if (summary) {
+      caption.textContent = 'never synced';
+      caption.title = 'No sync has been recorded yet.';
+    }
+  }
+
+  function renderIndicator() {
+    const run = summary?.runInProgress ?? null;
+    indicator.replaceChildren();
+    if (run === null) {
+      indicator.dataset.active = 'false';
+      return;
+    }
+    indicator.dataset.active = 'true';
+    indicator.append(el('span', { class: 'pulse-dot' }), el('span', { text: `Run in progress \u00b7 ${run.applied} applied` }));
+  }
+
+  function changeSignature(next) {
+    return `${next.applications}|${next.lastSync?.at ?? ''}|${next.runInProgress?.applied ?? ''}|${next.runInProgress ? 'run' : ''}`;
+  }
+
+  async function refresh() {
+    try {
+      const overview = await api.get('/api/overview');
+      const next = {
+        applications: overview.kpis.applications.value,
+        attention: overview.kpis.attention.value,
+        runInProgress: overview.runInProgress,
+        lastSync: overview.lastSync,
+      };
+      const changed = summary !== null && changeSignature(summary) !== changeSignature(next);
+      summary = next;
+      unreachable = 0;
+      renderCaption();
+      renderIndicator();
+      emit('summary', summary);
+      if (changed) emit('data-changed', { reason: 'summary' });
+    } catch {
+      unreachable += 1;
+      renderCaption();
+    }
+  }
+
+  function setSyncing(on) {
+    syncing = on;
+    button.disabled = on;
+    label.textContent = on ? 'Syncing\u2026' : 'Sync';
+    syncIcon.classList.toggle('icon--spin', on);
+  }
+
+  function finish(status) {
+    window.clearTimeout(statusTimer);
+    notice?.dismiss();
+    notice = null;
+    setSyncing(false);
+    if (status.error) {
+      toast({ tone: 'danger', title: 'Sync failed', message: status.error, duration: 10_000 });
+    } else if (status.summary) {
+      const { applications, recruiterActions, changed } = status.summary;
+      const lines = changed.slice(0, MAX_CHANGES_SHOWN).map((change) => `${change.title} at ${change.company}: ${change.from ?? 'new'} ${ARROW} ${change.to ?? 'unknown'}`);
+      if (changed.length > MAX_CHANGES_SHOWN) lines.push(`and ${changed.length - MAX_CHANGES_SHOWN} more`);
+      toast({
+        tone: 'ok',
+        title: 'Sync finished',
+        message: `${plural(applications, 'application')} on Naukri, ${recruiterActions} with a recruiter action, ${plural(changed.length, 'status change')} since the last sync.`,
+        lines,
+        duration: 10_000,
+      });
+    }
+    void refresh().then(() => emit('data-changed', { reason: 'sync' }));
+  }
+
+  async function pollStatus() {
+    try {
+      const status = await api.get('/api/sync/status');
+      if (!status.running) {
+        finish(status);
+        return;
+      }
+      if (notice === null && status.message) notice = toast({ tone: 'info', title: 'Syncing with Naukri', message: status.message, sticky: true });
+    } catch {
+      // A missed answer is tried again; a server that is really gone shows in the caption.
+    }
+    statusTimer = window.setTimeout(pollStatus, STATUS_MS);
+  }
+
+  async function start() {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      await api.post('/api/sync', {});
+    } catch (error) {
+      const alreadyRunning = error.status === 409 && error.data?.running === true && error.data?.runInProgress !== true;
+      if (!alreadyRunning) {
+        setSyncing(false);
+        if (error.status === 409) {
+          toast.warn('A run is in progress. Sync after it finishes: both would use the same browser profile.');
+        } else {
+          toast.error(error.message);
+        }
+        return;
+      }
+    }
+    void pollStatus();
+  }
+
+  button.addEventListener('click', start);
+
+  // A sync started elsewhere (another tab) is picked up on load.
+  api
+    .get('/api/sync/status')
+    .then((status) => {
+      if (status.running) {
+        setSyncing(true);
+        void pollStatus();
+      }
+    })
+    .catch(() => {});
+
+  const summaryTimer = window.setInterval(() => {
+    if (!document.hidden) void refresh();
+  }, SUMMARY_MS);
+  const captionTimer = window.setInterval(renderCaption, CAPTION_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void refresh();
+  });
+  void refresh();
+
+  return {
+    root,
+    indicator,
+    start,
+    refresh,
+    summary: () => summary,
+    destroy() {
+      window.clearInterval(summaryTimer);
+      window.clearInterval(captionTimer);
+      window.clearTimeout(statusTimer);
+    },
+  };
+}

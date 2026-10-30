@@ -1,0 +1,149 @@
+/*
+ * Design tokens. Dark is the default. The light theme is data-theme="light" on <html>; js/boot.js sets the attribute before
+ * the first paint (the saved choice, else the system preference), so there is no flash of the wrong theme.
+ *
+ * Every text and background pair below was measured at 4.5:1 or more. The status colours themselves do not reach that as text
+ * on the light surfaces, so text on a status fill, and status-coloured text, uses the matching --*-text value: lighter in dark
+ * mode, darker in light mode.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Colour */
+  --bg: #0b0f17;
+  --surface: #111827;
+  --surface-2: #1a2234;
+  --border: #263040;
+  --text: #e6e9ef;
+  --text-2: #9aa4b2;
+  --accent: #7c8cff;
+  --accent-hover: #95a3ff;
+  --on-accent: #0b0f17;
+  --ok: #3fb67e;
+  --warn: #e0a533;
+  --danger: #ef6b6b;
+  --info: #5aa9e6;
+
+  /* Text on a status fill, and status-coloured text */
+  --accent-text: #8a99ff;
+  --ok-text: #3fb67e;
+  --warn-text: #e0a533;
+  --danger-text: #f17a7a;
+  --info-text: #5aa9e6;
+
+  /* Status fills: the colour at 16% over what is behind it, with a border at 40% */
+  --accent-fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  --ok-fill: color-mix(in srgb, var(--ok) 16%, transparent);
+  --warn-fill: color-mix(in srgb, var(--warn) 16%, transparent);
+  --danger-fill: color-mix(in srgb, var(--danger) 16%, transparent);
+  --info-fill: color-mix(in srgb, var(--info) 16%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 40%, transparent);
+  --ok-line: color-mix(in srgb, var(--ok) 40%, transparent);
+  --warn-line: color-mix(in srgb, var(--warn) 40%, transparent);
+  --danger-line: color-mix(in srgb, var(--danger) 40%, transparent);
+  --info-line: color-mix(in srgb, var(--info) 40%, transparent);
+
+  /* Overlays that work on any surface */
+  --hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --selected: color-mix(in srgb, var(--accent) 12%, transparent);
+  --scrim: rgba(5, 8, 14, 0.55);
+
+  /* Stage colours (donut, dots): the status colours, and two mixes of them */
+  --stage-applied: var(--accent);
+  --stage-viewed: var(--info);
+  --stage-shortlisted: var(--ok);
+  --stage-interview: color-mix(in srgb, var(--ok) 55%, var(--info));
+  --stage-offer: color-mix(in srgb, var(--ok) 60%, var(--text));
+  --stage-rejected: var(--danger);
+  --stage-withdrawn: var(--text-2);
+  --stage-unknown: var(--warn);
+  --stage-none: var(--border);
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Radius */
+  --radius: 4px;
+  --radius-card: 6px;
+  --radius-pill: 999px;
+
+  /* Type */
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --fs-xs: 12px;
+  --lh-xs: 16px;
+  --fs-sm: 13px;
+  --lh-sm: 18px;
+  --fs-base: 14px;
+  --lh-base: 20px;
+  --fs-lg: 16px;
+  --lh-lg: 24px;
+  --fs-xl: 20px;
+  --lh-xl: 28px;
+  --fs-kpi: 28px;
+  --lh-kpi: 32px;
+
+  /* Layout */
+  --sidebar-w: 232px;
+  --sidebar-w-collapsed: 56px;
+  --topbar-h: 52px;
+  --content-max: 1440px;
+  --page-pad: 24px;
+  --panel-w: 560px;
+  --row-h: 44px;
+  --row-h-compact: 36px;
+
+  /* Stacking */
+  --z-sticky: 10;
+  --z-sidebar: 20;
+  --z-topbar: 30;
+  --z-popover: 50;
+  --z-scrim: 55;
+  --z-panel: 60;
+  --z-toast: 80;
+  --z-tooltip: 90;
+
+  /* Motion */
+  --duration: 150ms;
+  --ease: ease;
+  --motion: var(--duration) var(--ease);
+
+  /* The only shadows: the side panel and popovers */
+  --shadow-panel: 0 8px 32px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.3);
+
+  /* Focus */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f0f2f5;
+  --border: #dfe3ea;
+  --text: #141a24;
+  --text-2: #5b6676;
+  --accent: #4f5fe6;
+  --accent-hover: #4352d6;
+  --on-accent: #ffffff;
+  --ok: #1f8a5b;
+  --warn: #a86d08;
+  --danger: #c53c3c;
+  --info: #2171b5;
+
+  --accent-text: #4351c4;
+  --ok-text: #186c47;
+  --warn-text: #835506;
+  --danger-text: #a73333;
+  --info-text: #1c609a;
+
+  --scrim: rgba(20, 26, 36, 0.4);
+}
