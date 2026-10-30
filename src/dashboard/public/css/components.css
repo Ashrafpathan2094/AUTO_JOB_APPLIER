@@ -82,6 +82,12 @@
   height: 24px;
 }
 
+/* In a table the star button leaves room for its focus ring inside the 36px column */
+.table .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+
 .icon-btn[aria-pressed="true"] .icon--star {
   fill: currentColor;
 }
@@ -934,10 +940,16 @@ input[type="radio"] {
 }
 
 .activity__title {
-  overflow: hidden;
+  min-width: 0;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-weight: 500;
+}
+
+/* The text or the link inside carries the ellipsis, so a link's focus ring is not cut off by a clipping parent */
+.activity__title > * {
+  display: block;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -996,6 +1008,13 @@ input[type="radio"] {
 }
 
 .attention__main {
+  display: flex;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.attention__link {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1003,7 +1022,12 @@ input[type="radio"] {
 }
 
 .attention__detail {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .attention__time {
@@ -1794,6 +1818,8 @@ select option,
 
 .tags-input:focus-within {
   border-color: var(--accent);
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 
 .tags-input input {

@@ -513,7 +513,9 @@ export function mount(root, ctx) {
     });
   }
 
+  let lastQuery = '';
   async function load({ quiet = false } = {}) {
+    lastQuery = JSON.stringify(tableParams());
     const size = state.get('applications').pageSize;
     if (!quiet || !loaded) table.setLoading(Math.min(size, SKELETON_ROWS));
     try {
@@ -551,6 +553,8 @@ export function mount(root, ctx) {
     scheduled = true;
     queueMicrotask(() => {
       scheduled = false;
+      // A change that is not in the query (a column shown or hidden) needs no new request.
+      if (loaded && JSON.stringify(tableParams()) === lastQuery) return;
       void load();
     });
   }

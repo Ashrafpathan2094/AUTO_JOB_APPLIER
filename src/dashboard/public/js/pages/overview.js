@@ -105,9 +105,9 @@ const ATTENTION_GROUPS = [
 function attentionLine(item, { onSync }) {
   const name = item.company ? `${item.title} \u00b7 ${item.company}` : item.title;
   let main;
-  if (item.applicationId) main = el('a', { href: detailHref(item.applicationId), title: name, text: name });
-  else if (item.kind === 'provider_cooling') main = el('a', { href: hrefFor('/health'), text: name });
-  else main = el('span', { text: name });
+  if (item.applicationId) main = el('a', { class: 'attention__link', href: detailHref(item.applicationId), title: name, text: name });
+  else if (item.kind === 'provider_cooling') main = el('a', { class: 'attention__link', href: hrefFor('/health'), text: name });
+  else main = el('span', { class: 'attention__link', text: name });
   // The API words a cooling provider's end as a raw timestamp; here it reads as how long is left.
   const cooling = item.kind === 'provider_cooling' && item.at;
   const detail = cooling ? `Cooling down, ready ${relativeTime(item.at)}` : item.detail;
@@ -151,7 +151,7 @@ function activityBody(items) {
         return el('li', { class: 'activity__item' }, [
           el('span', { class: ['activity__icon', tone && `activity__icon--${tone}`] }, icon(iconName)),
           el('div', { style: { minWidth: 0 } }, [
-            el('div', { class: 'activity__title', title: name }, item.applicationId ? el('a', { href: detailHref(item.applicationId), text: name }) : name),
+            el('div', { class: 'activity__title', title: name }, item.applicationId ? el('a', { href: detailHref(item.applicationId), text: name }) : el('span', { text: name })),
             el('div', { class: 'activity__detail', title: item.detail, text: item.detail || NO_VALUE }),
           ]),
           el('span', { class: 'activity__time', title: exactTime(item.at), text: relativeTime(item.at) }),

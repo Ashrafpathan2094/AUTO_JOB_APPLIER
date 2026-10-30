@@ -217,6 +217,7 @@ export class DataTable {
   setRows(rows) {
     this.#message = null;
     this.#loading = 0;
+    this.element.removeAttribute('aria-busy');
     const previous = this.#current?.dataset.key;
     this.#entries = new Map(rows.map((row) => [this.#getKey(row), { row, tr: null }]));
     this.#renderBody(previous);
@@ -225,6 +226,7 @@ export class DataTable {
   /** Shows `count` placeholder rows of the real row height. */
   setLoading(count) {
     this.#loading = count;
+    this.element.setAttribute('aria-busy', 'true');
     this.#renderBody();
   }
 
@@ -232,6 +234,7 @@ export class DataTable {
   setMessage(node) {
     this.#message = node;
     this.#loading = 0;
+    this.element.removeAttribute('aria-busy');
     if (node !== null) this.#entries = new Map();
     this.#renderBody();
   }
