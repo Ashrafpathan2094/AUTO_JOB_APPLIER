@@ -65,6 +65,32 @@ export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutc
   }
 }
 
+/**
+ * The last word on an application whose end the drawer did not show: the job page is loaded again and read. Naukri marks a
+ * job applied to with its "Applied" state (confirmed 2026-10-30), so that state means the application went through.
+ */
+async function confirmAppliedAfterReload(page: Page, job: JobRef, options: ApplyOptions): Promise<boolean> {
+  try {
+    await page.goto(job.url, {
+      waitUntil: 'domcontentloaded',
+      timeout: options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS,
+    });
+    await page
+      .locator(JOB_PAGE_MARKERS)
+      .filter({ visible: true })
+      .first()
+      .waitFor({ timeout: Math.min(options.stepTimeoutMs ?? 15000, 10000) })
+      .catch(() => {});
+    const applied = (await detectJobPageState(page)) === 'already_applied';
+    if (applied) options.log?.info(`naukri: job ${job.id} shows as applied after a reload`);
+    else options.log?.debug(`naukri: job ${job.id} does not show as applied after a reload`);
+    return applied;
+  } catch (err) {
+    options.log?.debug(`naukri: could not load job ${job.id} again to confirm the outcome (${describeFailure(err)})`);
+    return false;
+  }
+}
+
 /** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a scraped id cannot add a path segment. */
 function safeFilePart(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -126,7 +152,10 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       stepTimeoutMs: options.stepTimeoutMs,
       log: options.log,
     });
-    const outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), submitAttempted: true };
+    let outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), submitAttempted: true };
+    if (outcome.status === 'failed' && outcome.reason === 'no_outcome' && (await confirmAppliedAfterReload(page, job, options))) {
+      outcome = { status: 'applied', qa: outcome.qa, submitAttempted: true };
+    }
     if (outcome.status === 'failed') {
       // A session can end after the Apply click, so it is checked again before a failure is recorded.
       if (isLoginRedirect(page.url())) throw new SessionLostError('login', { submitAttempted: true });

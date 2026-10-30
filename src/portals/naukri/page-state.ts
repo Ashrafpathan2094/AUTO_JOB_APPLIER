@@ -90,6 +90,9 @@ export async function isCaptchaVisible(page: Page): Promise<boolean> {
 
 /** Reads the first visible success marker, so a hidden toast template ahead of it cannot hide a success. */
 export async function isApplySuccessVisible(page: Page): Promise<boolean> {
+  // The live page shows no success banner once an application is in: the Apply button gives way to the "Applied" state
+  // (confirmed 2026-10-30), so that state is success too.
+  if (await anyVisible(page.locator(SELECTORS.alreadyAppliedMarker))) return true;
   const marker = page.locator(SELECTORS.applySuccessMarker);
   if (!(await anyVisible(marker))) return false;
   const text = await firstVisible(marker).innerText({ timeout: LABEL_TIMEOUT_MS }).catch(() => '');

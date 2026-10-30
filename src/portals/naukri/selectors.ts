@@ -72,10 +72,17 @@ export const SELECTORS = {
   applyButton: '#apply-button, button.apply-button',
   // Hypotheses: these three need an account to check.
   externalApplyButton: '#company-site-button, button.company-site-button',
+  /** span#already-applied.already-applied reading "Applied" replaces the Apply button once a job is applied to (confirmed 2026-10-30). */
   alreadyAppliedMarker: '#already-applied, .already-applied',
+  /**
+   * Not seen on the live site (2026-10-30): after an application the page shows the already-applied state instead, which
+   * isApplySuccessVisible also accepts. Kept in case a banner appears for some jobs.
+   */
   applySuccessMarker: '.apply-message, .apply-status-header, [class*="apply-message"]',
 
-  // Chatbot questionnaire drawer. A hypothesis throughout: it needs an account to check. Everything below `drawer` is
+  // Chatbot questionnaire drawer. Confirmed on a live application on 2026-10-30: the drawer mounts after Apply, its bot
+  // messages, single-choice radio options, and number boxes were read and filled, and Send advanced the form. Checkbox
+  // groups, dropdowns, and date widgets are still hypotheses. Everything below `drawer` is
   // resolved from the drawer element with locator(), which never counts the drawer itself as an ancestor, so none of these
   // may start with an ancestor of the drawer.
   drawer: '[class*="chatbot_Drawer"]',
@@ -119,7 +126,10 @@ export const TEXT = {
 } as const;
 
 export const BEHAVIOUR = {
-  /** True when clicking Apply submits a job that has no questionnaire. Hypothesis until the spike confirms it. */
+  /**
+   * True when clicking Apply submits a job that has no questionnaire. On 2026-10-30 the live application opened the
+   * questionnaire right after the click; a job without questions has not been seen yet.
+   */
   applyClickSubmitsImmediately: true,
   /** Date format the drawer's date widget expects, as shown in its placeholder. Hypothesis until the spike confirms it. */
   dateFormat: 'DD/MM/YYYY',
