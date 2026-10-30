@@ -28,6 +28,40 @@ export const NAUKRI_URLS = {
    * 'Applied to "<title>"' (confirmed on ten live applications, 2026-10-30).
    */
   applyConfirmationPath: '/myapply/saveApply',
+  /**
+   * The page that lists the account's applications. The sync opens it so that its calls to NAUKRI_API run from Naukri's own
+   * origin, with the browser's session.
+   */
+  historyPage: 'https://www.naukri.com/myapply/historypage',
+} as const;
+
+/**
+ * Paths of the account API the sync calls, on `NAUKRI_URLS.origin`; every reply is JSON (confirmed 2026-10-30).
+ */
+export const NAUKRI_API = {
+  /**
+   * The applications and their statuses; query pageSize, days, filterInfo and pageNumber. The reply holds
+   * matchingRowsCount, recruiterActivityOnApplication and applyDetails, a list with jobId, jobTitle, company, location,
+   * isOpen, jobActivity, logoPath, arsScore and status (a list of { statusId, statusValue, dateTime }).
+   */
+  history: '/cloudgateway-apply/whtma-services/v0/applyapi/v5/history',
+  /** Adds totalApplicants and matchingResults to one application; query jobId and applyType=normal. */
+  historyDescription: '/cloudgateway-apply/whtma-services/v0/applyapi/v3/history-description',
+  /**
+   * How often the profile came up in recruiters' searches, and for which keywords; query days (7 or 90), and
+   * totalAppearances=1 for 7. The reply holds a searchAppearanceTimeline.
+   */
+  searchImpressions: '/cloudgateway-apply/profile-performance/v0/jobseeker/self/search-impressions',
+  /** How the applications of the last `days` days match their jobs; query days. */
+  applyMatchScore: '/cloudgateway-apply/whtma-services/v0/users/self/apply-match-score',
+} as const;
+
+/** Headers the account API wants besides the browser's cookies (confirmed 2026-10-30). */
+export const NAUKRI_API_HEADERS = {
+  appid: '107',
+  systemid: '107',
+  accept: 'application/json',
+  'x-requested-with': 'XMLHttpRequest',
 } as const;
 
 /**

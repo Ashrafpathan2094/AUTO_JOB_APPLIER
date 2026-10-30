@@ -40,6 +40,21 @@ export interface ApplyRunContext {
   runId: string;
 }
 
+/** What a status sync found, for the line its caller prints. */
+export interface SyncSummary {
+  /** Applications the portal lists for the account. */
+  applications: number;
+  /** Applications a recruiter has acted on (viewed, shortlisted, and so on), by the portal's own count when it gives one. */
+  recruiterActions: number;
+  /**
+   * Applications whose newest status differs from the one the last sync stored. One the sync sees for the first time is not
+   * here, since nothing earlier is known to compare with.
+   */
+  changed: Array<{ jobId: string; title: string; company: string; from?: string; to?: string }>;
+  /** Whether a snapshot of how the profile is doing was recorded. */
+  performance: boolean;
+}
+
 export interface Portal {
   readonly id: PortalId;
   ensureLoggedIn(): Promise<void>;
@@ -53,4 +68,10 @@ export interface Portal {
    * out because their link is not an https address on the portal's own site); a name the portal does not give counts as 0.
    */
   stats?(): Record<string, number>;
+  /**
+   * Pulls what the portal itself says about the applications made (viewed, shortlisted, and so on) and about how the profile
+   * is doing, and records it. It needs the portal's browser, so it is called while the portal is open. An error thrown here
+   * means the sync did not complete; whatever it had read by then is kept.
+   */
+  syncStatuses?(): Promise<SyncSummary>;
 }

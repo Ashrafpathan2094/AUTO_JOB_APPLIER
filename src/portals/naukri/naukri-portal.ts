@@ -3,8 +3,12 @@ import type { BrowserContext, Page } from 'playwright';
 import type { Config } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
-import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal } from '../portal';
+import { ApplicationStore } from '../../storage/application-store';
+import { NaukriStatusStore } from '../../storage/naukri-status-store';
+import { PerformanceStore } from '../../storage/performance-store';
+import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal, type SyncSummary } from '../portal';
 import { applyToJob, describeFailure } from './apply';
+import { syncNaukri, type SyncDeps } from './history';
 import { isNaukriJobUrl, SessionLostError } from './page-state';
 import { searchJobs } from './search';
 import { ensureLoggedIn, launchNaukri } from './session';
@@ -20,6 +24,8 @@ export interface NaukriPortalDeps {
   applyJob?: typeof applyToJob;
   /** Overrides the session check, as LoginOptions.probe does. Tests use it; production leaves it undefined. */
   probe?: () => Promise<boolean>;
+  /** The stores a status sync reads and writes. Left undefined, they are the files in the data folder. */
+  syncStores?: ReturnType<typeof naukriSyncStores>;
 }
 
 /** Where the Naukri portal keeps its browser profile and failure screenshots. The login commands use the same profile. */
@@ -28,6 +34,15 @@ export function naukriPaths(dataDir: string): { userDataDir: string; screenshotD
     userDataDir: join(dataDir, 'browser-profile'),
     screenshotDir: join(dataDir, 'screenshots'),
     captureDir: join(dataDir, 'drawer-captures'),
+  };
+}
+
+/** The stores a status sync reads and writes, as files in the data folder. The portal and the sync command use the same ones. */
+export function naukriSyncStores(dataDir: string, log: Logger): Pick<SyncDeps, 'statuses' | 'performance' | 'applications'> {
+  return {
+    statuses: new NaukriStatusStore(join(dataDir, 'naukri-status.jsonl'), log),
+    performance: new PerformanceStore(join(dataDir, 'naukri-performance.jsonl'), log),
+    applications: new ApplicationStore(join(dataDir, 'applications.jsonl'), log),
   };
 }
 
@@ -137,6 +152,27 @@ export class NaukriPortal implements Portal {
 
   stats(): Record<string, number> {
     return { leftOutCompanySite: this.leftOutCompanySite, leftOutUntrusted: this.leftOutUntrusted };
+  }
+
+  /**
+   * Pulls what Naukri says about the applications made and about how the profile is doing, in the page that is open. A lost
+   * session or a captcha is handed to the person once and the sync is tried again, as `apply` does. A second loss, or a
+   * fatal error such as Naukri refusing the browser, reaches the caller, and so does a failure to put the session right.
+   */
+  async syncStatuses(): Promise<SyncSummary> {
+    const page = this.requirePage();
+    const deps: SyncDeps = {
+      ...(this.deps.syncStores ?? naukriSyncStores(this.deps.config.run.dataDir, this.deps.log)),
+      log: this.deps.log,
+    };
+    try {
+      return await syncNaukri(page, deps);
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      this.deps.log.warn(`naukri: lost the session during the sync (${err.kind}), asking you to deal with it`);
+      await this.restoreSession(err);
+    }
+    return syncNaukri(page, deps);
   }
 
   /** A captcha page is still in front of the person, so they only need to solve it; a login redirect needs a new login. */
