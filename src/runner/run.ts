@@ -120,7 +120,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         id: applicationId,
         runId,
         portal: portal.id,
-        job,
+        // The job as its page described it, when the page was read; otherwise as the search gave it.
+        job: outcome.job ?? job,
         status: outcome.status,
         reason: outcome.reason,
         questionsAsked: outcome.qa.length,

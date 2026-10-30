@@ -5,6 +5,7 @@ import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
 import { DRY_RUN_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
+import { enrichJobFromApi, listenForJobReply, readJobReply } from './job-details';
 import {
   AccessDeniedError,
   detectJobPageState,
@@ -136,7 +137,11 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
   // Set once the Apply click has gone through. From then on the job may have been submitted, whatever the page shows, so
   // every outcome after it says so, failures included.
   let clicked = false;
+  // The job as its page describes it, once the page's details reply has been read. Every outcome from then on carries it.
+  let detailed = job;
   try {
+    // Listening starts before the navigation, so the reply the page loads for its own details cannot slip past.
+    const jobReply = listenForJobReply(page);
     await page.goto(job.url, {
       waitUntil: 'domcontentloaded',
       timeout: options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS,
@@ -157,13 +162,15 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       .first()
       .waitFor({ timeout: Math.min(options.stepTimeoutMs ?? 15000, 10000) })
       .catch(() => {});
+    // Read after the checks above, so a page that was refused or left is never read. The read is bounded and never throws.
+    detailed = enrichJobFromApi(job, await readJobReply(jobReply));
 
     const state = await detectJobPageState(page);
-    if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [] };
+    if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job: detailed };
 
     if (options.dryRun && BEHAVIOUR.applyClickSubmitsImmediately) {
       options.log?.info(`naukri: dry run, would click Apply on ${job.id}`);
-      return { status: 'skipped', reason: DRY_RUN_REASON, qa: [] };
+      return { status: 'skipped', reason: DRY_RUN_REASON, qa: [], job: detailed };
     }
 
     // The first visible button, as detectJobPageState found it: a hidden twin ahead of it would make the click wait in vain.
@@ -177,11 +184,11 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       log: options.log,
       captureDir: options.captureDir,
     });
-    let outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), submitAttempted: true };
+    let outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), submitAttempted: true, job: detailed };
     // The page still shows how the application ended: it is saved before the reload below replaces it.
     if (outcome.status === 'failed' && outcome.reason === 'no_outcome') await captureEndState(page, job, options);
     if (outcome.status === 'failed' && outcome.reason === 'no_outcome' && (await confirmAppliedAfterReload(page, job, options))) {
-      outcome = { status: 'applied', qa: outcome.qa, submitAttempted: true };
+      outcome = { status: 'applied', qa: outcome.qa, submitAttempted: true, job: detailed };
     }
     if (outcome.status === 'failed') {
       // A session can end after the Apply click, so it is checked again before a failure is recorded.
@@ -198,7 +205,7 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       throw err;
     }
     const screenshot = await captureScreenshot(page, options.screenshotDir, shotName);
-    const failed: ApplyOutcome = { status: 'failed', reason: `error: ${describeFailure(err)}`, qa: [], screenshot };
+    const failed: ApplyOutcome = { status: 'failed', reason: `error: ${describeFailure(err)}`, qa: [], screenshot, job: detailed };
     return clicked ? { ...failed, submitAttempted: true } : failed;
   } finally {
     if (!keepPage) await page.goto('about:blank').catch(() => {});

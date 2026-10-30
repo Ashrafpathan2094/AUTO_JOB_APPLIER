@@ -1,5 +1,6 @@
 import type { Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
+import { httpsUrlOf } from '../../core/json-fields';
 import type { Logger } from '../../core/logger';
 import type { JobRef, SearchFilters } from '../../core/types';
 import { FatalPortalError } from '../portal';
@@ -59,6 +60,10 @@ interface SearchApiJob {
   createdDate?: number;
   /** True when the job is applied to on the company's own site (confirmed against 35 live jobs on 2026-10-30). */
   companyApplyJob?: boolean;
+  /** The employer's logo address. */
+  logoPath?: string;
+  /** The job's tags and skills as one comma-separated text. */
+  tagsAndSkills?: string;
 }
 
 /** Resolves a job href against the Naukri home page. Returns undefined when the href cannot be parsed. */
@@ -121,6 +126,16 @@ export async function readSearchReply(page: Page, timeoutMs: number): Promise<un
   }
 }
 
+/** "react, redux,, node" gives ["react", "redux", "node"]. Undefined when the reply holds no text or no tags in it. */
+function splitTags(value: unknown): string[] | undefined {
+  if (typeof value !== 'string') return undefined;
+  const tags = value
+    .split(',')
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+  return tags.length > 0 ? tags : undefined;
+}
+
 export function parseSearchApiResponse(body: unknown): JobRef[] {
   const details = (body as { jobDetails?: unknown } | null)?.jobDetails;
   if (!Array.isArray(details)) return [];
@@ -142,6 +157,8 @@ export function parseSearchApiResponse(body: unknown): JobRef[] {
       salary: placeholder('salary'),
       postedAt: isoDate(raw.createdDate),
       applyType: raw.companyApplyJob === true ? 'company_site' : raw.companyApplyJob === false ? 'portal' : undefined,
+      logoUrl: httpsUrlOf(raw.logoPath),
+      tags: splitTags(raw.tagsAndSkills),
     });
   }
   return jobs;

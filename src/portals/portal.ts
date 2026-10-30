@@ -29,6 +29,11 @@ export interface ApplyOutcome {
    * outcome reads, so a failure that carries this flag counts toward the run's cap and is not tried again automatically.
    */
   submitAttempted?: boolean;
+  /**
+   * The job with what its page said about it (skills, salary, counts), when the page was read. The runner records this in
+   * place of the job it handed over; an outcome without it records the job as it was.
+   */
+  job?: JobRef;
 }
 
 export interface ApplyRunContext {

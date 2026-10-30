@@ -12,6 +12,30 @@ export interface JobRef {
   salary?: string;
   /** Where the application happens: on the portal itself, or on the company's own site. Unknown when the source does not say. */
   applyType?: 'portal' | 'company_site';
+
+  // Enrichment. Every field is optional: a source that does not say leaves it out. The search reply fills in `tags` and
+  // `logoUrl`; the job page's details reply fills in the rest when the job is applied to.
+  /** The key skills the job page lists: the ones the poster marked preferred, then the others. */
+  skills?: { preferred: string[]; other: string[] };
+  /** The tags the search reply attaches to the job. */
+  tags?: string[];
+  salaryText?: string;
+  experienceText?: string;
+  /** Openings, as the job page counts them. */
+  vacancy?: number;
+  /** How many people had applied, and how many had viewed the job, when the page was read. */
+  applyCount?: number;
+  viewCount?: number;
+  employmentType?: string;
+  /** Where the work is done (office, home, hybrid), as the job page words it. */
+  workMode?: string;
+  role?: string;
+  industry?: string;
+  functionalArea?: string;
+  /** The start of the job description as plain text: tags stripped, whitespace collapsed, at most 600 characters. */
+  descriptionExcerpt?: string;
+  /** The employer's logo, an https address. */
+  logoUrl?: string;
 }
 
 export interface SearchFilters {

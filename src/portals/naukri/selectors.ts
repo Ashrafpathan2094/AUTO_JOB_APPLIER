@@ -18,6 +18,12 @@ export const NAUKRI_URLS = {
   /** Substring that every Naukri job API request URL contains. The spike filters on it. */
   apiPathPrefix: '/jobapi/',
   /**
+   * Path of the reply a job page loads for its own details, followed by the job id (confirmed 2026-10-30). Its JSON holds
+   * jobDetails with keySkills ({ preferred, other }, each a list of { label }), salaryDetail.label, experienceText, vacancy,
+   * applyCount, viewCount, employmentType, wfhLabel, jobRole, industry, functionalArea and description (HTML).
+   */
+  jobApiPath: '/jobapi/v4/job/',
+  /**
    * Path of the page the browser lands on once an application is in, with or without a questionnaire; it reads
    * 'Applied to "<title>"' (confirmed on ten live applications, 2026-10-30).
    */
