@@ -52,8 +52,10 @@ export const NAUKRI_API = {
    */
   historyDescription: '/cloudgateway-apply/whtma-services/v0/applyapi/v3/history-description',
   /**
-   * How often the profile came up in recruiters' searches, and for which keywords; query days (7 or 90), and
-   * totalAppearances=1 for 7. The reply holds a searchAppearanceTimeline.
+   * How often the profile came up in recruiters' searches, and for which keywords; query days (7 or 90) and
+   * totalAppearances=1 (confirmed 2026-10-30). The reply holds searchAppearanceTimeline, dayWiseSearchAppearance (the
+   * window's own total), percentageChange (against the window before), searchKeyWords, and totalSearchAppearances and
+   * recruiterActions, which are 90-day figures whatever `days` says and come back 0 unless totalAppearances=1 is passed.
    */
   searchImpressions: '/cloudgateway-apply/profile-performance/v0/jobseeker/self/search-impressions',
   /** How the applications of the last `days` days match their jobs; query days. */

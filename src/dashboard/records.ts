@@ -118,9 +118,11 @@ export function isPerformanceSnapshot(value: unknown): value is PerformanceSnaps
     isDateString(value.syncedAt) &&
     isObject(value.searchAppearances7d) &&
     isFiniteNumber(value.searchAppearances7d.total) &&
+    isOptional(value.searchAppearances7d.changePercent, isFiniteNumber) &&
     isCountedList('day')(value.searchAppearances7d.byDay) &&
     isObject(value.searchAppearances90d) &&
     isFiniteNumber(value.searchAppearances90d.total) &&
+    isOptional(value.searchAppearances90d.changePercent, isFiniteNumber) &&
     isCountedList('month')(value.searchAppearances90d.byMonth) &&
     isOptional(value.recruiterActions90d, isFiniteNumber) &&
     isCountedList('keyword')(value.searchedKeywords) &&

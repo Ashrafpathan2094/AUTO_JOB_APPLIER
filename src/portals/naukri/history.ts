@@ -8,13 +8,13 @@ import { sameStatuses, type NaukriStatusStore } from '../../storage/naukri-statu
 import type { PerformanceStore } from '../../storage/performance-store';
 import type { SyncSummary } from '../portal';
 import {
-  firstPositive,
   hasRecruiterAction,
   newestStatus,
   parseHistoryDescription,
   parseHistoryPage,
   parseImpressions,
   parseMatchScore,
+  positive,
   rankKeywords,
   sumOf,
   type HistoryDescription,
@@ -197,12 +197,17 @@ const holdsNothing = (details: HistoryDescription): boolean =>
  */
 async function recordPerformance(call: ApiCall, syncedAt: string, deps: SyncDeps): Promise<boolean> {
   const { log } = deps;
+  // Both calls pass totalAppearances=1: without it Naukri leaves totalSearchAppearances and recruiterActions at 0.
   const week = await call(
     NAUKRI_API.searchImpressions,
     { days: '7', totalAppearances: '1' },
     'the search appearances of 7 days',
   );
-  const quarter = await call(NAUKRI_API.searchImpressions, { days: '90' }, 'the search appearances of 90 days');
+  const quarter = await call(
+    NAUKRI_API.searchImpressions,
+    { days: '90', totalAppearances: '1' },
+    'the search appearances of 90 days',
+  );
   const scores = await call(NAUKRI_API.applyMatchScore, { days: '90' }, 'the match scores of 90 days');
   const unreadable = (what: string, body: unknown) =>
     log.warn(`naukri sync: the reply with ${what} held nothing that could be read (${describeKeys(body)})`);
@@ -217,23 +222,32 @@ async function recordPerformance(call: ApiCall, syncedAt: string, deps: SyncDeps
   const matchScore90d = scores === undefined ? undefined : parseMatchScore(scores);
   if (scores !== undefined && matchScore90d === undefined) unreadable('the match scores', scores);
 
-  // The totals each reply states (totalSearchAppearances, recruiterActions). A live sync on 2026-10-30 recorded 0 for the
-  // 90-day figures although Naukri's own were 2919 and 61, so a total that is zero or missing in its own reply does not beat
-  // a positive one from the other reply, and the 7-day total falls back to the days the reply lists.
-  const searches7d = firstPositive(weekly.stated, sumOf(weekly.timeline)) ?? 0;
-  const searches90d = firstPositive(quarterly.stated, weekly.stated, sumOf(quarterly.timeline)) ?? 0;
-  const recruiterActions90d = firstPositive(quarterly.recruiterActions, weekly.recruiterActions);
-  if (quarterly.stated !== searches90d || quarterly.recruiterActions !== recruiterActions90d) {
-    log.debug(
-      `naukri sync: the 90-day reply stated ${quarterly.stated ?? 'no'} search appearances and ${quarterly.recruiterActions ?? 'no'} ` +
-        `recruiter actions, recording ${searches90d} and ${recruiterActions90d ?? 'none'}`,
-    );
+  // What the search-impressions reply holds (seen live on 2026-10-30, for 7 and for 90 days):
+  // - dayWiseSearchAppearance is the window's own total, and equals the sum of its timeline. 7 days gave 67, 90 days 2919.
+  // - totalSearchAppearances and recruiterActions are 90-day figures (2919 and 61) whatever `days` says, and Naukri fills them
+  //   only when the call passes totalAppearances=1; without it both come back 0. So both calls pass it.
+  // - percentageChange is how the window compares with the one before it (76 for the 7 days, 65 for the 90).
+  // Each window's total is therefore its own dayWiseSearchAppearance, and never totalSearchAppearances, which would give the
+  // 7 days the 90-day figure. Where a reply lacks its dayWiseSearchAppearance the total comes from the timeline's sum, and for
+  // the 90 days from a totalSearchAppearances above zero first.
+  const searches7d = weekly.windowTotal ?? sumOf(weekly.timeline);
+  const searches90d =
+    quarterly.windowTotal ?? positive(quarterly.total90d) ?? positive(weekly.total90d) ?? sumOf(quarterly.timeline);
+  const recruiterActions90d =
+    positive(quarterly.recruiterActions) ?? positive(weekly.recruiterActions) ?? quarterly.recruiterActions ?? weekly.recruiterActions;
+  if (weekly.windowTotal === undefined || quarterly.windowTotal === undefined) {
+    log.debug('naukri sync: a search-impressions reply had no dayWiseSearchAppearance, so its total comes from other fields');
   }
   const snapshot: PerformanceSnapshot = {
     syncedAt,
-    searchAppearances7d: { total: searches7d, byDay: weekly.timeline.map(({ label, count }) => ({ day: label, count })) },
+    searchAppearances7d: {
+      total: searches7d,
+      changePercent: weekly.changePercent,
+      byDay: weekly.timeline.map(({ label, count }) => ({ day: label, count })),
+    },
     searchAppearances90d: {
       total: searches90d,
+      changePercent: quarterly.changePercent,
       byMonth: quarterly.timeline.map(({ label, count }) => ({ month: label, count })),
     },
     recruiterActions90d,

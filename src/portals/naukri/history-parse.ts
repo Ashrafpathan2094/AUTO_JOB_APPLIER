@@ -4,13 +4,15 @@ import type { NaukriStatusEntry, NaukriStatusSnapshot, PerformanceSnapshot } fro
 // Readers for the replies of Naukri's account API (see NAUKRI_API). They take the parsed JSON and never throw: a field that
 // is missing or not what it should be is left out. The field names of the applications list, of the details reply
 // (totalApplicants, and matchingResults with applyMatchScore and an Industry, Experience, functionalArea, keySkills,
-// earlyApplicant, and Location flag each), of the search appearance reply (searchAppearanceTimeline, totalSearchAppearances,
-// recruiterActions, searchKeyWords), and of the match score reply (totalApplies, completeMatch, highMatch, mediumMatch,
-// lowMatch, and relevantFieldMatch, each a { count, percent }) were seen live on 2026-10-30. Where a reply may differ, the
-// readers look for a field by name, in any case, wherever it sits, and the sync logs a reply's key names (never its values)
-// when it cannot read one.
+// earlyApplicant, and Location part, each an object with its own userMatching flag), of the search appearance reply
+// (searchAppearanceTimeline, dayWiseSearchAppearance, totalSearchAppearances, recruiterActions, percentageChange,
+// searchKeyWords), and of the match score reply (totalApplies, completeMatch, highMatch, mediumMatch, lowMatch, and
+// relevantFieldMatch, each a { count, percent }) were seen live on 2026-10-30. Where a reply may differ, the readers look
+// for a field by name, in any case, wherever it sits, and the sync logs a reply's key names (never its values) when it
+// cannot read one.
 
-const MAX_LABELLED = 500;
+/** The most entries read from one list or map of counts. One reply listed 593 searched keywords, so this is well above that. */
+const MAX_LABELLED = 5000;
 const MAX_LABEL_CHARS = 100;
 const MAX_KEYWORDS = 100;
 
@@ -267,51 +269,49 @@ function totalOf(value: unknown): number | undefined {
 const isNumericLabel = (label: string): boolean => /^\d+(?:[.,]\d+)*$/.test(label.trim());
 
 export interface Impressions {
-  /** Times the profile came up in searches, as the reply itself states it. Undefined when the reply states no total. */
-  stated?: number;
+  /** The window's own total (`dayWiseSearchAppearance`), which equals the sum of its timeline. */
+  windowTotal?: number;
+  /**
+   * `totalSearchAppearances`, the 90-day total whatever `days` the call asked for. Naukri fills it only when the call passes
+   * totalAppearances=1; without that it comes back 0.
+   */
+  total90d?: number;
   /** Per day or per month, in the order the reply gave them. */
   timeline: LabelledCount[];
-  /** What recruiters did with the profile, as the reply states it, when it says. */
+  /** What recruiters did with the profile over 90 days (`recruiterActions`): like `total90d`, filled only with totalAppearances=1. */
   recruiterActions?: number;
+  /** How the window compares with the one before it (`percentageChange`), in percent; negative when it fell. */
+  changePercent?: number;
   /** The words searched, with how often, when the reply lists them. Entries whose word is only digits are left out. */
   keywords: LabelledCount[];
 }
 
-const TOTAL_APPEARANCE_KEYS = [/^totalsearchappearances?$/i, /^totalappearances?$/i, /^searchappearances?(count)?$/i];
-
 /** The numbers of a timeline added up. */
 export const sumOf = (timeline: LabelledCount[]): number => timeline.reduce((sum, entry) => sum + entry.count, 0);
 
-/**
- * Of the figures given, the first that is more than zero; when none is, the first that is a number at all. A reply that
- * states a total of zero beside figures that say otherwise has not given its real total, so zero never beats a positive
- * figure from another source.
- */
-export function firstPositive(...figures: Array<number | undefined>): number | undefined {
-  return figures.find((figure) => figure !== undefined && figure > 0) ?? figures.find((figure) => figure !== undefined);
-}
+/** The figure when it is more than zero. A zero is also how Naukri answers a figure it was not asked to fill in. */
+export const positive = (figure: number | undefined): number | undefined => (figure !== undefined && figure > 0 ? figure : undefined);
 
 /**
- * Reads a `search-impressions` reply: the timeline under `searchAppearanceTimeline`, the total it states
- * (`totalSearchAppearances`), the recruiter actions (`recruiterActions`), and the searched keywords (`searchKeyWords`, where
- * Naukri also lists purely numeric keys, which are dropped). Undefined when the reply holds neither a timeline nor a total,
- * which is not a reply this reader knows.
+ * Reads a `search-impressions` reply (the fields were seen live on 2026-10-30): the timeline under
+ * `searchAppearanceTimeline`, the window's own total (`dayWiseSearchAppearance`), the 90-day total and the recruiter actions
+ * (`totalSearchAppearances`, `recruiterActions`), the change against the window before (`percentageChange`), and the
+ * searched keywords (`searchKeyWords`, where Naukri also lists purely numeric keys, which are dropped). Undefined when the
+ * reply holds no timeline and no total, which is not a reply this reader knows.
  */
 export function parseImpressions(body: unknown): Impressions | undefined {
   const timeline = labelledCounts(
     findByKey(body, /^searchappearancetimeline$/i, containerOf) ?? findByKey(body, /^timeline$/i, containerOf),
   );
-  let stated: number | undefined;
-  for (const key of TOTAL_APPEARANCE_KEYS) {
-    stated = findByKey(body, key, totalOf);
-    if (stated !== undefined) break;
-  }
-  stated ??= findByKey(body, /^(total|count)$/i, numberOf, 0);
-  if (stated === undefined && timeline.length === 0) return undefined;
+  const windowTotal = findByKey(body, /^daywisesearchappearances?$/i, totalOf);
+  const total90d = findByKey(body, /^totalsearchappearances?$/i, totalOf);
+  if (windowTotal === undefined && total90d === undefined && timeline.length === 0) return undefined;
   return {
-    stated,
+    windowTotal,
+    total90d,
     timeline,
     recruiterActions: findByKey(body, /^(total)?recruiteractions?(count)?$/i, totalOf),
+    changePercent: findByKey(body, /^percentagechange$/i, percentOf),
     keywords: labelledCounts(findByKey(body, /keywords?$/i, containerOf)).filter((entry) => !isNumericLabel(entry.label)),
   };
 }
