@@ -65,8 +65,13 @@ export interface DashboardDeps {
 
 // Sent with a page only. Nothing from another origin loads and no inline script runs, even if page data were ever
 // rendered as markup. The page's own scripts and stylesheets are same-origin, and the page sets sizes through the CSSOM,
-// which this policy allows. A drawing opened by itself gets the same policy, since a drawing can carry script.
-const PAGE_HEADERS: OutgoingHttpHeaders = { 'content-security-policy': "default-src 'self'" };
+// which this policy allows. A drawing opened by itself gets the same policy, since a drawing can carry script. No site may
+// put the page in a frame (default-src does not cover that, so frame-ancestors and the older header say it): inside a
+// frame every request is same-origin, and the host and write guards would let a hidden overlay steer clicks onto its buttons.
+const PAGE_HEADERS: OutgoingHttpHeaders = {
+  'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+  'x-frame-options': 'DENY',
+};
 
 // A Map, not an object literal: a plain object would answer a lookup such as "__proto__" with an inherited value.
 const STATIC_TYPES = new Map<string, { type: string; headers?: OutgoingHttpHeaders }>([
