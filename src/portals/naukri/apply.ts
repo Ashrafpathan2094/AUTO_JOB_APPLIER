@@ -32,6 +32,8 @@ export interface ApplyOptions {
   answer: QuestionAnswerer;
   dryRun: boolean;
   screenshotDir: string;
+  /** Folder for copies of the questionnaire drawer when it shows a widget kind not yet proven live. Optional. */
+  captureDir?: string;
   runId: string;
   log?: Logger;
   stepTimeoutMs?: number;
@@ -151,6 +153,7 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       dryRun: options.dryRun,
       stepTimeoutMs: options.stepTimeoutMs,
       log: options.log,
+      captureDir: options.captureDir,
     });
     let outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), submitAttempted: true };
     if (outcome.status === 'failed' && outcome.reason === 'no_outcome' && (await confirmAppliedAfterReload(page, job, options))) {

@@ -23,8 +23,12 @@ export interface NaukriPortalDeps {
 }
 
 /** Where the Naukri portal keeps its browser profile and failure screenshots. The login commands use the same profile. */
-export function naukriPaths(dataDir: string): { userDataDir: string; screenshotDir: string } {
-  return { userDataDir: join(dataDir, 'browser-profile'), screenshotDir: join(dataDir, 'screenshots') };
+export function naukriPaths(dataDir: string): { userDataDir: string; screenshotDir: string; captureDir: string } {
+  return {
+    userDataDir: join(dataDir, 'browser-profile'),
+    screenshotDir: join(dataDir, 'screenshots'),
+    captureDir: join(dataDir, 'drawer-captures'),
+  };
 }
 
 /** Marks the outcome as a submit attempt when Apply was clicked in an earlier try at the same job. */
@@ -88,6 +92,7 @@ export class NaukriPortal implements Portal {
       answer,
       dryRun: this.deps.config.run.dryRun,
       screenshotDir: this.paths.screenshotDir,
+      captureDir: this.paths.captureDir,
       runId: run.runId,
       log: this.deps.log,
       // The link is trusted, but a redirect can still land off naukri.com: such a page is skipped before any click.
@@ -132,11 +137,29 @@ export class NaukriPortal implements Portal {
     else await this.ensureLoggedIn();
   }
 
-  /** Passes on only the jobs whose link is an https naukri.com address. */
+  /**
+   * Passes on only the jobs whose link is an https naukri.com address and that are applied to on Naukri itself. The search
+   * API says which jobs send the applicant to the company's own site (confirmed on 35 live jobs, 2026-10-30), and those
+   * are left out here, before any page is visited. Jobs read from result cards carry no such flag and are judged on their
+   * page instead.
+   */
   private async *trustedJobs(jobs: AsyncIterable<JobRef>): AsyncGenerator<JobRef> {
-    for await (const job of jobs) {
-      if (isNaukriJobUrl(job.url)) yield job;
-      else this.deps.log.debug(`naukri: dropped job ${job.id}, its link is not an https naukri.com address`);
+    let companySite = 0;
+    try {
+      for await (const job of jobs) {
+        if (!isNaukriJobUrl(job.url)) {
+          this.deps.log.debug(`naukri: dropped job ${job.id}, its link is not an https naukri.com address`);
+          continue;
+        }
+        if (job.applyType === 'company_site') {
+          companySite += 1;
+          this.deps.log.debug(`naukri: left out job ${job.id}, it is applied to on the company site`);
+          continue;
+        }
+        yield job;
+      }
+    } finally {
+      if (companySite > 0) this.deps.log.info(`naukri: left out ${companySite} jobs that are applied to on the company site`);
     }
   }
 

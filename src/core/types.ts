@@ -10,6 +10,8 @@ export interface JobRef {
   postedAt?: string;
   experience?: string;
   salary?: string;
+  /** Where the application happens: on the portal itself, or on the company's own site. Unknown when the source does not say. */
+  applyType?: 'portal' | 'company_site';
 }
 
 export interface SearchFilters {

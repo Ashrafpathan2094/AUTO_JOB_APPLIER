@@ -57,6 +57,8 @@ interface SearchApiJob {
   jdURL?: string;
   placeholders?: Array<{ type?: string; label?: string }>;
   createdDate?: number;
+  /** True when the job is applied to on the company's own site (confirmed against 35 live jobs on 2026-10-30). */
+  companyApplyJob?: boolean;
 }
 
 /** Resolves a job href against the Naukri home page. Returns undefined when the href cannot be parsed. */
@@ -139,6 +141,7 @@ export function parseSearchApiResponse(body: unknown): JobRef[] {
       experience: placeholder('experience'),
       salary: placeholder('salary'),
       postedAt: isoDate(raw.createdDate),
+      applyType: raw.companyApplyJob === true ? 'company_site' : raw.companyApplyJob === false ? 'portal' : undefined,
     });
   }
   return jobs;

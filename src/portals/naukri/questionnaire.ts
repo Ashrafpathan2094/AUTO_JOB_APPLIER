@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { ElementHandle, Locator, Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
@@ -46,6 +48,8 @@ export interface QuestionnaireOptions {
   /** How long each wait may take: for the drawer to mount, for a question to show, and for the drawer to react to a submit. */
   stepTimeoutMs?: number;
   log?: Logger;
+  /** Folder for copies of the drawer when it shows a widget kind no live application has proven yet; nothing is saved without it. */
+  captureDir?: string;
 }
 
 /** The most questions answered for one job. A drawer that keeps asking past this is not going to finish. */
@@ -345,6 +349,26 @@ async function waitForDrawer(page: Page, timeoutMs: number): Promise<'success' |
 type QuestionWait = { kind: 'question'; read: DrawerRead } | { kind: 'success' } | { kind: 'closed' } | { kind: 'timeout' };
 
 /** One line for the debug log: the read's type, text, and options. */
+/** Widget kinds that live applications have proven (2026-10-30). The drawer is saved to disk when another kind is met. */
+const PROVEN_WIDGETS: ReadonlySet<Widget> = new Set<Widget>(['radio', 'text']);
+
+/**
+ * Saves the drawer's HTML when its question uses a widget kind not yet proven live, so the real markup can be studied and
+ * the selectors corrected. The file name carries the job id, the question's position, and the widget kind.
+ */
+async function captureUnprovenWidget(page: Page, read: DrawerRead, options: QuestionnaireOptions, position: number): Promise<void> {
+  if (!options.captureDir || PROVEN_WIDGETS.has(read.widget)) return;
+  try {
+    const html = await drawer(page).evaluate((el) => el.outerHTML);
+    await mkdir(options.captureDir, { recursive: true });
+    const name = `${options.job.id.replace(/[^A-Za-z0-9_-]/g, '_')}-${position}-${read.widget}.html`;
+    await writeFile(join(options.captureDir, name), html, 'utf8');
+    options.log?.info(`naukri: saved the drawer of a ${read.widget} question to ${join(options.captureDir, name)} for inspection`);
+  } catch (err) {
+    options.log?.debug(`naukri: could not save the drawer (${describeFailure(err)})`);
+  }
+}
+
 function describeRead(read: DrawerRead): string {
   const { type, text, options } = read.question;
   return `${type}: ${text}${options ? ` [${options.join(' | ')}]` : ''}`;
@@ -497,6 +521,7 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
         return { end: 'timeout', qa };
       }
       options.log?.debug(`naukri: question (${read.question.type}): ${read.question.text}`);
+      await captureUnprovenWidget(page, read, options, qa.length + 1);
       const result = await options.answer(read.question, { job: options.job });
       if (result.kind === 'skip_job') return { end: 'skip_job', qa };
       if (result.kind === 'stop_run') return { end: 'stop_run', qa };
