@@ -8,6 +8,7 @@
   },
   "scripts": {
     "apply": "tsx src/cli.ts apply",
+    "sync": "tsx src/cli.ts sync",
     "dashboard": "tsx src/cli.ts dashboard",
     "check-login": "tsx src/cli.ts check-login",
     "test-ai": "tsx src/cli.ts test-ai",

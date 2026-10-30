@@ -1,0 +1,66 @@
+import { loadConfig, type Config } from '../config/env';
+import { createLogger, type Logger } from '../core/logger';
+import { stripTerminalControls } from '../core/terminal-text';
+import { syncNaukri } from '../portals/naukri/history';
+import { naukriPaths, naukriSyncStores } from '../portals/naukri/naukri-portal';
+import { ensureLoggedIn, launchNaukri } from '../portals/naukri/session';
+import type { SyncSummary } from '../portals/portal';
+import { createTerminalPrompt, waitForEnter } from '../runner/pause';
+import { warnIfHeadless } from './headless-warning';
+
+/**
+ * Opens the saved browser, makes sure it is logged in to Naukri (asking at the terminal when it is not), and pulls Naukri's
+ * own status for every application and how the profile is doing. The browser is always closed. Naukri refuses headless
+ * browsers, so a window opens for as long as the sync takes.
+ */
+export async function runSync(config: Config, log: Logger): Promise<SyncSummary> {
+  warnIfHeadless(config.run.headless, log);
+  const { context, page } = await launchNaukri({
+    userDataDir: naukriPaths(config.run.dataDir).userDataDir,
+    headless: config.run.headless,
+  });
+  try {
+    const prompt = createTerminalPrompt();
+    await ensureLoggedIn(page, {
+      email: config.naukri.email,
+      password: config.naukri.password,
+      waitForEnter: (message) => waitForEnter(message, prompt),
+      log,
+    });
+    return await syncNaukri(page, { ...naukriSyncStores(config.run.dataDir, log), log });
+  } finally {
+    await context.close();
+  }
+}
+
+/** Text from Naukri on one line, with terminal controls removed, so it cannot move the cursor or break the layout. */
+function oneLine(text: string | undefined): string {
+  return stripTerminalControls(text ?? 'none').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * What a sync found, as lines to show: the counts, then one line for each application whose status changed since the
+ * last sync, then whether the profile's performance was recorded.
+ */
+export function syncSummaryLines(summary: SyncSummary): string[] {
+  const { applications, recruiterActions, changed } = summary;
+  const head =
+    `Naukri knows ${applications} application${applications === 1 ? '' : 's'}; recruiter actions on ${recruiterActions}; ` +
+    `${changed.length} status change${changed.length === 1 ? '' : 's'} since the last sync`;
+  const lines = [changed.length > 0 ? `${head}:` : head];
+  for (const change of changed) {
+    lines.push(`  ${oneLine(change.title)} at ${oneLine(change.company)}: ${oneLine(change.from)} -> ${oneLine(change.to)}`);
+  }
+  lines.push(summary.performance ? 'Profile performance recorded.' : 'Profile performance not recorded (see the warnings above).');
+  return lines;
+}
+
+/** The sync reads the saved login and the data folder only, so search keywords and AI settings are not required of it. */
+export async function run(): Promise<number> {
+  const config = loadConfig({ requireAi: false, requireKeywords: false });
+  const log = createLogger(config.run.logLevel);
+  const summary = await runSync(config, log);
+  console.log('');
+  for (const line of syncSummaryLines(summary)) console.log(line);
+  return 0;
+}

@@ -39,6 +39,8 @@ export interface Config {
     minDelayMs: number;
     maxDelayMs: number;
     maxConsecutiveFailures: number;
+    /** Whether a live run ends by pulling Naukri's own status for every application (SYNC_AFTER_RUN). */
+    syncAfterRun: boolean;
     dataDir: string;
     logLevel: LogLevel;
   };
@@ -134,6 +136,7 @@ function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean
     MIN_DELAY_MS: intOr(4000),
     MAX_DELAY_MS: intOr(12000),
     MAX_CONSECUTIVE_FAILURES: intOr(5),
+    SYNC_AFTER_RUN: boolOr(true),
     DATA_DIR: stringOr('./data'),
     LOG_LEVEL: z.preprocess(blankToUndefined, z.enum(['debug', 'info', 'warn', 'error']).default('info')),
     AI_PROVIDERS: z.preprocess(blankToUndefined, z.string().default(DEFAULT_AI_PROVIDERS)).refine(
@@ -230,6 +233,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       minDelayMs: e.MIN_DELAY_MS,
       maxDelayMs: e.MAX_DELAY_MS,
       maxConsecutiveFailures: e.MAX_CONSECUTIVE_FAILURES,
+      syncAfterRun: e.SYNC_AFTER_RUN,
       dataDir: e.DATA_DIR,
       logLevel: e.LOG_LEVEL,
     },

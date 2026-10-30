@@ -10,6 +10,7 @@ import { RuleAnswerer } from '../answering/rule-answerer';
 import type { Answerer } from '../answering/types';
 import { loadConfig, type Config } from '../config/env';
 import { loadProfile, renderProfileForPrompt, type Profile } from '../config/profile';
+import { describeFailure } from '../core/failure-text';
 import { createLogger, type Logger } from '../core/logger';
 import { CHOICE_TYPES, type QuestionAnswerer } from '../core/types';
 import { NaukriPortal } from '../portals/naukri/naukri-portal';
@@ -19,6 +20,7 @@ import { ApplicationStore } from '../storage/application-store';
 import { QaStore } from '../storage/qa-store';
 import { RunStore } from '../storage/run-store';
 import { warnIfHeadless } from './headless-warning';
+import { syncSummaryLines } from './sync';
 
 /**
  * The answerer the portal calls for each question. A choice question with no options cannot be filled, so it is reported
@@ -107,6 +109,17 @@ export async function run(): Promise<void> {
     shouldStop: () => interrupted,
     // A rejected answer must not be replayed from the cache for the next job that asks the same question.
     onRejectedAnswer: (question) => cache.forget(question.key),
+    // Naukri's own word on every application, pulled while the browser is still open. A dry run has submitted nothing, and an
+    // interrupt means the person asked to stop, so neither syncs. A failure is a warning and never changes the outcome.
+    afterRun: async (finishing) => {
+      if (!config.run.syncAfterRun || config.run.dryRun || interrupted || !finishing.syncStatuses) return;
+      log.info('syncing what Naukri says about your applications (SYNC_AFTER_RUN=false turns this off)');
+      try {
+        for (const line of syncSummaryLines(await finishing.syncStatuses())) log.info(line);
+      } catch (err) {
+        log.warn(`naukri: the status sync failed (${describeFailure(err)}), npm run sync tries it again`);
+      }
+    },
   });
   console.log('');
   console.log(`Run ${summary.runId}${config.run.dryRun ? ' (dry run)' : ''}: applied ${summary.applied}, skipped ${summary.skipped}, failed ${summary.failed}`);

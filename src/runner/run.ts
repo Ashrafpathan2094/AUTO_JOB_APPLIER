@@ -28,6 +28,12 @@ export interface RunDeps {
    * to drop that answer from the in-run answer cache, so the question is asked again instead of replayed.
    */
   onRejectedAnswer?: (question: Question) => void;
+  /**
+   * Awaited once the search has ended (by a cap, an interruption, or running out of jobs), while the portal is still open and
+   * before it is closed: the place for work that needs the browser, such as syncing statuses. It is not called when the run
+   * ends with an error, and an error it throws is logged and never turns the run into a failure.
+   */
+  afterRun?: (portal: Portal) => Promise<void>;
 }
 
 export interface RunSummary {
@@ -269,6 +275,14 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       if (!excluded) await wait(randomDelayMs(config.run.minDelayMs, config.run.maxDelayMs));
     }
     endedAt = now();
+    if (deps.afterRun) {
+      try {
+        await deps.afterRun(portal);
+      } catch (err) {
+        // The run is over and on record. What is done after it must not turn it into a failure.
+        log.warn(`run ${runId}: the step after the run failed (${describeFailure(err)})`);
+      }
+    }
   } catch (err) {
     // However the run ends, its line says why. The error goes on up, to be reported as before.
     failure = `error: ${describeFailure(err)}`;

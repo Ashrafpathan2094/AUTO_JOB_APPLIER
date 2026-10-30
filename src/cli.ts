@@ -7,6 +7,7 @@ const COMMANDS: Record<string, () => Promise<CommandModule>> = {
   apply: () => import('./commands/apply'),
   'check-login': () => import('./commands/check-login'),
   dashboard: () => import('./commands/dashboard'),
+  sync: () => import('./commands/sync'),
   'test-ai': () => import('./commands/test-ai'),
 };
 
