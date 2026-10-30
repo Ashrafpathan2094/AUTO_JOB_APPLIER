@@ -16,6 +16,7 @@ import { CHOICE_TYPES, type QuestionAnswerer } from '../core/types';
 import { NaukriPortal } from '../portals/naukri/naukri-portal';
 import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pause';
 import { runApply } from '../runner/run';
+import { AnnotationStore, flaggedAnswerPairs } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
 import { QaStore } from '../storage/qa-store';
 import { RunStore } from '../storage/run-store';
@@ -74,6 +75,7 @@ export async function run(): Promise<void> {
   const applications = new ApplicationStore(join(dataDir, 'applications.jsonl'), log);
   const qaStore = new QaStore(join(dataDir, 'qa-log.jsonl'), log);
   const runs = new RunStore(join(dataDir, 'runs.jsonl'), log);
+  const annotations = new AnnotationStore(join(dataDir, 'annotations.jsonl'), log);
 
   const chain = new ProviderChain(
     config.ai.providers,
@@ -84,7 +86,10 @@ export async function run(): Promise<void> {
   await chain.init();
 
   const prompt = createTerminalPrompt();
-  const cache = new CacheAnswerer(await qaStore.latestByKey(), config.ai.minConfidence);
+  // Answers the owner flagged as wrong on the dashboard stay out of the cache, so the question is asked again.
+  const flagged = flaggedAnswerPairs(await annotations.latestByJob());
+  if (flagged.size > 0) log.info(`${flagged.size} answers you flagged as wrong are kept out of the answer cache`);
+  const cache = new CacheAnswerer(await qaStore.latestByKey(flagged), config.ai.minConfidence, await qaStore.flaggedAnswers(flagged));
   const service = new AnswerService(buildAnswerTiers({ config, profile, chain, cache, prompt, log }), log);
   const answer = buildAnswerer(service.answer, cache, log);
 

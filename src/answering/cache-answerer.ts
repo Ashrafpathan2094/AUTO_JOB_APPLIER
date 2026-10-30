@@ -1,17 +1,23 @@
-import { normalizeText } from '../core/question-key';
+import { answerFingerprint, normalizeText } from '../core/question-key';
 import { CHOICE_TYPES, type Answer, type AnswerContext, type AnswerResult, type QaRecord, type Question } from '../core/types';
 import type { Answerer } from './types';
 
 export class CacheAnswerer implements Answerer {
   readonly name = 'cache';
 
+  /**
+   * `flagged` holds, by question key, what the answers the owner flagged as wrong said (see `flaggedContents`). An answer
+   * that says the same is never remembered, so an AI that gives the same wrong answer again does not put it back.
+   */
   constructor(
     private readonly latestByKey: Map<string, QaRecord>,
     private readonly minConfidence: number,
+    private readonly flagged: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
   ) {}
 
   remember(question: Question, answer: Answer): void {
     if (answer.source === 'cache') return;
+    if (this.flagged.get(question.key)?.has(answerFingerprint(question, answer))) return;
     this.latestByKey.set(question.key, {
       applicationId: '',
       runId: '',
