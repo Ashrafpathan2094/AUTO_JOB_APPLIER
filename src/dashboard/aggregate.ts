@@ -1754,22 +1754,64 @@ export interface Visibility {
   missingKeywords: Array<{ keyword: string; count: number }>;
 }
 
-/** A skill or keyword with case, spacing, and punctuation (other than + and #) left out, so "Node.js" and "node js" agree. */
-const keywordForm = (text: string): string => text.toLowerCase().replace(/[^a-z0-9+#]/g, '');
+/** What the profile says about itself, for telling which searched keywords it already covers. */
+export interface ProfileTerms {
+  /** The skills the profile lists. These, and only these, go out in the response. */
+  skills: string[];
+  /**
+   * The profile's own title and the first sentence of its summary. Their words count as covered (a full stack developer
+   * is not missing "full stack developer"); none of it goes out in the response.
+   */
+  headlines: string[];
+}
+
+/**
+ * A skill or keyword with its spelling variants folded together: lower case, everything but letters and digits dropped, then
+ * trailing digits, a trailing "js", and a trailing "s" dropped. So "React.js", "ReactJS", and "react" agree, and so do "Node.js"
+ * and "node", "REST APIs" and "Rest Api", "HTML5" and "Html", "CSS3" and "Css". C++ and C# are told apart from C first, and a
+ * form that would come out empty ("js") stays as it was.
+ */
+export function keywordForm(text: string): string {
+  const letters = text.toLowerCase().replace(/c\+\+/g, 'cpp').replace(/c#/g, 'csharp').replace(/[^a-z0-9]/g, '');
+  const folded = letters.replace(/\d+$/, '').replace(/js$/, '').replace(/s$/, '');
+  return folded === '' ? letters : folded;
+}
+
+const MAX_PHRASE_WORDS = 5;
+const MAX_HEADLINE_WORDS = 40;
+
+/** The form of every run of up to five consecutive words of a phrase, the run joined into one word: "full", "fullstack", ... */
+function phraseForms(phrase: string): string[] {
+  const words = phrase
+    .split(/[^A-Za-z0-9+#]+/)
+    .filter((word) => word !== '')
+    .slice(0, MAX_HEADLINE_WORDS);
+  const forms: string[] = [];
+  for (let start = 0; start < words.length; start += 1) {
+    for (let end = start + 1; end <= Math.min(words.length, start + MAX_PHRASE_WORDS); end += 1) {
+      forms.push(keywordForm(words.slice(start, end).join('')));
+    }
+  }
+  return forms;
+}
 
 const TOP_KEYWORDS = 25;
 
-export function buildVisibility(
-  performance: readonly PerformanceSnapshot[],
-  profileSkills: readonly string[],
-): Visibility {
+/**
+ * The newest performance snapshot and the one before it, the profile's skills, and which of the most searched keywords the
+ * profile does not cover. A keyword is covered when its form (see `keywordForm`) is the form of a skill, or of a run of words in
+ * the profile's title or headline, so "React" and "REST API" match "React.js" and "REST APIs", and "full stack" matches a
+ * "Full Stack Developer" title.
+ */
+export function buildVisibility(performance: readonly PerformanceSnapshot[], profile: ProfileTerms): Visibility {
   const latest = performance.at(-1) ?? null;
-  const known = new Set(profileSkills.map(keywordForm));
+  const known = new Set(profile.skills.map(keywordForm));
+  for (const headline of profile.headlines) for (const form of phraseForms(headline)) known.add(form);
   const top = [...(latest?.searchedKeywords ?? [])].sort((a, b) => b.count - a.count).slice(0, TOP_KEYWORDS);
   return {
     latest,
     previous: performance.at(-2) ?? null,
-    profileSkills: [...profileSkills],
+    profileSkills: [...profile.skills],
     missingKeywords: top.filter(({ keyword }) => !known.has(keywordForm(keyword))),
   };
 }

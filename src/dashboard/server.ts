@@ -9,6 +9,7 @@ import type { NaukriStatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
+import type { ProfileTerms } from './aggregate';
 import { isAllowedRequest } from './request-guard';
 import { ROUTES } from './routes';
 import type { SyncRunner } from './sync-runner';
@@ -47,8 +48,11 @@ export interface DashboardDeps {
   /** The data folder: screenshots are served from its `screenshots` folder, and the run state file is read from it. */
   dataDir: string;
   settings: DashboardSettings;
-  /** The skills the profile lists, or none when the profile cannot be read. Nothing else of the profile leaves the loader. */
-  profileSkills: () => string[];
+  /**
+   * What the profile says of itself, or nothing when it cannot be read: its skills (which the visibility route returns) and its
+   * title and headline (which only decide which searched keywords it covers). Nothing else of the profile leaves the loader.
+   */
+  profile: () => ProfileTerms;
   /** Runs the Naukri sync in this process, one at a time. */
   sync: Pick<SyncRunner, 'start' | 'status'>;
   version: string;

@@ -8,6 +8,7 @@ import { listConfiguredProviders, loadConfig, type Config, type ConfigOptions } 
 import { loadProfile } from '../config/profile';
 import { isRecord } from '../core/json-fields';
 import { createLogger, type Logger } from '../core/logger';
+import type { ProfileTerms } from '../dashboard/aggregate';
 import { createDashboardServer, type DashboardDeps, type DashboardSettings } from '../dashboard/server';
 import { SyncRunner } from '../dashboard/sync-runner';
 import { AnnotationStore } from '../storage/annotation-store';
@@ -44,16 +45,27 @@ export function dashboardSettings(config: Config, env: NodeJS.ProcessEnv = proce
 }
 
 const MAX_PROFILE_SKILLS = 200;
+const MAX_HEADLINE_CHARS = 200;
 
-/** Reads the skills the profile lists each time it is asked, and nothing else of it. A profile that cannot be read gives none. */
-function profileSkillsReader(profilePath: string, log: Logger): () => string[] {
+/** The first sentence of a text: up to the first line break, or the first full stop, question mark, or exclamation mark before a space. */
+function firstSentence(text: string | undefined): string {
+  return (text ?? '').trim().split(/\n|(?<=[.!?])\s+/, 1)[0].trim().slice(0, MAX_HEADLINE_CHARS);
+}
+
+/**
+ * Reads, each time it is asked, the skills the profile lists, and its title and the first sentence of its summary, and nothing
+ * else of it. A profile that cannot be read gives nothing.
+ */
+function profileTermsReader(profilePath: string, log: Logger): () => ProfileTerms {
   return () => {
     try {
-      const skills = loadProfile(profilePath).skills.map((skill) => skill.trim()).filter((skill) => skill !== '');
-      return [...new Set(skills)].slice(0, MAX_PROFILE_SKILLS);
+      const profile = loadProfile(profilePath);
+      const skills = profile.skills.map((skill) => skill.trim()).filter((skill) => skill !== '');
+      const headlines = [profile.experience.currentTitle ?? '', firstSentence(profile.summary)].filter((text) => text.trim() !== '');
+      return { skills: [...new Set(skills)].slice(0, MAX_PROFILE_SKILLS), headlines };
     } catch {
       log.debug('dashboard: the profile could not be read, so no profile skills are shown');
-      return [];
+      return { skills: [], headlines: [] };
     }
   };
 }
@@ -82,7 +94,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     publicDir: join(fileURLToPath(new URL('.', import.meta.url)), '..', 'dashboard', 'public'),
     dataDir,
     settings: dashboardSettings(config, env),
-    profileSkills: profileSkillsReader(config.profilePath, log),
+    profile: profileTermsReader(config.profilePath, log),
     sync: new SyncRunner(
       async () => {
         // Loaded when a sync is asked for, so the dashboard does not load the browser library just to show its pages.

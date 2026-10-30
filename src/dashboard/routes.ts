@@ -148,7 +148,7 @@ async function runs({ deps, json }: RouteContext): Promise<void> {
 
 async function visibility({ deps, json }: RouteContext): Promise<void> {
   const performance = await readPerformance(deps.performance, deps.logger);
-  json(200, buildVisibility(performance, deps.profileSkills()));
+  json(200, buildVisibility(performance, deps.profile()));
 }
 
 async function health({ deps, json }: RouteContext): Promise<void> {
