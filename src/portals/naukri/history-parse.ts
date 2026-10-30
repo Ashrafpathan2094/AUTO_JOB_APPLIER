@@ -3,10 +3,12 @@ import type { NaukriStatusEntry, NaukriStatusSnapshot, PerformanceSnapshot } fro
 
 // Readers for the replies of Naukri's account API (see NAUKRI_API). They take the parsed JSON and never throw: a field that
 // is missing or not what it should be is left out. The field names of the applications list, of the details reply
-// (totalApplicants, matchingResults, applyMatchScore) and of the search appearance timeline were seen live on 2026-10-30.
-// The rest is not confirmed: where userMatching sits in a details reply, and the names of the totals, recruiter actions,
-// keywords, and ratings in the performance and match score replies. Those readers look for a field by name, in any case,
-// wherever it sits, and the sync logs a reply's key names (never its values) when it cannot read one.
+// (totalApplicants, and matchingResults with applyMatchScore and an Industry, Experience, functionalArea, keySkills,
+// earlyApplicant, and Location flag each), of the search appearance reply (searchAppearanceTimeline, totalSearchAppearances,
+// recruiterActions, searchKeyWords), and of the match score reply (totalApplies, completeMatch, highMatch, mediumMatch,
+// lowMatch, and relevantFieldMatch, each a { count, percent }) were seen live on 2026-10-30. Where a reply may differ, the
+// readers look for a field by name, in any case, wherever it sits, and the sync logs a reply's key names (never its values)
+// when it cannot read one.
 
 const MAX_LABELLED = 500;
 const MAX_LABEL_CHARS = 100;
@@ -101,6 +103,7 @@ const MATCHING_PARTS = [
   ['functionalArea', 'functionalarea'],
   ['keySkills', 'keyskills'],
   ['earlyApplicant', 'earlyapplicant'],
+  ['location', 'location'],
 ] as const;
 
 /** The first boolean found under `name` (any case) in the given records, tried in order. */
@@ -115,7 +118,8 @@ function flagIn(sources: Array<Record<string, unknown>>, name: string): boolean 
 
 /**
  * Reads the reply of `history-description`: the applicant count, the match rating (`matchingResults.applyMatchScore`, kept
- * in upper case), and the parts of the profile that match (the `userMatching` booleans, and `earlyApplicant`).
+ * in upper case), and the parts of the profile that match (the Industry, Experience, functionalArea, keySkills,
+ * earlyApplicant, and Location booleans of `matchingResults`, or of its `userMatching` when it has one).
  */
 export function parseHistoryDescription(body: unknown): HistoryDescription {
   const results = findByKey(body, /^matchingresults$/i, recordOf);
@@ -241,65 +245,135 @@ export function labelledCounts(value: unknown): LabelledCount[] {
   return entries;
 }
 
-/** A number, or an object's own `total` or `count`. */
+/** A number, or an object's own `total`, `count`, or `value`. */
 function totalOf(value: unknown): number | undefined {
   const direct = numberOf(value);
   if (direct !== undefined) return direct;
-  return isRecord(value) ? findByKey(value, /^(total|count)$/i, numberOf, 0) : undefined;
+  return isRecord(value) ? findByKey(value, /^(total|count|value)$/i, numberOf, 0) : undefined;
 }
 
+/** True for a label of digits only, such as "2" or "2024". */
+const isNumericLabel = (label: string): boolean => /^\d+(?:[.,]\d+)*$/.test(label.trim());
+
 export interface Impressions {
-  /** Times the profile came up in searches over the window. */
-  total: number;
+  /** Times the profile came up in searches, as the reply itself states it. Undefined when the reply states no total. */
+  stated?: number;
   /** Per day or per month, in the order the reply gave them. */
   timeline: LabelledCount[];
-  /** What recruiters did with the profile over the window, when the reply says. */
+  /** What recruiters did with the profile, as the reply states it, when it says. */
   recruiterActions?: number;
-  /** The words searched, with how often, when the reply lists them. */
+  /** The words searched, with how often, when the reply lists them. Entries whose word is only digits are left out. */
   keywords: LabelledCount[];
 }
 
 const TOTAL_APPEARANCE_KEYS = [/^totalsearchappearances?$/i, /^totalappearances?$/i, /^searchappearances?(count)?$/i];
 
+/** The numbers of a timeline added up. */
+export const sumOf = (timeline: LabelledCount[]): number => timeline.reduce((sum, entry) => sum + entry.count, 0);
+
 /**
- * Reads a `search-impressions` reply: the timeline under `searchAppearanceTimeline` (confirmed), the total (its own field,
- * else the sum of the timeline), the recruiter actions, and the searched keywords. Undefined when the reply holds neither a
- * timeline nor a total, which is not a reply this reader knows.
+ * Of the figures given, the first that is more than zero; when none is, the first that is a number at all. A reply that
+ * states a total of zero beside figures that say otherwise has not given its real total, so zero never beats a positive
+ * figure from another source.
+ */
+export function firstPositive(...figures: Array<number | undefined>): number | undefined {
+  return figures.find((figure) => figure !== undefined && figure > 0) ?? figures.find((figure) => figure !== undefined);
+}
+
+/**
+ * Reads a `search-impressions` reply: the timeline under `searchAppearanceTimeline`, the total it states
+ * (`totalSearchAppearances`), the recruiter actions (`recruiterActions`), and the searched keywords (`searchKeyWords`, where
+ * Naukri also lists purely numeric keys, which are dropped). Undefined when the reply holds neither a timeline nor a total,
+ * which is not a reply this reader knows.
  */
 export function parseImpressions(body: unknown): Impressions | undefined {
   const timeline = labelledCounts(
     findByKey(body, /^searchappearancetimeline$/i, containerOf) ?? findByKey(body, /^timeline$/i, containerOf),
   );
-  let total: number | undefined;
+  let stated: number | undefined;
   for (const key of TOTAL_APPEARANCE_KEYS) {
-    total = findByKey(body, key, numberOf);
-    if (total !== undefined) break;
+    stated = findByKey(body, key, totalOf);
+    if (stated !== undefined) break;
   }
-  total ??= findByKey(body, /^(total|count)$/i, numberOf, 0);
-  if (total === undefined && timeline.length === 0) return undefined;
+  stated ??= findByKey(body, /^(total|count)$/i, numberOf, 0);
+  if (stated === undefined && timeline.length === 0) return undefined;
   return {
-    total: total ?? timeline.reduce((sum, entry) => sum + entry.count, 0),
+    stated,
     timeline,
     recruiterActions: findByKey(body, /^(total)?recruiteractions?(count)?$/i, totalOf),
-    keywords: labelledCounts(findByKey(body, /keywords?$/i, containerOf)),
+    keywords: labelledCounts(findByKey(body, /keywords?$/i, containerOf)).filter((entry) => !isNumericLabel(entry.label)),
   };
 }
 
 const MATCH_BUCKETS = ['complete', 'high', 'medium', 'low'] as const;
 
+/** One rating or one part of the profile in a match score reply: how many applications, and what percentage of them. */
+interface Share {
+  count?: number;
+  percent?: number;
+}
+
+/** A percentage from a number, or from text such as "45" or "45%". */
+function percentOf(value: unknown): number | undefined {
+  const text = textOf(value);
+  return numberOf(text?.endsWith('%') ? text.slice(0, -1) : value);
+}
+
+/** A { count, percent } pair as Naukri sends it. A bare number is read as a count. Undefined when it holds neither. */
+function shareOf(value: unknown): Share | undefined {
+  if (!isRecord(value)) {
+    const count = numberOf(value);
+    return count === undefined ? undefined : { count };
+  }
+  const count = pickByName(value, ['count', 'total', 'value'], numberOf)?.value;
+  const percent = pickByName(value, ['percent', 'percentage', 'pct'], percentOf)?.value;
+  return count === undefined && percent === undefined ? undefined : { count, percent };
+}
+
 /**
- * Reads an `apply-match-score` reply: how many applications Naukri rates complete, high, medium, and low matches (numbers
- * named after the ratings, at any depth up to three), the total (its own field, else the four added up), and the counts
- * under `fields`. Undefined when the reply names none of the ratings.
+ * Reads an `apply-match-score` reply: `totalApplies`, and for each rating (`completeMatch`, `highMatch`, `mediumMatch`,
+ * `lowMatch`) and each part of the profile under `relevantFieldMatch` (Industry, Experience, functionalArea, keySkills,
+ * earlyApplicant, Location) a { count, percent } pair. The percentages are kept as Naukri gives them, with the counts
+ * beside them; a pair that lacks its percentage gets one worked out from its count and the total. The total is
+ * `totalApplies`, else the ratings' counts added up. Undefined when the reply names none of the ratings.
  */
 export function parseMatchScore(body: unknown): PerformanceSnapshot['matchScore90d'] {
-  const counts = MATCH_BUCKETS.map((name) => findByKey(body, new RegExp(`^${name}(match(score)?)?$`, 'i'), numberOf, 3));
-  if (counts.every((count) => count === undefined)) return undefined;
-  const [complete = 0, high = 0, medium = 0, low = 0] = counts;
+  const shares = MATCH_BUCKETS.map((name) => findByKey(body, new RegExp(`^${name}(match(score)?)?$`, 'i'), shareOf, 3));
+  if (shares.every((share) => share === undefined)) return undefined;
+  const bucketCounts = shares.map((share) => share?.count);
   const total =
-    findByKey(body, /^(total|totalapplications?|totalapplies|totalapplied)$/i, numberOf, 1) ?? complete + high + medium + low;
-  const fields = labelledCounts(findByKey(body, /^fields?$/i, containerOf));
-  return { total, complete, high, medium, low, fields: Object.fromEntries(fields.map(({ label, count }) => [label, count])) };
+    findByKey(body, /^(total|totalapplications?|totalapplies|totalapplied)$/i, numberOf, 1) ??
+    bucketCounts.reduce<number>((sum, count) => sum + (count ?? 0), 0);
+  const percentFor = (share: Share | undefined): number =>
+    share?.percent ?? (share?.count !== undefined && total > 0 ? Math.round((share.count * 100) / total) : 0);
+  const [complete, high, medium, low] = shares.map(percentFor);
+
+  const parts = findByKey(body, /^(relevantfieldmatch|fields?)$/i, recordOf);
+  const fields: Record<string, number> = {};
+  const fieldCounts: Record<string, number> = {};
+  if (parts !== undefined) {
+    for (const [field, name] of MATCHING_PARTS) {
+      const share = pickByName(parts, [name], shareOf)?.value;
+      if (share === undefined) continue;
+      fields[field] = percentFor(share);
+      if (share.count !== undefined) fieldCounts[field] = share.count;
+    }
+  }
+
+  const [completeCount, highCount, mediumCount, lowCount] = bucketCounts;
+  const allCounted = bucketCounts.every((count) => count !== undefined);
+  return {
+    total,
+    complete,
+    high,
+    medium,
+    low,
+    fields,
+    ...(allCounted
+      ? { counts: { complete: completeCount ?? 0, high: highCount ?? 0, medium: mediumCount ?? 0, low: lowCount ?? 0 } }
+      : {}),
+    ...(Object.keys(fieldCounts).length > 0 ? { fieldCounts } : {}),
+  };
 }
 
 /** Keywords by how often they were searched, most first. The same word in another case counts once, and ties keep the reply's order. */

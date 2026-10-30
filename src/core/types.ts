@@ -152,6 +152,7 @@ export interface NaukriStatusSnapshot {
     functionalArea?: boolean;
     keySkills?: boolean;
     earlyApplicant?: boolean;
+    location?: boolean;
   };
 }
 
@@ -170,14 +171,22 @@ export interface PerformanceSnapshot {
   recruiterActions90d?: number;
   /** The words recruiters searched when they found the profile, most searched first. */
   searchedKeywords: Array<{ keyword: string; count: number }>;
-  /** How the applications of the last 90 days match their jobs, by Naukri's rating, and which parts of the profile matched. */
+  /**
+   * How the applications of the last 90 days match their jobs, by Naukri's rating, and which parts of the profile matched.
+   * Every figure but `total` is a percentage of `total`, as Naukri gives it; the numbers of applications behind them are kept
+   * in `counts` and `fieldCounts` when Naukri sends them.
+   */
   matchScore90d?: {
+    /** How many applications the percentages are of. */
     total: number;
     complete: number;
     high: number;
     medium: number;
     low: number;
+    /** Percentage of the applications whose job matched each part of the profile: industry, experience, functionalArea, keySkills, earlyApplicant, location. */
     fields: Record<string, number>;
+    counts?: { complete: number; high: number; medium: number; low: number };
+    fieldCounts?: Record<string, number>;
   };
 }
 

@@ -8,6 +8,7 @@ import { sameStatuses, type NaukriStatusStore } from '../../storage/naukri-statu
 import type { PerformanceStore } from '../../storage/performance-store';
 import type { SyncSummary } from '../portal';
 import {
+  firstPositive,
   hasRecruiterAction,
   newestStatus,
   parseHistoryDescription,
@@ -15,6 +16,7 @@ import {
   parseImpressions,
   parseMatchScore,
   rankKeywords,
+  sumOf,
   type HistoryDescription,
 } from './history-parse';
 import { AccessDeniedError, isAccessDenied, isLoginRedirect, SessionLostError } from './page-state';
@@ -204,14 +206,27 @@ async function recordPerformance(call: ApiCall, syncedAt: string, deps: SyncDeps
   }
   const matchScore90d = scores === undefined ? undefined : parseMatchScore(scores);
   if (scores !== undefined && matchScore90d === undefined) unreadable('the match scores', scores);
+
+  // The totals each reply states (totalSearchAppearances, recruiterActions). A live sync on 2026-10-30 recorded 0 for the
+  // 90-day figures although Naukri's own were 2919 and 61, so a total that is zero or missing in its own reply does not beat
+  // a positive one from the other reply, and the 7-day total falls back to the days the reply lists.
+  const searches7d = firstPositive(weekly.stated, sumOf(weekly.timeline)) ?? 0;
+  const searches90d = firstPositive(quarterly.stated, weekly.stated, sumOf(quarterly.timeline)) ?? 0;
+  const recruiterActions90d = firstPositive(quarterly.recruiterActions, weekly.recruiterActions);
+  if (quarterly.stated !== searches90d || quarterly.recruiterActions !== recruiterActions90d) {
+    log.debug(
+      `naukri sync: the 90-day reply stated ${quarterly.stated ?? 'no'} search appearances and ${quarterly.recruiterActions ?? 'no'} ` +
+        `recruiter actions, recording ${searches90d} and ${recruiterActions90d ?? 'none'}`,
+    );
+  }
   const snapshot: PerformanceSnapshot = {
     syncedAt,
-    searchAppearances7d: { total: weekly.total, byDay: weekly.timeline.map(({ label, count }) => ({ day: label, count })) },
+    searchAppearances7d: { total: searches7d, byDay: weekly.timeline.map(({ label, count }) => ({ day: label, count })) },
     searchAppearances90d: {
-      total: quarterly.total,
+      total: searches90d,
       byMonth: quarterly.timeline.map(({ label, count }) => ({ month: label, count })),
     },
-    recruiterActions90d: quarterly.recruiterActions,
+    recruiterActions90d,
     // The 90 days is the bigger sample; the 7 days stands in when it lists no keywords.
     searchedKeywords: rankKeywords(quarterly.keywords.length > 0 ? quarterly.keywords : weekly.keywords),
     matchScore90d,
