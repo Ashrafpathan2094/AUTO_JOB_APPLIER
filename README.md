@@ -20,27 +20,33 @@ Run every command from the project folder, the one that holds `.env` and `data/`
 
 AI is optional. The tool tries your profile and your saved answers first, and asks an AI provider only when those cannot answer. An AI provider is an online AI service with a free tier.
 
-- `AI_PROVIDERS` lists the providers to try, in the order listed.
-- Each listed provider needs its own key (`AI_<NAME>_API_KEY`) and model (`AI_<NAME>_MODEL`). If one is missing, the tool stops with a configuration error and does nothing else.
+- `AI_PROVIDERS` lists the providers to try, in the order listed. `.env.example` lists only Groq, so add the others as you get their keys, for example `AI_PROVIDERS=groq,gemini,openrouter`.
+- Each listed provider needs its own key (`AI_<NAME>_API_KEY`) and model (`AI_<NAME>_MODEL`). If one is missing, the tool stops with a configuration error and does nothing else. List only the providers whose keys you have.
 - With one key, set `AI_PROVIDERS` to that one provider name. This example uses Groq:
 
   ```
   AI_PROVIDERS=groq
   AI_GROQ_API_KEY=paste-your-key-here
-  AI_GROQ_MODEL=llama-3.3-70b-versatile
+  AI_GROQ_MODEL=openai/gpt-oss-120b
   ```
 
+  Groq's limits page, console.groq.com/settings/limits, lists the models your account can use. Set `AI_GROQ_MODEL` to one of them.
 - To run without AI, set `AI_PROVIDERS=none`. Each question that your profile and saved answers cannot settle then goes to the terminal prompt, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default).
 - A provider name the tool does not know also needs `AI_<NAME>_BASE_URL`, the provider's API address.
 - `AI_MAX_TOKENS` (default 1024) limits how long one AI reply can be, counted in tokens, which are small pieces of text. Some models think before they answer, and the thinking counts toward the limit. If `npm run test-ai` reports that a reply was cut off before any answer, raise it.
-- Model names change. The names below are the ones in `.env.example`, checked against each provider's model page on 2026-10-26. Confirm a name on that page before you use it.
+- Model names change, and a provider may offer your account only some of its models. The names below are the ones in `.env.example`. Confirm a name on the provider's own page before you use it.
 
 | Provider | Key setting | Model setting |
 | --- | --- | --- |
-| groq | `AI_GROQ_API_KEY` | `AI_GROQ_MODEL=llama-3.3-70b-versatile` |
+| groq | `AI_GROQ_API_KEY` | `AI_GROQ_MODEL=openai/gpt-oss-120b` |
 | gemini | `AI_GEMINI_API_KEY` | `AI_GEMINI_MODEL=gemini-3.5-flash-lite` |
 | openrouter | `AI_OPENROUTER_API_KEY` | `AI_OPENROUTER_MODEL=openrouter/free` |
 | cerebras | `AI_CEREBRAS_API_KEY` | `AI_CEREBRAS_MODEL=qwen-3.8-27b` |
+
+- Gemini: a new key from Google AI Studio starts with `AQ.`, not `AIza`.
+- Cerebras: its key works only after you add a payment method to your Cerebras account. Until then, leave `cerebras` out of `AI_PROVIDERS`.
+
+Keep your keys private. Never paste a key into a chat, an issue, or a screenshot. If a key ends up in one of those places, regenerate it at the provider and put the new one in `.env`.
 
 ## Commands
 

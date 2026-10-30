@@ -55,8 +55,12 @@ export interface Config {
 }
 
 export class ConfigError extends Error {
-  constructor(public readonly problems: string[]) {
-    super(`Invalid configuration:\n- ${problems.join('\n- ')}`);
+  /** `advice`, when there is any, is a last line of the message after the problems; it is not itself a problem. */
+  constructor(
+    public readonly problems: string[],
+    advice?: string,
+  ) {
+    super(`Invalid configuration:\n- ${problems.join('\n- ')}${advice ? `\n${advice}` : ''}`);
     this.name = 'ConfigError';
   }
 }
@@ -80,6 +84,9 @@ const optionalString = () => z.preprocess(blankToUndefined, z.string().trim().op
 
 const DEFAULT_AI_PROVIDERS = 'groq,gemini,openrouter,cerebras';
 const NO_AI_PROVIDERS = 'none';
+
+/** Ends the error when a listed provider has no key or no model: the usual cause is a provider listed before its key exists. */
+const PROVIDER_LIST_ADVICE = 'List in AI_PROVIDERS only the providers whose keys you have, or set AI_PROVIDERS=none.';
 
 /** `none`, in any case and with spaces around it, turns the AI tier off. Anything else is a list of provider names. */
 const isNoProviders = (value: string): boolean => value.trim().toLowerCase() === NO_AI_PROVIDERS;
@@ -144,8 +151,15 @@ function envKeyFor(providerName: string): string {
   return providerName.toUpperCase().replace(/[^A-Z0-9]/g, '_');
 }
 
-function expandProviders(env: NodeJS.ProcessEnv, names: string[], problems: string[]): AiProviderConfig[] {
+interface ExpandedProviders {
+  providers: AiProviderConfig[];
+  /** True when a listed provider has no key or no model, which the error answers with PROVIDER_LIST_ADVICE. */
+  missingKeyOrModel: boolean;
+}
+
+function expandProviders(env: NodeJS.ProcessEnv, names: string[], problems: string[]): ExpandedProviders {
   const providers: AiProviderConfig[] = [];
+  let missingKeyOrModel = false;
   for (const name of names) {
     const key = envKeyFor(name);
     const apiKey = env[`AI_${key}_API_KEY`]?.trim();
@@ -155,10 +169,11 @@ function expandProviders(env: NodeJS.ProcessEnv, names: string[], problems: stri
       (Object.hasOwn(KNOWN_PROVIDER_BASE_URLS, name) ? KNOWN_PROVIDER_BASE_URLS[name] : undefined);
     if (!apiKey) problems.push(`AI_${key}_API_KEY is required because "${name}" is listed in AI_PROVIDERS`);
     if (!model) problems.push(`AI_${key}_MODEL is required because "${name}" is listed in AI_PROVIDERS`);
+    if (!apiKey || !model) missingKeyOrModel = true;
     if (!baseUrl) problems.push(`AI_${key}_BASE_URL is required because "${name}" is not a known provider`);
     if (apiKey && model && baseUrl) providers.push({ name, apiKey, model, baseUrl });
   }
-  return providers;
+  return { providers, missingKeyOrModel };
 }
 
 export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {}): Config {
@@ -173,14 +188,16 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
   }
 
   // A command that does not use the AI tier is not held to provider settings it never reads.
-  const providers = requireAi ? expandProviders(env, requestedProviderNames(env.AI_PROVIDERS), problems) : [];
+  const { providers, missingKeyOrModel } = requireAi
+    ? expandProviders(env, requestedProviderNames(env.AI_PROVIDERS), problems)
+    : { providers: [], missingKeyOrModel: false };
 
   if (parsed.success && parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) {
     problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
   }
 
   if (!parsed.success || problems.length > 0) {
-    throw new ConfigError(problems);
+    throw new ConfigError(problems, missingKeyOrModel ? PROVIDER_LIST_ADVICE : undefined);
   }
 
   const e = parsed.data;

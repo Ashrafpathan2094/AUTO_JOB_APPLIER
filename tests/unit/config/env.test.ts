@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parse as parseDotenv } from 'dotenv';
 import { describe, expect, it } from 'vitest';
-import { ConfigError, parseConfig } from '../../../src/config/env';
+import { ConfigError, parseConfig, type ConfigOptions } from '../../../src/config/env';
 
 const base = {
   NAUKRI_KEYWORDS: 'react developer',
@@ -238,5 +241,115 @@ describe('parseConfig without search settings', () => {
     expect(() => parseConfig({ MAX_APPLICATIONS_PER_RUN: 'ten' }, { requireAi: false, requireKeywords: false })).toThrowError(
       /MAX_APPLICATIONS_PER_RUN/,
     );
+  });
+});
+
+describe('parseConfig advice on provider settings', () => {
+  const ADVICE = 'List in AI_PROVIDERS only the providers whose keys you have, or set AI_PROVIDERS=none.';
+
+  function messageOf(env: NodeJS.ProcessEnv, options: ConfigOptions = {}): string {
+    try {
+      parseConfig(env, options);
+    } catch (err) {
+      if (err instanceof ConfigError) return err.message;
+      throw err;
+    }
+    throw new Error('expected a ConfigError');
+  }
+  const linesOf = (message: string) => message.split('\n');
+
+  it('ends the error with the advice when a listed provider has no key', () => {
+    const message = messageOf({ ...base, AI_PROVIDERS: 'groq,cerebras' });
+    expect(message).toContain('AI_CEREBRAS_API_KEY is required because "cerebras" is listed in AI_PROVIDERS');
+    expect(linesOf(message).at(-1)).toBe(ADVICE);
+  });
+
+  it('ends the error with the advice when a listed provider has no model', () => {
+    const message = messageOf({ ...base, AI_PROVIDERS: 'groq,gemini', AI_GEMINI_API_KEY: 'g-key' });
+    expect(message).toContain('AI_GEMINI_MODEL is required because "gemini" is listed in AI_PROVIDERS');
+    expect(linesOf(message).at(-1)).toBe(ADVICE);
+  });
+
+  it('gives the advice once, however many providers lack their settings', () => {
+    const message = messageOf({ NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: 'groq,gemini,openrouter,cerebras' });
+    expect(linesOf(message).filter((line) => line === ADVICE)).toHaveLength(1);
+    expect(message.split(ADVICE)).toHaveLength(2);
+  });
+
+  it('puts the advice after every problem, the ones about other settings included', () => {
+    const message = messageOf({ NAUKRI_KEYWORDS: '', AI_PROVIDERS: 'cerebras', MAX_APPLICATIONS_PER_RUN: 'ten' });
+    const lines = linesOf(message);
+    expect(lines[0]).toBe('Invalid configuration:');
+    expect(lines.at(-1)).toBe(ADVICE);
+    const problemLines = lines.slice(1, -1);
+    expect(problemLines.every((line) => line.startsWith('- '))).toBe(true);
+    expect(problemLines).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('NAUKRI_KEYWORDS'),
+        expect.stringContaining('MAX_APPLICATIONS_PER_RUN'),
+        expect.stringContaining('AI_CEREBRAS_API_KEY'),
+        expect.stringContaining('AI_CEREBRAS_MODEL'),
+      ]),
+    );
+  });
+
+  it('keeps the advice out of the list of problems', () => {
+    expect(problemsOf({ ...base, AI_PROVIDERS: 'groq,cerebras' })).toEqual([
+      'AI_CEREBRAS_API_KEY is required because "cerebras" is listed in AI_PROVIDERS',
+      'AI_CEREBRAS_MODEL is required because "cerebras" is listed in AI_PROVIDERS',
+    ]);
+  });
+
+  it('is left out when only a base url is missing', () => {
+    const message = messageOf({ ...base, AI_PROVIDERS: 'my-proxy', AI_MY_PROXY_API_KEY: 'k', AI_MY_PROXY_MODEL: 'm' });
+    expect(message).toContain('AI_MY_PROXY_BASE_URL');
+    expect(message).not.toContain(ADVICE);
+  });
+
+  it('is left out when the provider settings are complete', () => {
+    const message = messageOf({ ...base, LOG_LEVEL: 'loud' });
+    expect(message).toContain('LOG_LEVEL');
+    expect(message).not.toContain(ADVICE);
+  });
+
+  it('is left out of the error about a provider list with no names', () => {
+    const message = messageOf({ ...base, AI_PROVIDERS: ' , ' });
+    expect(message).toContain('AI_PROVIDERS');
+    expect(message).not.toContain(ADVICE);
+  });
+
+  it('is left out when the AI settings are not required, whatever else is wrong', () => {
+    const message = messageOf({ AI_PROVIDERS: 'groq' }, { requireAi: false });
+    expect(message).toContain('NAUKRI_KEYWORDS');
+    expect(message).not.toContain(ADVICE);
+  });
+});
+
+describe('the example settings file', () => {
+  const example = parseDotenv(readFileSync(join(process.cwd(), '.env.example')));
+
+  it('lists only groq, with a model Groq gave an account, so a new account starts with one provider', () => {
+    expect(example.AI_PROVIDERS).toBe('groq');
+    expect(example.AI_GROQ_MODEL).toBe('openai/gpt-oss-120b');
+  });
+
+  it('works once the Groq key is filled in', () => {
+    const config = parseConfig({ ...example, AI_GROQ_API_KEY: 'test-key' });
+    expect(config.ai.providers).toEqual([
+      { name: 'groq', apiKey: 'test-key', model: 'openai/gpt-oss-120b', baseUrl: 'https://api.groq.com/openai/v1' },
+    ]);
+    expect(config.ai.maxTokens).toBe(1024);
+  });
+
+  it('asks for the Groq key, and says what to do, while it is empty', () => {
+    expect(example.AI_GROQ_API_KEY).toBe('');
+    expect(() => parseConfig(example)).toThrowError(/AI_GROQ_API_KEY is required[\s\S]*\nList in AI_PROVIDERS only the providers whose keys you have, or set AI_PROVIDERS=none\.$/);
+  });
+
+  it('keeps a model for every other provider it names, so one can be added by filling in its key', () => {
+    for (const name of ['GEMINI', 'OPENROUTER', 'CEREBRAS']) {
+      expect(example[`AI_${name}_MODEL`], name).toBeTruthy();
+      expect(example[`AI_${name}_API_KEY`], name).toBe('');
+    }
   });
 });
