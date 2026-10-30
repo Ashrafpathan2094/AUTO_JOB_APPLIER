@@ -1,0 +1,1755 @@
+import type { ProviderStateFile } from '../ai/provider-state';
+import { normalizeText, questionKey } from '../core/question-key';
+import {
+  ANNOTATION_STAGES,
+  type AnnotationStage,
+  type AnswerSource,
+  type ApplicationRecord,
+  type ApplicationStatus,
+  type MergedAnnotation,
+  type NaukriStatusEntry,
+  type NaukriStatusSnapshot,
+  type PerformanceSnapshot,
+  type PortalId,
+  type QaRecord,
+  type RunEvent,
+  type RunFilters,
+} from '../core/types';
+import { hasRecruiterAction, newestStatus } from '../portals/naukri/history-parse';
+import { HEARTBEAT_INTERVAL_MS } from '../runner/heartbeat';
+import { reasonKey } from '../runner/run';
+import { flaggedAnswerKey } from '../storage/qa-store';
+import type { RunState } from './records';
+import { dayKeyOf, type DayKey } from './stats';
+
+// Everything the dashboard shows is worked out here from the records read for one request. The functions are pure: no file
+// is read, no clock is asked (the caller passes `now`), and no input is changed.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Calendar days
+
+export const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 86_400_000;
+
+/** True for a real calendar day written YYYY-MM-DD. */
+export function isCalendarDay(text: string): boolean {
+  if (!DAY_PATTERN.test(text)) return false;
+  const [year, month, day] = text.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** The day `count` days after `day` (before it, when negative). */
+export function addDays(day: string, count: number): string {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, date + count)).toISOString().slice(0, 10);
+}
+
+/** How many days `to` is after `from`; negative when it is before. */
+export function daysBetween(from: string, to: string): number {
+  const [fromYear, fromMonth, fromDay] = from.split('-').map(Number);
+  const [toYear, toMonth, toDay] = to.split('-').map(Number);
+  return Math.round((Date.UTC(toYear, toMonth - 1, toDay) - Date.UTC(fromYear, fromMonth - 1, fromDay)) / DAY_MS);
+}
+
+/** Every day from `from` to `to`, both included. */
+export function listDays(from: string, to: string): string[] {
+  const days: string[] = [];
+  for (let offset = 0, last = daysBetween(from, to); offset <= last; offset += 1) days.push(addDays(from, offset));
+  return days;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Small readers for values that came from a file or a reply. Anything of the wrong type is left out.
+
+const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null);
+const numberOrNull = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+const booleanOrNull = (value: unknown): boolean | null => (typeof value === 'boolean' ? value : null);
+
+function stringList(value: unknown, limit = 100): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '').slice(0, limit);
+}
+
+/** An https address, or null: a link from a record is never passed on unless it is a secure web address. */
+function httpsUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+const timeOf = (iso: string): number => Date.parse(iso);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Kinds and stages
+
+/**
+ * What a row is. An `application` was submitted. An `unknown` failed after its Apply click, so it may have gone through. A
+ * `naukri_only` is an application Naukri lists that the tool did not make. A `failed` or `skipped` job is an attempt that did
+ * not submit anything.
+ */
+export type RowKind = 'application' | 'unknown' | 'naukri_only' | 'failed' | 'skipped';
+export const ROW_KINDS: readonly RowKind[] = ['application', 'unknown', 'naukri_only', 'failed', 'skipped'];
+/** The kinds that are real applications. The numbers, the funnel, the companies, and the pipeline count these. */
+export const TRACKED_KINDS: readonly RowKind[] = ['application', 'unknown', 'naukri_only'];
+const TRACKED: ReadonlySet<RowKind> = new Set(TRACKED_KINDS);
+
+/** The kind of a tool's own record (never `naukri_only`). */
+export function kindOfRecord(record: ApplicationRecord): Exclude<RowKind, 'naukri_only'> {
+  if (record.status === 'applied') return 'application';
+  if (record.status === 'failed') return record.submitAttempted === true ? 'unknown' : 'failed';
+  return 'skipped';
+}
+
+export type Stage = AnnotationStage | 'unknown' | 'none';
+/** The order stages are listed in, from the first to the last. */
+export const STAGE_ORDER: readonly Stage[] = [...ANNOTATION_STAGES, 'unknown', 'none'];
+const STAGE_SET: ReadonlySet<string> = new Set(STAGE_ORDER);
+export const isStage = (value: string): value is Stage => STAGE_SET.has(value);
+const ANNOTATION_STAGE_SET: ReadonlySet<string> = new Set(ANNOTATION_STAGES);
+
+/** The furthest point of the funnel an application reached, whatever became of it after. */
+export type Reached = 'none' | 'applied' | 'viewed' | 'shortlisted' | 'interview' | 'offer';
+const REACHED_BY_RANK: readonly Reached[] = ['none', 'applied', 'viewed', 'shortlisted', 'interview', 'offer'];
+const RANK: Record<Reached, number> = { none: 0, applied: 1, viewed: 2, shortlisted: 3, interview: 4, offer: 5 };
+/** The funnel, from the first step to the last. */
+export const FUNNEL_STAGES = ['applied', 'viewed', 'shortlisted', 'interview', 'offer'] as const;
+
+const REJECTED = /reject|not shortlisted|declined/i;
+const CLOSED = /\bclosed\b/i;
+const INTERVIEW = /interview/i;
+const SHORTLISTED = /shortlist|contact/i;
+const VIEWED = /viewed/i;
+
+type StatusClass = 'rejected' | 'closed' | 'interview' | 'shortlisted' | 'viewed' | 'other';
+
+/** What a Naukri status text means. A rejection is tested first, so "Not shortlisted" is not read as a shortlist. */
+export function classifyStatus(value: string): StatusClass {
+  if (REJECTED.test(value)) return 'rejected';
+  if (CLOSED.test(value)) return 'closed';
+  if (INTERVIEW.test(value)) return 'interview';
+  if (SHORTLISTED.test(value)) return 'shortlisted';
+  if (VIEWED.test(value)) return 'viewed';
+  return 'other';
+}
+
+export interface StageResolution {
+  /** Where the application stands now. */
+  stage: Stage;
+  /** The furthest funnel step it reached, counting what the owner set by hand. */
+  reached: Reached;
+  /** A status said the job closed. That is a note on the job, not a stage. */
+  closed: boolean;
+}
+
+/**
+ * Works out the stage of an application.
+ * - The stage the owner set wins.
+ * - Otherwise a rejection among the newest status ends it (`rejected`).
+ * - Otherwise it is the furthest status reached: viewed, then shortlisted or contacted, then interview; and `applied` when the
+ *   application is known to have gone in (a tool application, a Naukri-only one, or an unknown outcome that Naukri lists).
+ * - An unknown outcome with no Naukri status is `unknown`; an attempt that submitted nothing is `none`.
+ * What was reached counts the owner's own interview and offer too, and a rejection or withdrawal does not undo it.
+ */
+export function resolveStage(input: { kind: RowKind; statuses: NaukriStatusEntry[]; manual: AnnotationStage | null }): StageResolution {
+  const { kind, statuses, manual } = input;
+  let progress = 0;
+  let closed = false;
+  for (const status of statuses) {
+    switch (classifyStatus(status.value)) {
+      case 'closed':
+        closed = true;
+        break;
+      case 'interview':
+        progress = Math.max(progress, RANK.interview);
+        break;
+      case 'shortlisted':
+        progress = Math.max(progress, RANK.shortlisted);
+        break;
+      case 'viewed':
+        progress = Math.max(progress, RANK.viewed);
+        break;
+      default:
+        break;
+    }
+  }
+  const newest = newestStatus(statuses);
+  const rejected = newest !== undefined && classifyStatus(newest.value) === 'rejected';
+  const manualRank = manual !== null && manual !== 'rejected' && manual !== 'withdrawn' ? RANK[manual] : 0;
+  const reached = REACHED_BY_RANK[Math.max(TRACKED.has(kind) ? RANK.applied : 0, progress, manualRank)];
+
+  let stage: Stage;
+  if (manual !== null) stage = manual;
+  else if (rejected) stage = 'rejected';
+  else if (progress > 0) stage = REACHED_BY_RANK[progress];
+  else if (kind === 'application' || kind === 'naukri_only') stage = 'applied';
+  else if (kind === 'unknown') stage = statuses.length > 0 ? 'applied' : 'unknown';
+  else stage = 'none';
+  return { stage, reached, closed };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Rows
+
+export interface RowNaukri {
+  /** The newest status, and when it happened. */
+  status: string | null;
+  statusAt: string | null;
+  /** Every status Naukri lists, oldest first. */
+  statuses: Array<{ id: number; value: string; at: string }>;
+  isOpen: boolean | null;
+  /** Naukri's own match between the profile and the job, 0 to 100. */
+  arsScore: number | null;
+  totalApplicants: number | null;
+  /** LOW, MEDIUM, HIGH, or COMPLETE. */
+  matchScore: string | null;
+}
+
+export interface RowAnnotation {
+  stage: AnnotationStage | null;
+  note: string | null;
+  tags: string[];
+  followUpAt: string | null;
+  starred: boolean;
+}
+
+/** An annotation as the owner left it, with the keys of the answers flagged as wrong and when it was last changed. */
+export interface AnnotationView extends RowAnnotation {
+  wrongQa: string[];
+  at: string | null;
+}
+
+export interface RowJob {
+  skills: { preferred: string[]; other: string[] } | null;
+  tags: string[];
+  salaryText: string | null;
+  experienceText: string | null;
+  workMode: string | null;
+  employmentType: string | null;
+  logoUrl: string | null;
+  vacancy: number | null;
+  applyCount: number | null;
+  viewCount: number | null;
+}
+
+export interface Row {
+  /** The application id, for example `naukri:123456`. */
+  id: string;
+  portal: PortalId;
+  jobId: string;
+  title: string;
+  company: string;
+  location: string | null;
+  /** The job's page, only when it is an https address. */
+  url: string | null;
+  /** When the application was made: the tool's record time, or for a Naukri-only row its first status. */
+  appliedAt: string;
+  runId: string | null;
+  dryRun: boolean | null;
+  kind: RowKind;
+  /** The status of the tool's own record. Null for a Naukri-only row. */
+  botStatus: ApplicationStatus | null;
+  reason: string | null;
+  submitAttempted: boolean | null;
+  questionsAsked: number;
+  sources: Record<AnswerSource, number>;
+  /** The question the application stopped at, when it failed because no tier could answer one. */
+  blockedBy: { text: string; type: string; options: string[] | null } | null;
+  stage: Stage;
+  reached: Reached;
+  closed: boolean;
+  /** Naukri lists a status beyond Applied or Application Sent. */
+  recruiterAction: boolean;
+  naukri: RowNaukri | null;
+  annotation: RowAnnotation | null;
+  job: RowJob;
+}
+
+/** Everything known about one job, and the row made from it. */
+export interface JobEntry {
+  row: Row;
+  /** Every record of the tool for the job, oldest first. */
+  attempts: ApplicationRecord[];
+  /** The newest record, which stands for the job. */
+  record?: ApplicationRecord;
+  /** Every Naukri snapshot of the job, oldest first. */
+  snapshots: NaukriStatusSnapshot[];
+  annotation?: MergedAnnotation;
+}
+
+/** What the records of one request add up to. */
+export interface Dataset {
+  /** One row for every job, whatever its kind, in no particular order. */
+  rows: Row[];
+  /** The entries by application id. */
+  byId: ReadonlyMap<string, JobEntry>;
+  /** The records of the tool, all of them. */
+  records: ApplicationRecord[];
+  /** The answers given, all of them. */
+  qa: QaRecord[];
+  /** The answers given to each application, in the order they were asked. */
+  qaByApplication: ReadonlyMap<string, QaRecord[]>;
+  /** The answers the owner flagged as wrong, as `applicationId|questionKey`. */
+  flagged: ReadonlySet<string>;
+  dayKey: DayKey;
+  /** Today's date in the dashboard's time zone. */
+  today: string;
+  now: Date;
+}
+
+export interface DashboardData {
+  records: ApplicationRecord[];
+  qa: QaRecord[];
+  snapshots: NaukriStatusSnapshot[];
+  annotations: ReadonlyMap<string, MergedAnnotation>;
+}
+
+function sortedStatuses(statuses: NaukriStatusEntry[]): NaukriStatusEntry[] {
+  // Dated entries first, oldest first; an entry whose date cannot be read keeps its place after them.
+  return statuses
+    .map((entry, index) => ({ entry, index, time: timeOf(entry.at) }))
+    .sort((a, b) => {
+      const aKnown = !Number.isNaN(a.time);
+      const bKnown = !Number.isNaN(b.time);
+      if (aKnown && bKnown) return a.time - b.time || a.index - b.index;
+      if (aKnown !== bKnown) return aKnown ? -1 : 1;
+      return a.index - b.index;
+    })
+    .map(({ entry }) => entry);
+}
+
+function firstStatusTime(statuses: NaukriStatusEntry[]): string | undefined {
+  let first: number | undefined;
+  for (const { at } of statuses) {
+    const time = timeOf(at);
+    if (!Number.isNaN(time) && (first === undefined || time < first)) first = time;
+  }
+  return first === undefined ? undefined : new Date(first).toISOString();
+}
+
+function cleanAnnotation(merged: MergedAnnotation | undefined): AnnotationView {
+  const stage = textOrNull(merged?.stage);
+  const followUpAt = textOrNull(merged?.followUpAt);
+  return {
+    stage: stage !== null && ANNOTATION_STAGE_SET.has(stage) ? (stage as AnnotationStage) : null,
+    note: textOrNull(merged?.note),
+    tags: stringList(merged?.tags, 12),
+    followUpAt: followUpAt !== null && isCalendarDay(followUpAt) ? followUpAt : null,
+    starred: merged?.starred === true,
+    wrongQa: stringList(merged?.wrongQa, 500),
+    at: textOrNull(merged?.at),
+  };
+}
+
+/** The annotation as the owner left it. Every field is there; one that is not set is null, false, or empty. */
+export const annotationView = (merged: MergedAnnotation | undefined): AnnotationView => cleanAnnotation(merged);
+
+function rowAnnotation(merged: MergedAnnotation | undefined): RowAnnotation | null {
+  const { stage, note, tags, followUpAt, starred } = cleanAnnotation(merged);
+  const empty = stage === null && note === null && tags.length === 0 && followUpAt === null && !starred;
+  return empty ? null : { stage, note, tags, followUpAt, starred };
+}
+
+function rowJob(job: Partial<ApplicationRecord['job']> | undefined, fallbackLogo: string | undefined): RowJob {
+  const skills = job?.skills;
+  return {
+    skills: skills ? { preferred: stringList(skills.preferred, 60), other: stringList(skills.other, 60) } : null,
+    tags: stringList(job?.tags, 30),
+    salaryText: textOrNull(job?.salaryText),
+    experienceText: textOrNull(job?.experienceText),
+    workMode: textOrNull(job?.workMode),
+    employmentType: textOrNull(job?.employmentType),
+    logoUrl: httpsUrl(job?.logoUrl) ?? httpsUrl(fallbackLogo),
+    vacancy: numberOrNull(job?.vacancy),
+    applyCount: numberOrNull(job?.applyCount),
+    viewCount: numberOrNull(job?.viewCount),
+  };
+}
+
+function countSources(answers: readonly QaRecord[]): Record<AnswerSource, number> {
+  const sources: Record<AnswerSource, number> = { ai: 0, rule: 0, cache: 0, human: 0 };
+  for (const { answer } of answers) if (Object.hasOwn(sources, answer.source)) sources[answer.source] += 1;
+  return sources;
+}
+
+function rowBlockedBy(record: ApplicationRecord | undefined): Row['blockedBy'] {
+  const blocked = record?.blockedBy;
+  if (blocked === undefined || blocked === null || typeof blocked.text !== 'string' || typeof blocked.type !== 'string') return null;
+  const options = stringList(blocked.options, 100);
+  return { text: blocked.text, type: blocked.type, options: options.length > 0 ? options : null };
+}
+
+const jobKey = (portal: string, jobId: string): string => `${portal}:${jobId}`;
+
+/**
+ * Makes one row for every job the tool or Naukri knows. The tool's newest record stands for a job. A job whose newest record is
+ * an application or an unknown outcome is a row of that kind; a job Naukri lists that the tool did not apply to (no record of
+ * those kinds) is `naukri_only`; the rest are attempts, `failed` or `skipped`.
+ */
+export function buildDataset(data: DashboardData, options: { now: Date; timeZone?: string }): Dataset {
+  const dayKey = dayKeyOf(options.timeZone);
+  interface Gathered {
+    attempts: ApplicationRecord[];
+    snapshots: NaukriStatusSnapshot[];
+  }
+  const entries = new Map<string, Gathered>();
+  const entryFor = (key: string): Gathered => {
+    const existing = entries.get(key);
+    if (existing) return existing;
+    const created: Gathered = { attempts: [], snapshots: [] };
+    entries.set(key, created);
+    return created;
+  };
+  for (const record of data.records) entryFor(jobKey(record.portal, record.job.id)).attempts.push(record);
+  for (const snapshot of data.snapshots) entryFor(jobKey(snapshot.portal, snapshot.jobId)).snapshots.push(snapshot);
+
+  const qaByApplication = new Map<string, QaRecord[]>();
+  for (const record of data.qa) {
+    const list = qaByApplication.get(record.applicationId) ?? [];
+    list.push(record);
+    qaByApplication.set(record.applicationId, list);
+  }
+
+  const rows: Row[] = [];
+  const byId = new Map<string, JobEntry>();
+  for (const [key, { attempts: unsorted, snapshots }] of entries) {
+    // The newest finishing record stands for the job; on a tie the one later in the file does.
+    const attempts = unsorted
+      .map((record, index) => ({ record, index }))
+      .sort((a, b) => timeOf(a.record.finishedAt) - timeOf(b.record.finishedAt) || a.index - b.index)
+      .map(({ record }) => record);
+    const record = attempts.at(-1);
+    const snapshot = snapshots.at(-1);
+    const jobId = record?.job.id ?? snapshot?.jobId ?? key;
+    const portal = (record?.portal ?? snapshot?.portal ?? 'naukri') as PortalId;
+    const annotation = data.annotations.get(jobId);
+    const botKind = record ? kindOfRecord(record) : undefined;
+    const kind: RowKind =
+      botKind === 'application' || botKind === 'unknown' ? botKind : snapshot ? 'naukri_only' : (botKind ?? 'skipped');
+    const botRow = kind !== 'naukri_only' && record !== undefined;
+
+    const statuses = snapshot?.statuses ?? [];
+    const manual = cleanAnnotation(annotation).stage;
+    const { stage, reached, closed } = resolveStage({ kind, statuses, manual });
+    const answers = botRow ? (qaByApplication.get(record.id) ?? []).filter((answer) => answer.runId === record.runId) : [];
+    const newest = newestStatus(statuses);
+    const id = record?.id ?? jobKey(portal, jobId);
+
+    const row: Row = {
+      id,
+      portal,
+      jobId,
+      title: botRow ? record.job.title : (snapshot?.title ?? record?.job.title ?? ''),
+      company: botRow ? record.job.company : (snapshot?.company ?? record?.job.company ?? ''),
+      location: textOrNull(botRow ? record.job.location : (snapshot?.location ?? record?.job.location)),
+      url: httpsUrl(record?.job.url),
+      appliedAt: botRow
+        ? record.finishedAt
+        : (firstStatusTime(statuses) ?? snapshots[0]?.syncedAt ?? record?.finishedAt ?? options.now.toISOString()),
+      runId: botRow ? record.runId : null,
+      dryRun: botRow ? record.dryRun : null,
+      kind,
+      botStatus: botRow ? record.status : null,
+      reason: botRow ? textOrNull(record.reason) : null,
+      submitAttempted: botRow ? record.submitAttempted === true : null,
+      questionsAsked: botRow && Number.isFinite(record.questionsAsked) ? Math.max(0, record.questionsAsked) : 0,
+      sources: countSources(answers),
+      blockedBy: botRow ? rowBlockedBy(record) : null,
+      stage,
+      reached,
+      closed,
+      recruiterAction: hasRecruiterAction(statuses),
+      naukri: snapshot
+        ? {
+            status: newest?.value ?? null,
+            statusAt: textOrNull(newest?.at),
+            statuses: sortedStatuses(statuses).map(({ id: statusId, value, at }) => ({ id: statusId, value, at })),
+            isOpen: booleanOrNull(snapshot.isOpen),
+            arsScore: numberOrNull(snapshot.arsScore),
+            totalApplicants: numberOrNull(snapshot.totalApplicants),
+            matchScore: textOrNull(snapshot.matchScore),
+          }
+        : null,
+      annotation: rowAnnotation(annotation),
+      job: rowJob(record?.job, snapshot?.logoUrl),
+    };
+    rows.push(row);
+    byId.set(id, { row, attempts, record, snapshots, annotation });
+  }
+
+  const flagged = new Set<string>();
+  for (const merged of data.annotations.values()) {
+    for (const questionKeyOfFlag of stringList(merged.wrongQa, 500)) {
+      flagged.add(flaggedAnswerKey(jobKey(merged.portal, merged.jobId), questionKeyOfFlag));
+    }
+  }
+
+  return {
+    rows,
+    byId,
+    records: data.records,
+    qa: data.qa,
+    qaByApplication,
+    flagged,
+    dayKey,
+    today: dayKey(options.now.toISOString()),
+    now: options.now,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Filtering, sorting, and facets for the applications table
+
+export interface RowFilter {
+  /** Lower case, trimmed. Matches the title, company, location, and the text of the questions asked. */
+  search?: string;
+  kinds: ReadonlySet<RowKind>;
+  stages?: ReadonlySet<Stage>;
+  /** Lower-case Naukri status texts; a row matches on its newest status. */
+  statuses?: ReadonlySet<string>;
+  /** Lower-case company names. */
+  companies?: ReadonlySet<string>;
+  from?: string;
+  to?: string;
+  runs?: ReadonlySet<string>;
+  /** A row matches when any of these sources answered one of its questions. */
+  sources?: ReadonlySet<AnswerSource>;
+  /** The least Naukri match score, 0 to 100. */
+  matchMin?: number;
+  /** True for rows with questions, false for rows without. */
+  questions?: boolean;
+  starred?: boolean;
+  /** Rows whose follow-up date is today or past. */
+  followUpDue?: boolean;
+}
+
+function questionTexts(dataset: Dataset, row: Row): string {
+  const entry = dataset.byId.get(row.id);
+  const record = entry?.record;
+  if (record === undefined || row.kind === 'naukri_only') return '';
+  return (dataset.qaByApplication.get(record.id) ?? [])
+    .filter((answer) => answer.runId === record.runId)
+    .map((answer) => answer.question.text)
+    .join('\n')
+    .toLowerCase();
+}
+
+function matchesFilter(dataset: Dataset, row: Row, filter: RowFilter): boolean {
+  if (!filter.kinds.has(row.kind)) return false;
+  if (filter.stages && !filter.stages.has(row.stage)) return false;
+  if (filter.statuses && !filter.statuses.has((row.naukri?.status ?? '').trim().toLowerCase())) return false;
+  if (filter.companies && !filter.companies.has(row.company.trim().toLowerCase())) return false;
+  if (filter.from !== undefined || filter.to !== undefined) {
+    const day = dataset.dayKey(row.appliedAt);
+    if (filter.from !== undefined && day < filter.from) return false;
+    if (filter.to !== undefined && day > filter.to) return false;
+  }
+  if (filter.runs && (row.runId === null || !filter.runs.has(row.runId))) return false;
+  if (filter.sources && ![...filter.sources].some((source) => row.sources[source] > 0)) return false;
+  if (filter.matchMin !== undefined && filter.matchMin > 0 && (row.naukri?.arsScore ?? -1) < filter.matchMin) return false;
+  if (filter.questions !== undefined && row.questionsAsked > 0 !== filter.questions) return false;
+  if (filter.starred !== undefined && (row.annotation?.starred === true) !== filter.starred) return false;
+  if (filter.followUpDue) {
+    const due = row.annotation?.followUpAt;
+    if (due === null || due === undefined || due > dataset.today) return false;
+  }
+  if (filter.search) {
+    const haystack = `${row.title}\n${row.company}\n${row.location ?? ''}`.toLowerCase();
+    if (!haystack.includes(filter.search) && !questionTexts(dataset, row).includes(filter.search)) return false;
+  }
+  return true;
+}
+
+export const filterRows = (dataset: Dataset, filter: RowFilter): Row[] => dataset.rows.filter((row) => matchesFilter(dataset, row, filter));
+
+export const SORT_KEYS = ['appliedAt', 'title', 'company', 'location', 'stage', 'match', 'questions', 'followUp', 'statusAt'] as const;
+export type SortKey = (typeof SORT_KEYS)[number];
+
+function sortValue(row: Row, key: SortKey): number | string | null {
+  switch (key) {
+    case 'appliedAt':
+      return timeOf(row.appliedAt) || null;
+    case 'title':
+      return row.title.toLowerCase();
+    case 'company':
+      return row.company.toLowerCase();
+    case 'location':
+      return row.location?.toLowerCase() ?? null;
+    case 'stage':
+      return STAGE_ORDER.indexOf(row.stage);
+    case 'match':
+      return row.naukri?.arsScore ?? null;
+    case 'questions':
+      return row.questionsAsked;
+    case 'followUp':
+      return row.annotation?.followUpAt ?? null;
+    case 'statusAt': {
+      const time = timeOf(row.naukri?.statusAt ?? '');
+      return Number.isNaN(time) ? null : time;
+    }
+  }
+}
+
+/** Sorts rows by one column. A row with no value for it comes last whichever way the column runs; ties go to the newer application. */
+export function sortRows(rows: Row[], key: SortKey, direction: 'asc' | 'desc'): Row[] {
+  const sign = direction === 'asc' ? 1 : -1;
+  return rows
+    .map((row) => ({ row, value: sortValue(row, key) }))
+    .sort((a, b) => {
+      if (a.value === null || b.value === null) {
+        if (a.value !== b.value) return a.value === null ? 1 : -1;
+      } else if (a.value !== b.value) {
+        return (a.value < b.value ? -1 : 1) * sign;
+      }
+      return timeOf(b.row.appliedAt) - timeOf(a.row.appliedAt) || a.row.id.localeCompare(b.row.id);
+    })
+    .map(({ row }) => row);
+}
+
+export interface Facet {
+  value: string;
+  count: number;
+}
+
+export interface Facets {
+  stages: Facet[];
+  statuses: Facet[];
+  companies: Facet[];
+}
+
+function facetOf(values: Iterable<string | null>): Facet[] {
+  const counts = new Map<string, Facet>();
+  for (const value of values) {
+    if (value === null || value.trim() === '') continue;
+    const key = value.trim().toLowerCase();
+    const facet = counts.get(key) ?? { value: value.trim(), count: 0 };
+    facet.count += 1;
+    counts.set(key, facet);
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+}
+
+/** The values a row can be filtered by, with how many rows have each, over the rows given. */
+export function facetsOf(rows: readonly Row[]): Facets {
+  const stages = new Map<Stage, number>();
+  for (const row of rows) stages.set(row.stage, (stages.get(row.stage) ?? 0) + 1);
+  return {
+    stages: STAGE_ORDER.filter((stage) => stages.has(stage)).map((stage) => ({ value: stage, count: stages.get(stage) ?? 0 })),
+    statuses: facetOf(rows.map((row) => row.naukri?.status ?? null)),
+    companies: facetOf(rows.map((row) => row.company)),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// One application in full
+
+export interface JobView {
+  portal: PortalId;
+  id: string;
+  title: string;
+  company: string;
+  location: string | null;
+  url: string | null;
+  postedAt: string | null;
+  experience: string | null;
+  salary: string | null;
+  applyType: string | null;
+  skills: { preferred: string[]; other: string[] } | null;
+  tags: string[];
+  salaryText: string | null;
+  experienceText: string | null;
+  vacancy: number | null;
+  applyCount: number | null;
+  viewCount: number | null;
+  employmentType: string | null;
+  workMode: string | null;
+  role: string | null;
+  industry: string | null;
+  functionalArea: string | null;
+  descriptionExcerpt: string | null;
+  logoUrl: string | null;
+}
+
+export interface NaukriView {
+  syncedAt: string;
+  title: string;
+  company: string;
+  location: string | null;
+  isOpen: boolean | null;
+  arsScore: number | null;
+  jobActivity: string | null;
+  logoUrl: string | null;
+  statuses: Array<{ id: number; value: string; at: string }>;
+  totalApplicants: number | null;
+  matchScore: string | null;
+  /** Which parts of the profile matched the job. A part Naukri did not report is null. */
+  matching: Record<'industry' | 'experience' | 'functionalArea' | 'keySkills' | 'earlyApplicant' | 'location', boolean | null> | null;
+}
+
+export interface QaView {
+  questionKey: string;
+  text: string;
+  type: string;
+  options: string[] | null;
+  answer: { text: string | null; optionIndexes: number[] | null; labels: string[] };
+  source: string;
+  confidence: number | null;
+  at: string | null;
+  rejected: boolean;
+  flaggedWrong: boolean;
+}
+
+export interface TimelineItem {
+  at: string;
+  kind: 'bot' | 'naukri';
+  label: string;
+  detail: string;
+}
+
+export interface RunInfo {
+  runId: string;
+  startedAt: string;
+  finishedAt: string | null;
+  dryRun: boolean;
+  /** Null for a run from before runs were recorded. */
+  filters: RunFilters | null;
+}
+
+export interface Detail {
+  row: Row;
+  job: JobView;
+  naukri: NaukriView | null;
+  qa: QaView[];
+  timeline: TimelineItem[];
+  run: RunInfo | null;
+  /** The path of the failure screenshot, when the job's record has one. */
+  screenshotUrl: string | null;
+}
+
+function jobView(entry: JobEntry): JobView {
+  const { row, record, snapshots } = entry;
+  const job = record?.job;
+  const snapshot = snapshots.at(-1);
+  const compact = rowJob(job, snapshot?.logoUrl);
+  return {
+    portal: row.portal,
+    id: row.jobId,
+    title: row.title,
+    company: row.company,
+    location: row.location,
+    url: row.url,
+    postedAt: textOrNull(job?.postedAt),
+    experience: textOrNull(job?.experience),
+    salary: textOrNull(job?.salary),
+    applyType: textOrNull(job?.applyType),
+    skills: compact.skills,
+    tags: compact.tags,
+    salaryText: compact.salaryText,
+    experienceText: compact.experienceText,
+    vacancy: compact.vacancy,
+    applyCount: compact.applyCount,
+    viewCount: compact.viewCount,
+    employmentType: compact.employmentType,
+    workMode: compact.workMode,
+    role: textOrNull(job?.role),
+    industry: textOrNull(job?.industry),
+    functionalArea: textOrNull(job?.functionalArea),
+    descriptionExcerpt: textOrNull(job?.descriptionExcerpt),
+    logoUrl: compact.logoUrl,
+  };
+}
+
+const MATCHING_FIELDS = ['industry', 'experience', 'functionalArea', 'keySkills', 'earlyApplicant', 'location'] as const;
+
+function naukriView(entry: JobEntry): NaukriView | null {
+  const snapshot = entry.snapshots.at(-1);
+  if (snapshot === undefined) return null;
+  const matching = snapshot.matching;
+  return {
+    syncedAt: snapshot.syncedAt,
+    title: snapshot.title,
+    company: snapshot.company,
+    location: textOrNull(snapshot.location),
+    isOpen: booleanOrNull(snapshot.isOpen),
+    arsScore: numberOrNull(snapshot.arsScore),
+    jobActivity: textOrNull(snapshot.jobActivity),
+    logoUrl: httpsUrl(snapshot.logoUrl),
+    statuses: entry.row.naukri?.statuses ?? [],
+    totalApplicants: numberOrNull(snapshot.totalApplicants),
+    matchScore: textOrNull(snapshot.matchScore),
+    matching: matching
+      ? (Object.fromEntries(MATCHING_FIELDS.map((field) => [field, booleanOrNull(matching[field])])) as NaukriView['matching'])
+      : null,
+  };
+}
+
+/** The text of the options an answer picked, for an answer to a choice question. */
+function answerLabels(record: QaRecord): string[] {
+  const options = Array.isArray(record.question.options) ? record.question.options : [];
+  const picked = Array.isArray(record.answer.optionIndexes) ? record.answer.optionIndexes : [];
+  return picked.flatMap((index) => (typeof options[index] === 'string' ? [options[index]] : []));
+}
+
+function qaView(dataset: Dataset, record: QaRecord): QaView {
+  const options = stringList(record.question.options, 100);
+  return {
+    questionKey: record.question.key,
+    text: record.question.text,
+    type: typeof record.question.type === 'string' ? record.question.type : 'text',
+    options: options.length > 0 ? options : null,
+    answer: {
+      text: textOrNull(record.answer.text),
+      optionIndexes: Array.isArray(record.answer.optionIndexes)
+        ? record.answer.optionIndexes.filter((index) => Number.isInteger(index))
+        : null,
+      labels: answerLabels(record),
+    },
+    source: record.answer.source,
+    confidence: numberOrNull(record.answer.confidence),
+    at: textOrNull(record.at),
+    rejected: record.rejected === true,
+    flaggedWrong: dataset.flagged.has(flaggedAnswerKey(record.applicationId, record.question.key)),
+  };
+}
+
+function botLabel(record: ApplicationRecord): string {
+  const kind = kindOfRecord(record);
+  const label =
+    kind === 'application' ? 'Applied' : kind === 'unknown' ? 'Outcome unknown' : kind === 'failed' ? 'Failed' : 'Skipped';
+  return record.dryRun ? `${label} (dry run)` : label;
+}
+
+function botDetail(record: ApplicationRecord): string {
+  const parts: string[] = [];
+  if (record.reason) parts.push(record.reason);
+  parts.push(`run ${record.runId}`);
+  if (record.questionsAsked > 0) parts.push(`${record.questionsAsked} question${record.questionsAsked === 1 ? '' : 's'}`);
+  return parts.join(', ');
+}
+
+/** What a run was started with and when it ran: from its lines in the run log, else from the records it wrote. */
+export function runInfoOf(runId: string, runs: readonly RunEvent[], records: readonly ApplicationRecord[]): RunInfo | null {
+  const lines = runs.filter((line) => line.runId === runId);
+  const started = lines.find((line) => line.event === 'started');
+  const finished = lines.filter((line) => line.event === 'finished').at(-1);
+  if (started || finished) {
+    const first = started ?? finished;
+    return {
+      runId,
+      startedAt: started?.at ?? finished?.at ?? '',
+      finishedAt: finished?.at ?? null,
+      dryRun: first?.dryRun ?? false,
+      filters: (started ?? finished)?.filters ?? null,
+    };
+  }
+  const mine = records.filter((record) => record.runId === runId);
+  if (mine.length === 0) return null;
+  const starts = mine.map((record) => record.startedAt).sort();
+  const ends = mine.map((record) => record.finishedAt).sort();
+  return { runId, startedAt: starts[0], finishedAt: ends[ends.length - 1], dryRun: mine.some((record) => record.dryRun), filters: null };
+}
+
+const SCREENSHOT_PATH = /^screenshots\/([A-Za-z0-9_.-]+)$/;
+
+/** The file name of a record's failure screenshot, when it is a plain name inside the screenshots folder. */
+export function screenshotNameOf(record: Pick<ApplicationRecord, 'screenshot'>): string | undefined {
+  return typeof record.screenshot === 'string' ? SCREENSHOT_PATH.exec(record.screenshot)?.[1] : undefined;
+}
+
+export function buildDetail(dataset: Dataset, id: string, runs: readonly RunEvent[]): Detail | undefined {
+  const entry = dataset.byId.get(id);
+  if (entry === undefined) return undefined;
+  const { row, record } = entry;
+
+  const timeline: TimelineItem[] = [
+    ...entry.attempts.map((attempt): TimelineItem => ({ at: attempt.finishedAt, kind: 'bot', label: botLabel(attempt), detail: botDetail(attempt) })),
+    ...(row.naukri?.statuses ?? []).map((status): TimelineItem => ({ at: status.at, kind: 'naukri', label: status.value, detail: '' })),
+  ];
+  // Newest first. An entry whose date cannot be read goes last.
+  const ordered = timeline
+    .map((item, index) => ({ item, index, time: timeOf(item.at) }))
+    .sort((a, b) => {
+      const aKnown = !Number.isNaN(a.time);
+      const bKnown = !Number.isNaN(b.time);
+      if (aKnown && bKnown) return b.time - a.time || b.index - a.index;
+      if (aKnown !== bKnown) return aKnown ? -1 : 1;
+      return a.index - b.index;
+    })
+    .map(({ item }) => item);
+
+  const answers = record && row.kind !== 'naukri_only' ? (dataset.qaByApplication.get(record.id) ?? []).filter((answer) => answer.runId === record.runId) : [];
+  const screenshot = record ? screenshotNameOf(record) : undefined;
+  return {
+    row,
+    job: jobView(entry),
+    naukri: naukriView(entry),
+    qa: answers.map((answer) => qaView(dataset, answer)),
+    timeline: ordered,
+    run: row.runId === null ? null : runInfoOf(row.runId, runs, dataset.records),
+    screenshotUrl: screenshot === undefined ? null : `/screenshots/${screenshot}`,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The overview
+
+export interface Kpi {
+  value: number;
+  /** The same figure for the period just before, as long as the range; null when there is no such period or the figure is not a period's. */
+  previous: number | null;
+  /** One point per day over the range, at most 30 (days are added up in groups when the range is longer). */
+  spark: number[];
+}
+
+export interface ResponseRate {
+  /** A fraction between 0 and 1; null when no application counts yet. */
+  value: number | null;
+  numerator: number;
+  denominator: number;
+  definition: string;
+}
+
+export const RESPONSE_RATE_DEFINITION =
+  'Applications that reached viewed or further (viewed, shortlisted, interview, offer, even when rejected later) divided by ' +
+  'applications made by the tool or listed by Naukri. Unknown outcomes are left out.';
+
+export interface FunnelStep {
+  stage: (typeof FUNNEL_STAGES)[number];
+  count: number;
+  /** The share of the step before it that got this far, from 0 to 1. Null for the first step, and when the step before has none. */
+  rate: number | null;
+}
+
+export type AttentionKind = 'question' | 'unknown_outcome' | 'follow_up' | 'provider_cooling' | 'sync_overdue';
+
+export interface AttentionItem {
+  kind: AttentionKind;
+  applicationId: string | null;
+  title: string;
+  company: string | null;
+  detail: string;
+  at: string | null;
+}
+
+export interface ActivityItem {
+  at: string;
+  kind: 'application' | 'naukri_status' | 'run';
+  title: string;
+  company: string | null;
+  detail: string;
+  applicationId: string | null;
+}
+
+export interface LastSync {
+  at: string;
+  /** Applications Naukri lists. */
+  applications: number;
+  /** Of those, the ones with a status beyond Applied or Application Sent. */
+  recruiterActions: number;
+}
+
+export interface RunInProgress {
+  runId: string;
+  startedAt: string;
+  lastHeartbeat: string;
+  /** Applications the run has submitted so far. */
+  applied: number;
+}
+
+export interface Overview {
+  range: { from: string; to: string };
+  kpis: {
+    applications: Kpi;
+    recruiterActions: Kpi;
+    responseRate: ResponseRate;
+    shortlisted: Kpi;
+    attention: Kpi;
+    followUpsDue: Kpi;
+  };
+  series: {
+    /** Per day: `applied` counts applications made and Naukri-only ones; skipped and failed are attempts. */
+    applicationsByDay: Array<{ day: string; applied: number; unknown: number; skipped: number; failed: number }>;
+    recruiterActionsByDay: Array<{ day: string; count: number }>;
+  };
+  funnel: FunnelStep[];
+  stages: Array<{ stage: Stage; count: number }>;
+  attention: AttentionItem[];
+  activity: ActivityItem[];
+  lastSync: LastSync | null;
+  runInProgress: RunInProgress | null;
+}
+
+export interface Range {
+  from: string;
+  to: string;
+  /** Whether `from` was asked for. Without it the range is all the days there is data for, and there is no earlier period to compare. */
+  fromGiven: boolean;
+}
+
+/** The longest range one request may cover, in days. */
+export const MAX_RANGE_DAYS = 3660;
+
+/** Settles the date range of a request: `to` is today unless given, `from` is the first day with data unless given. */
+export function resolveRange(dataset: Dataset, from: string | undefined, to: string | undefined): Range | { error: string } {
+  const last = to ?? dataset.today;
+  let first = from;
+  if (first === undefined) {
+    const days = dataset.rows.filter((row) => TRACKED.has(row.kind)).map((row) => dataset.dayKey(row.appliedAt)).sort();
+    first = days[0] !== undefined && days[0] < last ? days[0] : last;
+  }
+  if (first > last) return { error: 'from is after to' };
+  if (daysBetween(first, last) + 1 > MAX_RANGE_DAYS) return { error: 'the range is too long' };
+  return { from: first, to: last, fromGiven: from !== undefined };
+}
+
+const MAX_SPARK_POINTS = 30;
+
+/** Adds consecutive days together until there are at most 30 points. */
+function compress(perDay: readonly number[]): number[] {
+  const size = Math.max(1, Math.ceil(perDay.length / MAX_SPARK_POINTS));
+  const points: number[] = [];
+  for (let start = 0; start < perDay.length; start += size) {
+    points.push(perDay.slice(start, start + size).reduce((sum, value) => sum + value, 0));
+  }
+  return points;
+}
+
+const sumOver = (counts: ReadonlyMap<string, number>, days: readonly string[]): number =>
+  days.reduce((sum, day) => sum + (counts.get(day) ?? 0), 0);
+
+function tally(days: Iterable<string | null>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const day of days) if (day !== null) counts.set(day, (counts.get(day) ?? 0) + 1);
+  return counts;
+}
+
+/** A KPI whose figure is a count per day: this period, the one before it, and a point per day. */
+function periodKpi(counts: ReadonlyMap<string, number>, range: Range): Kpi {
+  const days = listDays(range.from, range.to);
+  const length = days.length;
+  const previousDays = listDays(addDays(range.from, -length), addDays(range.from, -1));
+  return {
+    value: sumOver(counts, days),
+    previous: range.fromGiven ? sumOver(counts, previousDays) : null,
+    spark: compress(days.map((day) => counts.get(day) ?? 0)),
+  };
+}
+
+/** When each recruiter action happened: every status beyond Applied or Application Sent, by the day it is dated. */
+function recruiterActionDays(dataset: Dataset): Array<{ day: string; row: Row; value: string; at: string }> {
+  const actions: Array<{ day: string; row: Row; value: string; at: string }> = [];
+  for (const row of dataset.rows) {
+    for (const status of row.naukri?.statuses ?? []) {
+      if (!hasRecruiterAction([status as NaukriStatusEntry]) || Number.isNaN(timeOf(status.at))) continue;
+      actions.push({ day: dataset.dayKey(status.at), row, value: status.value, at: status.at });
+    }
+  }
+  return actions;
+}
+
+const NEW_ATTENTION_HOURS = 24;
+const HOUR_MS = 3_600_000;
+
+/** The newest sync recorded: a performance snapshot is written on every sync, a status line only when something changed. */
+export function lastSyncOf(
+  snapshots: readonly NaukriStatusSnapshot[],
+  performance: readonly PerformanceSnapshot[],
+): LastSync | null {
+  let latest: string | undefined;
+  let latestTime = Number.NEGATIVE_INFINITY;
+  for (const { syncedAt } of [...snapshots, ...performance]) {
+    const time = timeOf(syncedAt);
+    if (!Number.isNaN(time) && time > latestTime) {
+      latest = syncedAt;
+      latestTime = time;
+    }
+  }
+  if (latest === undefined) return null;
+  const newest = new Map<string, NaukriStatusSnapshot>();
+  for (const snapshot of snapshots) newest.set(snapshot.jobId, snapshot);
+  const listed = [...newest.values()];
+  return { at: latest, applications: listed.length, recruiterActions: listed.filter((snapshot) => hasRecruiterAction(snapshot.statuses)).length };
+}
+
+/**
+ * The run the tool is making now, if any: the run state file is fresh (a run rewrites it every 30 seconds, so one older than
+ * three beats belongs to a run that died) and the run has no end line.
+ */
+export function runInProgressOf(
+  runs: readonly RunEvent[],
+  heartbeat: RunState | null,
+  records: readonly ApplicationRecord[],
+  now: Date,
+): RunInProgress | null {
+  if (heartbeat === null) return null;
+  const beat = timeOf(heartbeat.at);
+  if (Number.isNaN(beat) || now.getTime() - beat > HEARTBEAT_INTERVAL_MS * 3) return null;
+  if (runs.some((line) => line.runId === heartbeat.runId && line.event === 'finished')) return null;
+  const started = runs.find((line) => line.runId === heartbeat.runId && line.event === 'started');
+  const mine = records.filter((record) => record.runId === heartbeat.runId);
+  const earliest = mine.map((record) => record.startedAt).sort()[0];
+  return {
+    runId: heartbeat.runId,
+    startedAt: started?.at ?? earliest ?? heartbeat.at,
+    lastHeartbeat: heartbeat.at,
+    applied: mine.filter((record) => record.status === 'applied').length,
+  };
+}
+
+const UNKNOWN_OUTCOME_DETAIL = 'Apply was clicked but no confirmation was seen. Check the application on Naukri.';
+
+/** Cuts text to one short line for a list. */
+function shorten(text: string, limit = 160): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > limit ? `${line.slice(0, limit - 3)}...` : line;
+}
+
+/** What needs the owner: stopped questions, unknown outcomes, follow-ups, cooling providers, and a sync that is old or missing. */
+export function attentionItems(
+  dataset: Dataset,
+  context: { providers: ProviderStateFile; lastSync: LastSync | null },
+): AttentionItem[] {
+  const questions: AttentionItem[] = [];
+  const unknown: AttentionItem[] = [];
+  const followUps: AttentionItem[] = [];
+  for (const entry of dataset.byId.values()) {
+    const { row, record } = entry;
+    // Naukri listing the application, or the owner setting a stage, settles what the tool could not.
+    const settled = row.naukri !== null && row.naukri.statuses.length > 0 ? true : row.annotation?.stage != null;
+    if (record !== undefined && row.kind !== 'naukri_only' && !settled && record.status !== 'applied') {
+      const rejected = (dataset.qaByApplication.get(record.id) ?? []).find((answer) => answer.runId === record.runId && answer.rejected === true);
+      if (record.reason === 'unanswered_question' || rejected !== undefined) {
+        const text = row.blockedBy?.text ?? rejected?.question.text;
+        questions.push({
+          kind: 'question',
+          applicationId: row.id,
+          title: row.title,
+          company: row.company,
+          detail: text
+            ? shorten(row.blockedBy ? `Stopped at: ${text}` : `Naukri did not accept the answer to: ${text}`)
+            : 'A question could not be answered.',
+          at: record.finishedAt,
+        });
+      } else if (row.kind === 'unknown') {
+        unknown.push({ kind: 'unknown_outcome', applicationId: row.id, title: row.title, company: row.company, detail: UNKNOWN_OUTCOME_DETAIL, at: record.finishedAt });
+      }
+    }
+    const due = row.annotation?.followUpAt;
+    if (due != null && due <= dataset.today) {
+      const late = daysBetween(due, dataset.today);
+      followUps.push({
+        kind: 'follow_up',
+        applicationId: row.id,
+        title: row.title,
+        company: row.company,
+        detail: late === 0 ? 'Follow-up due today' : `Follow-up overdue by ${late} day${late === 1 ? '' : 's'}`,
+        at: due,
+      });
+    }
+  }
+  const newestFirst = (a: AttentionItem, b: AttentionItem) => (b.at ?? '').localeCompare(a.at ?? '');
+  questions.sort(newestFirst);
+  unknown.sort(newestFirst);
+  followUps.sort(newestFirst);
+
+  const cooling: AttentionItem[] = [];
+  for (const [name, entry] of Object.entries(context.providers.providers)) {
+    const until = typeof entry?.cooldownUntil === 'string' ? entry.cooldownUntil : null;
+    if (until !== null && timeOf(until) > dataset.now.getTime()) {
+      cooling.push({ kind: 'provider_cooling', applicationId: null, title: name, company: null, detail: `Cooling down until ${until}`, at: until });
+    }
+  }
+
+  const overdue: AttentionItem[] = [];
+  const sync = context.lastSync;
+  if (sync === null) {
+    overdue.push({ kind: 'sync_overdue', applicationId: null, title: 'Naukri sync', company: null, detail: 'Never synced. Run npm run sync or use the Sync button.', at: null });
+  } else {
+    const hours = Math.floor((dataset.now.getTime() - timeOf(sync.at)) / HOUR_MS);
+    if (hours >= NEW_ATTENTION_HOURS) {
+      overdue.push({ kind: 'sync_overdue', applicationId: null, title: 'Naukri sync', company: null, detail: `Last synced ${hours} hours ago`, at: sync.at });
+    }
+  }
+  return [...questions, ...unknown, ...followUps, ...cooling, ...overdue];
+}
+
+const ACTIVITY_LIMIT = 30;
+
+/** The newest 30 happenings: applications made, Naukri status changes, and runs finished. */
+export function activityItems(dataset: Dataset, runs: readonly RunEvent[]): ActivityItem[] {
+  const items: ActivityItem[] = [];
+  for (const row of dataset.rows) {
+    if (row.kind === 'application' || row.kind === 'unknown') {
+      items.push({
+        at: row.appliedAt,
+        kind: 'application',
+        title: row.title,
+        company: row.company,
+        detail: row.kind === 'unknown' ? 'Applied, outcome not confirmed' : row.dryRun ? 'Applied (dry run)' : 'Applied',
+        applicationId: row.id,
+      });
+    }
+  }
+  for (const action of recruiterActionDays(dataset)) {
+    items.push({ at: action.at, kind: 'naukri_status', title: action.row.title, company: action.row.company, detail: action.value, applicationId: action.row.id });
+  }
+  for (const line of runs) {
+    if (line.event !== 'finished') continue;
+    const counts = line.counts;
+    const skipped = counts ? Object.values(counts.skipped).reduce((sum, value) => sum + value, 0) : 0;
+    items.push({
+      at: line.at,
+      kind: 'run',
+      title: `Run ${line.runId} finished`,
+      company: null,
+      detail: counts ? `applied ${counts.applied}, skipped ${skipped}, failed ${counts.failed}` : '',
+      applicationId: null,
+    });
+  }
+  return items
+    .filter((item) => !Number.isNaN(timeOf(item.at)))
+    .sort((a, b) => timeOf(b.at) - timeOf(a.at))
+    .slice(0, ACTIVITY_LIMIT);
+}
+
+export interface OverviewInput {
+  range: Range;
+  runs: readonly RunEvent[];
+  providers: ProviderStateFile;
+  heartbeat: RunState | null;
+  lastSync: LastSync | null;
+}
+
+export function buildOverview(dataset: Dataset, input: OverviewInput): Overview {
+  const { range } = input;
+  const days = listDays(range.from, range.to);
+  const inRange = (row: Row) => {
+    const day = dataset.dayKey(row.appliedAt);
+    return day >= range.from && day <= range.to;
+  };
+  const tracked = dataset.rows.filter((row) => TRACKED.has(row.kind));
+  const dayOf = (row: Row) => dataset.dayKey(row.appliedAt);
+
+  const perDay = new Map<string, { applied: number; unknown: number; skipped: number; failed: number }>();
+  for (const row of dataset.rows) {
+    const day = dayOf(row);
+    if (day < range.from || day > range.to) continue;
+    const bucket = perDay.get(day) ?? { applied: 0, unknown: 0, skipped: 0, failed: 0 };
+    if (row.kind === 'unknown') bucket.unknown += 1;
+    else if (row.kind === 'skipped') bucket.skipped += 1;
+    else if (row.kind === 'failed') bucket.failed += 1;
+    else bucket.applied += 1;
+    perDay.set(day, bucket);
+  }
+
+  const actions = recruiterActionDays(dataset);
+  const actionCounts = tally(actions.map((action) => action.day));
+  const reachedShortlist = (row: Row) => RANK[row.reached] >= RANK.shortlisted;
+
+  const attention = attentionItems(dataset, { providers: input.providers, lastSync: input.lastSync });
+  const followUps = dataset.rows.filter((row) => {
+    const due = row.annotation?.followUpAt;
+    return due != null && due <= dataset.today;
+  });
+
+  const scoped = tracked.filter(inRange);
+  const responders = scoped.filter((row) => (row.kind === 'application' || row.kind === 'naukri_only') && RANK[row.reached] >= RANK.viewed);
+  const madeByAnyone = scoped.filter((row) => row.kind === 'application' || row.kind === 'naukri_only');
+
+  const funnel: FunnelStep[] = FUNNEL_STAGES.map((stage, index) => {
+    const count = scoped.filter((row) => RANK[row.reached] >= RANK[stage]).length;
+    return { stage, count, rate: null as number | null };
+  });
+  funnel.forEach((step, index) => {
+    const before = funnel[index - 1];
+    step.rate = before !== undefined && before.count > 0 ? step.count / before.count : null;
+  });
+
+  const stageCounts = new Map<Stage, number>();
+  for (const row of scoped) stageCounts.set(row.stage, (stageCounts.get(row.stage) ?? 0) + 1);
+
+  return {
+    range: { from: range.from, to: range.to },
+    kpis: {
+      applications: periodKpi(tally(tracked.map(dayOf)), range),
+      recruiterActions: periodKpi(actionCounts, range),
+      responseRate: {
+        value: madeByAnyone.length > 0 ? responders.length / madeByAnyone.length : null,
+        numerator: responders.length,
+        denominator: madeByAnyone.length,
+        definition: RESPONSE_RATE_DEFINITION,
+      },
+      shortlisted: periodKpi(tally(tracked.filter(reachedShortlist).map(dayOf)), range),
+      attention: {
+        value: attention.length,
+        previous: null,
+        spark: compress(days.map((day) => attention.filter((item) => item.at !== null && dataset.dayKey(item.at) === day).length)),
+      },
+      followUpsDue: {
+        value: followUps.length,
+        previous: null,
+        spark: compress(days.map((day) => followUps.filter((row) => row.annotation?.followUpAt === day).length)),
+      },
+    },
+    series: {
+      applicationsByDay: days.map((day) => ({ day, ...(perDay.get(day) ?? { applied: 0, unknown: 0, skipped: 0, failed: 0 }) })),
+      recruiterActionsByDay: days.map((day) => ({ day, count: actionCounts.get(day) ?? 0 })),
+    },
+    funnel,
+    stages: STAGE_ORDER.filter((stage) => stageCounts.has(stage)).map((stage) => ({ stage, count: stageCounts.get(stage) ?? 0 })),
+    attention,
+    activity: activityItems(dataset, input.runs),
+    lastSync: input.lastSync,
+    runInProgress: runInProgressOf(input.runs, input.heartbeat, dataset.records, dataset.now),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Companies
+
+export interface CompanyRow {
+  company: string;
+  applications: number;
+  unknown: number;
+  newestStatus: string | null;
+  newestAt: string | null;
+  stages: Array<{ stage: Stage; count: number }>;
+  avgMatch: number | null;
+  /** The tool has applied to as many jobs at this company as the per-company limit allows. */
+  capReached: boolean;
+  /** Applications per day over the last 30 days, oldest first. */
+  spark: number[];
+}
+
+const COMPANY_SPARK_DAYS = 30;
+
+export function buildCompanies(dataset: Dataset, perCompanyLimit: number): CompanyRow[] {
+  const sparkDays = listDays(addDays(dataset.today, -(COMPANY_SPARK_DAYS - 1)), dataset.today);
+  interface Acc {
+    names: Map<string, number>;
+    rows: Row[];
+  }
+  const groups = new Map<string, Acc>();
+  for (const row of dataset.rows) {
+    if (!TRACKED.has(row.kind)) continue;
+    const key = row.company.trim().toLowerCase();
+    const group: Acc = groups.get(key) ?? { names: new Map<string, number>(), rows: [] };
+    group.names.set(row.company.trim(), (group.names.get(row.company.trim()) ?? 0) + 1);
+    group.rows.push(row);
+    groups.set(key, group);
+  }
+  const companies: CompanyRow[] = [];
+  for (const group of groups.values()) {
+    const name = [...group.names.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? '';
+    let newest: { value: string; at: string; time: number } | undefined;
+    const stages = new Map<Stage, number>();
+    const scores: number[] = [];
+    for (const row of group.rows) {
+      stages.set(row.stage, (stages.get(row.stage) ?? 0) + 1);
+      if (row.naukri?.arsScore != null) scores.push(row.naukri.arsScore);
+      const at = row.naukri?.statusAt;
+      const time = at == null ? Number.NaN : timeOf(at);
+      if (row.naukri?.status && !Number.isNaN(time) && (newest === undefined || time > newest.time)) {
+        newest = { value: row.naukri.status, at: at as string, time };
+      }
+    }
+    const botMade = group.rows.filter((row) => row.kind === 'application' || row.kind === 'unknown').length;
+    const perDay = tally(group.rows.map((row) => dataset.dayKey(row.appliedAt)));
+    companies.push({
+      company: name,
+      applications: group.rows.length,
+      unknown: group.rows.filter((row) => row.kind === 'unknown').length,
+      newestStatus: newest?.value ?? null,
+      newestAt: newest?.at ?? null,
+      stages: STAGE_ORDER.filter((stage) => stages.has(stage)).map((stage) => ({ stage, count: stages.get(stage) ?? 0 })),
+      avgMatch: scores.length > 0 ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 10) / 10 : null,
+      capReached: perCompanyLimit > 0 && botMade >= perCompanyLimit,
+      spark: sparkDays.map((day) => perDay.get(day) ?? 0),
+    });
+  }
+  return companies.sort((a, b) => b.applications - a.applications || a.company.localeCompare(b.company));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Answers
+
+export interface AnswerGroup {
+  key: string;
+  text: string;
+  type: string;
+  options: string[] | null;
+  /** Times the question was put: answered, plus stopped at. */
+  timesAsked: number;
+  /** Times an application stopped at the question because no tier could answer it. */
+  blocked: number;
+  /** The distribution of answers given, most common first. `flagged` is how many of them the owner flagged as wrong. */
+  answers: Array<{ label: string; count: number; flagged: number }>;
+  sources: Record<AnswerSource, number>;
+  avgConfidence: number | null;
+  flaggedWrong: number;
+  /** Nothing usable answers the question yet: it stopped an application and was not answered since, or every answer was flagged. */
+  needsRule: boolean;
+  /** Two lines for `defaultAnswers` in the profile, or null when there is no wording to match on. */
+  suggestedRule: string | null;
+  lastAskedAt: string | null;
+  applications: Array<{ id: string; title: string; company: string }>;
+  applicationCount: number;
+}
+
+const STOP_WORDS = new Set(
+  (
+    'a an the and or of in on at to for from with by as is are was were be been am do does did have has had will would can could ' +
+    'should shall may might you your yours we our us i my me it its this that these those what which who whom when where why how ' +
+    'many much any please kindly enter select choose provide mention specify tell state give if not no yes than then there their ' +
+    'they them so such just also all some per etc'
+  ).split(' '),
+);
+
+const MAX_RULE_WORDS = 4;
+const PLACEHOLDER_ANSWER = '<your answer>';
+
+const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Text for inside a double-quoted YAML string on one line. */
+const yamlQuoted = (text: string): string => text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+/** The distinctive words of a question: no filler words and no numbers, the first few, in the order asked. */
+function distinctiveWords(text: string): string[] {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9+#.]+/g, ' ')
+    .split(' ')
+    .map((word) => word.replace(/^\.+|\.+$/g, ''))
+    .filter((word) => word !== '');
+  const distinctive = words.filter((word) => word.length >= 2 && !STOP_WORDS.has(word) && !/^\d/.test(word));
+  return (distinctive.length > 0 ? distinctive : words).slice(0, MAX_RULE_WORDS);
+}
+
+/**
+ * A rule for `defaultAnswers` in the profile, as two lines of YAML: a case-insensitive pattern made of the question's
+ * distinctive words, and the answer. A multiple-choice answer is the text of one option, as the rule answerer expects.
+ */
+export function suggestRule(questionText: string, answer: string | null): string | null {
+  const words = distinctiveWords(questionText);
+  if (words.length === 0) return null;
+  const pattern = words.map(escapeRegex).join('.*');
+  const given = answer !== null && answer.trim() !== '' ? answer.trim() : PLACEHOLDER_ANSWER;
+  return `- match: "${yamlQuoted(pattern)}"\n  answer: "${yamlQuoted(given.slice(0, 200))}"`;
+}
+
+/** What an answer picked or said, as one line: the option texts for a choice question, the text otherwise. */
+function answerLabel(record: QaRecord): string {
+  const labels = answerLabels(record);
+  const label = labels.length > 0 ? labels.join('; ') : (textOrNull(record.answer.text) ?? '');
+  return label.length > 160 ? `${label.slice(0, 157)}...` : label;
+}
+
+/** For a rule: the text of one option when the answer picked several, since a rule picks one. */
+function ruleAnswer(record: QaRecord, label: string): string {
+  const [first] = answerLabels(record);
+  return first ?? label;
+}
+
+const MAX_ANSWER_LABELS = 25;
+const MAX_GROUP_APPLICATIONS = 200;
+
+export function buildAnswers(dataset: Dataset): AnswerGroup[] {
+  interface Label {
+    label: string;
+    ruleText: string;
+    count: number;
+    flagged: number;
+  }
+  interface Acc {
+    key: string;
+    text: string;
+    type: string;
+    options: string[] | null;
+    newest: number;
+    lastAskedAt: string | null;
+    asked: number;
+    blocked: number;
+    flagged: number;
+    labels: Map<string, Label>;
+    sources: Record<AnswerSource, number>;
+    confidences: number[];
+    lastAnswered: number;
+    lastBlocked: number;
+    applications: Map<string, number>;
+  }
+  const groups = new Map<string, Acc>();
+  const groupFor = (key: string, text: string, type: string, options: string[] | null): Acc => {
+    const existing = groups.get(key);
+    if (existing) return existing;
+    const created: Acc = {
+      key,
+      text,
+      type,
+      options,
+      newest: Number.NEGATIVE_INFINITY,
+      lastAskedAt: null,
+      asked: 0,
+      blocked: 0,
+      flagged: 0,
+      labels: new Map(),
+      sources: { ai: 0, rule: 0, cache: 0, human: 0 },
+      confidences: [],
+      lastAnswered: Number.NEGATIVE_INFINITY,
+      lastBlocked: Number.NEGATIVE_INFINITY,
+      applications: new Map(),
+    };
+    groups.set(key, created);
+    return created;
+  };
+  const touch = (group: Acc, at: string, text: string, type: string, options: string[] | null) => {
+    const time = timeOf(at);
+    const when = Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+    // The wording of the newest asking is the one shown.
+    if (when >= group.newest) {
+      group.newest = when;
+      group.text = text;
+      group.type = type;
+      group.options = options;
+      group.lastAskedAt = at;
+    }
+    return when;
+  };
+
+  for (const record of dataset.qa) {
+    const options = stringList(record.question.options, 100);
+    const group = groupFor(record.question.key, record.question.text, String(record.question.type ?? 'text'), options.length > 0 ? options : null);
+    const when = touch(group, record.at ?? '', record.question.text, String(record.question.type ?? 'text'), options.length > 0 ? options : null);
+    group.asked += 1;
+    group.lastAnswered = Math.max(group.lastAnswered, when);
+    if (Object.hasOwn(group.sources, record.answer.source)) group.sources[record.answer.source as AnswerSource] += 1;
+    if (typeof record.answer.confidence === 'number' && Number.isFinite(record.answer.confidence)) group.confidences.push(record.answer.confidence);
+    const flagged = dataset.flagged.has(flaggedAnswerKey(record.applicationId, record.question.key));
+    if (flagged) group.flagged += 1;
+    const label = answerLabel(record);
+    const labelKey = normalizeText(label);
+    const entry = group.labels.get(labelKey) ?? { label, ruleText: ruleAnswer(record, label), count: 0, flagged: 0 };
+    entry.count += 1;
+    if (flagged) entry.flagged += 1;
+    group.labels.set(labelKey, entry);
+    group.applications.set(record.applicationId, Math.max(group.applications.get(record.applicationId) ?? Number.NEGATIVE_INFINITY, when));
+  }
+
+  for (const record of dataset.records) {
+    const blocked = record.blockedBy;
+    if (blocked === undefined || blocked === null || typeof blocked.text !== 'string' || typeof blocked.type !== 'string') continue;
+    const options = stringList(blocked.options, 100);
+    const key = questionKey(blocked.text, blocked.type as Parameters<typeof questionKey>[1], options.length > 0 ? options : undefined);
+    const group = groupFor(key, blocked.text, blocked.type, options.length > 0 ? options : null);
+    const when = touch(group, record.finishedAt, blocked.text, blocked.type, options.length > 0 ? options : null);
+    group.asked += 1;
+    group.blocked += 1;
+    group.lastBlocked = Math.max(group.lastBlocked, when);
+    group.applications.set(record.id, Math.max(group.applications.get(record.id) ?? Number.NEGATIVE_INFINITY, when));
+  }
+
+  const titles = new Map<string, { title: string; company: string }>();
+  for (const row of dataset.rows) titles.set(row.id, { title: row.title, company: row.company });
+
+  const answers: AnswerGroup[] = [];
+  for (const group of groups.values()) {
+    const labels = [...group.labels.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    // A flagged answer is never suggested, nor is one that says the same as a flagged one: the bot's cache refuses both.
+    const usable = labels.filter((label) => label.label !== '');
+    const best = usable.find((label) => label.flagged === 0);
+    const allFlagged = usable.length > 0 && usable.every((label) => label.flagged > 0);
+    const needsRule = allFlagged || (group.blocked > 0 && group.lastBlocked >= group.lastAnswered);
+    const applications = [...group.applications.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([id]) => ({ id, ...(titles.get(id) ?? { title: 'Unknown job', company: '' }) }));
+    answers.push({
+      key: group.key,
+      text: group.text,
+      type: group.type,
+      options: group.options,
+      timesAsked: group.asked,
+      blocked: group.blocked,
+      answers: labels.slice(0, MAX_ANSWER_LABELS).map(({ label, count, flagged }) => ({ label, count, flagged })),
+      sources: group.sources,
+      avgConfidence:
+        group.confidences.length > 0
+          ? Math.round((group.confidences.reduce((sum, value) => sum + value, 0) / group.confidences.length) * 100) / 100
+          : null,
+      flaggedWrong: group.flagged,
+      needsRule,
+      suggestedRule: suggestRule(group.text, best?.ruleText ?? null),
+      lastAskedAt: group.lastAskedAt,
+      applications: applications.slice(0, MAX_GROUP_APPLICATIONS),
+      applicationCount: applications.length,
+    });
+  }
+  return answers.sort((a, b) => b.timesAsked - a.timesAsked || (b.lastAskedAt ?? '').localeCompare(a.lastAskedAt ?? '') || a.text.localeCompare(b.text));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Runs
+
+export interface RunRow {
+  runId: string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+  dryRun: boolean;
+  /** Null for a run from before runs were recorded. */
+  filters: RunFilters | null;
+  caps: { perRun: number; perCompany: number; consecutiveFailures: number } | null;
+  counts: {
+    applied: number;
+    skipped: Record<string, number>;
+    failed: number;
+    leftOutCompanySite: number | null;
+    leftOutUntrusted: number | null;
+  };
+  stoppedBecause: string | null;
+  inProgress: boolean;
+}
+
+/** What a run did, counted from the records it wrote. The left-out counts are not in the records. */
+function countRecords(records: readonly ApplicationRecord[]): RunRow['counts'] {
+  const skipped: Record<string, number> = {};
+  let applied = 0;
+  let failed = 0;
+  for (const record of records) {
+    if (record.status === 'applied') applied += 1;
+    else if (record.status === 'failed') failed += 1;
+    else {
+      const key = reasonKey(record.reason);
+      skipped[key] = (skipped[key] ?? 0) + 1;
+    }
+  }
+  return { applied, skipped, failed, leftOutCompanySite: null, leftOutUntrusted: null };
+}
+
+const DIED_REASON = 'no end was recorded; the run may have stopped abruptly';
+
+/**
+ * Every run, newest first: those in the run log, and those only the records show (from before runs were logged, whose
+ * settings are unknown). A run with a start and no end is in progress while its state file is fresh, and one that died after.
+ */
+export function buildRuns(
+  runs: readonly RunEvent[],
+  records: readonly ApplicationRecord[],
+  inProgress: RunInProgress | null,
+): RunRow[] {
+  const byRun = new Map<string, ApplicationRecord[]>();
+  for (const record of records) {
+    const list = byRun.get(record.runId) ?? [];
+    list.push(record);
+    byRun.set(record.runId, list);
+  }
+  const ids = new Set<string>([...runs.map((line) => line.runId), ...byRun.keys()]);
+  const rows: RunRow[] = [];
+  for (const runId of ids) {
+    const mine = byRun.get(runId) ?? [];
+    const info = runInfoOf(runId, runs, records);
+    if (info === null) continue;
+    const lines = runs.filter((line) => line.runId === runId);
+    const started = lines.find((line) => line.event === 'started');
+    const finished = lines.filter((line) => line.event === 'finished').at(-1);
+    const caps = (started ?? finished)?.caps ?? null;
+    const live = inProgress?.runId === runId;
+    const start = timeOf(info.startedAt);
+    const end = info.finishedAt === null ? Number.NaN : timeOf(info.finishedAt);
+    const counts =
+      finished?.counts !== undefined
+        ? {
+            applied: finished.counts.applied,
+            skipped: { ...finished.counts.skipped },
+            failed: finished.counts.failed,
+            leftOutCompanySite: finished.counts.leftOutCompanySite,
+            leftOutUntrusted: finished.counts.leftOutUntrusted,
+          }
+        : countRecords(mine);
+    const logged = lines.length > 0;
+    rows.push({
+      runId,
+      startedAt: info.startedAt,
+      finishedAt: info.finishedAt,
+      durationMs: !Number.isNaN(start) && !Number.isNaN(end) && end >= start ? end - start : null,
+      dryRun: info.dryRun,
+      filters: info.filters,
+      caps: caps ? { perRun: caps.perRun, perCompany: caps.perCompany, consecutiveFailures: caps.consecutiveFailures } : null,
+      counts,
+      stoppedBecause: finished?.stoppedBecause ?? (logged && finished === undefined && !live ? DIED_REASON : null),
+      inProgress: live,
+    });
+  }
+  return rows.sort((a, b) => timeOf(b.startedAt) - timeOf(a.startedAt) || b.runId.localeCompare(a.runId));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Visibility and health
+
+export interface Visibility {
+  latest: PerformanceSnapshot | null;
+  previous: PerformanceSnapshot | null;
+  profileSkills: string[];
+  /** The most searched keywords that none of the profile's skills match. */
+  missingKeywords: Array<{ keyword: string; count: number }>;
+}
+
+/** A skill or keyword with case, spacing, and punctuation (other than + and #) left out, so "Node.js" and "node js" agree. */
+const keywordForm = (text: string): string => text.toLowerCase().replace(/[^a-z0-9+#]/g, '');
+
+const TOP_KEYWORDS = 25;
+
+export function buildVisibility(
+  performance: readonly PerformanceSnapshot[],
+  profileSkills: readonly string[],
+): Visibility {
+  const latest = performance.at(-1) ?? null;
+  const known = new Set(profileSkills.map(keywordForm));
+  const top = [...(latest?.searchedKeywords ?? [])].sort((a, b) => b.count - a.count).slice(0, TOP_KEYWORDS);
+  return {
+    latest,
+    previous: performance.at(-2) ?? null,
+    profileSkills: [...profileSkills],
+    missingKeywords: top.filter(({ keyword }) => !known.has(keywordForm(keyword))),
+  };
+}
+
+export interface ProviderRow {
+  provider: string;
+  model: string | null;
+  /** Whether the provider is in the AI_PROVIDERS list now. A provider only the state file remembers is not. */
+  configured: boolean;
+  calls: number;
+  successes: number;
+  rateLimits: number;
+  failures: number;
+  cooldownUntil: string | null;
+  lastSuccessAt: string | null;
+}
+
+const finiteOrZero = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+
+/** The providers the settings list and the ones the state file remembers, with what the state file counted for each. */
+export function buildProviders(
+  state: ProviderStateFile,
+  configured: ReadonlyArray<{ name: string; model: string | null }>,
+): ProviderRow[] {
+  const models = new Map(configured.map(({ name, model }) => [name, model]));
+  const names = [...new Set([...configured.map(({ name }) => name), ...Object.keys(state.providers)])];
+  return names.map((provider) => {
+    const entry = Object.hasOwn(state.providers, provider) ? state.providers[provider] : undefined;
+    const totals = entry && typeof entry.totals === 'object' && entry.totals !== null ? entry.totals : undefined;
+    return {
+      provider,
+      model: models.get(provider) ?? null,
+      configured: models.has(provider),
+      calls: finiteOrZero(totals?.calls),
+      successes: finiteOrZero(totals?.successes),
+      rateLimits: finiteOrZero(totals?.rateLimits),
+      failures: finiteOrZero(totals?.failures),
+      cooldownUntil: textOrNull(entry?.cooldownUntil),
+      lastSuccessAt: textOrNull(entry?.lastSuccessAt),
+    };
+  });
+}

@@ -1,38 +1,51 @@
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from 'node:http';
-import { join } from 'node:path';
+import { extname, resolve, sep } from 'node:path';
 import type { ProviderStateStore } from '../ai/provider-state';
 import type { Logger } from '../core/logger';
+import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
+import type { NaukriStatusStore } from '../storage/naukri-status-store';
 import type { QaStore } from '../storage/qa-store';
-import { readApplications, readQa } from './records';
-import { isAllowedRequest, parseApplicationQuery } from './request-guard';
-import { computeStats, filterApplications, runSummaries } from './stats';
+import type { RunStore } from '../storage/run-store';
+import { isAllowedRequest } from './request-guard';
+import { ROUTES } from './routes';
 
 export interface DashboardDeps {
   applications: Pick<ApplicationStore, 'readAll'>;
   qaStore: Pick<QaStore, 'readAll'>;
+  statuses: Pick<NaukriStatusStore, 'readAll'>;
+  runs: Pick<RunStore, 'readAll'>;
+  /** The owner's notes. The dashboard reads them and, on a POST, appends a line. */
+  annotations: Pick<AnnotationStore, 'readAll' | 'append'>;
   providerState: Pick<ProviderStateStore, 'load'>;
   publicDir: string;
+  /** The data folder: screenshots are served from its `screenshots` folder, and the run state file is read from it. */
+  dataDir: string;
   logger?: Logger;
   // Undefined means the machine's local zone.
   timeZone?: string;
+  // Undefined means the real clock.
+  now?: () => Date;
 }
 
-// Sent with the page only. Nothing from another origin loads and no inline script runs, even if page data were ever
-// rendered as markup. The page's own script and stylesheet are same-origin, and app.js sets sizes through the CSSOM,
-// which this policy allows.
+// Sent with a page only. Nothing from another origin loads and no inline script runs, even if page data were ever
+// rendered as markup. The page's own scripts and stylesheets are same-origin, and the page sets sizes through the CSSOM,
+// which this policy allows. A drawing opened by itself gets the same policy, since a drawing can carry script.
 const PAGE_HEADERS: OutgoingHttpHeaders = { 'content-security-policy': "default-src 'self'" };
 
 // A Map, not an object literal: a plain object would answer a lookup such as "__proto__" with an inherited value.
-const STATIC_FILES = new Map<string, { file: string; type: string; headers?: OutgoingHttpHeaders }>([
-  ['/', { file: 'index.html', type: 'text/html; charset=utf-8', headers: PAGE_HEADERS }],
-  ['/index.html', { file: 'index.html', type: 'text/html; charset=utf-8', headers: PAGE_HEADERS }],
-  ['/app.js', { file: 'app.js', type: 'text/javascript; charset=utf-8' }],
-  ['/style.css', { file: 'style.css', type: 'text/css; charset=utf-8' }],
+const STATIC_TYPES = new Map<string, { type: string; headers?: OutgoingHttpHeaders }>([
+  ['.html', { type: 'text/html; charset=utf-8', headers: PAGE_HEADERS }],
+  ['.css', { type: 'text/css; charset=utf-8' }],
+  ['.js', { type: 'text/javascript; charset=utf-8' }],
+  ['.svg', { type: 'image/svg+xml', headers: PAGE_HEADERS }],
+  ['.png', { type: 'image/png' }],
+  ['.ico', { type: 'image/x-icon' }],
+  ['.woff2', { type: 'font/woff2' }],
 ]);
 
-function sendJson(res: ServerResponse, status: number, body: unknown, headers: OutgoingHttpHeaders = {}): void {
+export function sendJson(res: ServerResponse, status: number, body: unknown, headers: OutgoingHttpHeaders = {}): void {
   // Serialize before writing the head, so a body that cannot be encoded can still become a 500.
   const payload = JSON.stringify(body);
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
@@ -40,7 +53,59 @@ function sendJson(res: ServerResponse, status: number, body: unknown, headers: O
 }
 
 function isNotFound(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'ENOENT';
+  const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
+  // A folder where a file was asked for, or a file where a folder was, is as missing as a file that is not there.
+  return code === 'ENOENT' || code === 'EISDIR' || code === 'ENOTDIR';
+}
+
+/**
+ * The file a path asks for under the public folder, or undefined when it asks for anything else: a type that is not one of
+ * the page's own, a path that leaves the folder (checked on the resolved path, after decoding), or one with a colon or a
+ * backslash, which Windows would read as a drive or a stream.
+ */
+function staticTarget(publicDir: string, pathname: string): { file: string; ext: string } | undefined {
+  let relative: string;
+  try {
+    relative = decodeURIComponent(pathname);
+  } catch {
+    return undefined;
+  }
+  if (relative === '/') relative = '/index.html';
+  if (relative.includes('\0') || /[\\:]/.test(relative)) return undefined;
+  const ext = extname(relative).toLowerCase();
+  if (!STATIC_TYPES.has(ext)) return undefined;
+  const root = resolve(publicDir);
+  const file = resolve(root, `.${relative}`);
+  return file.startsWith(root + sep) ? { file, ext } : undefined;
+}
+
+/** What a route handler works with. The response helpers are here so a route does not need the server module. */
+export interface RouteContext {
+  deps: DashboardDeps;
+  req: IncomingMessage;
+  url: URL;
+  /** The named groups of the route's pattern, decoded. */
+  params: Record<string, string>;
+  json(status: number, body: unknown, headers?: OutgoingHttpHeaders): void;
+  send(status: number, body: Buffer | string, headers: OutgoingHttpHeaders): void;
+}
+
+export interface Route {
+  method: 'GET' | 'POST';
+  pattern: RegExp;
+  handler: (context: RouteContext) => Promise<void> | void;
+}
+
+function decodedGroups(groups: Record<string, string> | undefined): Record<string, string> | undefined {
+  const params: Record<string, string> = {};
+  for (const [name, value] of Object.entries(groups ?? {})) {
+    try {
+      params[name] = decodeURIComponent(value);
+    } catch {
+      return undefined;
+    }
+  }
+  return params;
 }
 
 async function handle(deps: DashboardDeps, req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -54,67 +119,54 @@ async function handle(deps: DashboardDeps, req: IncomingMessage, res: ServerResp
   const path = url.pathname;
 
   // HEAD takes the GET routes; Node sends no body for it.
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    sendJson(res, 405, { error: 'method not allowed' }, { allow: 'GET, HEAD' });
+  const method = req.method === 'HEAD' ? 'GET' : (req.method ?? 'GET');
+  const allowed = new Set<string>();
+  for (const route of ROUTES) {
+    const match = route.pattern.exec(path);
+    if (match === null) continue;
+    if (route.method !== method) {
+      allowed.add(route.method);
+      continue;
+    }
+    const params = decodedGroups(match.groups);
+    if (params === undefined) {
+      sendJson(res, 400, { error: 'invalid path' });
+      return;
+    }
+    await route.handler({
+      deps,
+      req,
+      url,
+      params,
+      json: (status, body, headers) => sendJson(res, status, body, headers),
+      send: (status, body, headers) => {
+        res.writeHead(status, { 'cache-control': 'no-store', ...headers });
+        res.end(body);
+      },
+    });
+    return;
+  }
+  if (allowed.size > 0 || method !== 'GET') {
+    const methods = allowed.size > 0 ? [...allowed].sort() : ['GET'];
+    sendJson(res, 405, { error: 'method not allowed' }, { allow: (methods.includes('GET') ? [...methods, 'HEAD'] : methods).join(', ') });
     return;
   }
 
-  const staticFile = STATIC_FILES.get(path);
-  if (staticFile) {
+  const target = staticTarget(deps.publicDir, path);
+  if (target !== undefined) {
     let body: Buffer;
     try {
-      body = await readFile(join(deps.publicDir, staticFile.file));
+      body = await readFile(target.file);
     } catch (err) {
       if (!isNotFound(err)) throw err;
       sendJson(res, 404, { error: 'not found' });
       return;
     }
-    res.writeHead(200, { 'content-type': staticFile.type, 'cache-control': 'no-store', ...staticFile.headers });
+    const kind = STATIC_TYPES.get(target.ext);
+    res.writeHead(200, { 'content-type': kind?.type ?? 'application/octet-stream', 'cache-control': 'no-store', ...kind?.headers });
     res.end(body);
     return;
   }
-
-  if (path === '/api/applications') {
-    const query = parseApplicationQuery(url.searchParams);
-    if ('error' in query) {
-      sendJson(res, 400, { error: query.error });
-      return;
-    }
-    const records = await readApplications(deps.applications, deps.logger);
-    sendJson(res, 200, filterApplications(records, query.filter, deps.timeZone));
-    return;
-  }
-
-  const qaMatch = path.match(/^\/api\/applications\/(.+)\/qa$/);
-  if (qaMatch) {
-    let id: string;
-    try {
-      id = decodeURIComponent(qaMatch[1]);
-    } catch {
-      sendJson(res, 400, { error: 'invalid application id' });
-      return;
-    }
-    const records = await readQa(deps.qaStore, deps.logger);
-    sendJson(res, 200, records.filter((r) => r.applicationId === id));
-    return;
-  }
-
-  if (path === '/api/stats') {
-    const [records, qa, state] = await Promise.all([
-      readApplications(deps.applications, deps.logger),
-      readQa(deps.qaStore, deps.logger),
-      deps.providerState.load(),
-    ]);
-    sendJson(res, 200, computeStats(records, qa, state, deps.timeZone));
-    return;
-  }
-
-  if (path === '/api/runs') {
-    const records = await readApplications(deps.applications, deps.logger);
-    sendJson(res, 200, runSummaries(records));
-    return;
-  }
-
   sendJson(res, 404, { error: 'not found' });
 }
 

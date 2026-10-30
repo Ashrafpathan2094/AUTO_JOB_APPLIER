@@ -1,7 +1,22 @@
+import { readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Logger } from '../core/logger';
-import type { ApplicationRecord, ApplicationStatus, QaRecord } from '../core/types';
+import {
+  ANNOTATION_STAGES,
+  type Annotation,
+  type ApplicationRecord,
+  type ApplicationStatus,
+  type NaukriStatusSnapshot,
+  type PerformanceSnapshot,
+  type QaRecord,
+  type RunEvent,
+} from '../core/types';
+import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
+import type { NaukriStatusStore } from '../storage/naukri-status-store';
+import type { PerformanceStore } from '../storage/performance-store';
 import type { QaStore } from '../storage/qa-store';
+import type { RunStore } from '../storage/run-store';
 
 // Record<ApplicationStatus, true> makes a new status a compile error here, instead of a silently dropped record.
 const STATUS_FLAGS: Record<ApplicationStatus, true> = { applied: true, skipped: true, failed: true };
@@ -18,6 +33,10 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 function isDateString(value: unknown): boolean {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value));
 }
+
+const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string');
+const isOptional = (value: unknown, test: (value: unknown) => boolean): boolean => value === undefined || test(value);
 
 // Keeps only records the dashboard can compute with. Sorting, de-duplication, totals, and run grouping all assume
 // these fields, so a record without them would throw or be miscounted. The page prints reason and questionsAsked as
@@ -41,32 +60,231 @@ export function isApplicationRecord(value: unknown): value is ApplicationRecord 
   );
 }
 
+// A question the answers page groups by key and shows by text, so both must be text.
 export function isQaRecord(value: unknown): value is QaRecord {
   return (
     isObject(value) &&
     typeof value.applicationId === 'string' &&
     isObject(value.question) &&
+    typeof value.question.key === 'string' &&
+    typeof value.question.text === 'string' &&
     isObject(value.answer) &&
     typeof value.answer.source === 'string'
   );
 }
 
+function isStatusEntry(value: unknown): boolean {
+  return isObject(value) && typeof value.value === 'string' && typeof value.at === 'string' && isOptional(value.id, isFiniteNumber);
+}
+
+// One line of the status change log. The stage rules read every status text, so each entry must carry one.
+export function isNaukriStatusSnapshot(value: unknown): value is NaukriStatusSnapshot {
+  return (
+    isObject(value) &&
+    typeof value.jobId === 'string' &&
+    value.jobId !== '' &&
+    isDateString(value.syncedAt) &&
+    typeof value.title === 'string' &&
+    typeof value.company === 'string' &&
+    Array.isArray(value.statuses) &&
+    value.statuses.every(isStatusEntry)
+  );
+}
+
+/** A list of { <label>: text, count: number } entries, such as a day with its appearances or a keyword with its searches. */
+const isCountedList =
+  (label: string) =>
+  (value: unknown): boolean =>
+    Array.isArray(value) && value.every((item) => isObject(item) && typeof item[label] === 'string' && isFiniteNumber(item.count));
+
+function isNumberRecord(value: unknown): boolean {
+  return isObject(value) && Object.values(value).every(isFiniteNumber);
+}
+
+function isMatchScore(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    ['total', 'complete', 'high', 'medium', 'low'].every((name) => isFiniteNumber(value[name])) &&
+    isNumberRecord(value.fields) &&
+    isOptional(value.fieldCounts, isNumberRecord) &&
+    isOptional(value.counts, isNumberRecord)
+  );
+}
+
+// The visibility page draws these numbers and lists, so a snapshot with a part of the wrong type is skipped as a whole.
+export function isPerformanceSnapshot(value: unknown): value is PerformanceSnapshot {
+  return (
+    isObject(value) &&
+    isDateString(value.syncedAt) &&
+    isObject(value.searchAppearances7d) &&
+    isFiniteNumber(value.searchAppearances7d.total) &&
+    isCountedList('day')(value.searchAppearances7d.byDay) &&
+    isObject(value.searchAppearances90d) &&
+    isFiniteNumber(value.searchAppearances90d.total) &&
+    isCountedList('month')(value.searchAppearances90d.byMonth) &&
+    isOptional(value.recruiterActions90d, isFiniteNumber) &&
+    isCountedList('keyword')(value.searchedKeywords) &&
+    isOptional(value.matchScore90d, isMatchScore)
+  );
+}
+
+const RUN_FILTER_LISTS = ['keywords', 'locations', 'excludeTitleKeywords', 'requireTitleKeywords', 'excludeCompanies'] as const;
+
+function isRunFilters(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    RUN_FILTER_LISTS.every((name) => isStringList(value[name])) &&
+    isFiniteNumber(value.maxPages) &&
+    isOptional(value.experienceYears, isFiniteNumber) &&
+    isOptional(value.jobAgeDays, isFiniteNumber)
+  );
+}
+
+function isRunCounts(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    isFiniteNumber(value.applied) &&
+    isFiniteNumber(value.failed) &&
+    isNumberRecord(value.skipped) &&
+    isFiniteNumber(value.leftOutCompanySite) &&
+    isFiniteNumber(value.leftOutUntrusted)
+  );
+}
+
+// One start or end line of a run. The settings a run lists are what the runs page shows as they are.
+export function isRunEvent(value: unknown): value is RunEvent {
+  return (
+    isObject(value) &&
+    typeof value.runId === 'string' &&
+    value.runId !== '' &&
+    (value.event === 'started' || value.event === 'finished') &&
+    isDateString(value.at) &&
+    typeof value.dryRun === 'boolean' &&
+    isRunFilters(value.filters) &&
+    isObject(value.caps) &&
+    isFiniteNumber(value.caps.perRun) &&
+    isFiniteNumber(value.caps.perCompany) &&
+    isFiniteNumber(value.caps.consecutiveFailures) &&
+    isOptional(value.counts, isRunCounts) &&
+    isOptional(value.stoppedBecause, (reason) => typeof reason === 'string')
+  );
+}
+
+const ANNOTATION_STAGE_SET: ReadonlySet<string> = new Set(ANNOTATION_STAGES);
+
+// A line the owner's notes are merged from. A field of the wrong type is a malformed line; null clears a field.
+export function isAnnotation(value: unknown): value is Annotation {
+  return (
+    isObject(value) &&
+    typeof value.jobId === 'string' &&
+    value.jobId !== '' &&
+    isOptional(value.portal, (portal) => typeof portal === 'string') &&
+    isOptional(value.at, (at) => typeof at === 'string') &&
+    isOptional(value.stage, (stage) => stage === null || (typeof stage === 'string' && ANNOTATION_STAGE_SET.has(stage))) &&
+    isOptional(value.note, (note) => note === null || typeof note === 'string') &&
+    isOptional(value.tags, (tags) => tags === null || isStringList(tags)) &&
+    isOptional(value.followUpAt, (day) => day === null || typeof day === 'string') &&
+    isOptional(value.starred, (starred) => starred === null || typeof starred === 'boolean') &&
+    isOptional(value.wrongQa, (keys) => keys === null || isStringList(keys))
+  );
+}
+
+/** The file a run in progress rewrites every 30 seconds: its id and when it last wrote. */
+export interface RunState {
+  runId: string;
+  at: string;
+}
+
+export function isRunState(value: unknown): value is RunState {
+  return isObject(value) && typeof value.runId === 'string' && value.runId !== '' && isDateString(value.at);
+}
+
+type RecordKind = 'application' | 'qa' | 'naukri status' | 'performance' | 'run' | 'annotation';
+
 // Warns with the kind and the count only. The dropped records' own text must never reach the log.
-function reportSkipped(logger: Logger | undefined, kind: 'application' | 'qa', skipped: number): void {
+function reportSkipped(logger: Logger | undefined, kind: RecordKind, skipped: number): void {
   if (skipped === 0) return;
   logger?.warn(`dashboard: skipped ${skipped} malformed ${kind} record${skipped === 1 ? '' : 's'}`);
 }
 
-export async function readApplications(store: Pick<ApplicationStore, 'readAll'>, logger?: Logger): Promise<ApplicationRecord[]> {
-  const all = await store.readAll();
-  const valid = all.filter(isApplicationRecord);
-  reportSkipped(logger, 'application', all.length - valid.length);
+async function readGuarded<T>(
+  load: () => Promise<unknown[]>,
+  guard: (value: unknown) => value is T,
+  kind: RecordKind,
+  logger?: Logger,
+): Promise<T[]> {
+  const all = await load();
+  const valid = all.filter(guard);
+  reportSkipped(logger, kind, all.length - valid.length);
   return valid;
 }
 
-export async function readQa(store: Pick<QaStore, 'readAll'>, logger?: Logger): Promise<QaRecord[]> {
-  const all = await store.readAll();
-  const valid = all.filter(isQaRecord);
-  reportSkipped(logger, 'qa', all.length - valid.length);
-  return valid;
+export function readApplications(store: Pick<ApplicationStore, 'readAll'>, logger?: Logger): Promise<ApplicationRecord[]> {
+  return readGuarded(() => store.readAll(), isApplicationRecord, 'application', logger);
+}
+
+export function readQa(store: Pick<QaStore, 'readAll'>, logger?: Logger): Promise<QaRecord[]> {
+  return readGuarded(() => store.readAll(), isQaRecord, 'qa', logger);
+}
+
+export function readStatuses(store: Pick<NaukriStatusStore, 'readAll'>, logger?: Logger): Promise<NaukriStatusSnapshot[]> {
+  return readGuarded(() => store.readAll(), isNaukriStatusSnapshot, 'naukri status', logger);
+}
+
+export function readPerformance(store: Pick<PerformanceStore, 'readAll'>, logger?: Logger): Promise<PerformanceSnapshot[]> {
+  return readGuarded(() => store.readAll(), isPerformanceSnapshot, 'performance', logger);
+}
+
+export function readRuns(store: Pick<RunStore, 'readAll'>, logger?: Logger): Promise<RunEvent[]> {
+  return readGuarded(() => store.readAll(), isRunEvent, 'run', logger);
+}
+
+export function readAnnotations(store: Pick<AnnotationStore, 'readAll'>, logger?: Logger): Promise<Annotation[]> {
+  return readGuarded(() => store.readAll(), isAnnotation, 'annotation', logger);
+}
+
+/** The state file of a run in progress, or null when there is none or it cannot be read. */
+export async function readRunState(dataDir: string): Promise<RunState | null> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(dataDir, 'run-state.json'), 'utf8'));
+    return isRunState(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The data files the health page lists, in the order it lists them. */
+export const DATA_FILES = [
+  'applications.jsonl',
+  'qa-log.jsonl',
+  'naukri-status.jsonl',
+  'naukri-performance.jsonl',
+  'runs.jsonl',
+  'annotations.jsonl',
+  'ai-state.json',
+  'run-state.json',
+] as const;
+
+export interface DataFileInfo {
+  name: string;
+  bytes: number;
+  /** Lines with text, for a `.jsonl` file; null for any other. */
+  lines: number | null;
+}
+
+/** The size, and for a `.jsonl` file the line count, of each data file. A file that is not there counts as empty. */
+export async function readDataFiles(dataDir: string): Promise<DataFileInfo[]> {
+  return Promise.all(
+    DATA_FILES.map(async (name): Promise<DataFileInfo> => {
+      const path = join(dataDir, name);
+      try {
+        const { size } = await stat(path);
+        if (!name.endsWith('.jsonl')) return { name, bytes: size, lines: null };
+        const text = await readFile(path, 'utf8');
+        return { name, bytes: size, lines: text.split('\n').filter((line) => line.trim() !== '').length };
+      } catch {
+        return { name, bytes: 0, lines: name.endsWith('.jsonl') ? 0 : null };
+      }
+    }),
+  );
 }

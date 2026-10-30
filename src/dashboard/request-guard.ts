@@ -1,22 +1,166 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { isApplicationStatus } from './records';
-import type { ApplicationFilter } from './stats';
+import type { AnswerSource } from '../core/types';
+import { isCalendarDay, isStage, ROW_KINDS, SORT_KEYS, TRACKED_KINDS, type RowFilter, type RowKind, type SortKey, type Stage } from './aggregate';
 
-export type ApplicationQuery = { filter: ApplicationFilter } | { error: string };
+export type Parsed<T> = { value: T } | { error: string };
 
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+export interface ApplicationsQuery {
+  filter: RowFilter;
+  sort: SortKey;
+  dir: 'asc' | 'desc';
+  page: number;
+  pageSize: number;
+}
+
+export const DEFAULT_PAGE_SIZE = 50;
+export const MAX_PAGE_SIZE = 200;
 const MAX_QUERY_LENGTH = 200;
+const MAX_LIST_VALUES = 100;
+const MAX_PAGE = 1_000_000;
 
-// Empty values count as absent, matching how filterApplications treats them.
-export function parseApplicationQuery(params: URLSearchParams): ApplicationQuery {
-  const status = params.get('status') ?? '';
-  if (status && !isApplicationStatus(status)) return { error: 'invalid status' };
-  const from = params.get('from') ?? '';
-  if (from && !DATE_PATTERN.test(from)) return { error: 'invalid from' };
-  const to = params.get('to') ?? '';
-  if (to && !DATE_PATTERN.test(to)) return { error: 'invalid to' };
-  const q = Array.from((params.get('q') ?? '').trim()).slice(0, MAX_QUERY_LENGTH).join('');
-  return { filter: { status: status || undefined, from: from || undefined, to: to || undefined, q } };
+const ANSWER_SOURCES: readonly AnswerSource[] = ['ai', 'rule', 'cache', 'human'];
+
+/** A value cut to the longest one a filter takes, by characters rather than code units. */
+const capped = (value: string): string => Array.from(value.trim()).slice(0, MAX_QUERY_LENGTH).join('');
+
+/**
+ * The values of a list filter: every occurrence of the parameter, each split at commas (`kind=application,unknown`). Empty
+ * values count as absent. Undefined when the filter was not given at all.
+ */
+function listOf(params: URLSearchParams, name: string): string[] | undefined {
+  const values = params
+    .getAll(name)
+    .flatMap((value) => value.split(','))
+    .map(capped)
+    .filter((value) => value !== '');
+  return values.length > 0 ? [...new Set(values)].slice(0, MAX_LIST_VALUES) : undefined;
+}
+
+/**
+ * Like `listOf`, for names and texts that may hold a comma themselves (a company called "Acme, Inc."): each occurrence
+ * counts whole as well as split, so `company=Acme, Inc.` and `company=A&company=B` both work.
+ */
+function namesOf(params: URLSearchParams, name: string): string[] | undefined {
+  const values = params
+    .getAll(name)
+    .flatMap((value) => [value, ...(value.includes(',') ? value.split(',') : [])])
+    .map(capped)
+    .filter((value) => value !== '');
+  return values.length > 0 ? [...new Set(values)].slice(0, MAX_LIST_VALUES) : undefined;
+}
+
+function oneOf<T extends string>(values: readonly string[], allowed: readonly T[]): T[] | undefined {
+  const known = values.filter((value): value is T => (allowed as readonly string[]).includes(value));
+  return known.length === values.length ? known : undefined;
+}
+
+function flagOf(params: URLSearchParams, name: string): Parsed<boolean | undefined> {
+  const raw = (params.get(name) ?? '').trim().toLowerCase();
+  if (raw === '') return { value: undefined };
+  if (['1', 'true', 'yes'].includes(raw)) return { value: true };
+  if (['0', 'false', 'no'].includes(raw)) return { value: false };
+  return { error: `invalid ${name}` };
+}
+
+function dayOf(params: URLSearchParams, name: string): Parsed<string | undefined> {
+  const raw = (params.get(name) ?? '').trim();
+  if (raw === '') return { value: undefined };
+  return isCalendarDay(raw) ? { value: raw } : { error: `invalid ${name}` };
+}
+
+function integerOf(params: URLSearchParams, name: string, fallback: number, min: number, max: number): Parsed<number> {
+  const raw = (params.get(name) ?? '').trim();
+  if (raw === '') return { value: fallback };
+  if (!/^\d{1,9}$/.test(raw)) return { error: `invalid ${name}` };
+  const value = Number(raw);
+  return value < min ? { error: `invalid ${name}` } : { value: Math.min(value, max) };
+}
+
+/**
+ * Reads the query of `/api/applications` and `/api/export.csv`. With no `kind` the rows are the real applications (made by
+ * the tool, outcome unknown, or only on Naukri). A value that is not one of the known ones is an error, not a filter that
+ * matches nothing; a `pageSize` above the most allowed is cut to it.
+ */
+export function parseApplicationsQuery(params: URLSearchParams): Parsed<ApplicationsQuery> {
+  const kinds = listOf(params, 'kind');
+  const knownKinds = kinds === undefined ? undefined : oneOf<RowKind>(kinds, ROW_KINDS);
+  if (kinds !== undefined && knownKinds === undefined) return { error: 'invalid kind' };
+
+  const stages = listOf(params, 'stage');
+  if (stages !== undefined && !stages.every(isStage)) return { error: 'invalid stage' };
+
+  const sources = listOf(params, 'source');
+  const knownSources = sources === undefined ? undefined : oneOf<AnswerSource>(sources, ANSWER_SOURCES);
+  if (sources !== undefined && knownSources === undefined) return { error: 'invalid source' };
+
+  const from = dayOf(params, 'from');
+  if ('error' in from) return from;
+  const to = dayOf(params, 'to');
+  if ('error' in to) return to;
+  if (from.value !== undefined && to.value !== undefined && from.value > to.value) return { error: 'from is after to' };
+
+  const questions = flagOf(params, 'questions');
+  if ('error' in questions) return questions;
+  const starred = flagOf(params, 'starred');
+  if ('error' in starred) return starred;
+
+  const followUp = (params.get('followUp') ?? '').trim();
+  if (followUp !== '' && followUp !== 'due') return { error: 'invalid followUp' };
+
+  const matchRaw = (params.get('matchMin') ?? '').trim();
+  let matchMin: number | undefined;
+  if (matchRaw !== '') {
+    matchMin = /^\d{1,3}(\.\d+)?$/.test(matchRaw) ? Number(matchRaw) : Number.NaN;
+    if (Number.isNaN(matchMin) || matchMin > 100) return { error: 'invalid matchMin' };
+  }
+
+  const sortRaw = (params.get('sort') ?? '').trim() || 'appliedAt';
+  if (!(SORT_KEYS as readonly string[]).includes(sortRaw)) return { error: 'invalid sort' };
+  const dirRaw = (params.get('dir') ?? '').trim() || 'desc';
+  if (dirRaw !== 'asc' && dirRaw !== 'desc') return { error: 'invalid dir' };
+
+  const page = integerOf(params, 'page', 1, 1, MAX_PAGE);
+  if ('error' in page) return page;
+  const pageSize = integerOf(params, 'pageSize', DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
+  if ('error' in pageSize) return pageSize;
+
+  const search = capped(params.get('search') ?? '').toLowerCase();
+  const statuses = namesOf(params, 'status');
+  const companies = namesOf(params, 'company');
+  const runs = namesOf(params, 'run');
+
+  return {
+    value: {
+      filter: {
+        search: search === '' ? undefined : search,
+        kinds: new Set<RowKind>(knownKinds ?? TRACKED_KINDS),
+        stages: stages === undefined ? undefined : new Set(stages as Stage[]),
+        statuses: statuses === undefined ? undefined : new Set(statuses.map((value) => value.toLowerCase())),
+        companies: companies === undefined ? undefined : new Set(companies.map((value) => value.toLowerCase())),
+        from: from.value,
+        to: to.value,
+        runs: runs === undefined ? undefined : new Set(runs),
+        sources: knownSources === undefined ? undefined : new Set(knownSources),
+        matchMin,
+        questions: questions.value,
+        starred: starred.value,
+        followUpDue: followUp === 'due' ? true : undefined,
+      },
+      sort: sortRaw as SortKey,
+      dir: dirRaw,
+      page: page.value,
+      pageSize: pageSize.value,
+    },
+  };
+}
+
+/** Reads the `from` and `to` days of `/api/overview`. */
+export function parseOverviewQuery(params: URLSearchParams): Parsed<{ from?: string; to?: string }> {
+  const from = dayOf(params, 'from');
+  if ('error' in from) return from;
+  const to = dayOf(params, 'to');
+  if ('error' in to) return to;
+  return { value: { from: from.value, to: to.value } };
 }
 
 const LOOPBACK_NAMES = ['127.0.0.1', 'localhost', '[::1]'];
