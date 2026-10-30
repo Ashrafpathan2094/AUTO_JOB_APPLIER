@@ -238,3 +238,231 @@
   flex: 1 1 0;
   min-width: 3px;
 }
+
+/* ---------------------------------------------------------------- Bar lists (answers, visibility) */
+.bar-list {
+  display: grid;
+  grid-template-columns: minmax(96px, 36%) minmax(48px, 1fr) auto;
+  column-gap: var(--space-3);
+  row-gap: 2px;
+}
+
+.bar-list__row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: 28px;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.bar-list__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-list__track {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+
+.bar-list__fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.bar-list__fill--ok {
+  background: var(--ok);
+}
+
+.bar-list__fill--warn {
+  background: var(--warn);
+}
+
+.bar-list__fill--danger {
+  background: var(--danger);
+}
+
+.bar-list__fill--info {
+  background: var(--info);
+}
+
+.bar-list__value {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bar-list__note {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+/* Status colour for a word or a number (the *-text colours are the ones that hold 4.5:1 as text) */
+.text-ok {
+  color: var(--ok-text);
+}
+
+.text-warn {
+  color: var(--warn-text);
+}
+
+.text-danger {
+  color: var(--danger-text);
+}
+
+/* ---------------------------------------------------------------- Answers */
+.segmented--wrap {
+  flex-wrap: wrap;
+}
+
+.segmented__count {
+  margin-left: 6px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.segmented__btn[aria-pressed="true"] .segmented__count {
+  color: var(--text);
+}
+
+.answers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.section-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+}
+
+.answers > .section-heading:first-child {
+  margin-top: 0;
+}
+
+.answer .card__header {
+  align-items: flex-start;
+}
+
+.answer__heading {
+  min-width: 0;
+}
+
+.answer__caption {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  overflow-wrap: anywhere;
+}
+
+.answer--needs {
+  border-color: var(--warn-line);
+}
+
+.answer--needs .card__header {
+  border-bottom-color: var(--warn-line);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--warn-fill);
+}
+
+/* A chip on the tinted header sits on the card's own surface, so its text keeps 4.5:1 */
+.answer--needs .card__header .chip {
+  background: var(--surface);
+}
+
+.answer__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: var(--space-4) var(--space-5);
+}
+
+.answer__col {
+  min-width: 0;
+}
+
+.answer__apps {
+  grid-column: 1 / -1;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.answer__rule-title {
+  margin-top: var(--space-4);
+}
+
+.answer__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.answer__more {
+  margin-top: var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+.rule {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.rule__code {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rule__copy {
+  flex: none;
+}
+
+.chip--action {
+  cursor: pointer;
+  transition: border-color var(--motion), color var(--motion);
+}
+
+.chip--action:hover {
+  border-color: var(--text-2);
+  color: var(--text);
+}
+
+.answer__apps .chip {
+  max-width: 240px;
+}
+
+@media (max-width: 1000px) {
+  .answer__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

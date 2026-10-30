@@ -7,9 +7,10 @@ import { openApplicationPanel } from './application-detail.js';
 
 /**
  * `address` is the page's `bindAddress` result and its view holds `open` (an application id or null). The page calls `sync(id,
- * source)` from its `onView`, `open(id)` when a card or chip is chosen, and `close()` to close the panel in code.
+ * source)` from its `onView`, `open(id)` when a card or chip is chosen, and `close()` to close the panel in code. `onChanged(row)`
+ * is called when something is saved in the panel, and `onClosed()` when the panel closes, however it was closed.
  */
-export function createPanelLink(ctx, address, { onChanged } = {}) {
+export function createPanelLink(ctx, address, { onChanged, onClosed } = {}) {
   let panel = null;
   let pushedEntry = false;
   let closingFromAddress = false;
@@ -17,6 +18,7 @@ export function createPanelLink(ctx, address, { onChanged } = {}) {
   function handleClosed() {
     panel = null;
     ctx.setCrumb(null);
+    onClosed?.();
     if (closingFromAddress || address.view.open === null) return;
     if (pushedEntry) {
       // The entry that opened the panel is the one before this; going back is what closes it everywhere.

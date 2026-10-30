@@ -61,8 +61,10 @@ const SOURCE_TONES = { ai: 'accent', rule: 'info', cache: 'neutral', human: 'war
 
 export const sourceLabel = (source) => SOURCE_LABELS[source] ?? String(source);
 
-export function sourceChip(source) {
-  return chip(sourceLabel(source), { tone: SOURCE_TONES[source] ?? 'neutral', title: `Answered by: ${sourceLabel(source)}` });
+/** A chip for an answer source. With `count`, the number of answers it gave follows the name ("AI 5"). */
+export function sourceChip(source, { count } = {}) {
+  const label = count === undefined ? sourceLabel(source) : `${sourceLabel(source)} ${count}`;
+  return chip(label, { tone: SOURCE_TONES[source] ?? 'neutral', title: count === undefined ? `Answered by: ${sourceLabel(source)}` : `${count} answered by: ${sourceLabel(source)}` });
 }
 
 /** A 6px dot coloured by answer source: AI accent, rule info, cache muted, human warn. */
