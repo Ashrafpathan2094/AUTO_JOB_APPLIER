@@ -94,3 +94,11 @@ No automated tests (owner's instruction). Each task ends with `npm run typecheck
 3. UI part 1: shell, tokens, components, Overview, Applications with the detail panel.
 4. UI part 2: Pipeline, Companies, Answers, Runs, Visibility, Health; export.
 5. README: the dashboard section rewritten; `.env.example` gains `SYNC_AFTER_RUN`.
+
+## 11. Calls made after the builder check (2026-10-30)
+
+1. **What a row is.** A tracker row is a real application: the newest bot record per job whose kind is application (applied) or unknown (failed after the Apply click), plus any application Naukri reports that has no bot record (applied by hand or before the tool), labelled "Naukri only". Skipped, failed, and dry-run records are attempts: out of the KPIs, funnel, companies, and pipeline, visible on the Applications page behind the Kind filter with a Reason column.
+2. **Flagged answers change the bot.** A question flagged wrong on the dashboard is excluded from the answer cache at the next start-up (the apply command reads the annotations and passes the flagged application and question pairs to the cache), so the next application asks the AI or the person again. Flagged answers are also left out of suggested rules.
+3. **Logos.** No remote images: the page shows a monogram (first letters of the company). `logoUrl` is stored for later use. The policy stays default-src 'self'.
+4. **The blocking question is recorded.** When a job fails as unanswered_question, the record carries blockedBy: the question's text, type, and options, so the Answers page can show an "Unanswered" group with suggested rules. Earlier records lack it.
+5. **Stage resolution.** Rejection patterns are tested first (reject, not shortlisted, declined → rejected); a status saying the job closed sets a closed flag, not a stage. Progress is the furthest status reached (applied < viewed < shortlisted or contacted < interview); exits (rejected, withdrawn) come from the newest status or a manual stage. A manual stage may add interview or offer beyond Naukri's, or set rejected or withdrawn. The funnel counts the furthest stage reached, including manual interview and offer; the response rate counts every job that reached viewed or further, so a rejection after a view still counts as a response.
