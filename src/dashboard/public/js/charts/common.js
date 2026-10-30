@@ -51,7 +51,7 @@ export function createTooltip(container) {
     show(x, y, { title, rows = [] }) {
       root.replaceChildren(
         el('div', { class: 'chart__tooltip-title', text: title }),
-        rows.map((row) =>
+        ...rows.map((row) =>
           el('div', { class: 'chart__tooltip-row' }, [
             row.color ? el('span', { class: 'chart__swatch', style: { background: row.color } }) : null,
             el('span', { class: 'chart__tooltip-label', text: row.label }),
