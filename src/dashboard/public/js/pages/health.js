@@ -1,6 +1,177 @@
-import { comingNext } from '../components/empty.js';
+// The health page: whether the tool can do its work. The AI providers and what each has done, the last sync, the data files and
+// their sizes, the settings in use, and what this copy is. Nothing secret is here: the API never sends a key, a login, or a
+// contact detail, and the page shows only what it is sent.
 
-export function mount(root) {
-  root.replaceChildren(comingNext('Health', 'AI providers, the session, the data files, and the settings in use.'));
+import { api, createLoader } from '../api.js';
+import { chip } from '../components/chip.js';
+import { emptyState, errorCard } from '../components/empty.js';
+import { simpleTable } from '../components/simple-table.js';
+import { skeletonCard } from '../components/skeleton.js';
+import { syncButton } from '../components/sync-button.js';
+import { el, keepFocus } from '../dom.js';
+import { exactTime, formatDateTime, NO_VALUE, number, parseTime, plural, relativeTime } from '../format.js';
+
+const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
+
+/** A size in bytes in words: "512 B", "1.2 KB", "3.4 MB". */
+export function formatBytes(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return Math.round((bytes / 1024) * 10) / 10 + ' KB';
+  return Math.round((bytes / (1024 * 1024)) * 10) / 10 + ' MB';
+}
+
+/** What a provider is doing now: cooling down until a time, not in use (the state file remembers it, the settings do not list it), or ready. */
+export function providerStatus(provider, now = Date.now()) {
+  const until = parseTime(provider.cooldownUntil);
+  if (!Number.isNaN(until) && until > now) return { key: 'cooling', text: 'Cooling down' };
+  if (!provider.configured) return { key: 'unused', text: 'Not in use' };
+  return { key: 'ready', text: 'Ready' };
+}
+
+function providerCell(provider) {
+  const status = providerStatus(provider);
+  return el('span', { class: 'cell' }, [
+    el('span', { class: 'status-dot status-dot--' + status.key, 'aria-hidden': 'true', title: status.text }),
+    el('span', { class: 'cell__text', title: provider.provider, text: provider.provider }),
+    el('span', { class: 'sr-only', text: status.text }),
+  ]);
+}
+
+function cooldownCell(provider) {
+  const until = parseTime(provider.cooldownUntil);
+  if (Number.isNaN(until) || until <= Date.now()) return muted(NO_VALUE);
+  return el('span', { class: 'cell' }, [
+    el('span', { class: 'cell__text', title: exactTime(provider.cooldownUntil), text: formatDateTime(provider.cooldownUntil) }),
+    el('span', { class: 'cell__text text-warn', text: relativeTime(provider.cooldownUntil) }),
+  ]);
+}
+
+const count = (key) => (provider) => (provider[key] > 0 ? el('span', { class: 'num', text: number(provider[key]) }) : muted('0'));
+
+function providersTable(providers) {
+  const columns = [
+    { label: 'Provider', width: 168, render: providerCell },
+    { label: 'Model', render: (p) => (p.model ? el('span', { class: 'cell__text mono', title: p.model, text: p.model }) : muted('not set', { title: 'No model is set for this provider.' })) },
+    { label: 'Calls', width: 72, render: count('calls') },
+    { label: 'Successes', width: 92, render: count('successes') },
+    { label: 'Rate limits', width: 96, render: count('rateLimits') },
+    { label: 'Failures', width: 80, render: count('failures') },
+    { label: 'Cooldown until', width: 188, render: cooldownCell },
+    { label: 'Disabled', width: 92, render: (p) => (p.configured ? muted('No') : chip('Yes', { className: 'chip--plain', title: 'Not in AI_PROVIDERS, so the tool does not use it.' })) },
+  ];
+  return simpleTable({ caption: 'AI providers and what each has done', columns, rows: providers });
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the other cards
+
+const fact = (label, value) => el('div', { class: 'fact' }, [el('dt', { text: label }), el('dd', {}, value)]);
+const words = (list, none) => (list.length === 0 ? muted(none) : el('div', { class: 'chips' }, list.map((word) => chip(word))));
+const orAny = (value, unit) => (value === null || value === undefined ? muted('any') : value + (unit ? ' ' + unit : ''));
+const yesNo = (value) => (value ? 'Yes' : 'No');
+
+function card(title, { id, aside, body, flush = false }) {
+  return el('section', { class: ['card', flush && 'card--flush'], 'aria-labelledby': id }, [
+    el('div', { class: 'card__header' }, [el('h2', { class: 'card__title', id, text: title }), aside ? el('div', { class: 'card__aside' }, aside) : null]),
+    el('div', { class: 'card__body' }, body),
+  ]);
+}
+
+function lastSyncCard(lastSync, ctx) {
+  const body = lastSync
+    ? el('dl', { class: 'facts' }, [
+        fact('When', el('span', { title: exactTime(lastSync.at) }, [formatDateTime(lastSync.at), ' ', muted('(' + relativeTime(lastSync.at) + ')')])),
+        fact('Applications on Naukri', number(lastSync.applications)),
+        fact('Applications with recruiter activity', number(lastSync.recruiterActions)),
+      ])
+    : el('p', { class: 'page-note', text: 'No sync has been recorded yet. A sync reads the status of every application and your profile figures from Naukri.' });
+  return card('Last sync', { id: 'health-sync', aside: syncButton(ctx, { variant: lastSync ? undefined : 'primary' }), body });
+}
+
+function filesCard(files) {
+  const columns = [
+    { label: 'File', render: (file) => el('span', { class: 'cell__text mono', title: file.name, text: file.name }) },
+    { label: 'Size', width: 120, render: (file) => (file.bytes === 0 ? muted('empty or missing', { title: 'The file has no content, or has not been written yet.' }) : el('span', { class: 'num', text: formatBytes(file.bytes) })) },
+    { label: 'Lines', width: 90, render: (file) => (file.lines === null ? muted(NO_VALUE) : el('span', { class: 'num', text: number(file.lines) })) },
+  ];
+  return card('Data files', { id: 'health-files', flush: true, body: simpleTable({ caption: 'Data files with their sizes and line counts', columns, rows: files }) });
+}
+
+function settingsCard(config) {
+  const body = el('dl', { class: 'facts' }, [
+    fact('Search keywords', words(config.keywords, 'none set')),
+    fact('Locations', words(config.locations, 'any')),
+    fact('Experience', orAny(config.experienceYears, config.experienceYears === 1 ? 'year' : 'years')),
+    fact('Job age', orAny(config.jobAgeDays, config.jobAgeDays === 1 ? 'day' : 'days')),
+    fact('Pages per search', number(config.maxPages)),
+    fact('Left out when the title has', words(config.excludeTitleKeywords, 'none')),
+    fact('Needed in the title', words(config.requireTitleKeywords, 'none')),
+    fact('Applications per run', number(config.maxApplicationsPerRun)),
+    fact('Applications per company', number(config.maxApplicationsPerCompany)),
+    fact('Dry run', config.dryRun ? 'Yes: nothing is submitted' : 'No'),
+    fact('Browser window', config.headless ? 'Hidden' : 'Visible'),
+    fact('Sync after each run', yesNo(config.syncAfterRun)),
+    fact('AI providers', words(config.providers, 'none')),
+  ]);
+  return card('Settings in use', { id: 'health-settings', aside: 'Keys and logins are never shown', body });
+}
+
+const COMMANDS = [
+  ['npm run apply', 'Applies to jobs and records the run.'],
+  ['npm run sync', 'Reads the status of each application and your profile figures from Naukri.'],
+  ['npm run dashboard', 'Opens this dashboard.'],
+];
+
+function aboutCard({ version, dataDir }) {
+  const body = [
+    el('dl', { class: 'facts facts--single' }, [fact('Version', version), fact('Data folder', el('code', { class: 'path', text: dataDir }))]),
+    el('h3', { class: 'section__title about__title', text: 'Commands to know' }),
+    el('ul', { class: 'commands' }, COMMANDS.map(([command, text]) => el('li', { class: 'commands__item' }, [el('code', { text: command }), el('span', { class: 'muted', text }) ]))),
+  ];
+  return card('About', { id: 'health-about', body });
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the page
+
+const skeletonView = () =>
+  el('div', { class: 'stack', 'aria-busy': 'true' }, [
+    skeletonCard({ height: 190, titleWidth: 120, flush: true }),
+    el('div', { class: 'card-grid' }, [skeletonCard({ height: 110 }), skeletonCard({ height: 110 })]),
+    el('div', { class: 'card-grid' }, [skeletonCard({ height: 240 }), skeletonCard({ height: 240 })]),
+  ]);
+
+export function mount(root, ctx) {
+  const loader = createLoader(ctx.signal);
+  let loaded = false;
+
+  function render(health) {
+    const providers = health.providers.length > 0
+      ? providersTable(health.providers)
+      : el('div', {}, emptyState({ icon: 'health', title: 'No AI providers', text: ['No provider is listed in ', el('code', { text: 'AI_PROVIDERS' }), ', so the tool answers questions with rules and your own answers only.'] }));
+    const note = el('p', { class: 'page-note' }, 'The state of the tool as it is now. The date range does not apply here.');
+    const nodes = [
+      note,
+      card('Providers', { id: 'health-providers', flush: true, aside: plural(health.providers.length, 'provider'), body: providers }),
+      el('div', { class: 'card-grid' }, [lastSyncCard(health.lastSync, ctx), aboutCard(health)]),
+      el('div', { class: 'card-grid' }, [filesCard(health.files), settingsCard(health.config)]),
+    ];
+    keepFocus(root, () => root.replaceChildren(el('div', { class: 'stack' }, nodes)));
+  }
+
+  async function load({ quiet = false } = {}) {
+    if (!quiet || !loaded) root.replaceChildren(skeletonView());
+    try {
+      const result = await loader.run((signal) => api.get('/api/health', undefined, { signal }));
+      if (result === null) return;
+      loaded = true;
+      render(result.value);
+    } catch (error) {
+      if (quiet && loaded) return;
+      loaded = false;
+      root.replaceChildren(errorCard({ title: 'Could not load the health of the tool', message: error.message, onRetry: () => load() }));
+    }
+  }
+
+  ctx.onDataChanged(() => load({ quiet: true }));
+  void load();
   return {};
 }

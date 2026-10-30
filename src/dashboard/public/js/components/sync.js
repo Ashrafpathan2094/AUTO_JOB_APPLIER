@@ -29,6 +29,7 @@ export function createSyncControls() {
   let summary = null;
   let unreachable = 0;
   let syncing = false;
+  const watchers = new Set();
   let statusTimer = 0;
   let notice = null;
 
@@ -87,6 +88,7 @@ export function createSyncControls() {
   function setSyncing(on) {
     if (on && document.activeElement === button) regainFocus = true;
     syncing = on;
+    for (const watcher of [...watchers]) watcher(on);
     button.disabled = on;
     label.textContent = on ? 'Syncing\u2026' : 'Sync';
     syncIcon.classList.toggle('icon--spin', on);
@@ -185,6 +187,13 @@ export function createSyncControls() {
     start,
     refresh,
     summary: () => summary,
+    /** Whether a sync is running now. */
+    syncing: () => syncing,
+    /** Calls `watcher(on)` whenever a sync starts or ends, until `signal` aborts. Pages that carry a Sync button of their own use it. */
+    watch(watcher, { signal } = {}) {
+      watchers.add(watcher);
+      signal?.addEventListener('abort', () => watchers.delete(watcher), { once: true });
+    },
     destroy() {
       window.clearInterval(summaryTimer);
       window.clearInterval(captionTimer);

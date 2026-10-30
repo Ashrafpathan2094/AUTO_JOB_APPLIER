@@ -7,7 +7,7 @@ export const ROUTES = [
   { name: 'pipeline', path: '/pipeline', title: 'Pipeline', icon: 'pipeline', range: false, load: () => import('./pages/pipeline.js') },
   { name: 'companies', path: '/companies', title: 'Companies', icon: 'companies', range: true, load: () => import('./pages/companies.js') },
   { name: 'answers', path: '/answers', title: 'Answers', icon: 'answers', range: false, load: () => import('./pages/answers.js') },
-  { name: 'runs', path: '/runs', title: 'Runs', icon: 'runs', range: false, load: () => import('./pages/runs.js') },
+  { name: 'runs', path: '/runs', title: 'Runs', icon: 'runs', range: true, load: () => import('./pages/runs.js') },
   { name: 'visibility', path: '/visibility', title: 'Visibility', icon: 'visibility', range: false, load: () => import('./pages/visibility.js') },
   { name: 'health', path: '/health', title: 'Health', icon: 'health', range: false, load: () => import('./pages/health.js') },
 ];

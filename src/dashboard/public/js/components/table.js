@@ -11,13 +11,16 @@ const INTERACTIVE = 'a, button, select, input, textarea';
  * A column is `{ key, label, width, min, priority, optional, sort, sorts, className, render(row), skeleton() }`. `width` is in
  * pixels; the column with none takes what is left and needs `min`. `sort` is the API's sort key; `sorts` is a list of
  * `{ key, label }` for a header that sorts more than one way. An `optional` column can be turned off, and drops out first when
- * there is no room, the lower its `priority` the sooner.
+ * there is no room, the lower its `priority` the sooner. With a `detail(row)` function, a row can open a second line under it
+ * (`toggleDetail(key)`), which holds what `detail` builds and spans the whole row.
  */
 export class DataTable {
   #columns;
   #getKey;
   #onOpen;
   #onSort;
+  #detail;
+  #open = new Set();
   #hidden = new Set();
   #disabled = new Set();
   #shown = [];
@@ -30,11 +33,12 @@ export class DataTable {
   #observer;
   #observed = null;
 
-  constructor({ caption, columns, getKey, onOpen, onSort, density = 'comfortable' }) {
+  constructor({ caption, columns, getKey, onOpen, onSort, detail, density = 'comfortable' }) {
     this.#columns = columns;
     this.#getKey = getKey;
     this.#onOpen = onOpen;
     this.#onSort = onSort;
+    this.#detail = detail;
     this.colgroup = el('colgroup');
     this.headRow = el('tr');
     this.tbody = el('tbody');
@@ -107,6 +111,10 @@ export class DataTable {
     );
   }
 
+  #buildDetail(row) {
+    return el('tr', { class: 'is-detail' }, el('td', { class: 'cell-detail', colspan: String(this.#shown.length) }, this.#detail(row)));
+  }
+
   #stops(node) {
     return [...node.querySelectorAll(INTERACTIVE)];
   }
@@ -147,10 +155,12 @@ export class DataTable {
       return;
     }
     const trs = [];
-    for (const entry of this.#entries.values()) {
+    for (const [key, entry] of this.#entries) {
       entry.tr = this.#buildRow(entry.row);
       this.#demote(entry.tr);
       trs.push(entry.tr);
+      entry.detailTr = this.#detail && this.#open.has(key) ? this.#buildDetail(entry.row) : null;
+      if (entry.detailTr) trs.push(entry.detailTr);
     }
     this.tbody.replaceChildren(...trs);
     this.#setCurrent((previous !== null ? this.#entries.get(previous)?.tr : undefined) ?? trs[0] ?? null);
@@ -215,6 +225,24 @@ export class DataTable {
     this.#setCurrent(tr);
     tr.focus({ preventScroll: true });
     tr.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Opens (or, with `open` false, closes) the line under a row that `detail` builds. Returns whether it is open now. */
+  toggleDetail(key, open = !this.#open.has(key)) {
+    if (!this.#detail) return false;
+    const entry = this.#entries.get(key);
+    if (open) this.#open.add(key);
+    else this.#open.delete(key);
+    if (!entry?.tr?.isConnected || open === Boolean(entry.detailTr)) return open;
+    entry.detailTr?.remove();
+    entry.detailTr = open ? this.#buildDetail(entry.row) : null;
+    if (entry.detailTr) entry.tr.after(entry.detailTr);
+    return open;
+  }
+
+  /** Whether the line under a row is open. */
+  isDetailOpen(key) {
+    return this.#open.has(key);
   }
 
   /** Shows these rows. A row that was the current one stays current when it is still there. */

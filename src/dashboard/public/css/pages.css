@@ -466,3 +466,158 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------------------------------------------------------------- Runs */
+.run-id {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-time {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 16px;
+}
+
+.run-live {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: 600;
+}
+
+.run-expander .icon {
+  transition: transform var(--motion);
+}
+
+.run-expander[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.table tbody tr.is-detail {
+  height: auto;
+}
+
+.table tbody td.cell-detail {
+  padding: var(--space-3) var(--space-4) var(--space-4) 52px;
+  background: var(--surface-2);
+}
+
+.run-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.run-detail__none {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.facts--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 1000px) {
+  .run-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------------------------------------------------------------- Visibility */
+.kpi-strip--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* A long label may take two lines here, and every card keeps room for two, so the figures line up */
+.kpi-strip--4 .kpi__top {
+  align-items: flex-start;
+  min-height: calc(2 * var(--lh-xs));
+}
+
+.kpi-strip--4 .kpi__label {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.chart-note {
+  margin-top: var(--space-3);
+}
+
+.keyword-legend {
+  margin-bottom: var(--space-3);
+}
+
+.keyword-list {
+  grid-template-columns: minmax(140px, 30%) minmax(48px, 1fr) auto;
+}
+
+@media (max-width: 999px) {
+  .kpi-strip--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------------------------------------------------------------- Health */
+.table--static thead th {
+  position: static;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--text-2);
+}
+
+.status-dot--ready {
+  background: var(--ok);
+}
+
+.status-dot--cooling {
+  background: var(--warn);
+}
+
+.status-dot--unused {
+  background: var(--text-2);
+}
+
+.path {
+  overflow-wrap: anywhere;
+}
+
+.about__title {
+  margin-top: var(--space-4);
+}
+
+.commands {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.commands__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
