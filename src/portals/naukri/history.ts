@@ -152,14 +152,22 @@ async function readHistory(call: ApiCall, syncedAt: string, log: Logger): Promis
   return history;
 }
 
-/** The applications whose details are read: the bot's own, with no applicant count stored yet or with statuses that changed. */
+/**
+ * The applications whose details are read: the bot's own, with no applicant count or match details stored yet, or with
+ * statuses that changed. One stored before the match details were kept is read again, once, to fill them in.
+ */
 function needsDetails(
   row: NaukriStatusSnapshot,
   before: NaukriStatusSnapshot | undefined,
   botIds: ReadonlySet<string>,
 ): boolean {
   if (!botIds.has(row.jobId)) return false;
-  return before === undefined || before.totalApplicants === undefined || !sameStatuses(before.statuses, row.statuses);
+  return (
+    before === undefined ||
+    before.totalApplicants === undefined ||
+    before.matching === undefined ||
+    !sameStatuses(before.statuses, row.statuses)
+  );
 }
 
 /** The details an earlier snapshot holds, so a new one that does not read them again does not lose them. */
@@ -173,7 +181,9 @@ function withDetails(snapshot: NaukriStatusSnapshot, details: HistoryDescription
     ...snapshot,
     totalApplicants: details.totalApplicants ?? snapshot.totalApplicants,
     matchScore: details.matchScore ?? snapshot.matchScore,
-    matching: details.matching ? { ...snapshot.matching, ...details.matching } : snapshot.matching,
+    // Once the details were read the match details are on record, even when the reply reported no part of them (an empty
+    // object), so such an application is not read again (see needsDetails).
+    matching: { ...snapshot.matching, ...details.matching },
   };
 }
 

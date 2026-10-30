@@ -106,11 +106,21 @@ const MATCHING_PARTS = [
   ['location', 'location'],
 ] as const;
 
-/** The first boolean found under `name` (any case) in the given records, tried in order. */
+/**
+ * The flag a part of the profile carries: the part is an object holding its own `userMatching` boolean, as Naukri sends it
+ * (seen live 2026-10-30), or the boolean itself.
+ */
+function flagOf(value: unknown): boolean | undefined {
+  if (!isRecord(value)) return booleanOf(value);
+  const key = Object.keys(value).find((candidate) => candidate.toLowerCase() === 'usermatching');
+  return key === undefined ? undefined : booleanOf(value[key]);
+}
+
+/** The first flag found under `name` (any case) in the given records, tried in order. */
 function flagIn(sources: Array<Record<string, unknown>>, name: string): boolean | undefined {
   for (const source of sources) {
     const key = Object.keys(source).find((candidate) => candidate.toLowerCase() === name);
-    const flag = key === undefined ? undefined : booleanOf(source[key]);
+    const flag = key === undefined ? undefined : flagOf(source[key]);
     if (flag !== undefined) return flag;
   }
   return undefined;
@@ -118,13 +128,14 @@ function flagIn(sources: Array<Record<string, unknown>>, name: string): boolean 
 
 /**
  * Reads the reply of `history-description`: the applicant count, the match rating (`matchingResults.applyMatchScore`, kept
- * in upper case), and the parts of the profile that match (the Industry, Experience, functionalArea, keySkills,
- * earlyApplicant, and Location booleans of `matchingResults`, or of its `userMatching` when it has one).
+ * in upper case), and the parts of the profile that match. Each of Industry, Experience, functionalArea, keySkills,
+ * earlyApplicant, and Location under `matchingResults` is an object with its own `userMatching` boolean. A bare boolean
+ * under the part's name, or a `userMatching` object that holds all the parts, is read too, in case the reply takes that form.
  */
 export function parseHistoryDescription(body: unknown): HistoryDescription {
   const results = findByKey(body, /^matchingresults$/i, recordOf);
-  const userMatching = findByKey(results ?? body, /^usermatching$/i, recordOf);
-  const sources = [userMatching, results, recordOf(body)].filter(isDefined);
+  const container = findByKey(results ?? body, /^usermatching$/i, recordOf);
+  const sources = [results, container, recordOf(body)].filter(isDefined);
   const matching: NonNullable<NaukriStatusSnapshot['matching']> = {};
   for (const [field, name] of MATCHING_PARTS) {
     const flag = flagIn(sources, name);

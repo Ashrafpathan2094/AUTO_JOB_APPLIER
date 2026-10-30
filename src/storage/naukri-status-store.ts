@@ -10,9 +10,18 @@ export function sameStatuses(a: NaukriStatusEntry[], b: NaukriStatusEntry[]): bo
   return statusesKey(a) === statusesKey(b);
 }
 
+const MATCHING_KEYS = ['industry', 'experience', 'functionalArea', 'keySkills', 'earlyApplicant', 'location'] as const;
+
+/** True when two match details say the same: both missing, or every part the same. */
+function sameMatching(a: NaukriStatusSnapshot['matching'], b: NaukriStatusSnapshot['matching']): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return MATCHING_KEYS.every((key) => a[key] === b[key]);
+}
+
 /**
- * True when `next` says nothing the newest line `current` does not: the same statuses, openness, score, applicant count, and
- * match rating. Anything else about an application (its title, its activity note) is not worth a line of its own.
+ * True when `next` says nothing the newest line `current` does not: the same statuses, openness, score, applicant count,
+ * match rating, and match details. Anything else about an application (its title, its activity note) is not worth a line of
+ * its own.
  */
 function sameState(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): boolean {
   return (
@@ -20,7 +29,8 @@ function sameState(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): b
     current.isOpen === next.isOpen &&
     current.arsScore === next.arsScore &&
     current.totalApplicants === next.totalApplicants &&
-    current.matchScore === next.matchScore
+    current.matchScore === next.matchScore &&
+    sameMatching(current.matching, next.matching)
   );
 }
 

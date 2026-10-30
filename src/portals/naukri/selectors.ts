@@ -45,7 +45,11 @@ export const NAUKRI_API = {
    * isOpen, jobActivity, logoPath, arsScore and status (a list of { statusId, statusValue, dateTime }).
    */
   history: '/cloudgateway-apply/whtma-services/v0/applyapi/v5/history',
-  /** Adds totalApplicants and matchingResults to one application; query jobId and applyType=normal. */
+  /**
+   * Adds totalApplicants and matchingResults to one application; query jobId and applyType=normal. matchingResults holds
+   * applyMatchScore and, for each of Industry, Experience, functionalArea, keySkills, earlyApplicant, and Location, an
+   * object with its own userMatching boolean (confirmed 2026-10-30).
+   */
   historyDescription: '/cloudgateway-apply/whtma-services/v0/applyapi/v3/history-description',
   /**
    * How often the profile came up in recruiters' searches, and for which keywords; query days (7 or 90), and
