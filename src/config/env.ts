@@ -25,6 +25,7 @@ export interface Config {
   naukri: {
     filters: SearchFilters;
     excludeTitleKeywords: string[];
+    requireTitleKeywords: string[];
     excludeCompanies: string[];
     email?: string;
     password?: string;
@@ -121,6 +122,7 @@ function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean
     NAUKRI_JOB_AGE_DAYS: optionalInt(),
     NAUKRI_MAX_PAGES: intOr(3),
     NAUKRI_EXCLUDE_TITLE_KEYWORDS: csv,
+    NAUKRI_REQUIRE_TITLE_KEYWORDS: csv,
     NAUKRI_EXCLUDE_COMPANIES: csv,
     NAUKRI_EMAIL: optionalString(),
     NAUKRI_PASSWORD: optionalString(),
@@ -214,6 +216,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
         maxPages: e.NAUKRI_MAX_PAGES,
       },
       excludeTitleKeywords: e.NAUKRI_EXCLUDE_TITLE_KEYWORDS,
+      requireTitleKeywords: e.NAUKRI_REQUIRE_TITLE_KEYWORDS,
       excludeCompanies: e.NAUKRI_EXCLUDE_COMPANIES,
       email: e.NAUKRI_EMAIL,
       password: e.NAUKRI_PASSWORD,

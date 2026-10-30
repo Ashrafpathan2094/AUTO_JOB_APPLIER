@@ -90,6 +90,8 @@ export async function isCaptchaVisible(page: Page): Promise<boolean> {
 
 /** Reads the first visible success marker, so a hidden toast template ahead of it cannot hide a success. */
 export async function isApplySuccessVisible(page: Page): Promise<boolean> {
+  // Once an application is in, the browser lands on Naukri's confirmation page (confirmed 2026-10-30): the surest sign.
+  if (page.url().includes(NAUKRI_URLS.applyConfirmationPath)) return true;
   // The live page shows no success banner once an application is in: the Apply button gives way to the "Applied" state
   // (confirmed 2026-10-30), so that state is success too.
   if (await anyVisible(page.locator(SELECTORS.alreadyAppliedMarker))) return true;

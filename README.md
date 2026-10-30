@@ -80,6 +80,7 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 - A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.
 - Only jobs applied to on Naukri itself are tried. Naukri's search reply says which jobs send you to the company's own site, and those are left out before their pages are visited; any that slip through are skipped as `external_apply` on their page.
 - At most `MAX_APPLICATIONS_PER_COMPANY` applications (default 2) go to one company in a run; that company's other postings are skipped as `company_cap`.
+- `NAUKRI_REQUIRE_TITLE_KEYWORDS` (optional) keeps a broad search on your stack: a job whose title contains none of those words is skipped as `excluded_title_missing`.
 - Radio-button and number questions in the application form have been proven on live applications. When the form shows a checkbox, dropdown, or date question, the tool saves a copy of that form to `data/drawer-captures/` so its layout can be checked if the answer is not accepted.
 
 If the tool stops with "Access Denied", Naukri refused the automated browser. This always happens with `HEADLESS=true`, so set `HEADLESS=false` and run again. The login check reads Naukri's own search reply, so a changed page layout does not make the tool think you are logged out when you are not. It looks for a sign-in marker on the page only when that reply cannot be read.

@@ -17,6 +17,11 @@ export const NAUKRI_URLS = {
   searchApiPath: '/jobapi/v3/search',
   /** Substring that every Naukri job API request URL contains. The spike filters on it. */
   apiPathPrefix: '/jobapi/',
+  /**
+   * Path of the page the browser lands on once an application is in, with or without a questionnaire; it reads
+   * 'Applied to "<title>"' (confirmed on ten live applications, 2026-10-30).
+   */
+  applyConfirmationPath: '/myapply/saveApply',
 } as const;
 
 /**

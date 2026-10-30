@@ -39,11 +39,20 @@ export function makeRunId(now: Date): string {
   return `${date}-${time}`;
 }
 
-export function exclusionReason(job: JobRef, excludeTitleKeywords: string[], excludeCompanies: string[]): string | undefined {
+export function exclusionReason(
+  job: JobRef,
+  excludeTitleKeywords: string[],
+  excludeCompanies: string[],
+  requireTitleKeywords: string[] = [],
+): string | undefined {
   const title = job.title.toLowerCase();
   const company = job.company.toLowerCase();
   const titleHit = excludeTitleKeywords.find((k) => title.includes(k.toLowerCase()));
   if (titleHit) return `excluded_title:${titleHit}`;
+  // A broad search brings in roles off the candidate's stack; when required words are set, the title must carry one.
+  if (requireTitleKeywords.length > 0 && !requireTitleKeywords.some((k) => title.includes(k.toLowerCase()))) {
+    return 'excluded_title_missing';
+  }
   const companyHit = excludeCompanies.find((c) => company.includes(c.toLowerCase()));
   if (companyHit) return `excluded_company:${companyHit}`;
   return undefined;
@@ -85,7 +94,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
 
       const companyKey = job.company.trim().toLowerCase();
       const excluded =
-        exclusionReason(job, config.naukri.excludeTitleKeywords, config.naukri.excludeCompanies) ??
+        exclusionReason(job, config.naukri.excludeTitleKeywords, config.naukri.excludeCompanies, config.naukri.requireTitleKeywords) ??
         ((perCompany.get(companyKey) ?? 0) >= companyCap ? `company_cap:${companyCap}` : undefined);
       const startedAt = now().toISOString();
       let outcome: ApplyOutcome;
