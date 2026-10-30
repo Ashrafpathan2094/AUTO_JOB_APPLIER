@@ -138,8 +138,8 @@ export function createShell({ routes, router }) {
     const apps = sidebar.items.get('applications');
     const overview = sidebar.items.get('overview');
     if (apps) {
-      apps.badge.hidden = applications === undefined;
-      apps.badge.textContent = applications === undefined ? '' : number(applications);
+      apps.badge.hidden = !(applications > 0);
+      apps.badge.textContent = applications > 0 ? number(applications) : '';
     }
     if (overview) {
       overview.badge.hidden = !(attention > 0);

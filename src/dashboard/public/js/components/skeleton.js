@@ -21,9 +21,9 @@ export function skeletonLines(count = 3, { height = 14, gap = 8 } = {}) {
   );
 }
 
-/** A card with a title bar and a body of a fixed height. */
-export function skeletonCard({ height = 240, titleWidth = 180 } = {}) {
-  return el('div', { class: 'card', 'aria-hidden': 'true' }, [
+/** A card with a title bar and a body of a fixed height. `flush` takes the body's padding away, as on a card that holds a list. */
+export function skeletonCard({ height = 240, titleWidth = 180, flush = false } = {}) {
+  return el('div', { class: ['card', flush && 'card--flush'], 'aria-hidden': 'true' }, [
     el('div', { class: 'card__header' }, skeleton({ width: titleWidth, height: 16 })),
     el('div', { class: 'card__body' }, skeleton({ height })),
   ]);
