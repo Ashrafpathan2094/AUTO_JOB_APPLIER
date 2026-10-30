@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
+import { describeKeys } from '../../core/json-fields';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
 import { DRY_RUN_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
@@ -163,7 +164,12 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       .waitFor({ timeout: Math.min(options.stepTimeoutMs ?? 15000, 10000) })
       .catch(() => {});
     // Read after the checks above, so a page that was refused or left is never read. The read is bounded and never throws.
-    detailed = enrichJobFromApi(job, await readJobReply(jobReply));
+    const reply = await readJobReply(jobReply);
+    detailed = enrichJobFromApi(job, reply);
+    if (reply === undefined) options.log?.debug(`naukri: no details reply was read for job ${job.id}`);
+    else if (detailed === job) {
+      options.log?.debug(`naukri: the details reply for job ${job.id} held nothing that could be read (${describeKeys(reply)})`);
+    }
 
     const state = await detectJobPageState(page);
     if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job: detailed };

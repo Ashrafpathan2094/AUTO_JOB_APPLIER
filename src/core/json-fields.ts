@@ -93,3 +93,23 @@ export function describeKeys(value: unknown): string {
   const shown = names.slice(0, MAX_KEYS_NAMED).map((name) => name.slice(0, MAX_KEY_CHARS));
   return `keys: ${shown.join(', ')}${names.length > MAX_KEYS_NAMED ? ', ...' : ''}`;
 }
+
+/**
+ * The shape of a JSON value as one line of text: key names and value types, never the values themselves, down to `depth`
+ * levels (a list shows its first item and how many there are). For a debug line that says what an unfamiliar reply looks
+ * like without printing what is in it.
+ */
+export function describeShape(value: unknown, depth = 3): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]';
+    return depth <= 0 ? `[${value.length} items]` : `[${describeShape(value[0], depth - 1)} x${value.length}]`;
+  }
+  if (!isRecord(value)) return typeof value;
+  const names = Object.keys(value);
+  if (depth <= 0) return `{${names.length} keys}`;
+  const shown = names
+    .slice(0, MAX_KEYS_NAMED)
+    .map((name) => `${name.slice(0, MAX_KEY_CHARS)}: ${describeShape(value[name], depth - 1)}`);
+  return `{${shown.join(', ')}${names.length > MAX_KEYS_NAMED ? ', ...' : ''}}`;
+}

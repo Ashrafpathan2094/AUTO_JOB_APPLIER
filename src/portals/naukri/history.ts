@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
-import { describeKeys } from '../../core/json-fields';
+import { describeKeys, describeShape } from '../../core/json-fields';
 import type { Logger } from '../../core/logger';
 import type { NaukriStatusSnapshot, PerformanceSnapshot } from '../../core/types';
 import type { ApplicationStore } from '../../storage/application-store';
@@ -56,6 +56,9 @@ type ApiCall = (path: string, query: Record<string, string>, what: string) => Pr
  */
 function createCaller(page: Page, log: Logger, minGapMs: number): ApiCall {
   let lastEndedAt = 0;
+  // The first reply to each kind of call (a path, and the window it asks for) is described at debug level, to show what a
+  // reply looks like when the readers miss it.
+  const described = new Set<string>();
   return async (path, query, what) => {
     const wait = lastEndedAt + minGapMs - Date.now();
     if (wait > 0) await delay(wait);
@@ -90,12 +93,19 @@ function createCaller(page: Page, log: Logger, minGapMs: number): ApiCall {
       log.warn(`naukri sync: the reply for ${what} is too large to read, skipping it`);
       return undefined;
     }
+    let body: unknown;
     try {
-      return JSON.parse(reply.text) as unknown;
+      body = JSON.parse(reply.text);
     } catch {
       log.warn(`naukri sync: the reply for ${what} is not JSON, skipping it`);
       return undefined;
     }
+    const kind = `${path}|${query.days ?? ''}`;
+    if (!described.has(kind)) {
+      described.add(kind);
+      log.debug(`naukri sync: the reply for ${what} has the shape ${describeShape(body)}`);
+    }
+    return body;
   };
 }
 
@@ -183,7 +193,7 @@ async function recordPerformance(call: ApiCall, syncedAt: string, deps: SyncDeps
   const quarter = await call(NAUKRI_API.searchImpressions, { days: '90' }, 'the search appearances of 90 days');
   const scores = await call(NAUKRI_API.applyMatchScore, { days: '90' }, 'the match scores of 90 days');
   const unreadable = (what: string, body: unknown) =>
-    log.warn(`naukri sync: the reply with ${what} held nothing I could read (${describeKeys(body)})`);
+    log.warn(`naukri sync: the reply with ${what} held nothing that could be read (${describeKeys(body)})`);
   const weekly = week === undefined ? undefined : parseImpressions(week);
   const quarterly = quarter === undefined ? undefined : parseImpressions(quarter);
   if (week !== undefined && weekly === undefined) unreadable('the search appearances of 7 days', week);
@@ -265,8 +275,8 @@ export async function syncNaukri(page: Page, deps: SyncDeps): Promise<SyncSummar
   }
   if (unreadable > 0) {
     log.warn(
-      `naukri sync: ${unreadable} replies about application details held no applicant count or match rating I could read ` +
-        `(${describeKeys(unreadableSample)})`,
+      `naukri sync: ${unreadable} replies about application details held no applicant count or match rating that could be ` +
+        `read (${describeKeys(unreadableSample)})`,
     );
   }
 
