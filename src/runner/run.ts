@@ -1,11 +1,13 @@
 import type { Config } from '../config/env';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
-import type { ApplicationRecord, JobRef, Question, QuestionAnswerer } from '../core/types';
+import type { ApplicationRecord, JobRef, PortalId, Question, QuestionAnswerer, RunCounts, RunEvent } from '../core/types';
 import { DRY_RUN_REASON, FatalPortalError, type ApplyOutcome, type Portal } from '../portals/portal';
 import type { ApplicationStore } from '../storage/application-store';
 import type { QaStore } from '../storage/qa-store';
+import type { RunStore } from '../storage/run-store';
 import { randomDelayMs, sleep } from './delays';
+import { startHeartbeat } from './heartbeat';
 
 export interface RunDeps {
   config: Config;
@@ -13,6 +15,10 @@ export interface RunDeps {
   answer: QuestionAnswerer;
   applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany'>;
   qaStore: Pick<QaStore, 'append'>;
+  /** Where the run writes its start and its end, so the dashboard can list runs and tell one in progress. */
+  runs: Pick<RunStore, 'append'>;
+  /** The file the run rewrites every 30 seconds while it is going and deletes when it ends. */
+  runStatePath: string;
   log: Logger;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
@@ -58,6 +64,64 @@ export function exclusionReason(
   return undefined;
 }
 
+/** The reason text before any colon, so `excluded_title:senior` counts with every other excluded title. */
+export function reasonKey(reason: string | undefined): string {
+  const key = (reason ?? '').split(':', 1)[0].trim();
+  return key === '' ? 'unknown' : key;
+}
+
+/** A line for runs.jsonl, carrying the settings the run was started under. */
+function runEvent(config: Config, portalId: PortalId, runId: string, event: RunEvent['event'], at: Date): RunEvent {
+  const { filters } = config.naukri;
+  return {
+    runId,
+    portal: portalId,
+    event,
+    at: at.toISOString(),
+    dryRun: config.run.dryRun,
+    filters: {
+      keywords: [...filters.keywords],
+      locations: [...filters.locations],
+      experienceYears: filters.experienceYears,
+      jobAgeDays: filters.jobAgeDays,
+      maxPages: filters.maxPages,
+      excludeTitleKeywords: [...config.naukri.excludeTitleKeywords],
+      requireTitleKeywords: [...config.naukri.requireTitleKeywords],
+      excludeCompanies: [...config.naukri.excludeCompanies],
+    },
+    caps: {
+      perRun: config.run.maxApplicationsPerRun,
+      perCompany: config.run.maxApplicationsPerCompany,
+      consecutiveFailures: config.run.maxConsecutiveFailures,
+    },
+  };
+}
+
+function runCounts(summary: RunSummary, skippedByReason: ReadonlyMap<string, number>, portal: Portal, log: Logger): RunCounts {
+  let stats: Record<string, number> = {};
+  try {
+    stats = portal.stats?.() ?? {};
+  } catch (err) {
+    log.debug(`could not read the portal's counts (${describeFailure(err)})`);
+  }
+  return {
+    applied: summary.applied,
+    skipped: Object.fromEntries(skippedByReason),
+    failed: summary.failed,
+    leftOutCompanySite: stats.leftOutCompanySite ?? 0,
+    leftOutUntrusted: stats.leftOutUntrusted ?? 0,
+  };
+}
+
+/** Writing the run's record is bookkeeping: a failure is logged and never stops the run or hides what ended it. */
+async function recordRunEvent(deps: Pick<RunDeps, 'runs' | 'log'>, event: RunEvent): Promise<void> {
+  try {
+    await deps.runs.append(event);
+  } catch (err) {
+    deps.log.warn(`could not write the run's ${event.event} line (${describeFailure(err)})`);
+  }
+}
+
 export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const { config, portal, log } = deps;
   const now = deps.now ?? (() => new Date());
@@ -71,6 +135,14 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   // take the whole cap, in this run or the next.
   const companyCap = config.run.maxApplicationsPerCompany;
   const perCompany = new Map<string, number>();
+  // Skipped jobs by reason, for the run's closing line in runs.jsonl.
+  const skippedByReason = new Map<string, number>();
+
+  await recordRunEvent(deps, runEvent(config, portal.id, runId, 'started', now()));
+  const heartbeat = startHeartbeat({ path: deps.runStatePath, runId, now, log });
+  // When the loop ended, so the run's length does not include whatever is done after it.
+  let endedAt: Date | undefined;
+  let failure: string | undefined;
 
   try {
     // Jobs applied to in earlier runs, and jobs left with an unknown outcome after their Apply click.
@@ -139,6 +211,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       }
 
       summary[outcome.status] += 1;
+      if (outcome.status === 'skipped') {
+        const key = reasonKey(outcome.reason);
+        skippedByReason.set(key, (skippedByReason.get(key) ?? 0) + 1);
+      }
       log.info(`${outcome.status}: ${job.title} at ${job.company}${outcome.reason ? ` (${outcome.reason})` : ''}`);
 
       const dryRunSkip = outcome.status === 'skipped' && outcome.reason === DRY_RUN_REASON;
@@ -192,8 +268,23 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       }
       if (!excluded) await wait(randomDelayMs(config.run.minDelayMs, config.run.maxDelayMs));
     }
+    endedAt = now();
+  } catch (err) {
+    // However the run ends, its line says why. The error goes on up, to be reported as before.
+    failure = `error: ${describeFailure(err)}`;
+    throw err;
   } finally {
-    await portal.close();
+    try {
+      await portal.close();
+    } finally {
+      await recordRunEvent(deps, {
+        ...runEvent(config, portal.id, runId, 'finished', endedAt ?? now()),
+        counts: runCounts(summary, skippedByReason, portal, log),
+        stoppedBecause: summary.stoppedBecause ?? failure,
+      });
+      // Last, so the state file is there until the run's end is on record: a run without it and without an end line has died.
+      await heartbeat.stop();
+    }
   }
 
   log.info(

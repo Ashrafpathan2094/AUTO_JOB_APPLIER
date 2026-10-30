@@ -17,6 +17,7 @@ import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pau
 import { runApply } from '../runner/run';
 import { ApplicationStore } from '../storage/application-store';
 import { QaStore } from '../storage/qa-store';
+import { RunStore } from '../storage/run-store';
 import { warnIfHeadless } from './headless-warning';
 
 /**
@@ -70,6 +71,7 @@ export async function run(): Promise<void> {
 
   const applications = new ApplicationStore(join(dataDir, 'applications.jsonl'), log);
   const qaStore = new QaStore(join(dataDir, 'qa-log.jsonl'), log);
+  const runs = new RunStore(join(dataDir, 'runs.jsonl'), log);
 
   const chain = new ProviderChain(
     config.ai.providers,
@@ -99,6 +101,8 @@ export async function run(): Promise<void> {
     answer,
     applications,
     qaStore,
+    runs,
+    runStatePath: join(dataDir, 'run-state.json'),
     log,
     shouldStop: () => interrupted,
     // A rejected answer must not be replayed from the cache for the next job that asks the same question.

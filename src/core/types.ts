@@ -110,3 +110,52 @@ export interface QaRecord {
   /** True when the portal would not take this answer. A rejected answer is never reused from the cache. */
   rejected?: boolean;
 }
+
+/** The search and exclusion settings a run used, as they stood when it began. */
+export interface RunFilters {
+  keywords: string[];
+  locations: string[];
+  experienceYears?: number;
+  jobAgeDays?: number;
+  maxPages: number;
+  excludeTitleKeywords: string[];
+  requireTitleKeywords: string[];
+  excludeCompanies: string[];
+}
+
+/** The limits a run used: applications in the run and per company, and failures in a row before it stops. */
+export interface RunCaps {
+  perRun: number;
+  perCompany: number;
+  consecutiveFailures: number;
+}
+
+export interface RunCounts {
+  applied: number;
+  /** Skipped jobs by reason. The reason is the text before any colon, so `excluded_title:senior` counts as `excluded_title`. */
+  skipped: Record<string, number>;
+  failed: number;
+  /** Jobs the search found that were left out because they are applied to on the company's own site. */
+  leftOutCompanySite: number;
+  /** Jobs the search found that were left out because their link is not an https naukri.com address. */
+  leftOutUntrusted: number;
+}
+
+/**
+ * A line of `runs.jsonl`: a run writes `started` when it begins and `finished` when it ends. A `started` line with no
+ * `finished` line is a run in progress, or one that died; the heartbeat file tells which.
+ */
+export interface RunEvent {
+  runId: string;
+  portal: PortalId;
+  event: 'started' | 'finished';
+  /** When the event happened, as ISO text. */
+  at: string;
+  dryRun: boolean;
+  filters: RunFilters;
+  caps: RunCaps;
+  /** Only on `finished`. */
+  counts?: RunCounts;
+  /** Only on `finished`: why the run stopped before it ran out of jobs, when it did. */
+  stoppedBecause?: string;
+}

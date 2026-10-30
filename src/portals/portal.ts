@@ -47,4 +47,10 @@ export interface Portal {
   /** An error thrown here becomes a failed record for the job, unless it is a FatalPortalError, which ends the run with no record. */
   apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome>;
   close(): Promise<void>;
+  /**
+   * Counts the portal kept while it ran, by name, read when the run ends. The runner records `leftOutCompanySite` (jobs the
+   * search found but left out because they are applied to on the company's own site) and `leftOutUntrusted` (jobs left
+   * out because their link is not an https address on the portal's own site); a name the portal does not give counts as 0.
+   */
+  stats?(): Record<string, number>;
 }

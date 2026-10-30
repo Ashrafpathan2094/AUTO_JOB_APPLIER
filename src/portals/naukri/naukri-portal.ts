@@ -41,6 +41,10 @@ export class NaukriPortal implements Portal {
   readonly paths: ReturnType<typeof naukriPaths>;
   private context?: BrowserContext;
   private page?: Page;
+  /** Jobs the search found that are applied to on the company's own site, and so were left out. */
+  private leftOutCompanySite = 0;
+  /** Jobs the search found whose link is not an https naukri.com address, and so were left out. */
+  private leftOutUntrusted = 0;
 
   constructor(private readonly deps: NaukriPortalDeps) {
     this.paths = naukriPaths(deps.config.run.dataDir);
@@ -131,6 +135,10 @@ export class NaukriPortal implements Portal {
     this.page = undefined;
   }
 
+  stats(): Record<string, number> {
+    return { leftOutCompanySite: this.leftOutCompanySite, leftOutUntrusted: this.leftOutUntrusted };
+  }
+
   /** A captcha page is still in front of the person, so they only need to solve it; a login redirect needs a new login. */
   private async restoreSession(lost: SessionLostError): Promise<void> {
     if (lost.kind === 'captcha') await this.deps.waitForEnter(CAPTCHA_MESSAGE);
@@ -148,11 +156,13 @@ export class NaukriPortal implements Portal {
     try {
       for await (const job of jobs) {
         if (!isNaukriJobUrl(job.url)) {
+          this.leftOutUntrusted += 1;
           this.deps.log.debug(`naukri: dropped job ${job.id}, its link is not an https naukri.com address`);
           continue;
         }
         if (job.applyType === 'company_site') {
           companySite += 1;
+          this.leftOutCompanySite += 1;
           this.deps.log.debug(`naukri: left out job ${job.id}, it is applied to on the company site`);
           continue;
         }
