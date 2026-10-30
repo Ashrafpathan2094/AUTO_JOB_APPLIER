@@ -12,7 +12,7 @@ import { AccessDeniedError, SessionLostError } from '../../../../src/portals/nau
 import { buildSearchUrl } from '../../../../src/portals/naukri/search';
 import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
 import type { SessionOptions } from '../../../../src/portals/naukri/session';
-import type { ApplyOutcome } from '../../../../src/portals/portal';
+import { FatalPortalError, type ApplyOutcome } from '../../../../src/portals/portal';
 import { accessDeniedDocument } from '../../../helpers/access-denied';
 import { keepOffline, useBrowser } from '../../../helpers/browser';
 import { useLoginServer } from '../../../helpers/login-server';
@@ -495,6 +495,43 @@ describe('NaukriPortal when Naukri refuses the browser', () => {
     await expect(b.portal.apply(trustedJob, unanswered, { runId: 'r' })).rejects.toBe(denied);
     expect(retry.calls).toHaveLength(2);
     expect(b.waits).toEqual([CAPTCHA_MESSAGE]);
+  });
+
+  it('ends the run with the error when Naukri refuses the browser while the session is restored', async () => {
+    const denied = new AccessDeniedError();
+    const { log, warnings } = captureLogger();
+    const script = scriptedApply([new SessionLostError('login'), appliedOutcome]);
+    let checks = 0;
+    const h = build(getPage(), {
+      log,
+      applyJob: script.applyJob,
+      // Start-up finds a session. The check made to restore it after the loss is refused.
+      probe: async () => {
+        checks += 1;
+        if (checks > 1) throw denied;
+        return true;
+      },
+    });
+    await h.portal.ensureLoggedIn();
+    await expect(h.portal.apply(trustedJob, unanswered, { runId: 'r' })).rejects.toBe(denied);
+    // The job was not tried again, nobody was asked to log in, and nothing was reported as a failed session.
+    expect(script.calls).toHaveLength(1);
+    expect(h.waits).toEqual([]);
+    expect(warnings.join('\n')).not.toContain('could not restore the session');
+  });
+
+  it('ends the run with any fatal portal error raised while the session is restored', async () => {
+    const fatal = new FatalPortalError('no login or retry can fix this');
+    const script = scriptedApply([new SessionLostError('captcha'), appliedOutcome]);
+    const h = build(getPage(), {
+      applyJob: script.applyJob,
+      waitForEnter: async () => {
+        throw fatal;
+      },
+    });
+    await h.portal.ensureLoggedIn();
+    await expect(h.portal.apply(trustedJob, unanswered, { runId: 'r' })).rejects.toBe(fatal);
+    expect(script.calls).toHaveLength(1);
   });
 
   it('stops on a denied job page with the error, without asking for a login', async () => {

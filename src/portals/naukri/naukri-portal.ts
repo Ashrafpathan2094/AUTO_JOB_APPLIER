@@ -3,7 +3,7 @@ import type { BrowserContext, Page } from 'playwright';
 import type { Config } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
-import type { ApplyOutcome, ApplyRunContext, Portal } from '../portal';
+import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal } from '../portal';
 import { applyToJob, describeFailure } from './apply';
 import { isNaukriJobUrl, SessionLostError } from './page-state';
 import { searchJobs } from './search';
@@ -70,10 +70,11 @@ export class NaukriPortal implements Portal {
 
   /**
    * Applies to one job. A lost session or a captcha is handed to the person once and the job is tried again; if the
-   * session is lost again the job fails as `session_lost` and the run goes on. When the person cannot be asked (the
-   * prompt was interrupted or its input closed) the run is asked to stop, because every later job would hit the same wall.
-   * A session lost after the Apply click may follow a submission, so whatever this returns then is marked submitAttempted.
-   * A fatal portal error, such as Naukri refusing the browser, is not handled here: it reaches the runner and ends the run.
+   * session is lost again the job fails as `session_lost` and the run goes on. When the session cannot be put right (the
+   * person cannot be asked, because the prompt was interrupted or its input closed, say) the run is asked to stop, because
+   * every later job would hit the same wall. A session lost after the Apply click may follow a submission, so whatever this
+   * returns then is marked submitAttempted. A fatal portal error, such as Naukri refusing the browser, is not handled here,
+   * whether it comes from the job or from putting the session right: it reaches the runner and ends the run.
    */
   async apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome> {
     // The link came from a scraped page, so it is checked before the browser is pointed at it.
@@ -103,6 +104,8 @@ export class NaukriPortal implements Portal {
       try {
         await this.restoreSession(err);
       } catch (cause) {
+        // No login or retry fixes a fatal error, so it ends the run as it is, not as a session that could not be restored.
+        if (cause instanceof FatalPortalError) throw cause;
         this.deps.log.warn(`naukri: could not restore the session (${describeFailure(cause)}), stopping the run`);
         return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: [], stopRequested: true }, clickedEarlier);
       }
