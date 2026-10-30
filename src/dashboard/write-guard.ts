@@ -45,6 +45,7 @@ export function readWriteBody(req: IncomingMessage, options: { allowEmpty?: bool
       req.off('data', onData);
       req.off('end', onEnd);
       req.off('error', onError);
+      req.off('close', onClose);
       // Whatever is still coming is read and dropped, so the answer can go out.
       req.resume();
       resolve(result);
@@ -67,9 +68,12 @@ export function readWriteBody(req: IncomingMessage, options: { allowEmpty?: bool
       }
     };
     const onError = () => settle(fail(400, 'the body could not be read'));
+    // A connection that goes before the body ends must not leave the request waiting for ever.
+    const onClose = () => settle(fail(400, 'the request was closed before its body ended'));
     req.on('data', onData);
     req.on('end', onEnd);
     req.on('error', onError);
+    req.on('close', onClose);
   });
 }
 
