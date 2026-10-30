@@ -82,7 +82,7 @@ const boolOr = (def: boolean) =>
 const stringOr = (def: string) => z.preprocess(blankToUndefined, z.string().default(def));
 const optionalString = () => z.preprocess(blankToUndefined, z.string().trim().optional());
 
-const DEFAULT_AI_PROVIDERS = 'groq,gemini,openrouter,cerebras';
+const DEFAULT_AI_PROVIDERS = 'groq';
 const NO_AI_PROVIDERS = 'none';
 
 /** Ends the error when a listed provider has no key or no model: the usual cause is a provider listed before its key exists. */
