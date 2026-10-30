@@ -323,15 +323,19 @@ export interface DashboardData {
   annotations: ReadonlyMap<string, MergedAnnotation>;
 }
 
+/** A date before this is a placeholder, not a date. */
+const NO_DATE_BEFORE = Date.UTC(2000, 0, 1);
+
 /**
  * A time from Naukri as ISO text in UTC. Naukri words its status times as local-time text such as "2026-10-30 17:20:11" (the
  * machine's zone, which is the zone the text is read in), while a time already in ISO form comes out as it went in. Empty
- * when the text is no time at all. The store keeps Naukri's own text; every time the API returns is made here.
+ * when the text is no time at all, or a date before 2000, which is a placeholder (the start of 1970 is a common stand-in for
+ * no date) and not something that happened. The store keeps Naukri's own text; every time the API returns is made here.
  */
 function isoTime(text: unknown): string {
   if (typeof text !== 'string') return '';
   const time = Date.parse(text);
-  return Number.isNaN(time) ? '' : new Date(time).toISOString();
+  return Number.isNaN(time) || time < NO_DATE_BEFORE ? '' : new Date(time).toISOString();
 }
 
 const isoStatuses = (statuses: NaukriStatusEntry[]): NaukriStatusEntry[] =>
@@ -1041,6 +1045,10 @@ export function resolveRange(dataset: Dataset, from: string | undefined, to: str
   if (first === undefined) {
     const days = dataset.rows.filter((row) => TRACKED.has(row.kind)).map((row) => dataset.dayKey(row.appliedAt)).sort();
     first = days[0] !== undefined && days[0] < last ? days[0] : last;
+    // The first day with data, but never further back than a request may reach: one very old row must not make the default
+    // range an error. (A range asked for with `from` that is too long is still refused.)
+    const oldest = addDays(last, 1 - MAX_RANGE_DAYS);
+    if (first < oldest) first = oldest;
   }
   if (first > last) return { error: 'from is after to' };
   if (daysBetween(first, last) + 1 > MAX_RANGE_DAYS) return { error: 'the range is too long' };
