@@ -1,8 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { cooldownSeconds, ProviderChain } from '../../../src/ai/provider-chain';
+import { chainOptionsFromConfig, cooldownSeconds, ProviderChain } from '../../../src/ai/provider-chain';
 import type { ProviderStateFile, ProviderStatePersistence } from '../../../src/ai/provider-state';
-import { AllProvidersExhausted, ProviderError, type ChatClient, type ProviderErrorKind } from '../../../src/ai/types';
-import type { AiProviderConfig } from '../../../src/config/env';
+import {
+  AllProvidersExhausted,
+  ProviderError,
+  type ChatClient,
+  type ChatMessage,
+  type ChatOptions,
+  type ProviderErrorKind,
+} from '../../../src/ai/types';
+import { parseConfig, type AiProviderConfig } from '../../../src/config/env';
 import type { Logger } from '../../../src/core/logger';
 
 type Scripted = string | ProviderError | (() => string | ProviderError);
@@ -222,5 +229,88 @@ describe('ProviderChain', () => {
     clock.now = new Date('2026-10-25T10:00:45Z');
     expect((await chain.complete(messages)).text).toBe('g2');
     expect(client.calls).toEqual(['groq', 'gemini', 'gemini']);
+  });
+});
+
+/** A client that keeps the options each call was made with. */
+class OptionsClient implements ChatClient {
+  seen: ChatOptions[] = [];
+  async complete(_provider: AiProviderConfig, _messages: ChatMessage[], options: ChatOptions): Promise<string> {
+    this.seen.push(options);
+    return 'ok';
+  }
+}
+
+describe('ProviderChain token budget', () => {
+  const settings = { baseCooldownSeconds: 60, maxCooldownSeconds: 3600, timeoutMs: 1000 };
+
+  async function chainWith(extra: { maxTokens?: number }) {
+    const client = new OptionsClient();
+    const chain = new ProviderChain([provider('groq')], client, new MemoryStore(), { ...settings, ...extra });
+    await chain.init();
+    return { chain, client };
+  }
+
+  it('asks the client for the budget the chain was configured with', async () => {
+    const { chain, client } = await chainWith({ maxTokens: 2048 });
+    await chain.complete(messages);
+    expect(client.seen.map((options) => options.maxTokens)).toEqual([2048]);
+  });
+
+  it('uses that budget when it asks one named provider, too', async () => {
+    const { chain, client } = await chainWith({ maxTokens: 2048 });
+    await chain.completeWith('groq', messages);
+    expect(client.seen.map((options) => options.maxTokens)).toEqual([2048]);
+  });
+
+  it('lets one call name its own budget instead', async () => {
+    const { chain, client } = await chainWith({ maxTokens: 2048 });
+    await chain.complete(messages, { maxTokens: 50 });
+    await chain.completeWith('groq', messages, { maxTokens: 70 });
+    expect(client.seen.map((options) => options.maxTokens)).toEqual([50, 70]);
+  });
+
+  it('names no budget when none is configured, so the client keeps its own default', async () => {
+    const { chain, client } = await chainWith({});
+    await chain.complete(messages);
+    expect(client.seen[0].maxTokens).toBeUndefined();
+  });
+});
+
+describe('chainOptionsFromConfig', () => {
+  const env = { NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: 'groq', AI_GROQ_API_KEY: 'k', AI_GROQ_MODEL: 'm' };
+
+  it('takes the cooldowns, the timeout, and the token budget from the AI settings', () => {
+    const { ai } = parseConfig({
+      ...env,
+      AI_BASE_COOLDOWN_SECONDS: '5',
+      AI_MAX_COOLDOWN_SECONDS: '50',
+      AI_TIMEOUT_MS: '7000',
+      AI_MAX_TOKENS: '2048',
+    });
+    expect(chainOptionsFromConfig(ai)).toEqual({ baseCooldownSeconds: 5, maxCooldownSeconds: 50, timeoutMs: 7000, maxTokens: 2048 });
+  });
+
+  it('passes the logger on', () => {
+    const log: Logger = { level: 'debug', debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    expect(chainOptionsFromConfig(parseConfig(env).ai, log).log).toBe(log);
+  });
+
+  it('builds a chain that asks the client for the budget in AI_MAX_TOKENS', async () => {
+    const config = parseConfig({ ...env, AI_MAX_TOKENS: '3000' });
+    const client = new OptionsClient();
+    const chain = new ProviderChain(config.ai.providers, client, new MemoryStore(), chainOptionsFromConfig(config.ai));
+    await chain.init();
+    await chain.complete(messages);
+    expect(client.seen).toEqual([expect.objectContaining({ maxTokens: 3000, timeoutMs: 30000 })]);
+  });
+
+  it('builds a chain that asks for 1024 tokens when AI_MAX_TOKENS is not set', async () => {
+    const config = parseConfig(env);
+    const client = new OptionsClient();
+    const chain = new ProviderChain(config.ai.providers, client, new MemoryStore(), chainOptionsFromConfig(config.ai));
+    await chain.init();
+    await chain.complete(messages);
+    expect(client.seen.map((options) => options.maxTokens)).toEqual([1024]);
   });
 });

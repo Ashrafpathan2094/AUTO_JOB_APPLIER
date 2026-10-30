@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
-import { ProviderChain } from '../ai/provider-chain';
+import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
 import { ProviderStateStore } from '../ai/provider-state';
 import { AiAnswerer, type ChainLike } from '../answering/ai-answerer';
 import { AnswerService } from '../answering/answer-service';
@@ -71,12 +71,12 @@ export async function run(): Promise<void> {
   const applications = new ApplicationStore(join(dataDir, 'applications.jsonl'), log);
   const qaStore = new QaStore(join(dataDir, 'qa-log.jsonl'), log);
 
-  const chain = new ProviderChain(config.ai.providers, new OpenAiCompatibleClient(), new ProviderStateStore(join(dataDir, 'ai-state.json')), {
-    baseCooldownSeconds: config.ai.baseCooldownSeconds,
-    maxCooldownSeconds: config.ai.maxCooldownSeconds,
-    timeoutMs: config.ai.timeoutMs,
-    log,
-  });
+  const chain = new ProviderChain(
+    config.ai.providers,
+    new OpenAiCompatibleClient(),
+    new ProviderStateStore(join(dataDir, 'ai-state.json')),
+    chainOptionsFromConfig(config.ai, log),
+  );
   await chain.init();
 
   const prompt = createTerminalPrompt();

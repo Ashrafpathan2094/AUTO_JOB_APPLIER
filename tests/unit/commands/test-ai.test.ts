@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { NO_PROVIDERS_LINE, runTestAi, SAMPLE_QUESTION } from '../../../src/commands/test-ai';
-import { ProviderChain } from '../../../src/ai/provider-chain';
+import { chainOptionsFromConfig, ProviderChain } from '../../../src/ai/provider-chain';
 import type { ProviderStateFile, ProviderStatePersistence } from '../../../src/ai/provider-state';
-import type { ChatClient } from '../../../src/ai/types';
+import type { ChatClient, ChatOptions } from '../../../src/ai/types';
+import { parseConfig } from '../../../src/config/env';
 
 class MemoryStore implements ProviderStatePersistence {
   state: ProviderStateFile = { providers: {} };
@@ -90,5 +91,33 @@ describe('runTestAi exit codes', () => {
     const chain = new ProviderChain([{ name: 'groq', baseUrl: 'https://groq.test/v1', apiKey: 'k', model: 'm' }], client, new MemoryStore(), chainOptions);
     await chain.init();
     expect(await runTestAi({ chain, out: () => {} })).toBe(0);
+  });
+});
+
+describe('runTestAi token budget', () => {
+  const env = { NAUKRI_KEYWORDS: 'dev', AI_PROVIDERS: 'groq', AI_GROQ_API_KEY: 'k', AI_GROQ_MODEL: 'm' };
+
+  /** What the sample question was sent with, for a chain built from these settings the way the command builds it. */
+  async function optionsSent(settings: Record<string, string>): Promise<ChatOptions[]> {
+    const sent: ChatOptions[] = [];
+    const client: ChatClient = {
+      complete: async (_provider, _messages, options) => {
+        sent.push(options);
+        return '{"optionIndexes":[2],"confidence":0.9}';
+      },
+    };
+    const config = parseConfig({ ...env, ...settings });
+    const chain = new ProviderChain(config.ai.providers, client, new MemoryStore(), chainOptionsFromConfig(config.ai));
+    await chain.init();
+    await runTestAi({ chain, out: () => {} });
+    return sent;
+  }
+
+  it('sends the sample question with the token budget from AI_MAX_TOKENS', async () => {
+    expect((await optionsSent({ AI_MAX_TOKENS: '2048' })).map((options) => options.maxTokens)).toEqual([2048]);
+  });
+
+  it('gives a reasoning model room to think when AI_MAX_TOKENS is not set', async () => {
+    expect((await optionsSent({})).map((options) => options.maxTokens)).toEqual([1024]);
   });
 });

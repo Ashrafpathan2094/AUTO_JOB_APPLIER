@@ -32,6 +32,7 @@ AI is optional. The tool tries your profile and your saved answers first, and as
 
 - To run without AI, set `AI_PROVIDERS=none`. Each question that your profile and saved answers cannot settle then goes to the terminal prompt, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default).
 - A provider name the tool does not know also needs `AI_<NAME>_BASE_URL`, the provider's API address.
+- `AI_MAX_TOKENS` (default 1024) limits how long one AI reply can be, counted in tokens, which are small pieces of text. Some models think before they answer, and the thinking counts toward the limit. If `npm run test-ai` reports that a reply was cut off before any answer, raise it.
 - Model names change. The names below are the ones in `.env.example`, checked against each provider's model page on 2026-10-26. Confirm a name on that page before you use it.
 
 | Provider | Key setting | Model setting |

@@ -1,4 +1,4 @@
-import type { AiProviderConfig } from '../config/env';
+import type { AiProviderConfig, Config } from '../config/env';
 import type { Logger } from '../core/logger';
 import { emptyProviderState, type ProviderStateEntry, type ProviderStateFile, type ProviderStatePersistence } from './provider-state';
 import { AllProvidersExhausted, ProviderError, type ChatClient, type ChatMessage, type ChatResult, type ProviderErrorKind } from './types';
@@ -7,8 +7,24 @@ export interface ProviderChainOptions {
   baseCooldownSeconds: number;
   maxCooldownSeconds: number;
   timeoutMs: number;
+  /** How many tokens a reply may use when a call names no budget. Left out, the client's own default applies. */
+  maxTokens?: number;
   log?: Logger;
   now?: () => Date;
+}
+
+/** The chain settings that come from the AI settings in the configuration. */
+export function chainOptionsFromConfig(
+  ai: Pick<Config['ai'], 'baseCooldownSeconds' | 'maxCooldownSeconds' | 'timeoutMs' | 'maxTokens'>,
+  log?: Logger,
+): ProviderChainOptions {
+  return {
+    baseCooldownSeconds: ai.baseCooldownSeconds,
+    maxCooldownSeconds: ai.maxCooldownSeconds,
+    timeoutMs: ai.timeoutMs,
+    maxTokens: ai.maxTokens,
+    log,
+  };
 }
 
 export interface CompleteOptions {
@@ -130,7 +146,7 @@ export class ProviderChain {
       text = await this.client.complete(provider, messages, {
         timeoutMs: this.opts.timeoutMs,
         temperature: options.temperature,
-        maxTokens: options.maxTokens,
+        maxTokens: options.maxTokens ?? this.opts.maxTokens,
       });
     } catch (err) {
       failure =

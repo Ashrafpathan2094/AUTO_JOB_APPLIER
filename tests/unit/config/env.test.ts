@@ -33,6 +33,7 @@ describe('parseConfig', () => {
     expect(c.naukri.filters.maxPages).toBe(3);
     expect(c.ai.minConfidence).toBe(0.6);
     expect(c.ai.timeoutMs).toBe(30000);
+    expect(c.ai.maxTokens).toBe(1024);
     expect(c.ai.baseCooldownSeconds).toBe(60);
     expect(c.ai.maxCooldownSeconds).toBe(86400);
     expect(c.profilePath).toBe('./profile/profile.yaml');
@@ -134,6 +135,37 @@ describe('parseConfig', () => {
 
   it('puts every problem into the error message', () => {
     expect(() => parseConfig({ ...base, LOG_LEVEL: 'loud' })).toThrowError(/LOG_LEVEL/);
+  });
+});
+
+describe('parseConfig AI_MAX_TOKENS', () => {
+  it('gives reasoning models room to think before they answer by default', () => {
+    expect(parseConfig(base).ai.maxTokens).toBe(1024);
+  });
+
+  it('reads the setting', () => {
+    expect(parseConfig({ ...base, AI_MAX_TOKENS: '4096' }).ai.maxTokens).toBe(4096);
+  });
+
+  it('takes a blank value as the default', () => {
+    expect(parseConfig({ ...base, AI_MAX_TOKENS: '  ' }).ai.maxTokens).toBe(1024);
+  });
+
+  it('accepts the lowest budget, 64', () => {
+    expect(parseConfig({ ...base, AI_MAX_TOKENS: '64' }).ai.maxTokens).toBe(64);
+  });
+
+  it.each(['63', '0', '-1'])('rejects %j, which is below 64', (value) => {
+    expect(problemsOf({ ...base, AI_MAX_TOKENS: value })).toEqual([expect.stringContaining('AI_MAX_TOKENS')]);
+  });
+
+  it.each(['100.5', 'lots', '1,024'])('rejects %j, which is not a whole number', (value) => {
+    expect(problemsOf({ ...base, AI_MAX_TOKENS: value })).toEqual([expect.stringContaining('AI_MAX_TOKENS')]);
+  });
+
+  it('is read when the AI settings are not required, so a bad value is still reported', () => {
+    expect(parseConfig({ NAUKRI_KEYWORDS: 'dev', AI_MAX_TOKENS: '2048' }, { requireAi: false }).ai.maxTokens).toBe(2048);
+    expect(() => parseConfig({ NAUKRI_KEYWORDS: 'dev', AI_MAX_TOKENS: '10' }, { requireAi: false })).toThrowError(/AI_MAX_TOKENS/);
   });
 });
 

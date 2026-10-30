@@ -44,6 +44,8 @@ export interface Config {
     providers: AiProviderConfig[];
     minConfidence: number;
     timeoutMs: number;
+    /** The most tokens a reply may use, the thinking of a reasoning model included. */
+    maxTokens: number;
     baseCooldownSeconds: number;
     maxCooldownSeconds: number;
   };
@@ -68,7 +70,7 @@ const csv = z
 
 const optionalNumber = () => z.preprocess(blankToUndefined, z.coerce.number().optional());
 const optionalInt = () => z.preprocess(blankToUndefined, z.coerce.number().int().min(0).optional());
-const intOr = (def: number) => z.preprocess(blankToUndefined, z.coerce.number().int().min(0).default(def));
+const intOr = (def: number, min = 0) => z.preprocess(blankToUndefined, z.coerce.number().int().min(min).default(def));
 const boolOr = (def: boolean) =>
   z
     .preprocess(blankToUndefined, z.enum(['true', 'false']).default(def ? 'true' : 'false'))
@@ -129,6 +131,7 @@ function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean
     ),
     AI_MIN_CONFIDENCE: z.preprocess(blankToUndefined, z.coerce.number().min(0).max(1).default(0.6)),
     AI_TIMEOUT_MS: intOr(30000),
+    AI_MAX_TOKENS: intOr(1024, 64),
     AI_BASE_COOLDOWN_SECONDS: intOr(60),
     AI_MAX_COOLDOWN_SECONDS: intOr(86400),
     PROFILE_PATH: stringOr('./profile/profile.yaml'),
@@ -211,6 +214,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       providers,
       minConfidence: e.AI_MIN_CONFIDENCE,
       timeoutMs: e.AI_TIMEOUT_MS,
+      maxTokens: e.AI_MAX_TOKENS,
       baseCooldownSeconds: e.AI_BASE_COOLDOWN_SECONDS,
       maxCooldownSeconds: e.AI_MAX_COOLDOWN_SECONDS,
     },

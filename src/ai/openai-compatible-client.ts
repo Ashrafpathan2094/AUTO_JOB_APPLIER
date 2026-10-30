@@ -33,8 +33,42 @@ function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/**
+ * How many tokens a reply may use when the call names no budget. A reasoning model thinks before it answers, and the
+ * thinking counts against the budget, so this leaves room for both.
+ */
+const DEFAULT_MAX_TOKENS = 1024;
+
 interface ChatCompletionResponse {
-  choices?: Array<{ message?: { content?: unknown } }>;
+  choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }>;
+  usage?: { completion_tokens?: unknown; completion_tokens_details?: { reasoning_tokens?: unknown } };
+}
+
+/**
+ * The text of a reply's content: the string itself, or the text parts of a list of parts joined in order, which is the
+ * shape some providers use. Parts that are not text are left out. Anything else holds no text.
+ */
+function replyText(content: unknown): string | undefined {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return undefined;
+  return content
+    .map((part: unknown) => {
+      const { type, text } = (part ?? {}) as { type?: unknown; text?: unknown };
+      return type === 'text' && typeof text === 'string' ? text : '';
+    })
+    .join('');
+}
+
+const tokenCount = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+
+/** Why a reply that stopped at its token limit has no answer in it, with the counts the provider reported. */
+function cutOffMessage(usage: ChatCompletionResponse['usage']): string {
+  const completion = tokenCount(usage?.completion_tokens);
+  const reasoning = tokenCount(usage?.completion_tokens_details?.reasoning_tokens);
+  const details = ['finish_reason length'];
+  if (completion !== undefined) details.push(`${completion} completion tokens`);
+  if (reasoning !== undefined) details.push(completion !== undefined ? `${reasoning} of them reasoning` : `${reasoning} reasoning tokens`);
+  return `reply was cut off before any answer (${details.join(', ')}; raise AI_MAX_TOKENS)`;
 }
 
 export class OpenAiCompatibleClient implements ChatClient {
@@ -58,7 +92,7 @@ export class OpenAiCompatibleClient implements ChatClient {
             model: provider.model,
             messages,
             temperature: options.temperature ?? 0.1,
-            max_tokens: options.maxTokens ?? 200,
+            max_tokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
           }),
           signal: controller.signal,
         });
@@ -88,11 +122,13 @@ export class OpenAiCompatibleClient implements ChatClient {
         if (controller.signal.aborted) throw timedOut();
         throw new ProviderError(provider.name, 'empty', 'reply body was not JSON', response.status);
       }
-      const content = json?.choices?.[0]?.message?.content;
-      if (typeof content !== 'string' || content.trim() === '') {
-        throw new ProviderError(provider.name, 'empty', 'reply had no content', response.status);
+      const choice = json?.choices?.[0];
+      const text = replyText(choice?.message?.content);
+      if (text === undefined || text.trim() === '') {
+        const message = choice?.finish_reason === 'length' ? cutOffMessage(json?.usage) : 'reply had no content';
+        throw new ProviderError(provider.name, 'empty', message, response.status);
       }
-      return content;
+      return text;
     } finally {
       clearTimeout(timer);
     }

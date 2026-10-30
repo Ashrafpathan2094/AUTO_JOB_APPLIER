@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
 import { parseAnswer } from '../ai/parse-answer';
 import { buildMessages } from '../ai/prompt';
-import { ProviderChain } from '../ai/provider-chain';
+import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
 import { ProviderStateStore } from '../ai/provider-state';
 import { loadConfig } from '../config/env';
 import { createLogger } from '../core/logger';
@@ -67,12 +67,7 @@ export async function run(): Promise<number> {
     config.ai.providers,
     new OpenAiCompatibleClient(),
     new ProviderStateStore(join(config.run.dataDir, 'ai-state.json')),
-    {
-      baseCooldownSeconds: config.ai.baseCooldownSeconds,
-      maxCooldownSeconds: config.ai.maxCooldownSeconds,
-      timeoutMs: config.ai.timeoutMs,
-      log,
-    },
+    chainOptionsFromConfig(config.ai, log),
   );
   await chain.init();
   return runTestAi({ chain, out: (line) => console.log(line) });

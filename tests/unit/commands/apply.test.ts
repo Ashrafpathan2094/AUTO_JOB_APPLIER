@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { AllProvidersExhausted } from '../../../src/ai/types';
+import { chainOptionsFromConfig, ProviderChain } from '../../../src/ai/provider-chain';
+import type { ProviderStatePersistence } from '../../../src/ai/provider-state';
+import { AllProvidersExhausted, type ChatClient, type ChatOptions } from '../../../src/ai/types';
 import { AnswerService } from '../../../src/answering/answer-service';
 import { CacheAnswerer } from '../../../src/answering/cache-answerer';
 import type { ChainLike } from '../../../src/answering/ai-answerer';
@@ -133,5 +135,31 @@ describe('buildAnswerTiers', () => {
     const result = await new AnswerService(tiers).answer(question('text'), { job });
     expect(result).toMatchObject({ kind: 'answer', answer: { source: 'human' } });
     expect(chainCalls()).toBe(1);
+  });
+
+  it('asks the providers for the token budget in the config when a question reaches the AI tier', async () => {
+    const sent: ChatOptions[] = [];
+    const client: ChatClient = {
+      complete: async (_provider, _messages, options) => {
+        sent.push(options);
+        return '{"optionIndexes":[1],"confidence":0.9}';
+      },
+    };
+    const config = parseConfig({ ...withProviders, AI_MAX_TOKENS: '2048' });
+    const store: ProviderStatePersistence = { load: async () => ({ providers: {} }), save: async () => {} };
+    const chain = new ProviderChain(config.ai.providers, client, store, chainOptionsFromConfig(config.ai));
+    await chain.init();
+    const tiers = buildAnswerTiers({
+      config,
+      profile,
+      chain,
+      cache: new CacheAnswerer(new Map(), 0.6),
+      prompt: async () => 'unused',
+      log: createLogger('error', { debug() {}, info() {}, warn() {}, error() {} }),
+      out: () => {},
+    });
+    const result = await new AnswerService(tiers).answer(question('single', ['Yes', 'No']), { job });
+    expect(result).toMatchObject({ kind: 'answer', answer: { source: 'ai', optionIndexes: [1] } });
+    expect(sent.map((options) => options.maxTokens)).toEqual([2048]);
   });
 });
