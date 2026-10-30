@@ -54,4 +54,12 @@ describe('NAUKRI_URLS', () => {
     // probeSession reads a login address as "logged out" at once, so a probe address that looked like one would always say so.
     expect(isLoginRedirect(NAUKRI_URLS.sessionProbe)).toBe(false);
   });
+
+  it('names the origin that the home page, the session probe and the login page are on, and gives the search API as a path', () => {
+    expect(NAUKRI_URLS.origin).toBe('https://www.naukri.com');
+    for (const url of [NAUKRI_URLS.home, NAUKRI_URLS.sessionProbe, NAUKRI_URLS.login]) {
+      expect(new URL(url).origin).toBe(NAUKRI_URLS.origin);
+    }
+    expect(NAUKRI_URLS.searchApiPath.startsWith('/')).toBe(true);
+  });
 });

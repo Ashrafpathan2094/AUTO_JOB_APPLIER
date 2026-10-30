@@ -1,4 +1,6 @@
 export const NAUKRI_URLS = {
+  /** The origin of Naukri's pages. A search reply counts only when it comes from here and its path starts with `searchApiPath`. */
+  origin: 'https://www.naukri.com',
   home: 'https://www.naukri.com/',
   /** A cheap public results page; its search API reply reports whether the browser is logged in (confirmed 2026-10-26). */
   sessionProbe: 'https://www.naukri.com/software-jobs?k=software',
@@ -7,9 +9,10 @@ export const NAUKRI_URLS = {
   /** Compared in lower case: Naukri's own login redirect goes to login.naukri.com/nLogin/Login.php, capitals and all (confirmed 2026-10-26). */
   loginPath: '/nlogin/',
   /**
-   * Substring of the XHR Naukri's results page calls (confirmed 2026-10-26). The reply is JSON with noOfJobs, jobDetails
-   * (20 to a page) and isLoggedIn (a boolean). Each job has title, jobId (a string), companyName, jdURL (relative),
-   * placeholders (a list of { type, label }) and createdDate (epoch milliseconds).
+   * Path of the XHR Naukri's results page calls (confirmed 2026-10-26). A reply is taken for the search API's only when it
+   * comes from `origin` and its path starts with this. The reply is JSON with noOfJobs, jobDetails (20 to a page) and
+   * isLoggedIn (a boolean). Each job has title, jobId (a string), companyName, jdURL (relative), placeholders (a list of
+   * { type, label }) and createdDate (epoch milliseconds).
    */
   searchApiPath: '/jobapi/v3/search',
   /** Substring that every Naukri job API request URL contains. The spike filters on it. */

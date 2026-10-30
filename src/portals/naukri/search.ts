@@ -85,6 +85,19 @@ export function readLoginFlag(body: unknown): boolean | undefined {
 }
 
 /**
+ * True for an address of Naukri's own search API: on Naukri's origin, with a path that starts with the API's. A reply from
+ * anywhere else is not read as Naukri's word on the session or the results, whatever its path or query holds.
+ */
+export function isSearchApiUrl(url: string): boolean {
+  try {
+    const { origin, pathname } = new URL(url);
+    return origin === NAUKRI_URLS.origin && pathname.startsWith(NAUKRI_URLS.searchApiPath);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The JSON of the next 200 reply from the search API, or undefined when none can be read within `timeoutMs`. Call it before
  * the navigation that triggers the reply. The read is bounded as well as the wait: the body of a reply from a page that has
  * gone is never delivered, and must not hold the caller up for good.
@@ -95,7 +108,7 @@ export async function readSearchReply(page: Page, timeoutMs: number): Promise<un
     timer = setTimeout(() => resolve(undefined), timeoutMs);
   });
   const read = page
-    .waitForResponse((r) => r.url().includes(NAUKRI_URLS.searchApiPath) && r.status() === 200, { timeout: timeoutMs })
+    .waitForResponse((r) => isSearchApiUrl(r.url()) && r.status() === 200, { timeout: timeoutMs })
     .then((response) => response.json() as Promise<unknown>);
   try {
     return await Promise.race([read, limit]);

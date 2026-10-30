@@ -6,6 +6,7 @@ import type { SearchFilters } from '../../../../src/core/types';
 import {
   buildSearchUrl,
   ctcBucketsAtOrAbove,
+  isSearchApiUrl,
   loadSearchPage,
   parseJobCards,
   parseSearchApiResponse,
@@ -17,7 +18,7 @@ import {
 import { AccessDeniedError, SessionLostError } from '../../../../src/portals/naukri/page-state';
 import { NAUKRI_URLS } from '../../../../src/portals/naukri/selectors';
 import { accessDeniedDocument } from '../../../helpers/access-denied';
-import { fixturePath, hasFixture, loadFixture, useBrowser } from '../../../helpers/browser';
+import { fixturePath, hasFixture, keepOffline, loadFixture, useBrowser } from '../../../helpers/browser';
 import { useLoginServer } from '../../../helpers/login-server';
 
 const getPage = useBrowser();
@@ -580,6 +581,36 @@ describe('loadSearchPage and the login flag in the search reply', () => {
   });
 });
 
+describe('isSearchApiUrl', () => {
+  const api = NAUKRI_URLS.searchApiPath;
+
+  it.each([
+    ['the API path with a query', `https://www.naukri.com${api}?noOfResults=20&k=react`],
+    ['the bare API path', `https://www.naukri.com${api}`],
+    ['a path that goes on after the API path', `https://www.naukri.com${api}/page/2`],
+    ['the default https port spelled out', `https://www.naukri.com:443${api}?page=1`],
+    ['the host in capital letters', `https://WWW.NAUKRI.COM${api}`],
+  ])('accepts %s', (_label, url) => {
+    expect(isSearchApiUrl(url)).toBe(true);
+  });
+
+  it.each([
+    ['the same path on another origin', `https://other.example${api}?page=1`],
+    ['the same path on a subdomain of naukri.com', `https://api.naukri.com${api}`],
+    ['the same path on a host that only begins like Naukri\'s', `https://www.naukri.com.example${api}`],
+    ['the same path over plain http', `http://www.naukri.com${api}`],
+    ['the same path on another port', `https://www.naukri.com:8443${api}`],
+    ['user details that name Naukri in front of another host', `https://www.naukri.com@other.example${api}`],
+    ['the API path only in the query', `https://www.naukri.com/redirect?to=${api}`],
+    ['the API path only in the fragment', `https://www.naukri.com/results#${api}`],
+    ['the API path after another path', `https://www.naukri.com/x${api}`],
+    ['text that is not an address', 'not an address'],
+    ['an empty string', ''],
+  ])('rejects %s', (_label, url) => {
+    expect(isSearchApiUrl(url)).toBe(false);
+  });
+});
+
 describe('readSearchReply', () => {
   it('gives the JSON of the next 200 reply from the search API', async () => {
     const page = getPage();
@@ -588,6 +619,26 @@ describe('readSearchReply', () => {
     const reply = readSearchReply(page, 3000);
     await page.goto(buildSearchUrl('node', nodeFilters, 1), { waitUntil: 'domcontentloaded' });
     expect(await reply).toEqual(body);
+  });
+
+  it('ignores a reply with the same path from another origin, and reads the one from Naukri that follows it', async () => {
+    const page = getPage();
+    await keepOffline(page);
+    const own = { ...apiBody([4]), isLoggedIn: true };
+    // The page asks another origin for the same path first, and Naukri second.
+    const call = `<script>fetch('https://other.example${NAUKRI_URLS.searchApiPath}?page=1').catch(() => {}).then(() => fetch('${NAUKRI_URLS.searchApiPath}?page=1'))</script>`;
+    await serveNaukri(page, { [searchPath(1)]: `<!doctype html><html><body>${call}</body></html>` }, { 1: own });
+    await page.route('https://other.example/**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        body: JSON.stringify({ isLoggedIn: false, decoy: true }),
+      }),
+    );
+    const reply = readSearchReply(page, 3000);
+    await page.goto(buildSearchUrl('node', nodeFilters, 1), { waitUntil: 'domcontentloaded' });
+    expect(await reply).toEqual(own);
   });
 
   it('gives undefined when the search API answers with anything but a 200 before the timeout', async () => {
