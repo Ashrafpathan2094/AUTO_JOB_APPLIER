@@ -1,6 +1,311 @@
-import { comingNext } from '../components/empty.js';
+// The companies page: one row for each company the owner has applied to, with how many applications, how many outcomes are unknown,
+// the newest Naukri status, the stages the applications are in, the average match, whether the per-company limit is reached,
+// and a trend. A company's name opens the applications page filtered to it. The date range limits which applications are counted.
 
-export function mount(root) {
-  root.replaceChildren(comingNext('Companies', 'Applications per company, with the newest status and the cap.'));
-  return {};
+import { api, createLoader } from '../api.js';
+import { bindAddress, rangeQuery } from '../address.js';
+import { loadTrackedApplications } from '../applications-data.js';
+import { chip, matchBar, monogram, stageLabel, statusChip } from '../components/chip.js';
+import { button } from '../components/controls.js';
+import { emptyState, errorCard } from '../components/empty.js';
+import { skeleton } from '../components/skeleton.js';
+import { sparkline } from '../components/sparkline.js';
+import { DataTable } from '../components/table.js';
+import { el, icon } from '../dom.js';
+import { exactTime, NO_VALUE, number, parseTime, plural, relativeTime } from '../format.js';
+import { hrefFor } from '../router.js';
+import { rangeLabel, rangeParams, state } from '../state.js';
+
+const SORT_KEYS = ['company', 'applications', 'unknown', 'newest', 'match', 'cap'];
+const DEFAULT_SORT = 'applications';
+const DEFAULT_DIR = { company: 'asc', applications: 'desc', unknown: 'desc', newest: 'desc', match: 'desc', cap: 'desc' };
+const STAGE_ORDER = ['applied', 'viewed', 'shortlisted', 'interview', 'offer', 'rejected', 'withdrawn', 'unknown', 'none'];
+const SEARCH_DEBOUNCE_MS = 250;
+const SKELETON_ROWS = 10;
+const UNNAMED = 'No company name';
+const LEFT_QUOTE = String.fromCharCode(0x201c);
+const RIGHT_QUOTE = String.fromCharCode(0x201d);
+
+const keyOf = (name) => String(name ?? '').trim().toLowerCase();
+
+/**
+ * The companies of the applications in a date range, in the shape the API gives them. The API's own list is for all time and
+ * carries the cap and the 30-day trend; those are not limited by the range, so they are taken from it by name.
+ */
+export function companiesOf(rows, all) {
+  const known = new Map(all.map((company) => [keyOf(company.company), company]));
+  const groups = new Map();
+  for (const row of rows) {
+    const key = keyOf(row.company);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  const list = [];
+  for (const [key, group] of groups) {
+    const spellings = new Map();
+    for (const row of group) spellings.set(row.company.trim(), (spellings.get(row.company.trim()) ?? 0) + 1);
+    const name = [...spellings.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
+    let newest = null;
+    const stages = new Map();
+    const scores = [];
+    for (const row of group) {
+      stages.set(row.stage, (stages.get(row.stage) ?? 0) + 1);
+      if (typeof row.naukri?.arsScore === 'number') scores.push(row.naukri.arsScore);
+      const time = parseTime(row.naukri?.statusAt);
+      if (row.naukri?.status && !Number.isNaN(time) && (newest === null || time > newest.time)) newest = { value: row.naukri.status, at: row.naukri.statusAt, time };
+    }
+    const server = known.get(key);
+    list.push({
+      company: name,
+      applications: group.length,
+      unknown: group.filter((row) => row.kind === 'unknown').length,
+      newestStatus: newest?.value ?? null,
+      newestAt: newest?.at ?? null,
+      stages: STAGE_ORDER.filter((stage) => stages.has(stage)).map((stage) => ({ stage, count: stages.get(stage) })),
+      avgMatch: scores.length > 0 ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 10) / 10 : null,
+      capReached: server?.capReached ?? false,
+      spark: server?.spark ?? [],
+    });
+  }
+  return list;
+}
+
+const COMPARE = {
+  company: (a, b) => a.company.localeCompare(b.company),
+  applications: (a, b) => a.applications - b.applications,
+  unknown: (a, b) => a.unknown - b.unknown,
+  newest: (a, b) => (parseTime(a.newestAt) || 0) - (parseTime(b.newestAt) || 0),
+  match: (a, b) => (a.avgMatch ?? -1) - (b.avgMatch ?? -1),
+  cap: (a, b) => Number(a.capReached) - Number(b.capReached),
+};
+
+/** The rows in the order asked. A tie is settled by the name, so the order never jumps about. */
+export function sortCompanies(list, key, dir) {
+  const sign = dir === 'asc' ? 1 : -1;
+  return [...list].sort((a, b) => sign * COMPARE[key](a, b) || a.company.localeCompare(b.company));
+}
+
+const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
+
+// ---------------------------------------------------------------------------------------------------------------- cells
+
+function companyCell(row) {
+  const name = row.company || UNNAMED;
+  const link = row.company
+    ? el('a', { class: 'job__title', href: hrefFor('/applications', { company: row.company, ...rangeQuery() }), title: 'Show the applications to ' + name, text: name })
+    : el('span', { class: 'job__title', title: name, text: name });
+  return el('div', { class: 'job' }, [monogram(row.company), el('div', { class: 'job__text' }, link)]);
+}
+
+const companySkeleton = () =>
+  el('div', { class: 'job' }, [skeleton({ width: 28, height: 28, shape: 'circle' }), el('div', { style: { flex: '1' } }, skeleton({ width: '55%', height: 12 }))]);
+
+const applicationsCell = (row) => el('span', { class: 'num', text: number(row.applications) });
+
+function unknownCell(row) {
+  if (row.unknown === 0) return muted('0');
+  return chip(String(row.unknown), { tone: 'warn', title: plural(row.unknown, 'outcome') + ' to check on Naukri: Apply was clicked and no confirmation was seen.' });
+}
+
+function newestCell(row) {
+  if (!row.newestStatus) return muted(NO_VALUE, { title: 'Naukri has no status for these applications yet.' });
+  const when = relativeTime(row.newestAt);
+  return el('span', { class: 'cell' }, [
+    statusChip(row.newestStatus),
+    when === NO_VALUE ? null : el('span', { class: 'cell__text muted', title: exactTime(row.newestAt), text: when }),
+  ]);
+}
+
+function stagesCell(row) {
+  const text = row.stages.map((entry) => stageLabel(entry.stage) + ' ' + entry.count).join(', ');
+  const parts = row.stages.map((entry) => el('span', { class: 'stage-bar__part', style: { flexGrow: entry.count, background: 'var(--stage-' + entry.stage + ')' } }));
+  return el('span', { class: 'stage-bar', role: 'img', 'aria-label': 'Stages: ' + text, title: text }, parts);
+}
+
+function matchCell(row) {
+  if (row.avgMatch === null) return muted(NO_VALUE, { title: 'Naukri has not scored these applications yet.' });
+  const bar = matchBar(row.avgMatch);
+  bar.title = 'Average Naukri match score: ' + row.avgMatch + ' of 100';
+  return bar;
+}
+
+function capCell(row) {
+  if (!row.capReached) return muted(NO_VALUE);
+  return chip('cap reached', { className: 'chip--plain', title: 'The tool has applied to as many jobs here as its limit for one company allows, so it skips this company now.' });
+}
+
+function trendCell(row) {
+  if (row.spark.length === 0) return muted(NO_VALUE);
+  return sparkline(row.spark, { label: 'Applications per day, last 30 days' });
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the page
+
+export function mount(root, ctx) {
+  const { signal } = ctx;
+  const loader = createLoader(signal);
+  let companies = [];
+  let loaded = false;
+  let searchTimer = 0;
+
+  const address = bindAddress(ctx, {
+    range: true,
+    read: (query) => {
+      const sort = SORT_KEYS.includes(query.get('sort')) ? query.get('sort') : DEFAULT_SORT;
+      const dir = ['asc', 'desc'].includes(query.get('dir')) ? query.get('dir') : DEFAULT_DIR[sort];
+      return { q: (query.get('q') ?? '').trim().slice(0, 200), sort, dir };
+    },
+    write: (view) => ({
+      q: view.q || undefined,
+      sort: view.sort === DEFAULT_SORT ? undefined : view.sort,
+      dir: view.dir === DEFAULT_DIR[view.sort] ? undefined : view.dir,
+    }),
+    onView: (view, source) => {
+      table.setSort({ key: view.sort, dir: view.dir });
+      if (source === 'address' && search.value.trim() !== view.q) search.value = view.q;
+      show();
+    },
+  });
+
+  const columns = [
+    { key: 'company', label: 'Company', min: 170, sort: 'company', render: companyCell, skeleton: companySkeleton },
+    { key: 'applications', label: 'Applications', width: 100, sort: 'applications', render: applicationsCell },
+    { key: 'unknown', label: 'Unknown outcomes', width: 136, optional: true, priority: 60, sort: 'unknown', render: unknownCell },
+    { key: 'newest', label: 'Newest Naukri status', width: 188, optional: true, priority: 70, sort: 'newest', render: newestCell },
+    { key: 'stages', label: 'Stages', width: 104, optional: true, priority: 40, render: stagesCell },
+    { key: 'match', label: 'Average match', width: 112, optional: true, priority: 50, sort: 'match', render: matchCell },
+    { key: 'cap', label: 'Cap', width: 100, optional: true, priority: 30, sort: 'cap', render: capCell },
+    { key: 'trend', label: 'Trend', width: 84, optional: true, priority: 20, render: trendCell, skeleton: () => skeleton({ width: 64, height: 20 }) },
+  ];
+
+  const table = new DataTable({
+    caption: 'Companies',
+    columns,
+    getKey: (row) => keyOf(row.company),
+    density: state.get('density'),
+    onOpen: (row) => {
+      if (row.company) ctx.router.navigate('/applications', { query: { company: row.company, ...rangeQuery() } });
+    },
+    onSort: (key) => {
+      const { sort, dir } = address.view;
+      address.set({ sort: key, dir: sort === key ? (dir === 'asc' ? 'desc' : 'asc') : DEFAULT_DIR[key] });
+    },
+  });
+  table.setSort({ key: address.view.sort, dir: address.view.dir });
+  state.subscribe('density', (value) => table.setDensity(value), { signal });
+
+  const search = el('input', {
+    type: 'search',
+    class: 'input',
+    placeholder: 'Search companies',
+    'aria-label': 'Search companies',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    value: address.view.q,
+    dataset: { pageSearch: '' },
+  });
+  const commitSearch = () => {
+    window.clearTimeout(searchTimer);
+    address.set({ q: search.value.trim() }, { replace: true });
+  };
+  search.addEventListener('input', () => {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(commitSearch, SEARCH_DEBOUNCE_MS);
+  });
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && search.value !== '') {
+      event.stopPropagation();
+      search.value = '';
+      commitSearch();
+    }
+  });
+  signal.addEventListener('abort', () => window.clearTimeout(searchTimer), { once: true });
+
+  const summary = el('span', { class: 'toolbar__note', 'aria-live': 'polite' });
+  const note = el('p', { class: 'page-note' });
+  root.replaceChildren(
+    el('div', { class: 'apps' }, [
+      el('div', { class: 'toolbar' }, [el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]), summary]),
+      note,
+      el('div', { class: 'table-card' }, table.element),
+    ]),
+  );
+
+  function noCompanies() {
+    const range = state.get('range');
+    if (range.preset === 'all') {
+      return emptyState({
+        icon: 'companies',
+        title: 'No companies yet',
+        text: ['Run ', el('code', { text: 'npm run apply' }), ' from the project folder; each company appears here once the tool has applied to it.'],
+      });
+    }
+    return emptyState({
+      icon: 'companies',
+      title: 'No applications in ' + rangeLabel(range).toLowerCase(),
+      text: 'Nothing was applied to in this period. Look further back to see the companies.',
+      actions: [button({ text: 'Show all time', variant: 'primary', onClick: () => state.set('range', { preset: 'all', from: null, to: null }) })],
+    });
+  }
+
+  /** What the table shows now: the loaded companies, narrowed by the search, in the sort order. */
+  function show() {
+    if (!loaded) return;
+    const { q, sort, dir } = address.view;
+    const needle = q.toLowerCase();
+    const list = sortCompanies(companies.filter((company) => needle === '' || company.company.toLowerCase().includes(needle)), sort, dir);
+    const all = plural(companies.length, 'company', 'companies');
+    summary.textContent = q === '' ? all : list.length + ' of ' + all;
+    if (list.length > 0) {
+      table.setRows(list);
+    } else if (companies.length === 0) {
+      table.setMessage(noCompanies());
+    } else {
+      const clear = () => {
+        search.value = '';
+        commitSearch();
+      };
+      const title = 'No company matches ' + LEFT_QUOTE + q + RIGHT_QUOTE;
+      table.setMessage(emptyState({ icon: 'search', title, text: 'Check the spelling, or clear the search.', actions: [button({ text: 'Clear search', variant: 'primary', onClick: clear })] }));
+    }
+  }
+
+  async function load({ quiet = false } = {}) {
+    const limited = Object.keys(rangeParams()).length > 0;
+    note.textContent = limited
+      ? 'Date range: ' + rangeLabel(state.get('range')) + '. Applications are counted in that period; the cap and the 30-day trend are not limited by it.'
+      : 'All time. The cap and the 30-day trend are not limited by the date range.';
+    if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
+    try {
+      const result = await loader.run(async (s) => {
+        const params = rangeParams();
+        // The API lists every company for all time; with a range the companies are worked out from the applications in it.
+        const [all, ranged] = await Promise.all([api.get('/api/companies', params, { signal: s }), limited ? loadTrackedApplications({ params, signal: s }) : null]);
+        return limited ? companiesOf(ranged.rows, all) : all;
+      });
+      if (result === null) return;
+      companies = result.value;
+      loaded = true;
+      show();
+    } catch (error) {
+      if (quiet && loaded) return;
+      loaded = false;
+      summary.textContent = '';
+      table.setMessage(errorCard({ title: 'Could not load the companies', message: error.message, onRetry: () => load() }));
+    }
+  }
+
+  state.subscribe('range', () => load(), { signal });
+  ctx.onDataChanged(() => load({ quiet: true }));
+  void load();
+
+  return {
+    update(route) {
+      address.sync(route);
+    },
+    unmount() {
+      table.destroy();
+    },
+  };
 }

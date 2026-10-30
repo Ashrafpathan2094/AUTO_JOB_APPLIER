@@ -1,0 +1,240 @@
+/*
+ * The pages built on the shared components: the pipeline board, companies, answers, runs, visibility, and health. Colour comes from
+ * the tokens only, and so does every size that has a token. Loaded after components.css, so a rule here may refine one there.
+ */
+
+/* ---------------------------------------------------------------- Page head and menus */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.page-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.page-head__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.toolbar__note {
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.apps > .page-note {
+  margin-top: calc(-1 * var(--space-1));
+}
+
+.menu__label {
+  padding: 6px var(--space-2) 2px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.menu__rule {
+  height: 1px;
+  margin: var(--space-1) 0;
+  background: var(--border);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.menu-item:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.menu-item:disabled {
+  color: var(--text-2);
+  cursor: default;
+}
+
+.menu-item[aria-current="true"] .icon {
+  color: var(--accent-text);
+}
+
+.menu-item__gap {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+/* ---------------------------------------------------------------- Pipeline board (on the .kanban styles in components.css) */
+.kanban--board {
+  display: flex;
+  grid-auto-flow: unset;
+  align-items: flex-start;
+}
+
+.kanban--board .kanban__column {
+  flex: 1 1 160px;
+  min-width: 160px;
+}
+
+.kanban--board .kanban__column.is-collapsed {
+  flex: 0 0 44px;
+  min-width: 44px;
+  align-items: center;
+}
+
+.kanban--board .kanban__header {
+  min-height: 40px;
+}
+
+.kanban__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: inherit;
+  line-height: inherit;
+  text-align: left;
+}
+
+.kanban__column--muted .kanban__header,
+.kanban__column--muted .kanban__title {
+  color: var(--text-2);
+}
+
+.kanban__column.is-collapsed .kanban__header {
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) 0 var(--space-3);
+}
+
+.kanban__column.is-collapsed .kanban__name {
+  flex: none;
+  writing-mode: vertical-rl;
+}
+
+.kanban__toggle {
+  margin-left: -4px;
+}
+
+.kanban__column.is-collapsed .kanban__toggle {
+  margin-left: 0;
+}
+
+.kanban__toggle .icon {
+  transform: rotate(90deg);
+  transition: transform var(--motion);
+}
+
+.kanban__toggle[aria-expanded="false"] .icon {
+  transform: none;
+}
+
+.kanban--board .kanban__body {
+  max-height: calc(100dvh - 200px);
+  min-height: 72px;
+  padding-top: 4px;
+  overflow-y: auto;
+}
+
+.kanban__card {
+  cursor: pointer;
+}
+
+.kanban__card--skeleton {
+  gap: var(--space-2);
+  cursor: default;
+}
+
+.kanban__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-1);
+}
+
+/* The title may run over two lines, so a narrow column still shows enough of it to tell the job */
+.kanban__top .kanban__title {
+  display: -webkit-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.kanban__title:hover {
+  color: var(--accent-text);
+}
+
+.kanban__menu {
+  margin: -3px -4px 0 0;
+}
+
+.kanban__sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.kanban__sub .icon-btn {
+  margin: -3px -4px -3px 0;
+}
+
+.kanban__company,
+.kanban__status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kanban__company {
+  flex: 1 1 auto;
+}
+
+/* ---------------------------------------------------------------- Companies */
+.stage-bar {
+  display: flex;
+  width: 84px;
+  height: 8px;
+  gap: 1px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+
+.stage-bar__part {
+  flex: 1 1 0;
+  min-width: 3px;
+}
