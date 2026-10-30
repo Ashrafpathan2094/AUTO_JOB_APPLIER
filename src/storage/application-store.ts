@@ -31,4 +31,21 @@ export class ApplicationStore {
     }
     return ids;
   }
+
+  /**
+   * How many jobs per company (name in lower case) have been applied to, or left unknown after their Apply click, across
+   * every run. The newest record of each job counts, so a job seen in several runs is counted once.
+   */
+  async appliedCountsByCompany(portal: PortalId): Promise<Map<string, number>> {
+    const latest = new Map<string, ApplicationRecord>();
+    for (const record of await this.readAll()) if (record.portal === portal) latest.set(record.job.id, record);
+    const counts = new Map<string, number>();
+    for (const record of latest.values()) {
+      const unknownAfterApply = record.status === 'failed' && record.submitAttempted === true;
+      if (record.status !== 'applied' && !unknownAfterApply) continue;
+      const key = record.job.company.trim().toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }
 }

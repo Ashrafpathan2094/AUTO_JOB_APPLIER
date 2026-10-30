@@ -11,7 +11,7 @@ export interface RunDeps {
   config: Config;
   portal: Portal;
   answer: QuestionAnswerer;
-  applications: Pick<ApplicationStore, 'append' | 'appliedIds'>;
+  applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany'>;
   qaStore: Pick<QaStore, 'append'>;
   log: Logger;
   sleep?: (ms: number) => Promise<void>;
@@ -67,13 +67,15 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const cap = config.run.maxApplicationsPerRun;
   let countedTowardCap = 0;
   let consecutiveFailures = 0;
-  // Applications per company in this run, so one employer's many postings cannot take the whole cap.
+  // Applications per company across every run (seeded from the ledger below), so one employer's many postings cannot
+  // take the whole cap, in this run or the next.
   const companyCap = config.run.maxApplicationsPerCompany;
   const perCompany = new Map<string, number>();
 
   try {
     // Jobs applied to in earlier runs, and jobs left with an unknown outcome after their Apply click.
     const applied = await deps.applications.appliedIds(portal.id);
+    for (const [company, count] of await deps.applications.appliedCountsByCompany(portal.id)) perCompany.set(company, count);
     log.info(
       `run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, ${applied.size} jobs already applied or left with an unknown outcome`,
     );

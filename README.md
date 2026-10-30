@@ -79,7 +79,7 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 - Ctrl+C finishes the current job, writes its record, and exits.
 - A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.
 - Only jobs applied to on Naukri itself are tried. Naukri's search reply says which jobs send you to the company's own site, and those are left out before their pages are visited; any that slip through are skipped as `external_apply` on their page.
-- At most `MAX_APPLICATIONS_PER_COMPANY` applications (default 2) go to one company in a run; that company's other postings are skipped as `company_cap`.
+- At most `MAX_APPLICATIONS_PER_COMPANY` applications (default 2) go to one company across all your runs (the record file is counted at start-up); that company's other postings are skipped as `company_cap`.
 - `NAUKRI_REQUIRE_TITLE_KEYWORDS` (optional) keeps a broad search on your stack: a job whose title contains none of those words is skipped as `excluded_title_missing`.
 - Radio-button and number questions in the application form have been proven on live applications. When the form shows a checkbox, dropdown, or date question, the tool saves a copy of that form to `data/drawer-captures/` so its layout can be checked if the answer is not accepted.
 
