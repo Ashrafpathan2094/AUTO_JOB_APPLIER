@@ -1889,6 +1889,60 @@ function phraseForms(phrase: string): string[] {
 
 const TOP_KEYWORDS = 25;
 
+const numberOrZero = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+
+/** The parts of a record of numbers that are named after a part of the profile, and nothing else. */
+const profilePartNumbers = (record: Record<string, number> | undefined): Record<string, number> =>
+  Object.fromEntries(MATCHING_FIELDS.flatMap((part) => (typeof record?.[part] === 'number' ? [[part, record[part]]] : [])));
+
+/**
+ * A performance snapshot as the page gets it: the fields the sync writes, copied one by one, so whatever else a line of the
+ * file holds goes no further. (The record guard checks the types of these fields; it does not strip the rest.)
+ */
+function performanceView(snapshot: PerformanceSnapshot): PerformanceSnapshot {
+  const week = snapshot.searchAppearances7d;
+  const quarter = snapshot.searchAppearances90d;
+  const scores = snapshot.matchScore90d;
+  return {
+    syncedAt: snapshot.syncedAt,
+    searchAppearances7d: {
+      total: week.total,
+      ...(typeof week.changePercent === 'number' ? { changePercent: week.changePercent } : {}),
+      byDay: week.byDay.map(({ day, count }) => ({ day, count })),
+    },
+    searchAppearances90d: {
+      total: quarter.total,
+      ...(typeof quarter.changePercent === 'number' ? { changePercent: quarter.changePercent } : {}),
+      byMonth: quarter.byMonth.map(({ month, count }) => ({ month, count })),
+    },
+    ...(typeof snapshot.recruiterActions90d === 'number' ? { recruiterActions90d: snapshot.recruiterActions90d } : {}),
+    searchedKeywords: snapshot.searchedKeywords.map(({ keyword, count }) => ({ keyword, count })),
+    ...(scores === undefined
+      ? {}
+      : {
+          matchScore90d: {
+            total: scores.total,
+            complete: scores.complete,
+            high: scores.high,
+            medium: scores.medium,
+            low: scores.low,
+            fields: profilePartNumbers(scores.fields),
+            ...(scores.counts === undefined
+              ? {}
+              : {
+                  counts: {
+                    complete: numberOrZero(scores.counts.complete),
+                    high: numberOrZero(scores.counts.high),
+                    medium: numberOrZero(scores.counts.medium),
+                    low: numberOrZero(scores.counts.low),
+                  },
+                }),
+            ...(scores.fieldCounts === undefined ? {} : { fieldCounts: profilePartNumbers(scores.fieldCounts) }),
+          },
+        }),
+  };
+}
+
 /**
  * The newest performance snapshot and the one before it, the profile's skills, and which of the most searched keywords the
  * profile does not cover. A keyword is covered when its form (see `keywordForm`) is the form of a skill, or of a run of words in
@@ -1899,10 +1953,12 @@ export function buildVisibility(performance: readonly PerformanceSnapshot[], pro
   const latest = performance.at(-1) ?? null;
   const known = new Set(profile.skills.map(keywordForm));
   for (const headline of profile.headlines) for (const form of phraseForms(headline)) known.add(form);
-  const top = [...(latest?.searchedKeywords ?? [])].sort((a, b) => b.count - a.count).slice(0, TOP_KEYWORDS);
+  const newest = latest === null ? null : performanceView(latest);
+  const top = [...(newest?.searchedKeywords ?? [])].sort((a, b) => b.count - a.count).slice(0, TOP_KEYWORDS);
+  const previous = performance.at(-2);
   return {
-    latest,
-    previous: performance.at(-2) ?? null,
+    latest: newest,
+    previous: previous === undefined ? null : performanceView(previous),
     profileSkills: [...profile.skills],
     missingKeywords: top.filter(({ keyword }) => !known.has(keywordForm(keyword))),
   };
