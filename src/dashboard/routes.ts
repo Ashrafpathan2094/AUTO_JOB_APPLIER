@@ -261,11 +261,6 @@ async function stats({ deps, json }: RouteContext): Promise<void> {
   json(200, computeStats(records, qa, state, deps.timeZone));
 }
 
-async function applicationQa({ deps, params, json }: RouteContext): Promise<void> {
-  const records = await readQa(deps.qaStore, deps.logger);
-  json(200, records.filter((record) => record.applicationId === params.id));
-}
-
 // Changes to the annotations are made one at a time, so two requests that change the same application cannot undo each other.
 let writes: Promise<unknown> = Promise.resolve();
 function serialized<T>(task: () => Promise<T>): Promise<T> {
@@ -351,7 +346,6 @@ export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
   { method: 'GET', pattern: /^\/api\/applications$/, handler: listApplications },
   { method: 'GET', pattern: /^\/api\/applications\/(?<id>[^/]+)$/, handler: applicationDetail },
-  { method: 'GET', pattern: /^\/api\/applications\/(?<id>[^/]+)\/qa$/, handler: applicationQa },
   { method: 'POST', pattern: /^\/api\/applications\/(?<id>[^/]+)\/annotation$/, handler: annotate },
   { method: 'POST', pattern: /^\/api\/qa\/flag$/, handler: flagAnswer },
   { method: 'POST', pattern: /^\/api\/sync$/, handler: startSync },

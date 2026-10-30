@@ -63,6 +63,10 @@ export function listDays(from: string, to: string): string[] {
 // Small readers for values that came from a file or a reply. Anything of the wrong type is left out.
 
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null);
+const redactedOrNull = (value: unknown): string | null => {
+  const text = textOrNull(value);
+  return text === null ? null : redactContacts(text);
+};
 const numberOrNull = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const booleanOrNull = (value: unknown): boolean | null => (typeof value === 'boolean' ? value : null);
 
@@ -80,6 +84,17 @@ function httpsUrl(value: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+const EMAIL_ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+const PHONE_NUMBER = /\+?\d(?:[\s().-]{0,2}\d){9,}/g;
+
+/**
+ * Text with anything that looks like an email address or a phone number (ten digits or more) replaced, for text that may hold
+ * someone's contact details: an answer the tool gave, or a job posting. A response never carries those.
+ */
+export function redactContacts(text: string): string {
+  return text.replace(EMAIL_ADDRESS, '[email]').replace(PHONE_NUMBER, '[phone]');
 }
 
 const timeOf = (iso: string): number => Date.parse(iso);
@@ -417,12 +432,14 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
   const rows: Row[] = [];
   const byId = new Map<string, JobEntry>();
   for (const [key, { attempts: unsorted, snapshots }] of entries) {
-    // The newest finishing record stands for the job; on a tie the one later in the file does.
+    // The newest finishing record stands for the job; on a tie the one later in the file does. An application, or an unknown
+    // outcome, is not displaced by a later attempt that submitted nothing (the runner does not make one, but the ledger may).
     const attempts = unsorted
       .map((record, index) => ({ record, index }))
       .sort((a, b) => timeOf(a.record.finishedAt) - timeOf(b.record.finishedAt) || a.index - b.index)
       .map(({ record }) => record);
-    const record = attempts.at(-1);
+    const record =
+      [...attempts].reverse().find((attempt) => ['application', 'unknown'].includes(kindOfRecord(attempt))) ?? attempts.at(-1);
     const snapshot = snapshots.at(-1);
     const jobId = record?.job.id ?? snapshot?.jobId ?? key;
     const portal = (record?.portal ?? snapshot?.portal ?? 'naukri') as PortalId;
@@ -467,7 +484,11 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
         ? {
             status: newest?.value ?? null,
             statusAt: textOrNull(newest?.at),
-            statuses: sortedStatuses(statuses).map(({ id: statusId, value, at }) => ({ id: statusId, value, at })),
+            statuses: sortedStatuses(statuses).map(({ id: statusId, value, at }) => ({
+              id: typeof statusId === 'number' ? statusId : 0,
+              value,
+              at,
+            })),
             isOpen: booleanOrNull(snapshot.isOpen),
             arsScore: numberOrNull(snapshot.arsScore),
             totalApplicants: numberOrNull(snapshot.totalApplicants),
@@ -758,7 +779,7 @@ function jobView(entry: JobEntry): JobView {
     role: textOrNull(job?.role),
     industry: textOrNull(job?.industry),
     functionalArea: textOrNull(job?.functionalArea),
-    descriptionExcerpt: textOrNull(job?.descriptionExcerpt),
+    descriptionExcerpt: redactedOrNull(job?.descriptionExcerpt),
     logoUrl: compact.logoUrl,
   };
 }
@@ -791,7 +812,7 @@ function naukriView(entry: JobEntry): NaukriView | null {
 function answerLabels(record: QaRecord): string[] {
   const options = Array.isArray(record.question.options) ? record.question.options : [];
   const picked = Array.isArray(record.answer.optionIndexes) ? record.answer.optionIndexes : [];
-  return picked.flatMap((index) => (typeof options[index] === 'string' ? [options[index]] : []));
+  return picked.flatMap((index) => (typeof options[index] === 'string' ? [redactContacts(options[index])] : []));
 }
 
 function qaView(dataset: Dataset, record: QaRecord): QaView {
@@ -802,7 +823,7 @@ function qaView(dataset: Dataset, record: QaRecord): QaView {
     type: typeof record.question.type === 'string' ? record.question.type : 'text',
     options: options.length > 0 ? options : null,
     answer: {
-      text: textOrNull(record.answer.text),
+      text: redactedOrNull(record.answer.text),
       optionIndexes: Array.isArray(record.answer.optionIndexes)
         ? record.answer.optionIndexes.filter((index) => Number.isInteger(index))
         : null,
@@ -1260,10 +1281,12 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
   const responders = scoped.filter((row) => (row.kind === 'application' || row.kind === 'naukri_only') && RANK[row.reached] >= RANK.viewed);
   const madeByAnyone = scoped.filter((row) => row.kind === 'application' || row.kind === 'naukri_only');
 
-  const funnel: FunnelStep[] = FUNNEL_STAGES.map((stage, index) => {
-    const count = scoped.filter((row) => RANK[row.reached] >= RANK[stage]).length;
-    return { stage, count, rate: null as number | null };
-  });
+  // Each step counts the applications that got that far, and its rate is the share of the step before that went on to it.
+  const funnel: FunnelStep[] = FUNNEL_STAGES.map((stage) => ({
+    stage,
+    count: scoped.filter((row) => RANK[row.reached] >= RANK[stage]).length,
+    rate: null,
+  }));
   funnel.forEach((step, index) => {
     const before = funnel[index - 1];
     step.rate = before !== undefined && before.count > 0 ? step.count / before.count : null;
@@ -1443,7 +1466,7 @@ export function suggestRule(questionText: string, answer: string | null): string
 /** What an answer picked or said, as one line: the option texts for a choice question, the text otherwise. */
 function answerLabel(record: QaRecord): string {
   const labels = answerLabels(record);
-  const label = labels.length > 0 ? labels.join('; ') : (textOrNull(record.answer.text) ?? '');
+  const label = labels.length > 0 ? labels.join('; ') : (redactedOrNull(record.answer.text) ?? '');
   return label.length > 160 ? `${label.slice(0, 157)}...` : label;
 }
 
@@ -1504,16 +1527,15 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
     groups.set(key, created);
     return created;
   };
-  const touch = (group: Acc, at: string, text: string, type: string, options: string[] | null) => {
-    const time = timeOf(at);
-    const when = Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+  const touch = (group: Acc, at: unknown, text: string, type: string, options: string[] | null) => {
+    const when = typeof at === 'string' && !Number.isNaN(timeOf(at)) ? timeOf(at) : Number.NEGATIVE_INFINITY;
     // The wording of the newest asking is the one shown.
     if (when >= group.newest) {
       group.newest = when;
       group.text = text;
       group.type = type;
       group.options = options;
-      group.lastAskedAt = at;
+      if (typeof at === 'string' && when !== Number.NEGATIVE_INFINITY) group.lastAskedAt = at;
     }
     return when;
   };
@@ -1521,7 +1543,7 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
   for (const record of dataset.qa) {
     const options = stringList(record.question.options, 100);
     const group = groupFor(record.question.key, record.question.text, String(record.question.type ?? 'text'), options.length > 0 ? options : null);
-    const when = touch(group, record.at ?? '', record.question.text, String(record.question.type ?? 'text'), options.length > 0 ? options : null);
+    const when = touch(group, record.at, record.question.text, String(record.question.type ?? 'text'), options.length > 0 ? options : null);
     group.asked += 1;
     group.lastAnswered = Math.max(group.lastAnswered, when);
     if (Object.hasOwn(group.sources, record.answer.source)) group.sources[record.answer.source as AnswerSource] += 1;
