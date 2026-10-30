@@ -1029,6 +1029,9 @@ export function resolveRange(dataset: Dataset, from: string | undefined, to: str
 
 const MAX_SPARK_POINTS = 30;
 
+/** A share between 0 and 1, to four decimals. */
+const ratio = (part: number, whole: number): number => Math.round((part / whole) * 10000) / 10000;
+
 /** Adds consecutive days together until there are at most 30 points. */
 function compress(perDay: readonly number[]): number[] {
   const size = Math.max(1, Math.ceil(perDay.length / MAX_SPARK_POINTS));
@@ -1289,7 +1292,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
   }));
   funnel.forEach((step, index) => {
     const before = funnel[index - 1];
-    step.rate = before !== undefined && before.count > 0 ? step.count / before.count : null;
+    step.rate = before !== undefined && before.count > 0 ? ratio(step.count, before.count) : null;
   });
 
   const stageCounts = new Map<Stage, number>();
@@ -1301,7 +1304,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
       applications: periodKpi(tally(tracked.map(dayOf)), range),
       recruiterActions: periodKpi(actionCounts, range),
       responseRate: {
-        value: madeByAnyone.length > 0 ? responders.length / madeByAnyone.length : null,
+        value: madeByAnyone.length > 0 ? ratio(responders.length, madeByAnyone.length) : null,
         numerator: responders.length,
         denominator: madeByAnyone.length,
         definition: RESPONSE_RATE_DEFINITION,
