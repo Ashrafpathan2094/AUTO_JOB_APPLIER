@@ -21,8 +21,8 @@ export interface SyncStatus {
 }
 
 const RUNNING_MESSAGE =
-  'The sync is running. A browser window opens for a few seconds and closes by itself. If Naukri asks you to log in, do it in ' +
-  'that window, then press Enter in the terminal where the dashboard runs.';
+  'The sync is running. A browser window opens for a few seconds and closes by itself. It uses the saved Naukri login; if that ' +
+  'has expired the sync stops and says so (run npm run check-login in a terminal, then sync again).';
 
 /**
  * Runs the Naukri sync, one at a time, and remembers how the last one went. `start` returns at once; the sync goes on in the

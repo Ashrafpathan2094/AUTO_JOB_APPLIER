@@ -8,25 +8,33 @@ import type { SyncSummary } from '../portals/portal';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
 import { warnIfHeadless } from './headless-warning';
 
+export interface RunSyncOptions {
+  /**
+   * What the sync does when the saved login has expired and a person has to log in: it is called with the message to show, and
+   * the sync goes on when it resolves. The sync command's own is a prompt at the terminal that waits for Enter. The dashboard
+   * passes one that rejects, so a sync it started never waits for a key press that nobody may be there to give.
+   */
+  waitForEnter?: (message: string) => Promise<void>;
+}
+
 /**
- * Opens the saved browser, makes sure it is logged in to Naukri (asking at the terminal when it is not), and pulls Naukri's
- * own status for every application and how the profile is doing. The browser is always closed. Naukri refuses headless
- * browsers, so a window opens for as long as the sync takes.
+ * Opens the saved browser, makes sure it is logged in to Naukri (asking, by default at the terminal, when it is not), and
+ * pulls Naukri's own status for every application and how the profile is doing. The browser is always closed. Naukri refuses
+ * headless browsers, so a window opens for as long as the sync takes.
  */
-export async function runSync(config: Config, log: Logger): Promise<SyncSummary> {
+export async function runSync(config: Config, log: Logger, options: RunSyncOptions = {}): Promise<SyncSummary> {
   warnIfHeadless(config.run.headless, log);
   const { context, page } = await launchNaukri({
     userDataDir: naukriPaths(config.run.dataDir).userDataDir,
     headless: config.run.headless,
   });
   try {
-    const prompt = createTerminalPrompt();
-    await ensureLoggedIn(page, {
-      email: config.naukri.email,
-      password: config.naukri.password,
-      waitForEnter: (message) => waitForEnter(message, prompt),
-      log,
-    });
+    let ask = options.waitForEnter;
+    if (ask === undefined) {
+      const prompt = createTerminalPrompt();
+      ask = (message) => waitForEnter(message, prompt);
+    }
+    await ensureLoggedIn(page, { email: config.naukri.email, password: config.naukri.password, waitForEnter: ask, log });
     return await syncNaukri(page, { ...naukriSyncStores(config.run.dataDir, log), log });
   } finally {
     await context.close();

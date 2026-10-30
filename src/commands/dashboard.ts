@@ -44,6 +44,12 @@ export function dashboardSettings(config: Config, env: NodeJS.ProcessEnv = proce
   };
 }
 
+/** What a sync started from the dashboard reports when the saved login has expired: it never waits for a key press in a terminal. */
+export const LOGIN_NEEDED_MESSAGE = 'Naukri needs a login: run npm run check-login in a terminal, then sync again';
+
+/** The dashboard's answer to a login prompt during a sync: fail with the message instead of waiting for Enter. */
+export const refuseLoginPrompt = (): Promise<never> => Promise.reject(new Error(LOGIN_NEEDED_MESSAGE));
+
 const MAX_PROFILE_SKILLS = 200;
 const MAX_HEADLINE_CHARS = 200;
 
@@ -99,7 +105,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
       async () => {
         // Loaded when a sync is asked for, so the dashboard does not load the browser library just to show its pages.
         const { runSync, syncSummaryLines } = await import('./sync');
-        const summary = await runSync(config, log);
+        const summary = await runSync(config, log, { waitForEnter: refuseLoginPrompt });
         return { summary, lines: syncSummaryLines(summary) };
       },
       { log },
