@@ -342,6 +342,22 @@ function syncStatus({ deps, json }: RouteContext): void {
   json(200, deps.sync.status());
 }
 
+/**
+ * The routes. The shapes of the answers are the interfaces in aggregate.ts (Overview, Row, Detail, CompanyRow, AnswerGroup,
+ * RunRow, Visibility, ProviderRow) and sync-runner.ts (SyncStatus). What a request may carry:
+ *
+ * - `GET /api/overview?from&to`: days as YYYY-MM-DD; `to` is today and `from` the first day with data unless given.
+ * - `GET /api/applications` and `GET /api/export.csv`: `search`, `kind` (application, unknown, naukri_only, failed, skipped;
+ *   several with commas; the real applications when left out), `stage`, `status` (Naukri's newest status text), `company`,
+ *   `run`, `source` (ai, rule, cache, human), `from`, `to`, `matchMin` (0 to 100), `questions` (yes or no), `starred` (yes or
+ *   no), `followUp=due`, `sort` (appliedAt, title, company, location, stage, match, questions, followUp, statusAt), `dir`,
+ *   `page`, `pageSize` (50, at most 200). A list filter takes a value more than once or several split by commas, and a
+ *   company or status holding a comma still matches whole. The export ignores `page` and `pageSize`.
+ * - `GET /api/applications/:id`: the id as in a row, for example `naukri:123456`.
+ * - `POST /api/applications/:id/annotation`, `POST /api/qa/flag`, `POST /api/sync`: they need the `X-Requested-With:
+ *   job-auto-applier` header and a JSON body of at most 16 KB (see write-guard.ts). A sync is refused with 409 when one is
+ *   running (`{ running: true }`) or when a run is in progress (`{ running: true, runInProgress: true }`).
+ */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
   { method: 'GET', pattern: /^\/api\/applications$/, handler: listApplications },
