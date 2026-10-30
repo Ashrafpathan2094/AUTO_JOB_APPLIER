@@ -153,8 +153,10 @@ async function readHistory(call: ApiCall, syncedAt: string, log: Logger): Promis
 }
 
 /**
- * The applications whose details are read: the bot's own, with no applicant count or match details stored yet, or with
- * statuses that changed. One stored before the match details were kept is read again, once, to fill them in.
+ * The applications whose details are read: the bot's own, with no snapshot yet, with no match details stored, or with statuses
+ * that changed. Reading the details always stores the match details (empty when the reply reports none), so an application is
+ * read once, and again only when its statuses change; an application stored before the match details were kept is read once
+ * more to fill them in. The applicant count is not a reason to read again: a reply that lacks it would be read at every sync.
  */
 function needsDetails(
   row: NaukriStatusSnapshot,
@@ -162,12 +164,7 @@ function needsDetails(
   botIds: ReadonlySet<string>,
 ): boolean {
   if (!botIds.has(row.jobId)) return false;
-  return (
-    before === undefined ||
-    before.totalApplicants === undefined ||
-    before.matching === undefined ||
-    !sameStatuses(before.statuses, row.statuses)
-  );
+  return before === undefined || before.matching === undefined || !sameStatuses(before.statuses, row.statuses);
 }
 
 /** The details an earlier snapshot holds, so a new one that does not read them again does not lose them. */
