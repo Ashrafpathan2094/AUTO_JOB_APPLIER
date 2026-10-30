@@ -31,6 +31,7 @@ export interface Config {
   };
   run: {
     maxApplicationsPerRun: number;
+    maxApplicationsPerCompany: number;
     headless: boolean;
     dryRun: boolean;
     pauseOnUnknownQuestion: boolean;
@@ -124,6 +125,7 @@ function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean
     NAUKRI_EMAIL: optionalString(),
     NAUKRI_PASSWORD: optionalString(),
     MAX_APPLICATIONS_PER_RUN: intOr(20),
+    MAX_APPLICATIONS_PER_COMPANY: intOr(2, 1),
     HEADLESS: boolOr(false),
     DRY_RUN: boolOr(false),
     PAUSE_ON_UNKNOWN_QUESTION: boolOr(true),
@@ -218,6 +220,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     },
     run: {
       maxApplicationsPerRun: e.MAX_APPLICATIONS_PER_RUN,
+      maxApplicationsPerCompany: e.MAX_APPLICATIONS_PER_COMPANY,
       headless: e.HEADLESS,
       dryRun: e.DRY_RUN,
       pauseOnUnknownQuestion: e.PAUSE_ON_UNKNOWN_QUESTION,

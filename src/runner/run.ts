@@ -58,6 +58,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const cap = config.run.maxApplicationsPerRun;
   let countedTowardCap = 0;
   let consecutiveFailures = 0;
+  // Applications per company in this run, so one employer's many postings cannot take the whole cap.
+  const companyCap = config.run.maxApplicationsPerCompany;
+  const perCompany = new Map<string, number>();
 
   try {
     // Jobs applied to in earlier runs, and jobs left with an unknown outcome after their Apply click.
@@ -80,7 +83,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         continue;
       }
 
-      const excluded = exclusionReason(job, config.naukri.excludeTitleKeywords, config.naukri.excludeCompanies);
+      const companyKey = job.company.trim().toLowerCase();
+      const excluded =
+        exclusionReason(job, config.naukri.excludeTitleKeywords, config.naukri.excludeCompanies) ??
+        ((perCompany.get(companyKey) ?? 0) >= companyCap ? `company_cap:${companyCap}` : undefined);
       const startedAt = now().toISOString();
       let outcome: ApplyOutcome;
       if (excluded) {
@@ -129,7 +135,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       const unknownAfterApply = outcome.status !== 'applied' && outcome.submitAttempted === true;
       // Only an applied job, or a failure after the click, is kept out of this run's later attempts, as the ledger does.
       if (outcome.status === 'applied' || (outcome.status === 'failed' && unknownAfterApply)) applied.add(job.id);
-      if (outcome.status === 'applied' || dryRunSkip || unknownAfterApply) countedTowardCap += 1;
+      if (outcome.status === 'applied' || dryRunSkip || unknownAfterApply) {
+        countedTowardCap += 1;
+        perCompany.set(companyKey, (perCompany.get(companyKey) ?? 0) + 1);
+      }
       if (unknownAfterApply) {
         log.warn(`outcome unknown after Apply, counted toward the cap; check on Naukri: ${job.title} at ${job.company}`);
       }
