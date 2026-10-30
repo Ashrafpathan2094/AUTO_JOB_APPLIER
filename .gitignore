@@ -5,3 +5,6 @@ data/
 profile/*
 !profile/profile.example.yaml
 *.log
+
+# Personal documents kept in the project folder (never committed)
+/*.pdf
