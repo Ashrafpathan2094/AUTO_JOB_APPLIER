@@ -21,6 +21,7 @@ import {
   type DashboardData,
   type Dataset,
   type Row,
+  type RowFilter,
 } from './aggregate';
 import { toCsv, type CsvCell } from './csv';
 import {
@@ -33,7 +34,7 @@ import {
   readRunState,
   readStatuses,
 } from './records';
-import { parseApplicationsQuery, parseOverviewQuery } from './request-guard';
+import { parseApplicationsQuery, parseOverviewQuery, resolveNames, type ApplicationsQuery } from './request-guard';
 import type { DashboardDeps, Route, RouteContext } from './server';
 import { computeStats } from './stats';
 import { MAX_FLAGGED_ANSWERS, parseAnnotationBody, parseFlagBody, readWriteBody } from './write-guard';
@@ -57,6 +58,17 @@ async function loadDataset(deps: DashboardDeps): Promise<{ dataset: Dataset; dat
   ]);
   const data: DashboardData = { records, qa, snapshots, annotations: mergeAnnotations(annotationLines) };
   return { dataset: buildDataset(data, { now: nowOf(deps), timeZone: deps.timeZone }), data };
+}
+
+/** The query's filter, with the companies and Naukri statuses it asks for read against the names the rows have. */
+function filterOf(query: ApplicationsQuery, dataset: Dataset): RowFilter {
+  const companies = new Set(dataset.rows.map((row) => row.company.trim().toLowerCase()));
+  const statuses = new Set(dataset.rows.flatMap((row) => (row.naukri?.status ? [row.naukri.status.trim().toLowerCase()] : [])));
+  return {
+    ...query.filter,
+    companies: resolveNames(query.companyValues, companies),
+    statuses: resolveNames(query.statusValues, statuses),
+  };
 }
 
 async function overview({ deps, url, json }: RouteContext): Promise<void> {
@@ -86,8 +98,9 @@ async function listApplications({ deps, url, json }: RouteContext): Promise<void
     json(400, { error: query.error });
     return;
   }
-  const { filter, sort, dir, page, pageSize } = query.value;
+  const { sort, dir, page, pageSize } = query.value;
   const { dataset } = await loadDataset(deps);
+  const filter = filterOf(query.value, dataset);
   const matched = sortRows(filterRows(dataset, filter), sort, dir);
   json(200, {
     rows: matched.slice((page - 1) * pageSize, page * pageSize),
@@ -213,9 +226,9 @@ async function exportCsv({ deps, url, json, send }: RouteContext): Promise<void>
     json(400, { error: query.error });
     return;
   }
-  const { filter, sort, dir } = query.value;
+  const { sort, dir } = query.value;
   const { dataset } = await loadDataset(deps);
-  const rows = sortRows(filterRows(dataset, filter), sort, dir);
+  const rows = sortRows(filterRows(dataset, filterOf(query.value, dataset)), sort, dir);
   // A byte order mark at the front, so a spreadsheet reads the text as UTF-8.
   send(200, `﻿${toCsv(CSV_HEADER, rows.map(csvRow))}`, {
     'content-type': 'text/csv; charset=utf-8',
@@ -351,8 +364,8 @@ function syncStatus({ deps, json }: RouteContext): void {
  *   several with commas; the real applications when left out), `stage`, `status` (Naukri's newest status text), `company`,
  *   `run`, `source` (ai, rule, cache, human), `from`, `to`, `matchMin` (0 to 100), `questions` (yes or no), `starred` (yes or
  *   no), `followUp=due`, `sort` (appliedAt, title, company, location, stage, match, questions, followUp, statusAt), `dir`,
- *   `page`, `pageSize` (50, at most 200). A list filter takes a value more than once or several split by commas, and a
- *   company or status holding a comma still matches whole. The export ignores `page` and `pageSize`.
+ *   `page`, `pageSize` (50, at most 200). A list filter takes a value more than once or several split by commas; a company or
+ *   status the data has counts as one name even when it holds a comma ("Acme, Inc."). The export ignores `page` and `pageSize`.
  * - `GET /api/applications/:id`: the id as in a row, for example `naukri:123456`.
  * - `POST /api/applications/:id/annotation`, `POST /api/qa/flag`, `POST /api/sync`: they need the `X-Requested-With:
  *   job-auto-applier` header and a JSON body of at most 16 KB (see write-guard.ts). A sync is refused with 409 when one is

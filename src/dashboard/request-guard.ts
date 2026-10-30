@@ -5,7 +5,11 @@ import { isCalendarDay, isStage, ROW_KINDS, SORT_KEYS, TRACKED_KINDS, type RowFi
 export type Parsed<T> = { value: T } | { error: string };
 
 export interface ApplicationsQuery {
+  /** The filter, without `companies` and `statuses`: those need the data's own names to read (see `resolveNames`). */
   filter: RowFilter;
+  /** The companies and Naukri statuses asked for, as given. */
+  companyValues: string[];
+  statusValues: string[];
   sort: SortKey;
   dir: 'asc' | 'desc';
   page: number;
@@ -36,17 +40,28 @@ function listOf(params: URLSearchParams, name: string): string[] | undefined {
   return values.length > 0 ? [...new Set(values)].slice(0, MAX_LIST_VALUES) : undefined;
 }
 
-/**
- * Like `listOf`, for names and texts that may hold a comma themselves (a company called "Acme, Inc."): each occurrence
- * counts whole as well as split, so `company=Acme, Inc.` and `company=A&company=B` both work.
- */
-function namesOf(params: URLSearchParams, name: string): string[] | undefined {
+/** Every occurrence of the parameter as it was given, not split: for names that may hold a comma (see `resolveNames`). */
+function valuesOf(params: URLSearchParams, name: string): string[] {
   const values = params
     .getAll(name)
-    .flatMap((value) => [value, ...(value.includes(',') ? value.split(',') : [])])
     .map(capped)
     .filter((value) => value !== '');
-  return values.length > 0 ? [...new Set(values)].slice(0, MAX_LIST_VALUES) : undefined;
+  return [...new Set(values)].slice(0, MAX_LIST_VALUES);
+}
+
+/**
+ * The names a request asks for, in lower case. A value is one name when it is a name the data has (a company called
+ * "Acme, Inc."); otherwise it is several names split at its commas (`company=Acme,Beta`). Undefined when none were asked for.
+ */
+export function resolveNames(values: readonly string[], known: ReadonlySet<string>): Set<string> | undefined {
+  if (values.length === 0) return undefined;
+  const names = new Set<string>();
+  for (const value of values) {
+    const whole = value.trim().toLowerCase();
+    if (known.has(whole) || !whole.includes(',')) names.add(whole);
+    else for (const part of whole.split(',')) if (part.trim() !== '') names.add(part.trim());
+  }
+  return names;
 }
 
 function oneOf<T extends string>(values: readonly string[], allowed: readonly T[]): T[] | undefined {
@@ -125,9 +140,7 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
   if ('error' in pageSize) return pageSize;
 
   const search = capped(params.get('search') ?? '').toLowerCase();
-  const statuses = namesOf(params, 'status');
-  const companies = namesOf(params, 'company');
-  const runs = namesOf(params, 'run');
+  const runs = listOf(params, 'run');
 
   return {
     value: {
@@ -135,8 +148,6 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
         search: search === '' ? undefined : search,
         kinds: new Set<RowKind>(knownKinds ?? TRACKED_KINDS),
         stages: stages === undefined ? undefined : new Set(stages as Stage[]),
-        statuses: statuses === undefined ? undefined : new Set(statuses.map((value) => value.toLowerCase())),
-        companies: companies === undefined ? undefined : new Set(companies.map((value) => value.toLowerCase())),
         from: from.value,
         to: to.value,
         runs: runs === undefined ? undefined : new Set(runs),
@@ -146,6 +157,8 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
         starred: starred.value,
         followUpDue: followUp === 'due' ? true : undefined,
       },
+      companyValues: valuesOf(params, 'company'),
+      statusValues: valuesOf(params, 'status'),
       sort: sortRaw as SortKey,
       dir: dirRaw,
       page: page.value,

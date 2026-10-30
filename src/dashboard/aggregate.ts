@@ -1072,7 +1072,7 @@ function recruiterActionDays(dataset: Dataset): Array<{ day: string; row: Row; v
   return actions;
 }
 
-const NEW_ATTENTION_HOURS = 24;
+const SYNC_OVERDUE_HOURS = 24;
 const HOUR_MS = 3_600_000;
 
 /** The newest sync recorded: a performance snapshot is written on every sync, a status line only when something changed. */
@@ -1140,7 +1140,7 @@ export function attentionItems(
   for (const entry of dataset.byId.values()) {
     const { row, record } = entry;
     // Naukri listing the application, or the owner setting a stage, settles what the tool could not.
-    const settled = row.naukri !== null && row.naukri.statuses.length > 0 ? true : row.annotation?.stage != null;
+    const settled = (row.naukri?.statuses.length ?? 0) > 0 || row.annotation?.stage != null;
     if (record !== undefined && row.kind !== 'naukri_only' && !settled && record.status !== 'applied') {
       const rejected = (dataset.qaByApplication.get(record.id) ?? []).find((answer) => answer.runId === record.runId && answer.rejected === true);
       if (record.reason === 'unanswered_question' || rejected !== undefined) {
@@ -1191,7 +1191,7 @@ export function attentionItems(
     overdue.push({ kind: 'sync_overdue', applicationId: null, title: 'Naukri sync', company: null, detail: 'Never synced. Run npm run sync or use the Sync button.', at: null });
   } else {
     const hours = Math.floor((dataset.now.getTime() - timeOf(sync.at)) / HOUR_MS);
-    if (hours >= NEW_ATTENTION_HOURS) {
+    if (hours >= SYNC_OVERDUE_HOURS) {
       overdue.push({ kind: 'sync_overdue', applicationId: null, title: 'Naukri sync', company: null, detail: `Last synced ${hours} hours ago`, at: sync.at });
     }
   }
