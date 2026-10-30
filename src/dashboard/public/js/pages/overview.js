@@ -108,9 +108,13 @@ function attentionLine(item, { onSync }) {
   if (item.applicationId) main = el('a', { href: detailHref(item.applicationId), title: name, text: name });
   else if (item.kind === 'provider_cooling') main = el('a', { href: hrefFor('/health'), text: name });
   else main = el('span', { text: name });
-  const time = item.at && item.kind !== 'follow_up' ? el('span', { class: 'attention__time', title: exactTime(item.at), text: relativeTime(item.at) }) : null;
+  // The API words a cooling provider's end as a raw timestamp; here it reads as how long is left.
+  const cooling = item.kind === 'provider_cooling' && item.at;
+  const detail = cooling ? `Cooling down, ready ${relativeTime(item.at)}` : item.detail;
+  const showTime = item.at && item.kind !== 'follow_up' && !cooling;
+  const time = showTime ? el('span', { class: 'attention__time', title: exactTime(item.at), text: relativeTime(item.at) }) : null;
   const action = item.kind === 'sync_overdue' ? button({ text: 'Sync now', small: true, onClick: onSync }) : time;
-  return el('li', { class: 'attention__item' }, [el('div', { class: 'attention__main' }, [main, el('span', { class: 'attention__detail', text: ` \u2013 ${item.detail}` })]), action]);
+  return el('li', { class: 'attention__item' }, [el('div', { class: 'attention__main' }, [main, el('span', { class: 'attention__detail', text: ` \u2013 ${detail}` })]), action]);
 }
 
 function attentionBody(items, actions) {

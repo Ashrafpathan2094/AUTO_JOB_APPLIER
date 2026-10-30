@@ -34,10 +34,11 @@ const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text 
 // ---------------------------------------------------------------------------------------------------------------- cells
 
 function jobCell(row) {
+  const title = row.title || 'Untitled job';
   return el('div', { class: 'job' }, [
     monogram(row.company),
     el('div', { class: 'job__text' }, [
-      el('a', { class: 'job__title', href: detailHref(row.id), title: row.title, text: row.title }),
+      el('a', { class: 'job__title', href: detailHref(row.id), title, text: title }),
       el('span', { class: 'job__company', title: row.company, text: row.company || NO_VALUE }),
     ]),
   ]);
@@ -60,9 +61,10 @@ function statusCell(row) {
     return muted('not synced', { title: 'Naukri has not been read for this application yet. Use Sync.' });
   }
   if (!row.naukri.status) return muted('no status yet');
+  const when = relativeTime(row.naukri.statusAt);
   return el('span', { class: 'cell' }, [
     statusChip(row.naukri.status),
-    el('span', { class: 'cell__text muted', title: exactTime(row.naukri.statusAt), text: relativeTime(row.naukri.statusAt) }),
+    when === NO_VALUE ? null : el('span', { class: 'cell__text muted', title: exactTime(row.naukri.statusAt), text: when }),
   ]);
 }
 
@@ -597,7 +599,7 @@ export function mount(root, ctx) {
       id,
       onChanged: (row) => table.updateRow(row.id, row),
       onLoaded: (detail) => {
-        if (panel?.id === detail.row.id) ctx.setCrumb(`${detail.row.title} \u00b7 ${detail.row.company}`);
+        if (panel?.id === detail.row.id) ctx.setCrumb([detail.row.title || 'Untitled job', detail.row.company].filter(Boolean).join(' \u00b7 '));
       },
       onClose: () => handlePanelClosed(id),
     });

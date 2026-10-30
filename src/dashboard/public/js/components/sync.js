@@ -127,6 +127,11 @@ export function createSyncControls() {
 
   async function start() {
     if (syncing) return;
+    // The server refuses it too; saying so here saves a request that is certain to fail.
+    if (summary?.runInProgress) {
+      toast.warn('A run is in progress. Sync after it finishes: both would use the same browser profile.');
+      return;
+    }
     setSyncing(true);
     try {
       await api.post('/api/sync', {});
