@@ -4,15 +4,25 @@
 import { el, svg } from '../dom.js';
 import { number } from '../format.js';
 
-/** A round step and top for an axis that runs from 0 to `max` in about `ticks` steps. Counts never get a fractional step. */
-export function niceScale(max, ticks = 4) {
-  if (!(max > 0)) return { step: 1, max: ticks, ticks: Array.from({ length: ticks + 1 }, (_, index) => index) };
-  const rough = max / ticks;
-  const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const normal = rough / magnitude;
-  const step = Math.max(1, (normal <= 1 ? 1 : normal <= 2 ? 2 : normal <= 5 ? 5 : 10) * magnitude);
-  const top = Math.ceil(max / step) * step;
-  return { step, max: top, ticks: Array.from({ length: Math.round(top / step) + 1 }, (_, index) => index * step) };
+const STEP_MULTIPLIERS = [1, 2, 2.5, 3, 5];
+
+/**
+ * A round whole-number step and top for an axis from 0 to `max`, in three or `intervals` (four) steps: so four or five gridlines
+ * with the baseline. Counts never get a fractional step: 2.5 only appears as 25, 250, and so on.
+ */
+export function niceScale(max, intervals = 4) {
+  const fewest = intervals - 1;
+  const lines = (count, step) => Array.from({ length: count + 1 }, (_, index) => index * step);
+  if (!(max > 0)) return { step: 1, max: intervals, ticks: lines(intervals, 1) };
+  for (let power = 0; power < 15; power += 1) {
+    for (const multiplier of STEP_MULTIPLIERS) {
+      const step = multiplier * 10 ** power;
+      if (!Number.isInteger(step) || Math.ceil(max / step) > intervals) continue;
+      const count = Math.max(fewest, Math.ceil(max / step));
+      return { step, max: count * step, ticks: lines(count, step) };
+    }
+  }
+  return { step: max, max, ticks: [0, max] };
 }
 
 /** 1200 as "1.2k", for axis labels. */
