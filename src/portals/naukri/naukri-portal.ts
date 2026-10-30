@@ -38,7 +38,7 @@ function withEarlierAttempt(outcome: ApplyOutcome, clickedEarlier: boolean): App
 
 export class NaukriPortal implements Portal {
   readonly id = 'naukri' as const;
-  readonly paths: { userDataDir: string; screenshotDir: string };
+  readonly paths: ReturnType<typeof naukriPaths>;
   private context?: BrowserContext;
   private page?: Page;
 
