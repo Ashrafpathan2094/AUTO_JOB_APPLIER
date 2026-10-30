@@ -86,8 +86,10 @@ function capped(text: string, max: number): string {
   return characters.length > max ? characters.slice(0, max).join('') : text;
 }
 
-// Control characters other than tab and newline, and the marks that reorder text, are dropped from what is stored.
-const CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
+// Control characters other than tab and newline, and the marks that reorder text (U+202A to U+202E, U+2066 to U+2069), are
+// dropped from what is stored. The marks are written as code points here, so none of them sits in this file itself.
+const REORDERING_MARKS = `${String.fromCharCode(0x202a)}-${String.fromCharCode(0x202e)}${String.fromCharCode(0x2066)}-${String.fromCharCode(0x2069)}`;
+const CONTROLS = new RegExp(`[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f${REORDERING_MARKS}]`, 'g');
 
 /** A note as stored: line ends as newlines, no control characters, trimmed, at most 4000 characters. Empty gives null. */
 function cleanNote(text: string): string | null {

@@ -170,6 +170,9 @@ async function health({ deps, json }: RouteContext): Promise<void> {
   });
 }
 
+/** The mark at the front of a text file that tells a spreadsheet the text is UTF-8. Written as a code point, not as the character. */
+const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
+
 const CSV_HEADER = [
   'id',
   'title',
@@ -230,7 +233,7 @@ async function exportCsv({ deps, url, json, send }: RouteContext): Promise<void>
   const { dataset } = await loadDataset(deps);
   const rows = sortRows(filterRows(dataset, filterOf(query.value, dataset)), sort, dir);
   // A byte order mark at the front, so a spreadsheet reads the text as UTF-8.
-  send(200, `﻿${toCsv(CSV_HEADER, rows.map(csvRow))}`, {
+  send(200, `${BYTE_ORDER_MARK}${toCsv(CSV_HEADER, rows.map(csvRow))}`, {
     'content-type': 'text/csv; charset=utf-8',
     'content-disposition': 'attachment; filename="applications.csv"',
   });
