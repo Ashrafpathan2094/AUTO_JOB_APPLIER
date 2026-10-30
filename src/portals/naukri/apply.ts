@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
@@ -93,6 +93,28 @@ async function confirmAppliedAfterReload(page: Page, job: JobRef, options: Apply
   }
 }
 
+/**
+ * Saves what the page shows when an application's end was not seen (the drawer, if it is still there, and the page text),
+ * so the message or marker the tool missed can be found and added to the selectors.
+ */
+async function captureEndState(page: Page, job: JobRef, options: ApplyOptions): Promise<void> {
+  if (!options.captureDir) return;
+  try {
+    const drawerHtml = await page
+      .locator(SELECTORS.drawer)
+      .first()
+      .evaluate((el) => el.outerHTML)
+      .catch(() => '(no drawer on the page)');
+    const bodyText = await page.evaluate(() => (document.body?.innerText ?? '').slice(0, 6000)).catch(() => '');
+    await mkdir(options.captureDir, { recursive: true });
+    const file = join(options.captureDir, `${safeFilePart(job.id)}-end.txt`);
+    await writeFile(file, `URL: ${page.url()}\n\n== drawer ==\n${drawerHtml}\n\n== page text ==\n${bodyText}\n`, 'utf8');
+    options.log?.info(`naukri: saved the page state after an unknown outcome to ${file}`);
+  } catch (err) {
+    options.log?.debug(`naukri: could not save the page state (${describeFailure(err)})`);
+  }
+}
+
 /** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a scraped id cannot add a path segment. */
 function safeFilePart(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -156,6 +178,8 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       captureDir: options.captureDir,
     });
     let outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), submitAttempted: true };
+    // The page still shows how the application ended: it is saved before the reload below replaces it.
+    if (outcome.status === 'failed' && outcome.reason === 'no_outcome') await captureEndState(page, job, options);
     if (outcome.status === 'failed' && outcome.reason === 'no_outcome' && (await confirmAppliedAfterReload(page, job, options))) {
       outcome = { status: 'applied', qa: outcome.qa, submitAttempted: true };
     }
