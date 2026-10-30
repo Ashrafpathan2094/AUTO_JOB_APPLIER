@@ -160,9 +160,13 @@ export function fill(container, content) {
  * Runs `render`, which rebuilds what is inside `container`, and puts keyboard focus back on the element in the same place, so a page
  * that brings itself up to date does not drop a keyboard user onto the page body.
  */
-export function keepFocus(container, render) {
+export function keepFocus(container, render, { fallback } = {}) {
   const active = document.activeElement;
   const index = active instanceof HTMLElement && container.contains(active) ? focusableIn(container).indexOf(active) : -1;
   render();
-  if (index >= 0) focusableIn(container)[index]?.focus({ preventScroll: true });
+  if (index < 0) return;
+  const stops = focusableIn(container);
+  // The same place, or the last one when there are fewer now (a Next button that is disabled on the last page); `fallback` when none are left.
+  if (stops.length > 0) stops[Math.min(index, stops.length - 1)].focus({ preventScroll: true });
+  else fallback?.();
 }

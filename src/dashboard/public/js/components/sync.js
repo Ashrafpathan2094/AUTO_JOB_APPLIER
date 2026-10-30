@@ -82,11 +82,18 @@ export function createSyncControls() {
     }
   }
 
+  // A button that is disabled loses keyboard focus, so it is given back when the sync is over, unless focus went somewhere else.
+  let regainFocus = false;
   function setSyncing(on) {
+    if (on && document.activeElement === button) regainFocus = true;
     syncing = on;
     button.disabled = on;
     label.textContent = on ? 'Syncing\u2026' : 'Sync';
     syncIcon.classList.toggle('icon--spin', on);
+    if (!on && regainFocus) {
+      regainFocus = false;
+      if (document.activeElement === document.body) button.focus({ preventScroll: true });
+    }
   }
 
   function finish(status) {

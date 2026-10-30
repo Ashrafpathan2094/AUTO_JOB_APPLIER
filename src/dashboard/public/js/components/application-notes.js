@@ -95,7 +95,20 @@ export function notesSection(detail, { save }) {
   const renderTags = () => {
     for (const chip of tagBox.querySelectorAll('.tag-chip')) chip.remove();
     for (const tag of annotation.tags) {
-      const remove = el('button', { type: 'button', 'aria-label': `Remove tag ${tag}`, on: { click: () => changeTags(annotation.tags.filter((other) => other !== tag)) } }, icon('close'));
+      const remove = el(
+        'button',
+        {
+          type: 'button',
+          'aria-label': `Remove tag ${tag}`,
+          on: {
+            click: () => {
+              void changeTags(annotation.tags.filter((other) => other !== tag));
+              tagInput.focus();
+            },
+          },
+        },
+        icon('close'),
+      );
       tagBox.insertBefore(el('span', { class: 'tag-chip' }, [el('span', { text: tag }), remove]), tagInput);
     }
   };

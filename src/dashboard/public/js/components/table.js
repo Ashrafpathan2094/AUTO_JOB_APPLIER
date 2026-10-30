@@ -78,6 +78,7 @@ export class DataTable {
           type: 'button',
           class: 'th-sort',
           'aria-pressed': String(on),
+          dataset: { sort: entry.key },
           title: on ? `Sorted by ${entry.label}, ${direction}. Click to reverse.` : `Sort by ${entry.label}`,
           on: { click: () => this.#onSort(entry.key) },
         },
@@ -90,8 +91,11 @@ export class DataTable {
 
   #renderHeader() {
     const columns = this.#visibleColumns();
+    const held = document.activeElement instanceof HTMLElement ? document.activeElement.closest('.th-sort')?.dataset.sort : undefined;
     this.colgroup.replaceChildren(...columns.map((column) => el('col', { style: column.width ? { width: `${column.width}px` } : {} })));
     this.headRow.replaceChildren(...columns.map((column) => this.#headerCell(column)));
+    // The header is rebuilt when the sort changes; the button that was pressed keeps focus.
+    if (held) this.headRow.querySelector(`.th-sort[data-sort="${held}"]`)?.focus({ preventScroll: true });
   }
 
   #buildRow(row) {

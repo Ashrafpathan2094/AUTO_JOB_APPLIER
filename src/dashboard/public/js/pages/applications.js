@@ -11,7 +11,7 @@ import { togglePopover } from '../components/popover.js';
 import { skeleton } from '../components/skeleton.js';
 import { DataTable } from '../components/table.js';
 import { toast } from '../components/toast.js';
-import { clear, el, icon, isTypingTarget, srOnly } from '../dom.js';
+import { clear, el, icon, isTypingTarget, keepFocus, srOnly } from '../dom.js';
 import { dayKey, daysBetween, exactTime, formatDay, NO_VALUE, number, plural, relativeDay, relativeTime } from '../format.js';
 import { detailHref } from '../router.js';
 import { DEFAULT_KINDS, defaultApplications, KINDS, OPTIONAL_COLUMNS, rangeLabel, rangeParams, state } from '../state.js';
@@ -457,9 +457,16 @@ export function mount(root, ctx) {
   }
 
   function renderApplied() {
-    clear(appliedHost);
-    const bar = appliedBar({ tokens: tokens(), onClearAll: clearAll });
-    if (bar) appliedHost.append(bar);
+    // Removing a token with the keyboard rebuilds the bar; focus stays in it, or goes to the first filter when no token is left.
+    keepFocus(
+      appliedHost,
+      () => {
+        clear(appliedHost);
+        const bar = appliedBar({ tokens: tokens(), onClearAll: clearAll });
+        if (bar) appliedHost.append(bar);
+      },
+      { fallback: () => chips[0]?.chip.root.focus({ preventScroll: true }) },
+    );
   }
 
   function refreshChips() {
@@ -489,9 +496,12 @@ export function mount(root, ctx) {
     const next = button({ text: 'Next', iconName: 'chevron', small: true, onClick: () => move(page + 1), disabled: last >= total });
     next.append(next.querySelector('.icon'));
     footerHost.hidden = false;
-    footerHost.replaceChildren(
-      el('span', { class: 'num', 'aria-live': 'polite', text: total === 0 ? '0 applications' : `${number(first)}\u2013${number(last)} of ${number(total)}` }),
-      el('div', { class: 'table-footer__group' }, [size, previous, next]),
+    // Paging with the keyboard rebuilds the footer; focus stays on the same control (or the one before it when Next is disabled).
+    keepFocus(footerHost, () =>
+      footerHost.replaceChildren(
+        el('span', { class: 'num', 'aria-live': 'polite', text: total === 0 ? '0 applications' : `${number(first)}\u2013${number(last)} of ${number(total)}` }),
+        el('div', { class: 'table-footer__group' }, [size, previous, next]),
+      ),
     );
   }
 
