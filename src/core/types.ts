@@ -111,6 +111,76 @@ export interface QaRecord {
   rejected?: boolean;
 }
 
+/** One step in Naukri's own timeline for an application, such as 4, "Application Viewed". */
+export interface NaukriStatusEntry {
+  /** Naukri's status id (1 Applied, 2 Application Sent, 4 Application Viewed, 10 Resume Viewed so far), 0 when it sent none. */
+  id: number;
+  /** The status as Naukri words it. A value not seen before is stored as it comes. */
+  value: string;
+  /** When it happened, as Naukri gave it. Empty when Naukri gave no date. */
+  at: string;
+}
+
+/**
+ * A line of `naukri-status.jsonl`: what Naukri says about one application at one sync. A sync writes a line for an
+ * application only when something changed since its newest line, so the file is a change log.
+ */
+export interface NaukriStatusSnapshot {
+  portal: 'naukri';
+  jobId: string;
+  /** When the sync that wrote the line ran, as ISO text. */
+  syncedAt: string;
+  title: string;
+  company: string;
+  location?: string;
+  /** Whether the job still takes applications. */
+  isOpen?: boolean;
+  /** Naukri's own match between the profile and the job, 0 to 100. */
+  arsScore?: number;
+  /** Naukri's note on how active the job is, as it words it. */
+  jobActivity?: string;
+  logoUrl?: string;
+  statuses: NaukriStatusEntry[];
+  /** How many people applied to the job. Read for the applications the bot made. */
+  totalApplicants?: number;
+  /** How well the profile fits the job, as Naukri rates it: LOW, MEDIUM, HIGH, or COMPLETE. */
+  matchScore?: string;
+  /** Which parts of the profile match the job. A part Naukri does not report is left out. */
+  matching?: {
+    industry?: boolean;
+    experience?: boolean;
+    functionalArea?: boolean;
+    keySkills?: boolean;
+    earlyApplicant?: boolean;
+  };
+}
+
+/**
+ * A line of `naukri-performance.jsonl`, one per sync: how the profile is doing on Naukri. A part of Naukri's reply the sync
+ * could not read is left out rather than written as zero.
+ */
+export interface PerformanceSnapshot {
+  /** When the sync ran, as ISO text. */
+  syncedAt: string;
+  /** Times the profile came up in recruiters' searches over the last 7 days, and per day. Days are labelled as Naukri gives them. */
+  searchAppearances7d: { total: number; byDay: Array<{ day: string; count: number }> };
+  /** The same over the last 90 days, per month. */
+  searchAppearances90d: { total: number; byMonth: Array<{ month: string; count: number }> };
+  /** What recruiters did with the profile over the last 90 days (views, downloads, and the like), in all. */
+  recruiterActions90d?: number;
+  /** The words recruiters searched when they found the profile, most searched first. */
+  searchedKeywords: Array<{ keyword: string; count: number }>;
+  /** How the applications of the last 90 days match their jobs, by Naukri's rating, and which parts of the profile matched. */
+  matchScore90d?: {
+    total: number;
+    complete: number;
+    high: number;
+    medium: number;
+    low: number;
+    fields: Record<string, number>;
+  };
+}
+
 /** The search and exclusion settings a run used, as they stood when it began. */
 export interface RunFilters {
   keywords: string[];
@@ -159,3 +229,30 @@ export interface RunEvent {
   /** Only on `finished`: why the run stopped before it ran out of jobs, when it did. */
   stoppedBecause?: string;
 }
+
+/** The stages the owner can put an application in by hand. */
+export const ANNOTATION_STAGES = ['applied', 'viewed', 'shortlisted', 'interview', 'offer', 'rejected', 'withdrawn'] as const;
+
+export type AnnotationStage = (typeof ANNOTATION_STAGES)[number];
+
+/**
+ * A line of `annotations.jsonl`, written by the dashboard: the owner's own stage, note, tags, and follow-up for one
+ * application. A field a line leaves out keeps its earlier value, and a field set to null clears it.
+ */
+export interface Annotation {
+  portal: PortalId;
+  jobId: string;
+  /** When the line was written, as ISO text. */
+  at: string;
+  stage?: AnnotationStage | null;
+  note?: string | null;
+  tags?: string[] | null;
+  /** A calendar day, YYYY-MM-DD. */
+  followUpAt?: string | null;
+  starred?: boolean | null;
+  /** The keys of the questions whose answers the owner marked as wrong. */
+  wrongQa?: string[] | null;
+}
+
+/** An application's annotation once its lines are merged: the newest value of each field, with cleared fields absent. */
+export type MergedAnnotation = { [K in keyof Annotation]: Exclude<Annotation[K], null> };

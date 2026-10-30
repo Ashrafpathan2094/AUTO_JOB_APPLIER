@@ -1,0 +1,82 @@
+import { isRecord } from '../core/json-fields';
+import type { Logger } from '../core/logger';
+import type { NaukriStatusEntry, NaukriStatusSnapshot } from '../core/types';
+import { appendJsonl, readJsonl } from './jsonl';
+
+const statusesKey = (statuses: NaukriStatusEntry[]): string => JSON.stringify(statuses.map((s) => [s.id, s.value, s.at]));
+
+/** True when two status lists hold the same entries in the same order. */
+export function sameStatuses(a: NaukriStatusEntry[], b: NaukriStatusEntry[]): boolean {
+  return statusesKey(a) === statusesKey(b);
+}
+
+/**
+ * True when `next` says nothing the newest line `current` does not: the same statuses, openness, score, applicant count, and
+ * match rating. Anything else about an application (its title, its activity note) is not worth a line of its own.
+ */
+function sameState(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): boolean {
+  return (
+    sameStatuses(current.statuses, next.statuses) &&
+    current.isOpen === next.isOpen &&
+    current.arsScore === next.arsScore &&
+    current.totalApplicants === next.totalApplicants &&
+    current.matchScore === next.matchScore
+  );
+}
+
+/** Only lines the store can compare: a job id and a list of status entries. */
+function isSnapshot(value: unknown): value is NaukriStatusSnapshot {
+  return (
+    isRecord(value) &&
+    typeof value.jobId === 'string' &&
+    value.jobId !== '' &&
+    Array.isArray(value.statuses) &&
+    value.statuses.every(isRecord)
+  );
+}
+
+function newestByJob(snapshots: NaukriStatusSnapshot[]): Map<string, NaukriStatusSnapshot> {
+  const newest = new Map<string, NaukriStatusSnapshot>();
+  // The file is only ever appended to, so a later line is a newer one.
+  for (const snapshot of snapshots) newest.set(snapshot.jobId, snapshot);
+  return newest;
+}
+
+/** What Naukri says about each application (`naukri-status.jsonl`), as a log of changes. */
+export class NaukriStatusStore {
+  constructor(
+    private readonly path: string,
+    private readonly log?: Logger,
+  ) {}
+
+  /**
+   * Writes the snapshot unless it says what the newest line for its job already says (see `sameState`). Resolves with
+   * whether a line was written. The file is read afresh each time, so the answer holds even when another process has added
+   * lines since the store was made.
+   */
+  async append(snapshot: NaukriStatusSnapshot): Promise<boolean> {
+    const newest = newestByJob(await this.read(false)).get(snapshot.jobId);
+    if (newest && sameState(newest, snapshot)) return false;
+    await appendJsonl(this.path, snapshot);
+    return true;
+  }
+
+  async readAll(): Promise<NaukriStatusSnapshot[]> {
+    return this.read(true);
+  }
+
+  /** The newest snapshot of each job, by job id. */
+  async latestByJob(): Promise<Map<string, NaukriStatusSnapshot>> {
+    return newestByJob(await this.readAll());
+  }
+
+  /** `report` is false for the read inside `append`, which would otherwise repeat the same warning for every job of a sync. */
+  private async read(report: boolean): Promise<NaukriStatusSnapshot[]> {
+    const all = await readJsonl<unknown>(this.path, (_line, lineNumber) => {
+      if (report) this.log?.warn(`skipping malformed line ${lineNumber} in ${this.path}`);
+    });
+    const valid = all.filter(isSnapshot);
+    if (report && valid.length < all.length) this.log?.warn(`skipping ${all.length - valid.length} unusable snapshots in ${this.path}`);
+    return valid;
+  }
+}
