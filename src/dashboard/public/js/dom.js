@@ -155,3 +155,14 @@ export function fill(container, content) {
   appendChildren(container, [content]);
   return container;
 }
+
+/**
+ * Runs `render`, which rebuilds what is inside `container`, and puts keyboard focus back on the element in the same place, so a page
+ * that brings itself up to date does not drop a keyboard user onto the page body.
+ */
+export function keepFocus(container, render) {
+  const active = document.activeElement;
+  const index = active instanceof HTMLElement && container.contains(active) ? focusableIn(container).indexOf(active) : -1;
+  render();
+  if (index >= 0) focusableIn(container)[index]?.focus({ preventScroll: true });
+}

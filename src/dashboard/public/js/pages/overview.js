@@ -10,7 +10,7 @@ import { button } from '../components/controls.js';
 import { errorCard, noApplicationsYet } from '../components/empty.js';
 import { kpiCard, kpiSkeleton } from '../components/kpi.js';
 import { skeletonCard } from '../components/skeleton.js';
-import { el, icon } from '../dom.js';
+import { el, icon, keepFocus } from '../dom.js';
 import { daysBetween, deltaOf, exactTime, formatDay, NO_VALUE, number, percent, plural, relativeTime } from '../format.js';
 import { detailHref, hrefFor } from '../router.js';
 import { rangeLabel, rangeParams, state } from '../state.js';
@@ -249,7 +249,7 @@ export function mount(root, ctx) {
         const overview = await api.get('/api/overview', rangeParams(), { signal });
         return { overview, total: await totalEver(overview, signal) };
       });
-      if (result !== null) render(result.value);
+      if (result !== null) keepFocus(root, () => render(result.value));
     } catch (error) {
       if (quiet && loaded) return;
       destroyCharts();

@@ -219,8 +219,28 @@ export class DataTable {
     this.#loading = 0;
     this.element.removeAttribute('aria-busy');
     const previous = this.#current?.dataset.key;
+    const held = this.#heldFocus();
     this.#entries = new Map(rows.map((row) => [this.#getKey(row), { row, tr: null }]));
     this.#renderBody(previous);
+    this.#restoreFocus(held);
+  }
+
+  /** What has keyboard focus inside the body: its row, its column, and what kind of control. */
+  #heldFocus() {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !this.tbody.contains(active)) return null;
+    const tr = active.closest('tr[data-key]');
+    if (!tr) return null;
+    return { key: tr.dataset.key, onRow: active === tr, column: active.closest('td')?.dataset.col, tag: active.tagName.toLowerCase() };
+  }
+
+  /** Puts focus back on the same kind of control in the same column of the same row, or on the row. */
+  #restoreFocus(held) {
+    if (held === null) return;
+    const tr = this.#entries.get(held.key)?.tr;
+    if (!tr?.isConnected) return;
+    const control = held.onRow ? tr : (tr.querySelector(`td[data-col="${held.column}"] ${held.tag}`) ?? tr);
+    control.focus({ preventScroll: true });
   }
 
   /** Shows `count` placeholder rows of the real row height. */
@@ -274,9 +294,7 @@ export class DataTable {
     const entry = this.#entries.get(key);
     if (!entry?.tr?.isConnected) return;
     const old = entry.tr;
-    const active = old.contains(document.activeElement) ? document.activeElement : null;
-    const column = active?.closest('td')?.dataset.col;
-    const tag = active?.tagName;
+    const held = this.#heldFocus();
     const wasCurrent = old === this.#current;
     entry.row = row;
     entry.tr = this.#buildRow(row);
@@ -286,7 +304,7 @@ export class DataTable {
       this.#current = null;
       this.#setCurrent(entry.tr);
     }
-    if (active && column) (entry.tr.querySelector(`td[data-col="${column}"] ${tag?.toLowerCase()}`) ?? entry.tr).focus({ preventScroll: true });
+    if (held?.key === key) this.#restoreFocus(held);
   }
 
   setSelected(key) {

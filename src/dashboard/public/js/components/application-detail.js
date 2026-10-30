@@ -93,36 +93,52 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
       toast.ok(next ? 'Starred.' : 'Star removed.');
     } catch (error) {
       toast.error(error.message);
-      renderHeader();
+      updateHeader();
     }
   }
 
-  function renderHeader() {
+  // The header is built once for a detail and then updated in place, so a button in it keeps keyboard focus when something changes.
+  let headerParts = null;
+
+  function buildHeader() {
     const { row } = detail;
-    const starred = row.annotation?.starred === true;
-    const star = iconButton({ iconName: 'star', label: starred ? 'Remove star' : 'Star this application', pressed: starred, className: 'icon-btn--star', onClick: toggleStar });
+    const star = iconButton({ iconName: 'star', label: 'Star this application', pressed: false, className: 'icon-btn--star', onClick: toggleStar });
     const link = isHttps(row.url)
       ? externalLink(row.url, icon('external'), { class: 'icon-btn', 'aria-label': 'Open the job on Naukri (opens in a new tab)', title: 'Open the job on Naukri' })
       : null;
-    const place = [row.company, row.location].filter(Boolean).join(' \u00b7 ');
-    const title = row.title || 'Untitled job';
+    const title = el('h2', { class: 'panel__title' });
+    const subtitle = el('p', { class: 'panel__subtitle' });
+    headerParts = { star, title, subtitle };
     panel.header.replaceChildren(
       el('div', { class: 'panel__heading' }, [
-        el('div', { class: 'panel__titles' }, [
-          el('h2', { class: 'panel__title', title, text: title }),
-          el('p', { class: 'panel__subtitle', title: place, text: place }),
-        ]),
+        el('div', { class: 'panel__titles' }, [title, subtitle]),
         el('div', { class: 'panel__actions' }, [star, link, closeButton()]),
       ]),
       tabs.list,
     );
-    panel.setLabel(`${title} at ${row.company || 'an unknown company'}`);
+    updateHeader();
+  }
+
+  function updateHeader() {
+    const { row } = detail;
+    const starred = row.annotation?.starred === true;
+    const label = starred ? 'Remove star' : 'Star this application';
+    headerParts.star.setAttribute('aria-pressed', String(starred));
+    headerParts.star.setAttribute('aria-label', label);
+    headerParts.star.title = label;
+    const text = row.title || 'Untitled job';
+    const place = [row.company, row.location].filter(Boolean).join(' \u00b7 ');
+    headerParts.title.textContent = text;
+    headerParts.title.title = text;
+    headerParts.subtitle.textContent = place;
+    headerParts.subtitle.title = place;
+    panel.setLabel(`${text} at ${row.company || 'an unknown company'}`);
   }
 
   let skillList = [];
 
   function refresh() {
-    renderHeader();
+    updateHeader();
     fill(tabs.panels.get('overview'), overviewSection(detail, skillList));
     notes.sync(detail);
   }
@@ -153,7 +169,7 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
         { id: 'notes', label: 'Notes' },
       ],
     });
-    renderHeader();
+    buildHeader();
     fill(tabs.panels.get('overview'), overviewSection(detail, skillList));
     fill(tabs.panels.get('qa'), qaSection(detail, { onFlag }));
     fill(tabs.panels.get('timeline'), timelineSection(detail));

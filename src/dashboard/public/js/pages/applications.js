@@ -582,7 +582,21 @@ export function mount(root, ctx) {
   }, { signal });
   state.subscribe('page', scheduleLoad, { signal });
   state.subscribe('density', (value) => table.setDensity(value), { signal });
-  ctx.onDataChanged(() => load({ quiet: true }));
+  // A refresh waits while a field in the table is being used, and runs when it is left, so it never pulls a menu away.
+  let refreshWaiting = false;
+  const usingField = () => isTypingTarget(document.activeElement) && table.element.contains(document.activeElement);
+  ctx.onDataChanged(() => {
+    if (usingField()) refreshWaiting = true;
+    else void load({ quiet: true });
+  });
+  table.element.addEventListener('focusout', () => {
+    if (!refreshWaiting) return;
+    window.setTimeout(() => {
+      if (usingField()) return;
+      refreshWaiting = false;
+      void load({ quiet: true });
+    }, 0);
+  });
 
   // The detail panel opens over the table at #/applications/<id> and closes back to the list.
   function handlePanelClosed(id) {
