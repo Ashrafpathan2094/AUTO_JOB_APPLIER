@@ -150,14 +150,21 @@ export function parseHistoryDescription(body: unknown): HistoryDescription {
   };
 }
 
-/** The status with the latest parseable date; the last of them when dates tie or none parse. Undefined for an empty list. */
+/** A status's id, or 0 when it has none: Naukri's own number for the step (1 Applied, 2 Application Sent, 4 Application Viewed, 10 Resume Viewed). */
+const idOfStatus = (entry: NaukriStatusEntry): number => (Number.isFinite(entry.id) ? entry.id : 0);
+
+/**
+ * The status with the latest parseable date. Naukri can date all of an application's statuses to the same second, so a tie goes
+ * to the status with the higher id, which is later in the flow (a resume viewed after an application sent), whatever order
+ * they are listed in; when ids tie too, or no date parses, the last listed. Undefined for an empty list.
+ */
 export function newestStatus(statuses: NaukriStatusEntry[]): NaukriStatusEntry | undefined {
   let newest: NaukriStatusEntry | undefined;
   let newestMs = Number.NEGATIVE_INFINITY;
   for (const entry of statuses) {
     const parsed = Date.parse(entry.at);
     const ms = Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
-    if (newest === undefined || ms >= newestMs) {
+    if (newest === undefined || ms > newestMs || (ms === newestMs && idOfStatus(entry) >= idOfStatus(newest))) {
       newest = entry;
       newestMs = ms;
     }

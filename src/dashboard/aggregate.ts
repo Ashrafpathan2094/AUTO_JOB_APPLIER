@@ -192,7 +192,8 @@ export function resolveStage(input: { kind: RowKind; statuses: NaukriStatusEntry
         break;
     }
   }
-  const newest = newestStatus(statuses);
+  // The exit is read from the newest status that is not a closing note: a job closing after a rejection is still a rejection.
+  const newest = newestStatus(statuses.filter((status) => classifyStatus(status.value) !== 'closed'));
   const rejected = newest !== undefined && classifyStatus(newest.value) === 'rejected';
   const manualRank = manual !== null && manual !== 'rejected' && manual !== 'withdrawn' ? RANK[manual] : 0;
   const reached = REACHED_BY_RANK[Math.max(TRACKED.has(kind) ? RANK.applied : 0, progress, manualRank)];
@@ -342,13 +343,14 @@ const isoStatuses = (statuses: NaukriStatusEntry[]): NaukriStatusEntry[] =>
   statuses.map((entry) => ({ ...entry, at: isoTime(entry.at) }));
 
 function sortedStatuses(statuses: NaukriStatusEntry[]): NaukriStatusEntry[] {
-  // Dated entries first, oldest first; an entry whose date cannot be read keeps its place after them.
+  // Dated entries first, oldest first, with equal times in the order of their ids (as newestStatus has it, so the last of the
+  // list is the newest); an entry whose date cannot be read keeps its place after them.
   return statuses
-    .map((entry, index) => ({ entry, index, time: timeOf(entry.at) }))
+    .map((entry, index) => ({ entry, index, time: timeOf(entry.at), id: Number.isFinite(entry.id) ? entry.id : 0 }))
     .sort((a, b) => {
       const aKnown = !Number.isNaN(a.time);
       const bKnown = !Number.isNaN(b.time);
-      if (aKnown && bKnown) return a.time - b.time || a.index - b.index;
+      if (aKnown && bKnown) return a.time - b.time || a.id - b.id || a.index - b.index;
       if (aKnown !== bKnown) return aKnown ? -1 : 1;
       return a.index - b.index;
     })
