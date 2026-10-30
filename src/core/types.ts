@@ -126,7 +126,7 @@ export interface NaukriStatusEntry {
   id: number;
   /** The status as Naukri words it. A value not seen before is stored as it comes. */
   value: string;
-  /** When it happened, as Naukri gave it. Empty when Naukri gave no date. */
+  /** When it happened, as Naukri gave it (text without a zone is Indian Standard Time). Empty when Naukri gave no date. */
   at: string;
 }
 

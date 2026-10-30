@@ -23,6 +23,34 @@ const containerOf = (value: unknown): unknown[] | Record<string, unknown> | unde
 const isDefined = <T>(value: T | undefined): value is T => value !== undefined;
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Times
+
+/** Naukri's own text for a time is Indian Standard Time, UTC+05:30. India keeps no daylight time, so the offset never changes. */
+const NAUKRI_OFFSET = '+05:30';
+/** A time before this is a placeholder for no date (the start of 1970 is a common stand-in), not something that happened. */
+const NO_DATE_BEFORE = Date.UTC(2000, 0, 1);
+// A date with an optional time and no zone, the way Naukri words a time: "2026-10-30 17:20:11".
+const ZONELESS_TIME = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?$/;
+// A zone named at the end of the text: Z, an offset, GMT, or UTC.
+const NAMES_A_ZONE = /(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC)$/i;
+
+/**
+ * A time Naukri gave as text, in milliseconds since 1970, or NaN when it is no usable time (not a time, or before 2000).
+ * Text that names no zone ("2026-10-30 17:20:11") is Indian Standard Time, whatever zone the machine reading it is in; text
+ * that names one ("2026-10-30T11:50:11.000Z", "...+05:30") is read as written.
+ */
+export function naukriTimeMs(text: string): number {
+  const trimmed = text.trim();
+  if (trimmed === '') return Number.NaN;
+  const zoneless = ZONELESS_TIME.exec(trimmed);
+  let ms: number;
+  if (zoneless) ms = Date.parse(`${zoneless[1]}T${zoneless[2] ?? '00:00:00'}${NAUKRI_OFFSET}`);
+  else if (NAMES_A_ZONE.test(trimmed)) ms = Date.parse(trimmed);
+  else ms = Date.parse(`${trimmed} GMT${NAUKRI_OFFSET.replace(':', '')}`);
+  return Number.isNaN(ms) || ms < NO_DATE_BEFORE ? Number.NaN : ms;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // The applications list
 
 /** A date as Naukri gave it: text stays as it is, a timestamp in milliseconds becomes ISO text, and anything else is empty. */
@@ -162,7 +190,7 @@ export function newestStatus(statuses: NaukriStatusEntry[]): NaukriStatusEntry |
   let newest: NaukriStatusEntry | undefined;
   let newestMs = Number.NEGATIVE_INFINITY;
   for (const entry of statuses) {
-    const parsed = Date.parse(entry.at);
+    const parsed = naukriTimeMs(entry.at);
     const ms = Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
     if (newest === undefined || ms > newestMs || (ms === newestMs && idOfStatus(entry) >= idOfStatus(newest))) {
       newest = entry;

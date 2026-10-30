@@ -15,7 +15,7 @@ import {
   type RunEvent,
   type RunFilters,
 } from '../core/types';
-import { hasRecruiterAction, newestStatus } from '../portals/naukri/history-parse';
+import { hasRecruiterAction, naukriTimeMs, newestStatus } from '../portals/naukri/history-parse';
 import { HEARTBEAT_INTERVAL_MS } from '../runner/heartbeat';
 import { reasonKey } from '../runner/run';
 import { flaggedAnswerKey } from '../storage/qa-store';
@@ -324,19 +324,17 @@ export interface DashboardData {
   annotations: ReadonlyMap<string, MergedAnnotation>;
 }
 
-/** A date before this is a placeholder, not a date. */
-const NO_DATE_BEFORE = Date.UTC(2000, 0, 1);
-
 /**
- * A time from Naukri as ISO text in UTC. Naukri words its status times as local-time text such as "2026-10-30 17:20:11" (the
- * machine's zone, which is the zone the text is read in), while a time already in ISO form comes out as it went in. Empty
- * when the text is no time at all, or a date before 2000, which is a placeholder (the start of 1970 is a common stand-in for
- * no date) and not something that happened. The store keeps Naukri's own text; every time the API returns is made here.
+ * A time from Naukri as ISO text in UTC. Naukri words its status times as text such as "2026-10-30 17:20:11", which is Indian
+ * Standard Time (UTC+05:30) whatever zone this machine is in and whatever `DashboardDeps.timeZone` says: that setting decides
+ * which calendar day a time falls on, not what the time is. A time already in ISO form comes out as it went in. Empty when the
+ * text is no time at all, or a date before 2000, a placeholder and not something that happened. The store keeps Naukri's own
+ * text; every time the API returns is made here (see `naukriTimeMs`).
  */
 function isoTime(text: unknown): string {
   if (typeof text !== 'string') return '';
-  const time = Date.parse(text);
-  return Number.isNaN(time) || time < NO_DATE_BEFORE ? '' : new Date(time).toISOString();
+  const time = naukriTimeMs(text);
+  return Number.isNaN(time) ? '' : new Date(time).toISOString();
 }
 
 const isoStatuses = (statuses: NaukriStatusEntry[]): NaukriStatusEntry[] =>
