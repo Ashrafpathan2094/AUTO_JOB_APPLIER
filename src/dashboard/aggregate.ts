@@ -408,8 +408,8 @@ function countSources(answers: readonly QaRecord[]): Record<AnswerSource, number
 function rowBlockedBy(record: ApplicationRecord | undefined): Row['blockedBy'] {
   const blocked = record?.blockedBy;
   if (blocked === undefined || blocked === null || typeof blocked.text !== 'string' || typeof blocked.type !== 'string') return null;
-  const options = stringList(blocked.options, 100);
-  return { text: blocked.text, type: blocked.type, options: options.length > 0 ? options : null };
+  const options = stringList(blocked.options, 100).map(redactContacts);
+  return { text: redactContacts(blocked.text), type: blocked.type, options: options.length > 0 ? options : null };
 }
 
 const jobKey = (portal: string, jobId: string): string => `${portal}:${jobId}`;
@@ -834,10 +834,10 @@ function pickedOptions(record: QaRecord): string[] {
 const answerLabels = (record: QaRecord): string[] => pickedOptions(record).map(redactContacts);
 
 function qaView(dataset: Dataset, record: QaRecord): QaView {
-  const options = stringList(record.question.options, 100);
+  const options = stringList(record.question.options, 100).map(redactContacts);
   return {
     questionKey: record.question.key,
-    text: record.question.text,
+    text: redactContacts(record.question.text),
     type: typeof record.question.type === 'string' ? record.question.type : 'text',
     options: options.length > 0 ? options : null,
     answer: {
@@ -1185,7 +1185,7 @@ export function attentionItems(
     if (record !== undefined && row.kind !== 'naukri_only' && !settled && record.status !== 'applied') {
       const rejected = (dataset.qaByApplication.get(record.id) ?? []).find((answer) => answer.runId === record.runId && answer.rejected === true);
       if (record.reason === 'unanswered_question' || rejected !== undefined) {
-        const text = row.blockedBy?.text ?? rejected?.question.text;
+        const text = row.blockedBy?.text ?? (rejected === undefined ? undefined : redactContacts(rejected.question.text));
         questions.push({
           kind: 'question',
           applicationId: row.id,
@@ -1525,6 +1525,7 @@ function yamlQuoted(text: string): string {
 function distinctiveWords(text: string): string[] {
   const words = text
     .toLowerCase()
+    .replace(/\[(?:email|phone)\]/g, ' ')
     .replace(APOSTROPHE_S, '')
     .replace(APOSTROPHE, '')
     .replace(/[^a-z0-9+#.]+/g, ' ')
@@ -1692,6 +1693,9 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
 
   const answers: AnswerGroup[] = [];
   for (const group of groups.values()) {
+    // The question's own words and options go out with contact details replaced too; the key was made from the original.
+    const text = redactContacts(group.text);
+    const options = group.options === null ? null : group.options.map(redactContacts);
     const labels = [...group.labels.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
     // A flagged answer is never suggested, nor is one that says the same as a flagged one: the bot's cache refuses both.
     const usable = labels.filter((label) => label.label !== '');
@@ -1703,9 +1707,9 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
       .map(([id]) => ({ id, ...(titles.get(id) ?? { title: 'Unknown job', company: '' }) }));
     answers.push({
       key: group.key,
-      text: group.text,
+      text,
       type: group.type,
-      options: group.options,
+      options,
       timesAsked: group.asked,
       blocked: group.blocked,
       answers: labels.slice(0, MAX_ANSWER_LABELS).map(({ label, count, flagged }) => ({ label, count, flagged })),
@@ -1716,8 +1720,8 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
           : null,
       flaggedWrong: group.flagged,
       needsRule,
-      suggestedRule: suggestRule(group.text, best?.ruleText ?? null),
-      suggestedMatch: suggestMatch(group.text),
+      suggestedRule: suggestRule(text, best?.ruleText ?? null),
+      suggestedMatch: suggestMatch(text),
       lastAskedAt: group.lastAskedAt,
       applications: applications.slice(0, MAX_GROUP_APPLICATIONS),
       applicationCount: applications.length,
