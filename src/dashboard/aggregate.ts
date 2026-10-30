@@ -1147,7 +1147,8 @@ export function lastSyncOf(
 
 /**
  * The run the tool is making now, if any: the run state file is fresh (a run rewrites it every 30 seconds, so one older than
- * three beats belongs to a run that died) and the run has no end line.
+ * three beats belongs to a run that died) and the run has no end line. A file dated ahead of the clock by more than that is not
+ * fresh either: a run that died and a clock set back since would otherwise look alive until the clock caught up.
  */
 export function runInProgressOf(
   runs: readonly RunEvent[],
@@ -1157,7 +1158,7 @@ export function runInProgressOf(
 ): RunInProgress | null {
   if (heartbeat === null) return null;
   const beat = timeOf(heartbeat.at);
-  if (Number.isNaN(beat) || now.getTime() - beat > HEARTBEAT_INTERVAL_MS * 3) return null;
+  if (Number.isNaN(beat) || Math.abs(now.getTime() - beat) > HEARTBEAT_INTERVAL_MS * 3) return null;
   if (runs.some((line) => line.runId === heartbeat.runId && line.event === 'finished')) return null;
   const started = runs.find((line) => line.runId === heartbeat.runId && line.event === 'started');
   const mine = records.filter((record) => record.runId === heartbeat.runId);
