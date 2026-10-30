@@ -85,6 +85,13 @@ export type QuestionAnswerer = (question: Question, context: AnswerContext) => P
 
 export type ApplicationStatus = 'applied' | 'skipped' | 'failed';
 
+/** The question an application stopped at because no answer tier could answer it. */
+export interface BlockingQuestion {
+  text: string;
+  type: QuestionType;
+  options?: string[];
+}
+
 export interface ApplicationRecord {
   id: string;
   runId: string;
@@ -99,6 +106,8 @@ export interface ApplicationRecord {
   screenshot?: string;
   /** True when the Apply button was clicked, so the job may have been submitted even if the outcome is a failure. */
   submitAttempted?: boolean;
+  /** On a job that failed as `unanswered_question`: the question it stopped at. Earlier records lack it. */
+  blockedBy?: BlockingQuestion;
 }
 
 export interface QaRecord {

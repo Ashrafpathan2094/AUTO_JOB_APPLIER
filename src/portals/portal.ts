@@ -1,4 +1,13 @@
-import type { Answer, ApplicationStatus, JobRef, PortalId, Question, QuestionAnswerer, SearchFilters } from '../core/types';
+import type {
+  Answer,
+  ApplicationStatus,
+  BlockingQuestion,
+  JobRef,
+  PortalId,
+  Question,
+  QuestionAnswerer,
+  SearchFilters,
+} from '../core/types';
 
 /** The outcome reason recorded when a dry run stops before submitting. */
 export const DRY_RUN_REASON = 'dry_run';
@@ -34,6 +43,8 @@ export interface ApplyOutcome {
    * place of the job it handed over; an outcome without it records the job as it was.
    */
   job?: JobRef;
+  /** Set on a failure that came from a question no tier could answer: the question it stopped at. The runner records it. */
+  blockedBy?: BlockingQuestion;
 }
 
 export interface ApplyRunContext {

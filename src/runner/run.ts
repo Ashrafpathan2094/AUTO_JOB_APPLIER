@@ -208,6 +208,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         finishedAt,
         screenshot: outcome.screenshot,
         submitAttempted: outcome.submitAttempted,
+        blockedBy: outcome.blockedBy,
       };
       await deps.applications.append(record);
       for (const pair of outcome.qa) {

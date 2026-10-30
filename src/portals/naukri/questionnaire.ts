@@ -39,6 +39,8 @@ export type QuestionnaireEnd =
 export interface QuestionnaireResult {
   end: QuestionnaireEnd;
   qa: QaPair[];
+  /** With the `unanswered` end: the question no tier could answer. */
+  unanswered?: Question;
 }
 
 export interface QuestionnaireOptions {
@@ -525,7 +527,7 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
       const result = await options.answer(read.question, { job: options.job });
       if (result.kind === 'skip_job') return { end: 'skip_job', qa };
       if (result.kind === 'stop_run') return { end: 'stop_run', qa };
-      if (result.kind === 'unanswered') return { end: 'unanswered', qa };
+      if (result.kind === 'unanswered') return { end: 'unanswered', qa, unanswered: read.question };
       answer = result.answer;
       qa.push({ question: read.question, answer });
       last = { key: read.question.key, options: read.question.options, answer, retried: false };

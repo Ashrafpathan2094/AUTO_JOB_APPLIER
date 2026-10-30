@@ -59,8 +59,15 @@ export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutc
       return { status: 'skipped', reason: 'skipped_by_user', qa };
     case 'stop_run':
       return { status: 'skipped', reason: 'stopped_by_user', qa, stopRequested: true };
-    case 'unanswered':
-      return { status: 'failed', reason: 'unanswered_question', qa };
+    case 'unanswered': {
+      const { unanswered } = result;
+      const blockedBy = unanswered && {
+        text: unanswered.text,
+        type: unanswered.type,
+        ...(unanswered.options ? { options: unanswered.options } : {}),
+      };
+      return { status: 'failed', reason: 'unanswered_question', qa, ...(blockedBy ? { blockedBy } : {}) };
+    }
     case 'fill_not_accepted':
       return { status: 'failed', reason: 'fill_not_accepted', qa };
     case 'drawer_closed':
