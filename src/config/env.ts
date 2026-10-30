@@ -183,6 +183,17 @@ function expandProviders(env: NodeJS.ProcessEnv, names: string[], problems: stri
   return { providers, missingKeyOrModel };
 }
 
+/**
+ * The providers AI_PROVIDERS lists and the model each is set to, for a screen that shows which are in use. Only names and
+ * model ids are read, never a key, and nothing is checked: a provider listed without its key or model is still listed.
+ */
+export function listConfiguredProviders(env: NodeJS.ProcessEnv = process.env): Array<{ name: string; model: string | null }> {
+  return requestedProviderNames(env.AI_PROVIDERS).map((name) => ({
+    name,
+    model: env[`AI_${envKeyFor(name)}_MODEL`]?.trim() || null,
+  }));
+}
+
 export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {}): Config {
   const requireAi = options.requireAi ?? true;
   const requireKeywords = options.requireKeywords ?? true;

@@ -6,15 +6,38 @@ import type { Logger } from '../core/logger';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
 import type { NaukriStatusStore } from '../storage/naukri-status-store';
+import type { PerformanceStore } from '../storage/performance-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
 import { isAllowedRequest } from './request-guard';
 import { ROUTES } from './routes';
 
+/**
+ * The part of the configuration the dashboard shows. It holds no key, no login, and nothing from the profile, so no route can
+ * send what it was never given.
+ */
+export interface DashboardSettings {
+  keywords: string[];
+  locations: string[];
+  experienceYears: number | null;
+  jobAgeDays: number | null;
+  maxPages: number;
+  excludeTitleKeywords: string[];
+  requireTitleKeywords: string[];
+  maxApplicationsPerRun: number;
+  maxApplicationsPerCompany: number;
+  dryRun: boolean;
+  headless: boolean;
+  syncAfterRun: boolean;
+  /** The AI providers in use, by name and model. */
+  providers: Array<{ name: string; model: string | null }>;
+}
+
 export interface DashboardDeps {
   applications: Pick<ApplicationStore, 'readAll'>;
   qaStore: Pick<QaStore, 'readAll'>;
   statuses: Pick<NaukriStatusStore, 'readAll'>;
+  performance: Pick<PerformanceStore, 'readAll'>;
   runs: Pick<RunStore, 'readAll'>;
   /** The owner's notes. The dashboard reads them and, on a POST, appends a line. */
   annotations: Pick<AnnotationStore, 'readAll' | 'append'>;
@@ -22,6 +45,10 @@ export interface DashboardDeps {
   publicDir: string;
   /** The data folder: screenshots are served from its `screenshots` folder, and the run state file is read from it. */
   dataDir: string;
+  settings: DashboardSettings;
+  /** The skills the profile lists, or none when the profile cannot be read. Nothing else of the profile leaves the loader. */
+  profileSkills: () => string[];
+  version: string;
   logger?: Logger;
   // Undefined means the machine's local zone.
   timeZone?: string;

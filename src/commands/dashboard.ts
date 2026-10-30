@@ -1,14 +1,18 @@
+import { readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ProviderStateStore } from '../ai/provider-state';
-import { loadConfig, type Config, type ConfigOptions } from '../config/env';
+import { listConfiguredProviders, loadConfig, type Config, type ConfigOptions } from '../config/env';
+import { loadProfile } from '../config/profile';
+import { isRecord } from '../core/json-fields';
 import { createLogger, type Logger } from '../core/logger';
-import { createDashboardServer, type DashboardDeps } from '../dashboard/server';
+import { createDashboardServer, type DashboardDeps, type DashboardSettings } from '../dashboard/server';
 import { AnnotationStore } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
 import { NaukriStatusStore } from '../storage/naukri-status-store';
+import { PerformanceStore } from '../storage/performance-store';
 import { QaStore } from '../storage/qa-store';
 import { RunStore } from '../storage/run-store';
 
@@ -18,19 +22,67 @@ export const DASHBOARD_CONFIG_OPTIONS: ConfigOptions = { requireAi: false, requi
 /** Loopback only: the dashboard has no login, so no other host may reach it. */
 export const DASHBOARD_HOST = '127.0.0.1';
 
-// Builds the server's dependencies from the config. It opens no files and no sockets. The file names are the ones the apply
-// command and the sync write (see naukriSyncStores, which is not imported here: it would load the browser library).
-export function buildDashboardDeps(config: Config, log: Logger): DashboardDeps {
+/** What the dashboard shows of the configuration: no key, no login. The providers come from the environment, by name and model only. */
+export function dashboardSettings(config: Config, env: NodeJS.ProcessEnv = process.env): DashboardSettings {
+  const { filters } = config.naukri;
+  return {
+    keywords: [...filters.keywords],
+    locations: [...filters.locations],
+    experienceYears: filters.experienceYears ?? null,
+    jobAgeDays: filters.jobAgeDays ?? null,
+    maxPages: filters.maxPages,
+    excludeTitleKeywords: [...config.naukri.excludeTitleKeywords],
+    requireTitleKeywords: [...config.naukri.requireTitleKeywords],
+    maxApplicationsPerRun: config.run.maxApplicationsPerRun,
+    maxApplicationsPerCompany: config.run.maxApplicationsPerCompany,
+    dryRun: config.run.dryRun,
+    headless: config.run.headless,
+    syncAfterRun: config.run.syncAfterRun,
+    providers: listConfiguredProviders(env),
+  };
+}
+
+const MAX_PROFILE_SKILLS = 200;
+
+/** Reads the skills the profile lists each time it is asked, and nothing else of it. A profile that cannot be read gives none. */
+function profileSkillsReader(profilePath: string, log: Logger): () => string[] {
+  return () => {
+    try {
+      const skills = loadProfile(profilePath).skills.map((skill) => skill.trim()).filter((skill) => skill !== '');
+      return [...new Set(skills)].slice(0, MAX_PROFILE_SKILLS);
+    } catch {
+      log.debug('dashboard: the profile could not be read, so no profile skills are shown');
+      return [];
+    }
+  };
+}
+
+function readVersion(): string {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+    return isRecord(parsed) && typeof parsed.version === 'string' ? parsed.version : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+// Builds the server's dependencies from the config. It opens no sockets. The file names are the ones the apply command and
+// the sync write (see naukriSyncStores, which is not imported here: it would load the browser library).
+export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.ProcessEnv = process.env): DashboardDeps {
   const dataDir = config.run.dataDir;
   return {
     applications: new ApplicationStore(join(dataDir, 'applications.jsonl'), log),
     qaStore: new QaStore(join(dataDir, 'qa-log.jsonl'), log),
     statuses: new NaukriStatusStore(join(dataDir, 'naukri-status.jsonl'), log),
+    performance: new PerformanceStore(join(dataDir, 'naukri-performance.jsonl'), log),
     runs: new RunStore(join(dataDir, 'runs.jsonl'), log),
     annotations: new AnnotationStore(join(dataDir, 'annotations.jsonl'), log),
     providerState: new ProviderStateStore(join(dataDir, 'ai-state.json')),
     publicDir: join(fileURLToPath(new URL('.', import.meta.url)), '..', 'dashboard', 'public'),
     dataDir,
+    settings: dashboardSettings(config, env),
+    profileSkills: profileSkillsReader(config.profilePath, log),
+    version: readVersion(),
     logger: log,
   };
 }
