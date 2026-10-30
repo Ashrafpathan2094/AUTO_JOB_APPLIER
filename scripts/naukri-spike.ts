@@ -8,7 +8,7 @@ import { NAUKRI_URLS } from '../src/portals/naukri/selectors';
 
 loadDotenv({ quiet: true });
 const dataDir = process.env.DATA_DIR?.trim() || './data';
-// Raw captures contain personal data, so they go to the gitignored data folder, never to tests/fixtures.
+// Raw captures can contain personal data, so they go to the gitignored data folder.
 const RAW_DIR = join(dataDir, 'fixtures-raw');
 const FIXTURE_NAME = /^[A-Za-z0-9_-]+$/;
 await mkdir(RAW_DIR, { recursive: true });

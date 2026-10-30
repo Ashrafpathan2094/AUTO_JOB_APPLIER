@@ -56,8 +56,7 @@ Keep your keys private. Never paste a key into a chat, an issue, or a screenshot
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
-| `npm test` | Runs the test suite. No network connection is needed. |
-| `npm run spike:naukri` | Saves copies of Naukri pages for the tests. Use it when Naukri changes its pages. |
+| `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
 
 The dashboard listens on `127.0.0.1` only, so other devices on your network cannot open it. It reads `applications.jsonl`, `qa-log.jsonl`, and `ai-state.json` from your data folder. Refresh the page to see new results.
 
@@ -82,15 +81,9 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 
 If the tool stops with "Access Denied", Naukri refused the automated browser. This always happens with `HEADLESS=true`, so set `HEADLESS=false` and run again. The login check reads Naukri's own search reply, so a changed page layout does not make the tool think you are logged out when you are not. It looks for a sign-in marker on the page only when that reply cannot be read.
 
-## When Naukri changes
+## When Naukri changes its pages
 
-If every job is skipped with the reason `no_apply_button`, or every job fails with the reason `no_outcome`, Naukri has probably changed its pages. To fix it:
-
-1. Run `npm run spike:naukri`. A browser window opens. Browse to the page you need, then type `save <name>` to save its HTML. Use `save <name> <CSS selector>` to save one part of the page, where a CSS selector names the part, such as `h1`. Each capture must be saved under the exact file name that `tests/fixtures/naukri/README.md` lists, for example `search-results.html` (type `save search-results`). The tests look for those names, and when a file is missing under its name they skip that test without a warning, so a capture with another name is never tested. The tool also saves search results on its own. Type `quit` when you are done. Captures go to `data/fixtures-raw/`.
-2. Each capture has email addresses and 10-digit mobile numbers written without spaces masked. No other personal detail is removed. Names, phone numbers with spaces or dashes in them, and anything else personal stay in the file, so open each capture and remove them by hand.
-3. Move each checked file into `tests/fixtures/naukri/`, which holds saved copies of Naukri pages that the tests use. Keep the exact file name from that list.
-4. Update `src/portals/naukri/selectors.ts` to match the new pages. That file lists the page locations the tool reads and clicks.
-5. Run `npm test`.
+If runs start skipping every job or failing on the questionnaire, Naukri has probably changed its page layout. Run `npm run spike:naukri`: a browser window opens. Browse to the page in question and type `save <name>` to save its HTML to `data/fixtures-raw/` (or `save <name> <CSS selector>` for one part of it), `count <CSS selector>` to see how many elements match, `url` for the current address, and `quit` to finish. Compare what you saved with the selectors in `src/portals/naukri/selectors.ts` and update them. Saved pages can contain personal details, so they stay in the gitignored `data/` folder.
 
 ## Where things are
 
@@ -103,4 +96,4 @@ If every job is skipped with the reason `no_apply_button`, or every job fails wi
   - `screenshots/`: screenshots of failed jobs.
   - `browser-profile/`: the saved Naukri login.
   - `fixtures-raw/`: captures from `npm run spike:naukri`.
-- `src/`: the code. `tests/`: the tests.
+- `src/`: the code.
