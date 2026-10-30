@@ -1000,6 +1000,7 @@ export interface Overview {
   range: { from: string; to: string };
   kpis: {
     applications: Kpi;
+    /** Applications whose first recruiter action fell in the period: one per application, however many statuses it has. */
     recruiterActions: Kpi;
     responseRate: ResponseRate;
     shortlisted: Kpi;
@@ -1009,6 +1010,7 @@ export interface Overview {
   series: {
     /** Per day: `applied` counts applications made and Naukri-only ones; skipped and failed are attempts. */
     applicationsByDay: Array<{ day: string; applied: number; unknown: number; skipped: number; failed: number }>;
+    /** Per day: the applications whose first recruiter action fell on it. An application counts once, as in the KPI. */
     recruiterActionsByDay: Array<{ day: string; count: number }>;
   };
   funnel: FunnelStep[];
@@ -1078,7 +1080,7 @@ function periodKpi(counts: ReadonlyMap<string, number>, range: Range): Kpi {
   };
 }
 
-/** When each recruiter action happened: every status beyond Applied or Application Sent, by the day it is dated. */
+/** Every recruiter action as an event: each status beyond Applied or Application Sent, with the day it is dated. */
 function recruiterActionDays(dataset: Dataset): Array<{ day: string; row: Row; value: string; at: string }> {
   const actions: Array<{ day: string; row: Row; value: string; at: string }> = [];
   for (const row of dataset.rows) {
@@ -1088,6 +1090,24 @@ function recruiterActionDays(dataset: Dataset): Array<{ day: string; row: Row; v
     }
   }
   return actions;
+}
+
+/**
+ * The day each application first drew a recruiter action: the day of its earliest status beyond Applied or Application Sent.
+ * An application counts once. Naukri can date all of an application's statuses to the same second, so counting every status
+ * says nothing; counting applications agrees with Naukri's own figure and with the last sync's.
+ */
+function firstRecruiterActionDays(dataset: Dataset): string[] {
+  const days: string[] = [];
+  for (const row of dataset.rows) {
+    let first: string | undefined;
+    for (const status of row.naukri?.statuses ?? []) {
+      if (!hasRecruiterAction([status as NaukriStatusEntry]) || Number.isNaN(timeOf(status.at))) continue;
+      if (first === undefined || timeOf(status.at) < timeOf(first)) first = status.at;
+    }
+    if (first !== undefined) days.push(dataset.dayKey(first));
+  }
+  return days;
 }
 
 const SYNC_OVERDUE_HOURS = 24;
@@ -1285,8 +1305,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     perDay.set(day, bucket);
   }
 
-  const actions = recruiterActionDays(dataset);
-  const actionCounts = tally(actions.map((action) => action.day));
+  const actionCounts = tally(firstRecruiterActionDays(dataset));
   const reachedShortlist = (row: Row) => RANK[row.reached] >= RANK.shortlisted;
 
   const attention = attentionItems(dataset, { providers: input.providers, lastSync: input.lastSync });
