@@ -323,6 +323,20 @@ export interface DashboardData {
   annotations: ReadonlyMap<string, MergedAnnotation>;
 }
 
+/**
+ * A time from Naukri as ISO text in UTC. Naukri words its status times as local-time text such as "2026-10-30 17:20:11" (the
+ * machine's zone, which is the zone the text is read in), while a time already in ISO form comes out as it went in. Empty
+ * when the text is no time at all. The store keeps Naukri's own text; every time the API returns is made here.
+ */
+function isoTime(text: unknown): string {
+  if (typeof text !== 'string') return '';
+  const time = Date.parse(text);
+  return Number.isNaN(time) ? '' : new Date(time).toISOString();
+}
+
+const isoStatuses = (statuses: NaukriStatusEntry[]): NaukriStatusEntry[] =>
+  statuses.map((entry) => ({ ...entry, at: isoTime(entry.at) }));
+
 function sortedStatuses(statuses: NaukriStatusEntry[]): NaukriStatusEntry[] {
   // Dated entries first, oldest first; an entry whose date cannot be read keeps its place after them.
   return statuses
@@ -449,7 +463,8 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
       botKind === 'application' || botKind === 'unknown' ? botKind : snapshot ? 'naukri_only' : (botKind ?? 'skipped');
     const botRow = kind !== 'naukri_only' && record !== undefined;
 
-    const statuses = snapshot?.statuses ?? [];
+    // Naukri's status times, as ISO text in UTC from here on: the stage rules, the order, and everything returned use these.
+    const statuses = isoStatuses(snapshot?.statuses ?? []);
     const manual = cleanAnnotation(annotation).stage;
     const { stage, reached, closed } = resolveStage({ kind, statuses, manual });
     const answers = botRow ? (qaByApplication.get(record.id) ?? []).filter((answer) => answer.runId === record.runId) : [];
