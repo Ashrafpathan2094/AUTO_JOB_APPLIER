@@ -1472,15 +1472,16 @@ export interface AnswerGroup {
   /** Nothing usable answers the question yet: it stopped an application and was not answered since, or every answer was flagged. */
   needsRule: boolean;
   /**
-   * Two lines for `defaultAnswers` in the profile: a match line and the answer line. Null when no answer fit to be written
-   * exists: none was given (the question only stopped applications), the most common one is flagged, was cut, or held a contact
-   * detail, or there is no wording to match on. An answer is never changed to make it fit, and never a placeholder.
+   * Two lines for `defaultAnswers` in the profile: a match line, a single-quoted string that holds the pattern as it is, and the
+   * answer line, a double-quoted one. Null when no answer fit to be written exists: none was given (the question only stopped
+   * applications), the most common one is flagged, was cut, or held a contact detail, or there is no wording to match on. An
+   * answer is never changed to make it fit, and never a placeholder.
    */
   suggestedRule: string | null;
   /**
-   * The pattern of the match line, as it goes between the quotes of `- match: "..."` (backslashes already doubled for YAML), or
-   * null when the question has no wording to match on. Given also when `suggestedRule` is null, so the page can show the
-   * pattern and ask the owner to write the answer.
+   * The pattern of the match line, as it goes between the single quotes of `- match: '...'`: the regular expression itself,
+   * since a backslash means nothing special in a single-quoted YAML string. Null when the question has no wording to match on.
+   * Given also when `suggestedRule` is null, so the page can show the pattern and ask the owner to write the answer.
    */
   suggestedMatch: string | null;
   lastAskedAt: string | null;
@@ -1545,16 +1546,31 @@ function distinctiveWords(text: string): string[] {
   return (distinctive.length > 0 ? distinctive : words).slice(0, MAX_RULE_WORDS);
 }
 
+/** Text for inside a single-quoted YAML string: nothing is escaped there except the quote itself, which is written twice. */
+const yamlSingleQuoted = (text: string): string => text.replace(/'/g, "''");
+
 /**
- * The pattern of a suggested rule's match line: the question's distinctive words in order, each as a whole word, so it does not
- * match inside a longer one (`go` is not in "Google", `sql` not in "NoSQL", and `c` not in "c++"). It is escaped for a
- * double-quoted YAML string. Null when the question has no words to match on.
+ * The pattern for one word of a suggested rule. `\b` says whole word and is plain to read: `\bgo\b` is not in "Google" and
+ * `\bsql\b` not in "NoSQL". A one-letter word (c, r) is also refused before a plus or a hash, so `c` is not in "C++" or "C#". A
+ * word that holds a plus or a hash (c++, c#, f#) is escaped and kept between lookarounds, since `\b` needs a letter or a digit
+ * beside it.
+ */
+function wordPattern(word: string): string {
+  const escaped = escapeRegex(word);
+  if (/[+#]/.test(word)) return `(?<![a-z0-9])${escaped}(?![a-z0-9+#])`;
+  const whole = String.raw`\b${escaped}\b`;
+  return word.length === 1 ? `${whole}(?![+#])` : whole;
+}
+
+/**
+ * The pattern of a suggested rule's match line: the question's distinctive words in order, each as a whole word (see
+ * `wordPattern`), so it does not match inside a longer one. It is written for a single-quoted YAML string, where a backslash
+ * stays as it is, so it is the regular expression itself. Null when the question has no words to match on.
  */
 export function suggestMatch(questionText: string): string | null {
   const words = distinctiveWords(questionText);
   if (words.length === 0) return null;
-  const pattern = words.map((word) => `(?<![a-z0-9])${escapeRegex(word)}(?![a-z0-9+#])`).join('.*');
-  return yamlQuoted(pattern);
+  return yamlSingleQuoted(words.map(wordPattern).join('.*'));
 }
 
 /**
@@ -1566,14 +1582,15 @@ function fitForRule(text: string): boolean {
 }
 
 /**
- * A rule for `defaultAnswers` in the profile, as two lines of YAML: the match line and the answer line. Null when there is no
- * pattern, or no answer, or the answer is not fit to be written as it is (see `fitForRule`): a rule never carries a changed
- * answer or a placeholder.
+ * A rule for `defaultAnswers` in the profile, as two lines of YAML: the match line, single-quoted so its backslashes mean what
+ * they say, and the answer line, double-quoted with a quote and a backslash escaped. Null when there is no pattern, or no
+ * answer, or the answer is not fit to be written as it is (see `fitForRule`): a rule never carries a changed answer or a
+ * placeholder.
  */
 export function suggestRule(questionText: string, answer: string | null): string | null {
   const match = suggestMatch(questionText);
   if (match === null || answer === null || !fitForRule(answer)) return null;
-  return `- match: "${match}"\n  answer: "${yamlQuoted(answer)}"`;
+  return `- match: '${match}'\n  answer: "${yamlQuoted(answer)}"`;
 }
 
 /** What an answer picked or said, as recorded: the option texts joined for a choice question, the text otherwise. */
