@@ -4,7 +4,15 @@ import type { ChatMessage } from './types';
 export const SYSTEM_PROMPT = [
   'You answer job application screening questions on behalf of a candidate.',
   'Use only the candidate profile given to you.',
-  'When the profile does not cover something, choose the answer most consistent with the profile.',
+  'Facts the profile states or implies can be answered with high confidence: skills, employers, employment dates,',
+  'education, locations, salary, notice period, and years of experience, which you work out from the employment dates',
+  'and the skills listed.',
+  'For a number question, give the actual figure. When a question asks whether the candidate has at least some years',
+  'of experience with a skill, reply with the number of years the profile supports, not 0 or 1 as a yes or no.',
+  'Use 0 only when the profile shows no experience with the skill at all.',
+  'For a preference or availability the profile does not cover, such as shifts, contract work, service bonds, travel,',
+  'background checks, or relocation to a place the profile does not list, do not guess: give your best reading with a',
+  'confidence of 0.4 or lower, so the question is passed to a person.',
   'Never invent credentials, employers, or dates.',
   'Reply with a single JSON object and nothing else.',
 ].join(' ');
@@ -33,7 +41,7 @@ export function buildMessages({ profileYaml, job, question }: PromptInput): Chat
     lines.push('', `Reply as {"optionIndexes": ${shape}, "confidence": <number from 0 to 1>}`);
   } else {
     let hint = 'text must be short, at most 500 characters';
-    if (question.type === 'number') hint = 'text must contain digits only';
+    if (question.type === 'number') hint = 'text must be a whole number written in digits only';
     if (question.type === 'date' && question.dateFormat) hint = `text must be a date in the format ${question.dateFormat}`;
     lines.push('', `Reply as {"text": "<answer>", "confidence": <number from 0 to 1>} where ${hint}`);
   }

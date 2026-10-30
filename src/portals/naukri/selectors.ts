@@ -128,7 +128,7 @@ export const TEXT = {
 export const BEHAVIOUR = {
   /**
    * True when clicking Apply submits a job that has no questionnaire. On 2026-10-30 the live application opened the
-   * questionnaire right after the click; a job without questions has not been seen yet.
+   * questionnaire right after the click, and jobs without questions were submitted by the click alone (confirmed 2026-10-30).
    */
   applyClickSubmitsImmediately: true,
   /** Date format the drawer's date widget expects, as shown in its placeholder. Hypothesis until the spike confirms it. */
