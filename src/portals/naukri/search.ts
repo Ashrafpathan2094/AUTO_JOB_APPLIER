@@ -34,6 +34,15 @@ export function ctcBucketsAtOrAbove(minLpa: number): string[] {
   return CTC_BUCKETS.filter((bucket) => Number(bucket.split('to')[1]) > minLpa);
 }
 
+/**
+ * The address of one results page, in the form Naukri's own pager links to: the keyword and the locations in the path
+ * (`/full-stack-developer-jobs-in-mumbai-bengaluru-remote-2`), the filters as query parameters, and no `k` or `l`.
+ *
+ * Confirmed live on 2026-10-31: with `k` and `l` in the query, Naukri redirects the page to the first location alone and
+ * drops the experience and job-age filters, and any page number in the path is lost too (page 2 and 3 came back as the
+ * unfiltered page 1). The path form keeps all the locations, the filters and the page number: pages 1, 2 and 3 of one
+ * search shared no job, and each reply still carried isLoggedIn.
+ */
 export function buildSearchUrl(keyword: string, filters: SearchFilters, pageNo: number): string {
   const keywordSlug = slugify(keyword);
   const locationSlug = filters.locations.map(slugify).filter(Boolean).join('-');
@@ -41,14 +50,13 @@ export function buildSearchUrl(keyword: string, filters: SearchFilters, pageNo: 
   if (pageNo > 1) path += `-${pageNo}`;
 
   const params = new URLSearchParams();
-  params.set('k', keyword);
-  if (filters.locations.length) params.set('l', filters.locations.join(', '));
   if (filters.experienceYears !== undefined) params.set('experience', String(filters.experienceYears));
   if (filters.jobAgeDays !== undefined) params.set('jobAge', String(filters.jobAgeDays));
   if (filters.salaryMinLpa !== undefined) {
     for (const bucket of ctcBucketsAtOrAbove(filters.salaryMinLpa)) params.append('ctcFilter', bucket);
   }
-  return `https://www.naukri.com${path}?${params.toString()}`;
+  const query = params.toString();
+  return `https://www.naukri.com${path}${query === '' ? '' : `?${query}`}`;
 }
 
 interface SearchApiJob {
