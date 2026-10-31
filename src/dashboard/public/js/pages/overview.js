@@ -1,6 +1,7 @@
 // The overview: six KPI cards, the applications chart, the funnel, the stage donut, the recent activity, and what needs the owner.
 
 import { api, createLoader } from '../api.js';
+import { bindAddress } from '../address.js';
 import { createAreaChart } from '../charts/area.js';
 import { legend } from '../charts/common.js';
 import { createDonut } from '../charts/donut.js';
@@ -171,6 +172,8 @@ function skeletonView() {
 }
 
 export function mount(root, ctx) {
+  // The overview's whole view is the date range: an address that names one sets it, and the address always names the one in use.
+  const address = bindAddress(ctx, { range: true, read: () => ({}), write: () => ({}) });
   const loader = createLoader(ctx.signal);
   const charts = [];
   let loaded = false;
@@ -261,5 +264,10 @@ export function mount(root, ctx) {
   state.subscribe('range', () => load(), { signal: ctx.signal });
   ctx.onDataChanged(() => load({ quiet: true }));
   void load();
-  return { unmount: destroyCharts };
+  return {
+    update(route) {
+      address.sync(route);
+    },
+    unmount: destroyCharts,
+  };
 }

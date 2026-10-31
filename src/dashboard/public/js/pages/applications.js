@@ -2,6 +2,7 @@
 // sorting and paging, and the detail panel that opens over it at #/applications/<id>.
 
 import { api, createLoader, queryOf, saveAnnotation } from '../api.js';
+import { bindAddress, listOfQuery } from '../address.js';
 import { openApplicationPanel } from '../components/application-detail.js';
 import { chip, matchBar, monogram, sourceDots, stageLabel, stageTone, statusChip } from '../components/chip.js';
 import { button, iconButton, optionRow, selectControl } from '../components/controls.js';
@@ -14,7 +15,7 @@ import { toast } from '../components/toast.js';
 import { clear, el, icon, isTypingTarget, keepFocus, srOnly } from '../dom.js';
 import { dayKey, daysBetween, exactTime, formatDay, NO_VALUE, number, plural, relativeDay, relativeTime } from '../format.js';
 import { detailHref } from '../router.js';
-import { DEFAULT_KINDS, defaultApplications, KINDS, OPTIONAL_COLUMNS, rangeLabel, rangeParams, state } from '../state.js';
+import { DEFAULT_KINDS, defaultApplications, KINDS, OPTIONAL_COLUMNS, PAGE_SIZES, rangeLabel, rangeParams, SORT_KEYS, state } from '../state.js';
 
 const STAGES = ['applied', 'viewed', 'shortlisted', 'interview', 'offer', 'rejected', 'withdrawn'];
 const KIND_LABELS = { application: 'Applied by the tool', unknown: 'Unknown outcome', naukri_only: 'Naukri only', skipped: 'Skipped', failed: 'Failed' };
@@ -126,32 +127,76 @@ function clearedFilters() {
   return { kinds, stages, statuses, companies, runs, sources, matchMin, questions, starred, followUp };
 }
 
+// ---------------------------------------------------------------------------------------------------------------- the address
+
+const ADDRESS_KEYS = ['search', 'kind', 'stage', 'status', 'company', 'run', 'source', 'matchMin', 'questions', 'starred', 'followUp', 'sort', 'dir', 'page', 'pageSize', 'range'];
+const ANSWER_SOURCES = ['ai', 'rule', 'cache', 'human'];
+const yesNoOf = (value) => (value === 'yes' || value === 'no' ? value : null);
+const unique = (values) => [...new Set(values.filter((value) => value !== '' && value.length <= 200))].slice(0, 100);
+
 /**
- * A link such as #/applications?followUp=due&range=all sets the filters it names (and clears the rest) and is then taken out of
- * the address. Returns whether the address carried any.
+ * The view an address names, as the keys of a link give it (#/applications?followUp=due&range=all): the filters it names, and no
+ * others, are set. An address with none of the keys names no view, so the remembered one stands. The sort and the page size are
+ * the person's own habits: a page that is opening and a link that does not name them leaves them as they were; Back and Forward
+ * go to the view the entry had, so there they are the defaults when the entry does not name them.
  */
-function consumeQuery(query, router) {
-  const keys = ['search', 'kind', 'stage', 'status', 'company', 'run', 'source', 'matchMin', 'questions', 'starred', 'followUp', 'range'];
-  if (!keys.some((key) => query.has(key))) return false;
-  const list = (name) => query.getAll(name).flatMap((value) => value.split(',')).filter(Boolean);
-  const next = clearedFilters();
-  if (query.has('kind')) next.kinds = list('kind').filter((kind) => KINDS.includes(kind));
-  if (next.kinds.length === 0) next.kinds = [...DEFAULT_KINDS];
-  next.stages = list('stage');
-  next.sources = list('source');
-  next.runs = list('run');
-  next.statuses = query.getAll('status').filter(Boolean);
-  next.companies = query.getAll('company').filter(Boolean);
-  next.matchMin = Number(query.get('matchMin')) || 0;
-  next.questions = query.get('questions');
-  next.starred = query.get('starred');
-  next.followUp = query.get('followUp');
-  state.patch('applications', next);
-  state.set('search', query.get('search') ?? '');
-  state.set('page', 1);
-  if (['7d', '30d', '90d', 'all'].includes(query.get('range'))) state.set('range', { preset: query.get('range'), from: null, to: null });
-  router.replaceQuery({});
-  return true;
+function readAddress(query, current, initial) {
+  if (!ADDRESS_KEYS.some((key) => query.has(key))) return current;
+  const habits = initial ? current : { sort: 'appliedAt', dir: 'desc', pageSize: 50 };
+  const list = (name) => listOfQuery(query, name);
+  const kinds = list('kind').filter((kind) => KINDS.includes(kind));
+  const named = SORT_KEYS.includes(query.get('sort'));
+  const sort = named ? query.get('sort') : habits.sort;
+  const dir = ['asc', 'desc'].includes(query.get('dir')) ? query.get('dir') : named ? DEFAULT_DIR[sort] : habits.dir;
+  const page = Number(query.get('page'));
+  const size = Number(query.get('pageSize'));
+  const match = Number(query.get('matchMin'));
+  return {
+    search: (query.get('search') ?? '').trim().slice(0, 200),
+    kinds: kinds.length > 0 ? [...new Set(kinds)] : [...DEFAULT_KINDS],
+    stages: unique(list('stage')),
+    statuses: unique(query.getAll('status')),
+    companies: unique(query.getAll('company')),
+    runs: unique(list('run')),
+    sources: unique(list('source')).filter((source) => ANSWER_SOURCES.includes(source)),
+    matchMin: Number.isFinite(match) ? Math.min(100, Math.max(0, Math.round(match))) : 0,
+    questions: yesNoOf(query.get('questions')),
+    starred: yesNoOf(query.get('starred')),
+    followUp: query.get('followUp') === 'due' ? 'due' : null,
+    sort,
+    dir,
+    page: Number.isInteger(page) && page >= 1 ? page : 1,
+    pageSize: PAGE_SIZES.includes(size) ? size : habits.pageSize,
+  };
+}
+
+/** The keys of the address for a view: only what differs from the table as it opens. The sort and its direction go together. */
+function writeAddress(view) {
+  const sorted = view.sort !== 'appliedAt' || view.dir !== 'desc';
+  return {
+    search: view.search || undefined,
+    kind: sameKinds(view.kinds) ? undefined : view.kinds,
+    stage: view.stages,
+    status: view.statuses,
+    company: view.companies,
+    run: view.runs,
+    source: view.sources,
+    matchMin: view.matchMin > 0 ? view.matchMin : undefined,
+    questions: view.questions ?? undefined,
+    starred: view.starred ?? undefined,
+    followUp: view.followUp ?? undefined,
+    sort: sorted ? view.sort : undefined,
+    dir: sorted ? view.dir : undefined,
+    page: view.page > 1 ? view.page : undefined,
+    pageSize: view.pageSize === 50 ? undefined : view.pageSize,
+  };
+}
+
+/** The view the table has now, from what the person chose. */
+function viewOfState() {
+  const filters = state.get('applications');
+  const { kinds, stages, statuses, companies, runs, sources, matchMin, questions, starred, followUp, sort, dir, pageSize } = filters;
+  return { search: state.get('search'), kinds, stages, statuses, companies, runs, sources, matchMin, questions, starred, followUp, sort, dir, page: state.get('page'), pageSize };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the page
@@ -174,6 +219,45 @@ export function mount(root, ctx) {
   let runs = null;
   let panel = null;
   let closingFromRoute = false;
+  let applying = false;
+  let addressQueued = false;
+
+  // The table's view is in the address: what the person chooses is written to it, and Back, Forward, and a link read from it.
+  const address = bindAddress(ctx, {
+    range: true,
+    active: () => !ctx.route.params.id,
+    read: (query, initial) => readAddress(query, viewOfState(), initial),
+    write: writeAddress,
+    onView: (view, source) => {
+      if (source === 'address') applyView(view);
+    },
+  });
+
+  /** Sets what the person chose from a view the address named. */
+  function applyView(view) {
+    applying = true;
+    try {
+      const { kinds, stages, statuses, companies, runs: runIds, sources, matchMin, questions, starred, followUp, sort, dir, pageSize } = view;
+      state.patch('applications', { kinds, stages, statuses, companies, runs: runIds, sources, matchMin, questions, starred, followUp, sort, dir, pageSize });
+      state.set('search', view.search);
+      state.set('page', view.page);
+    } finally {
+      applying = false;
+    }
+  }
+
+  /** Writes the address once for a run of changes (a filter and the page that goes back to 1 are two). A change of the search alone replaces the entry. */
+  function syncAddress() {
+    if (addressQueued) return;
+    addressQueued = true;
+    queueMicrotask(() => {
+      addressQueued = false;
+      if (applying || signal.aborted || ctx.route.params.id) return;
+      const next = viewOfState();
+      const onlySearch = JSON.stringify({ ...next, search: '' }) === JSON.stringify({ ...address.view, search: '' });
+      address.set(next, { replace: onlySearch });
+    });
+  }
 
   const setFilters = (patch) => {
     state.patch('applications', patch);
@@ -681,7 +765,10 @@ export function mount(root, ctx) {
     ]),
   );
 
-  consumeQuery(ctx.route.query, router);
+  state.subscribe('applications', syncAddress, { signal });
+  state.subscribe('search', syncAddress, { signal });
+  state.subscribe('page', syncAddress, { signal });
+  applyView(address.view);
   applyTableState();
   api.get('/api/runs', undefined, { signal }).then((list) => { runs = list; }).catch(() => {});
   void load();
@@ -689,7 +776,8 @@ export function mount(root, ctx) {
 
   return {
     update(route) {
-      if (consumeQuery(route.query, router)) return;
+      // Syncing also puts the address of the list as it should read, which is what a panel that has closed to the bare one needs.
+      address.sync(route);
       syncRoute(route);
     },
     unmount() {

@@ -33,31 +33,44 @@ export function listOfQuery(query, name) {
 }
 
 /**
- * Binds a page's view to the address. `read(query)` returns the whole view from a query (a default for every key that is not
- * there); `write(view)` returns the keys that differ from the default, as an object for `hrefFor`. `onView(view, source)` is
+ * Binds a page's view to the address. `read(query, initial)` returns the whole view from a query (a default for every key that is
+ * not there; `initial` is true when the page is opening, false when Back, Forward, or an edit changed the address of a page that
+ * is open); `write(view)` returns the keys that differ from the default, as an object for `hrefFor`. `onView(view, source)` is
  * called after the view changed, with source `user` (by `set`) or `address` (Back, Forward, or an edited address). With `range`,
- * the page takes the date range: an address that names one sets it, and the range is written with the view.
+ * the page takes the date range: an address that names one sets it, and the range is written with the view. `active()`, when
+ * given, says whether the address belongs to the view now; while it does not, nothing is written.
  *
  * Returns `{ view, set(patch, { replace }), adopt(patch), sync(route), refresh() }`. `set` changes the view, writes the address
  * (a new history entry unless `replace`), and calls `onView`; `adopt` changes the view and nothing else; `sync(route)` is for the
  * page's `update(route)`; `refresh()` writes the address as it should be (the range changed, or the page just opened).
  */
-export function bindAddress(ctx, { read, write, onView, range = false }) {
+export function bindAddress(ctx, { read, write, onView, range = false, active }) {
   const { router, signal } = ctx;
   const segments = () => ctx.route.segments;
   const queryOf = (view) => (range ? { ...write(view), ...rangeQuery() } : write(view));
-  const readView = (query) => {
+  // Setting the range from an address must not make the page write its old view over that address, so the change is not heard here.
+  let reading = false;
+  const readView = (query, initial) => {
     if (range) {
       const named = rangeOfQuery(query);
-      if (named !== null) state.set('range', named);
+      if (named !== null) {
+        reading = true;
+        try {
+          state.set('range', named);
+        } finally {
+          reading = false;
+        }
+      }
     }
-    return read(query);
+    return read(query, initial);
   };
   const same = (a, b) => JSON.stringify(write(a)) === JSON.stringify(write(b));
 
-  let view = readView(ctx.route.query);
+  let view = readView(ctx.route.query, true);
 
   function commit(replace) {
+    // A page whose address is another route's for a while (the detail panel at #/applications/<id>) leaves it alone.
+    if (active && !active()) return;
     const query = queryOf(view);
     if (hrefFor(segments(), query) === window.location.hash) return;
     if (replace) router.replaceQuery(query);
@@ -80,18 +93,22 @@ export function bindAddress(ctx, { read, write, onView, range = false }) {
       view = { ...view, ...patch };
     },
     sync(route) {
-      const next = readView(route.query);
-      if (same(next, view)) return false;
-      view = next;
-      onView?.(view, 'address');
-      return true;
+      const next = readView(route.query, false);
+      const changed = !same(next, view);
+      if (changed) {
+        view = next;
+        onView?.(view, 'address');
+      }
+      // The address is put as it should read: a range or a value that was not one is dropped from it.
+      commit(true);
+      return changed;
     },
     refresh() {
       commit(true);
     },
   };
 
-  if (range) state.subscribe('range', () => address.refresh(), { signal });
+  if (range) state.subscribe('range', () => reading || address.refresh(), { signal });
   commit(true);
   return address;
 }
