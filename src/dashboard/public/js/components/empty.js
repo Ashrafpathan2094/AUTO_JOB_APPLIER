@@ -37,8 +37,3 @@ export function errorCard({ title = 'Could not load this', message, onRetry } = 
     ]),
   ]);
 }
-
-/** The stand-in for a page that has not been built yet. */
-export function comingNext(title, text) {
-  return el('div', { class: 'card' }, emptyState({ icon: 'info', title: `${title}: coming next`, text }));
-}

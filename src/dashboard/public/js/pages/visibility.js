@@ -109,12 +109,15 @@ function barsCard({ title, id, points, name, summary, caption, charts }) {
   const host = el('div');
   const body = points.length > 0 ? host : muted('Naukri sent no figures for this window.');
   const node = card(title, { id, caption, body });
-  return { node, draw: () => {
-    if (points.length === 0) return;
-    const chart = createBarChart(host, { height: CHART_HEIGHT });
-    chart.update({ points: points.map((point) => ({ label: point.label, title: point.label, value: point.count })), name, summary });
-    charts.push(chart);
-  } };
+  return {
+    node,
+    draw: () => {
+      if (points.length === 0) return;
+      const chart = createBarChart(host, { height: CHART_HEIGHT });
+      chart.update({ points: points.map((point) => ({ label: point.label, title: point.label, value: point.count })), name, summary });
+      charts.push(chart);
+    },
+  };
 }
 
 function matchCards(score, charts) {
@@ -160,7 +163,7 @@ function keywordsCard({ latest, missingKeywords, profileSkills }, { showAll, tog
     let word;
     if (index >= TOP_KEYWORDS) word = chip(entry.keyword, { title: 'Only the ' + TOP_KEYWORDS + ' most searched words are checked against your profile' });
     else if (missing.has(entry.keyword)) word = chip(entry.keyword, { tone: 'warn', iconName: 'warning', title: 'not in your profile' });
-    else word = chip(entry.keyword, { tone: 'ok', iconName: 'check', title: 'In your profile' });
+    else word = chip(entry.keyword, { tone: 'ok', iconName: 'check', title: 'in your profile' });
     return { label: word, fraction: entry.count / most, display: number(entry.count) };
   });
   const body =
