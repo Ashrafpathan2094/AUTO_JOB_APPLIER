@@ -290,6 +290,9 @@ export async function fillAnswer(page: Page, read: DrawerRead, answer: Answer): 
   }
 }
 
+/** How long to give the footer's send control to lose its `disabled` class after an option is ticked. */
+const SEND_ENABLE_TIMEOUT_MS = 2000;
+
 export async function submitAnswer(page: Page): Promise<void> {
   const root = drawer(page);
   const save = firstVisible(root.locator(SELECTORS.saveButton));
@@ -297,6 +300,12 @@ export async function submitAnswer(page: Page): Promise<void> {
     await save.click();
     return;
   }
+  // A checkbox group leaves the send control disabled until a box is ticked; the class goes a moment after the click.
+  await root
+    .locator(SELECTORS.sendDisabled)
+    .first()
+    .waitFor({ state: 'detached', timeout: SEND_ENABLE_TIMEOUT_MS })
+    .catch(() => {});
   const send = firstVisible(root.locator(SELECTORS.sendButton));
   if (await visible(send)) {
     await send.click();
@@ -350,9 +359,11 @@ async function waitForDrawer(page: Page, timeoutMs: number): Promise<'success' |
 
 type QuestionWait = { kind: 'question'; read: DrawerRead } | { kind: 'success' } | { kind: 'closed' } | { kind: 'timeout' };
 
-/** One line for the debug log: the read's type, text, and options. */
-/** Widget kinds that live applications have proven (2026-10-30). The drawer is saved to disk when another kind is met. */
-const PROVEN_WIDGETS: ReadonlySet<Widget> = new Set<Widget>(['radio', 'text']);
+/**
+ * Widget kinds that live applications have proven: radio and text on 2026-10-30, checkbox on 2026-10-31 (three multi-select
+ * questions of one application read, ticked, and sent). The drawer is saved to disk when another kind is met.
+ */
+const PROVEN_WIDGETS: ReadonlySet<Widget> = new Set<Widget>(['radio', 'text', 'checkbox']);
 
 /**
  * Saves the drawer's HTML when its question uses a widget kind not yet proven live, so the real markup can be studied and

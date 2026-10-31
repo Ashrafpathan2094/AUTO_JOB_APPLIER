@@ -135,18 +135,22 @@ export const SELECTORS = {
 
   // Chatbot questionnaire drawer. Confirmed on a live application on 2026-10-30: the drawer mounts after Apply, its bot
   // messages, single-choice radio options, and number boxes were read and filled, and Send advanced the form. Checkbox
-  // groups, dropdowns, and date widgets are still hypotheses. Everything below `drawer` is
-  // resolved from the drawer element with locator(), which never counts the drawer itself as an ancestor, so none of these
-  // may start with an ancestor of the drawer.
+  // groups confirmed from two live drawers on 2026-10-31: a `.multiselectcheckboxes` block holds `.multicheckboxes-container`
+  // with `input.mcc__checkbox[data-index]` and `label.mcc__label` pairs, the text box stays hidden (`d-none`), and the
+  // footer's `div.send` carries the class `disabled` until a box is ticked, after which `.sendMsg` sends. Dropdowns and
+  // date widgets are still hypotheses. Everything below `drawer` is resolved from the drawer element with locator(), which
+  // never counts the drawer itself as an ancestor, so none of these may start with an ancestor of the drawer.
   drawer: '[class*="chatbot_Drawer"]',
   botMessage: '[class*="botMsg"], .botMsg',
   radioOption: '[class*="radio-btn-container"] label',
-  checkboxOption: '[class*="checkbox-btn-container"] label',
+  checkboxOption: '.multicheckboxes-container label.mcc__label, [class*="checkbox-btn-container"] label',
   dropdown: 'select, [class*="ssc__dropdown"]',
   dropdownOption: '[class*="dropdown-option"], [class*="ssc__option"]',
   textInput: 'div.textArea[contenteditable="true"], [contenteditable="true"]',
   datePicker: 'input[type="date"], [class*="datepicker"] input',
   sendButton: '.sendMsg, [class*="sendMsg"]',
+  /** The footer's send control while nothing is chosen yet; it loses `disabled` once an option is ticked (confirmed 2026-10-31). */
+  sendDisabled: '.send.disabled',
   saveButton: '[class*="save"]',
 } as const;
 
