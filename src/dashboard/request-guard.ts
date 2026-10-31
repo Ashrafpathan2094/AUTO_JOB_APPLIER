@@ -22,7 +22,7 @@ const MAX_QUERY_LENGTH = 200;
 const MAX_LIST_VALUES = 100;
 const MAX_PAGE = 1_000_000;
 
-const ANSWER_SOURCES: readonly AnswerSource[] = ['ai', 'rule', 'cache', 'human'];
+const ANSWER_SOURCES: readonly AnswerSource[] = ['ai', 'rule', 'cache', 'human', 'guess'];
 
 /** A value cut to the longest one a filter takes, by characters rather than code units. */
 const capped = (value: string): string => Array.from(value.trim()).slice(0, MAX_QUERY_LENGTH).join('');

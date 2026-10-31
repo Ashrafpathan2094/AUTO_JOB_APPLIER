@@ -27,6 +27,8 @@ function describeSource(answer: Answer): string {
       return 'an answer saved from an earlier run';
     case 'human':
       return 'you';
+    case 'guess':
+      return 'a guess, since no rule, saved answer, or AI could answer it';
     case 'ai': {
       const model = answer.model ? ` (${answer.model})` : '';
       const confidence = answer.confidence === undefined ? '' : `, confidence ${answer.confidence}`;

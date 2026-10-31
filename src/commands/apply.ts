@@ -5,6 +5,7 @@ import { ProviderStateStore } from '../ai/provider-state';
 import { AiAnswerer, type ChainLike } from '../answering/ai-answerer';
 import { AnswerService } from '../answering/answer-service';
 import { CacheAnswerer } from '../answering/cache-answerer';
+import { GuessAnswerer } from '../answering/guess-answerer';
 import { HumanAnswerer } from '../answering/human-answerer';
 import { RuleAnswerer } from '../answering/rule-answerer';
 import type { Answerer } from '../answering/types';
@@ -41,8 +42,9 @@ export function buildAnswerer(service: QuestionAnswerer, cache: Pick<CacheAnswer
 }
 
 /**
- * The answer tiers in the order they are tried: the profile rules, the answer cache, the AI providers, then the person at
- * the terminal. With no AI providers the AI tier is left out altogether, so no question waits on a chain that cannot answer.
+ * The answer tiers in the order they are tried: the profile rules, the answer cache, the AI providers, then a guess
+ * (GUESS_UNKNOWN_ANSWERS, the default) or the person at the terminal. With no AI providers the AI tier is left out
+ * altogether, so no question waits on a chain that cannot answer.
  */
 export function buildAnswerTiers(deps: {
   config: Config;
@@ -59,9 +61,16 @@ export function buildAnswerTiers(deps: {
   if (config.ai.providers.length > 0) {
     tiers.push(new AiAnswerer(chain, renderProfileForPrompt(profile), config.ai.minConfidence, log));
   } else {
-    log.info('AI answers are off (AI_PROVIDERS=none): questions are answered from the profile rules and the answer cache, and anything else is left to you.');
+    log.info(
+      `AI answers are off (AI_PROVIDERS=none): questions are answered from the profile rules and the answer cache, and anything else is ${config.run.guessUnknownAnswers ? 'guessed' : 'left to you'}.`,
+    );
   }
-  tiers.push(new HumanAnswerer(prompt, config.run.pauseOnUnknownQuestion, out));
+  if (config.run.guessUnknownAnswers) {
+    log.info('a question nothing else can answer gets a guess: a random option, or "Yes" in a text box (GUESS_UNKNOWN_ANSWERS=false asks you instead)');
+    tiers.push(new GuessAnswerer(profile.experience.totalYears));
+  } else {
+    tiers.push(new HumanAnswerer(prompt, config.run.pauseOnUnknownQuestion, out));
+  }
   return tiers;
 }
 

@@ -31,7 +31,7 @@ AI is optional. The tool tries your profile and your saved answers first, and as
   ```
 
   Groq's limits page, console.groq.com/settings/limits, lists the models your account can use. Set `AI_GROQ_MODEL` to one of them.
-- To run without AI, set `AI_PROVIDERS=none`. Each question that your profile and saved answers cannot settle then goes to the terminal prompt, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default).
+- To run without AI, set `AI_PROVIDERS=none`. Each question that your profile and saved answers cannot settle then gets a guess, as described under During a run, or goes to the terminal prompt when `GUESS_UNKNOWN_ANSWERS=false`.
 - A provider name the tool does not know also needs `AI_<NAME>_BASE_URL`, the provider's API address.
 - `AI_MAX_TOKENS` (default 1024) limits how long one AI reply can be, counted in tokens, which are small pieces of text. Some models think before they answer, and the thinking counts toward the limit. If `npm run test-ai` reports that a reply was cut off before any answer, raise it.
 - Model names change, and a provider may offer your account only some of its models. The names below are the ones in `.env.example`. Confirm a name on the provider's own page before you use it.
@@ -77,9 +77,10 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 
 ## During a run
 
-- If your profile, your saved answers, and the AI providers cannot answer a question, the terminal asks you, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default). Type an option number or text. Type `s` to skip this job, or `q` to stop after this job.
-- With `PAUSE_ON_UNKNOWN_QUESTION=false`, a job with a question nothing can answer is marked failed instead of asking you.
-- Each answered question prints one line saying what was answered and where the answer came from: a profile rule, an answer saved from an earlier run (the same question wording, type, and options), an AI provider with its model and confidence, or you. With `LOG_LEVEL=debug` the log also shows the question part of the prompt sent to the AI and the raw reply; your profile is never printed.
+- If your profile, your saved answers, and the AI providers cannot answer a question, the tool guesses, so a run never stops to wait for you. This is `GUESS_UNKNOWN_ANSWERS=true`, the default. A choice question gets one option picked at random. A text box gets "Yes". A box that asks for a number gets your total years of experience from your profile, unless the question is a yes-or-no question, which gets "Yes". A date box gets today's date.
+- A guessed answer is marked Guess on the dashboard, and its question is listed on the Answers page under Needs a rule, so you can write the answer you want as a rule. A later run never reuses a guess: it asks the AI again first.
+- To be asked in the terminal instead, set `GUESS_UNKNOWN_ANSWERS=false`. The terminal then asks you, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default). Type an option number or text. Type `s` to skip this job, or `q` to stop after this job. With both set to false, a job with a question nothing can answer is marked failed.
+- Each answered question prints one line saying what was answered and where the answer came from: a profile rule, an answer saved from an earlier run (the same question wording, type, and options), an AI provider with its model and confidence, a guess, or you. With `LOG_LEVEL=debug` the log also shows the question part of the prompt sent to the AI and the raw reply; your profile is never printed.
 - Ctrl+C finishes the current job, writes its record, and exits.
 - A live run ends with a sync (see `npm run sync`) while the browser is still open, so the window stays open a few seconds longer. A dry run, a run you stop with Ctrl+C, a run that ends with an error, and `SYNC_AFTER_RUN=false` skip it. If the sync fails, your applications are already recorded. The log says the sync failed, and you can run `npm run sync` again.
 - A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.
@@ -158,9 +159,9 @@ One row for each company you applied to. It shows the number of applications, ho
 
 ### Answers
 
-Every question the tool was asked, grouped by its wording. Each group shows how often the question was asked, the answers given and how often, and who answered: your rules, answers saved from earlier runs, an AI provider, or you at the terminal. Each group also has a suggested rule with a Copy button. Paste the rule under `defaultAnswers` in `profile/profile.yaml`, after the rules already there and lined up with them. Rules are checked in order, and the first match wins. The suggested answer is the one given most often that you have not flagged, so read it before you paste it.
+Every question the tool was asked, grouped by its wording. Each group shows how often the question was asked, the answers given and how often, and who answered: your rules, answers saved from earlier runs, an AI provider, a guess, or you at the terminal. Each group also has a suggested rule with a Copy button. Paste the rule under `defaultAnswers` in `profile/profile.yaml`, after the rules already there and lined up with them. Rules are checked in order, and the first match wins. The suggested answer is the one given most often that you have not flagged and that was not a guess, so read it before you paste it.
 
-If no answer can be pasted as it is, the box gives only the `match:` line and leaves `answer:` for you to write. That happens, for example, when none was given, when every answer is flagged, or when the answer holds an email address or a phone number. Questions that need a rule come first, under Needs a rule. They are questions that stopped an application and were never answered, and questions whose every answer you flagged. Email addresses and phone numbers in answers show as `[email]` and `[phone]`. The date range does not apply here.
+If no answer can be pasted as it is, the box gives only the `match:` line and leaves `answer:` for you to write. That happens, for example, when none was given, when every answer is flagged, or when the answer holds an email address or a phone number. Questions that need a rule come first, under Needs a rule. They are questions the tool had to guess, questions that stopped an application, and questions whose every answer you flagged, as long as nothing has answered them since. Email addresses and phone numbers in answers show as `[email]` and `[phone]`. The date range does not apply here.
 
 ### Runs
 

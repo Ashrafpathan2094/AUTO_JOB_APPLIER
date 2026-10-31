@@ -110,6 +110,7 @@ function settingsCard(config) {
     fact('Dry run', config.dryRun ? 'Yes: nothing is submitted' : 'No'),
     fact('Browser window', config.headless ? 'Hidden' : 'Visible'),
     fact('Sync after each run', yesNo(config.syncAfterRun)),
+    fact('Questions nothing can answer', config.guessUnknownAnswers ? 'Guessed' : config.pauseOnUnknownQuestion ? 'Asked in the terminal' : 'The job is marked failed'),
     fact('AI providers', words(config.providers, 'none')),
   ]);
   return card('Settings in use', { id: 'health-settings', aside: 'Keys and logins are never shown', body });

@@ -40,6 +40,8 @@ export function dashboardSettings(config: Config, env: NodeJS.ProcessEnv = proce
     dryRun: config.run.dryRun,
     headless: config.run.headless,
     syncAfterRun: config.run.syncAfterRun,
+    guessUnknownAnswers: config.run.guessUnknownAnswers,
+    pauseOnUnknownQuestion: config.run.pauseOnUnknownQuestion,
     providers: listConfiguredProviders(env),
   };
 }

@@ -83,7 +83,7 @@ function cleanApplications(value) {
     statuses: textList(input.statuses),
     companies: textList(input.companies),
     runs: textList(input.runs),
-    sources: textList(input.sources, ['ai', 'rule', 'cache', 'human']),
+    sources: textList(input.sources, ['ai', 'rule', 'cache', 'human', 'guess']),
     matchMin: Number.isFinite(match) ? Math.min(100, Math.max(0, Math.round(match))) : 0,
     questions: oneOf(input.questions, ['yes', 'no'], null),
     starred: oneOf(input.starred, ['yes', 'no'], null),

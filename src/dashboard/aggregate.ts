@@ -404,7 +404,7 @@ function rowJob(job: Partial<ApplicationRecord['job']> | undefined, fallbackLogo
 }
 
 function countSources(answers: readonly QaRecord[]): Record<AnswerSource, number> {
-  const sources: Record<AnswerSource, number> = { ai: 0, rule: 0, cache: 0, human: 0 };
+  const sources: Record<AnswerSource, number> = { ai: 0, rule: 0, cache: 0, human: 0, guess: 0 };
   for (const { answer } of answers) if (Object.hasOwn(sources, answer.source)) sources[answer.source] += 1;
   return sources;
 }
@@ -1474,7 +1474,10 @@ export interface AnswerGroup {
   sources: Record<AnswerSource, number>;
   avgConfidence: number | null;
   flaggedWrong: number;
-  /** Nothing usable answers the question yet: it stopped an application and was not answered since, or every answer was flagged. */
+  /**
+   * Nothing usable answers the question yet: it stopped an application, or was last guessed, and was not answered since, or
+   * every answer was flagged.
+   */
   needsRule: boolean;
   /**
    * Two lines for `defaultAnswers` in the profile: a match line, a single-quoted string that holds the pattern as it is, and the
@@ -1631,6 +1634,8 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
     ruleText: string | null;
     count: number;
     flagged: number;
+    /** How many of the answers with this text came from a source other than a guess. */
+    answered: number;
   }
   interface Acc {
     key: string;
@@ -1647,6 +1652,8 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
     confidences: number[];
     lastAnswered: number;
     lastBlocked: number;
+    /** When the question was last guessed; a guess is not an answer, so it never moves `lastAnswered`. */
+    lastGuessed: number;
     applications: Map<string, number>;
   }
   const groups = new Map<string, Acc>();
@@ -1664,10 +1671,11 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
       blocked: 0,
       flagged: 0,
       labels: new Map(),
-      sources: { ai: 0, rule: 0, cache: 0, human: 0 },
+      sources: { ai: 0, rule: 0, cache: 0, human: 0, guess: 0 },
       confidences: [],
       lastAnswered: Number.NEGATIVE_INFINITY,
       lastBlocked: Number.NEGATIVE_INFINITY,
+      lastGuessed: Number.NEGATIVE_INFINITY,
       applications: new Map(),
     };
     groups.set(key, created);
@@ -1691,7 +1699,9 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
     const group = groupFor(record.question.key, record.question.text, String(record.question.type ?? 'text'), options.length > 0 ? options : null);
     const when = touch(group, record.at, record.question.text, String(record.question.type ?? 'text'), options.length > 0 ? options : null);
     group.asked += 1;
-    group.lastAnswered = Math.max(group.lastAnswered, when);
+    const guessed = record.answer.source === 'guess';
+    if (guessed) group.lastGuessed = Math.max(group.lastGuessed, when);
+    else group.lastAnswered = Math.max(group.lastAnswered, when);
     if (Object.hasOwn(group.sources, record.answer.source)) group.sources[record.answer.source as AnswerSource] += 1;
     if (typeof record.answer.confidence === 'number' && Number.isFinite(record.answer.confidence)) group.confidences.push(record.answer.confidence);
     const flagged = dataset.flagged.has(flaggedAnswerKey(record.applicationId, record.question.key));
@@ -1699,8 +1709,9 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
     // Answers are told apart by what they say in full, not by the cut line that is shown.
     const raw = rawAnswer(record);
     const labelKey = normalizeText(raw);
-    const entry = group.labels.get(labelKey) ?? { label: answerLabel(raw), ruleText: ruleAnswer(record, raw), count: 0, flagged: 0 };
+    const entry = group.labels.get(labelKey) ?? { label: answerLabel(raw), ruleText: ruleAnswer(record, raw), count: 0, flagged: 0, answered: 0 };
     entry.count += 1;
+    if (!guessed) entry.answered += 1;
     if (flagged) entry.flagged += 1;
     group.labels.set(labelKey, entry);
     group.applications.set(record.applicationId, Math.max(group.applications.get(record.applicationId) ?? Number.NEGATIVE_INFINITY, when));
@@ -1729,10 +1740,12 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
     const options = group.options === null ? null : group.options.map(redactContacts);
     const labels = [...group.labels.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
     // A flagged answer is never suggested, nor is one that says the same as a flagged one: the bot's cache refuses both.
+    // A guess is never suggested either: only an answer some source gave counts.
     const usable = labels.filter((label) => label.label !== '');
-    const best = usable.find((label) => label.flagged === 0);
+    const best = usable.find((label) => label.flagged === 0 && label.answered > 0);
     const allFlagged = usable.length > 0 && usable.every((label) => label.flagged > 0);
-    const needsRule = allFlagged || (group.blocked > 0 && group.lastBlocked >= group.lastAnswered);
+    const guessedSince = group.lastGuessed !== Number.NEGATIVE_INFINITY && group.lastGuessed >= group.lastAnswered;
+    const needsRule = allFlagged || (group.blocked > 0 && group.lastBlocked >= group.lastAnswered) || guessedSince;
     const applications = [...group.applications.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([id]) => ({ id, ...(titles.get(id) ?? { title: 'Unknown job', company: '' }) }));

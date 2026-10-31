@@ -31,6 +31,9 @@ export interface DashboardSettings {
   dryRun: boolean;
   headless: boolean;
   syncAfterRun: boolean;
+  /** Whether a question nothing else can answer is guessed, asked at the terminal, or fails the job. */
+  guessUnknownAnswers: boolean;
+  pauseOnUnknownQuestion: boolean;
   /** The AI providers in use, by name and model. */
   providers: Array<{ name: string; model: string | null }>;
 }

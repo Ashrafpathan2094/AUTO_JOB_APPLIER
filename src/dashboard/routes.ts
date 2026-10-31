@@ -197,7 +197,7 @@ const CSV_HEADER = [
 ] as const;
 
 function csvRow(row: Row): CsvCell[] {
-  const sources = (['ai', 'rule', 'cache', 'human'] as const).filter((source) => row.sources[source] > 0).map((source) => `${source} ${row.sources[source]}`);
+  const sources = (['ai', 'rule', 'cache', 'human', 'guess'] as const).filter((source) => row.sources[source] > 0).map((source) => `${source} ${row.sources[source]}`);
   return [
     row.id,
     row.title,

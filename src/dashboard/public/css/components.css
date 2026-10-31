@@ -1293,6 +1293,10 @@ input[type="radio"] {
   background: var(--warn);
 }
 
+.dot--guess {
+  background: var(--danger);
+}
+
 .due--overdue {
   color: var(--danger-text);
 }

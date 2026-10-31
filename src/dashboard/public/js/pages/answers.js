@@ -14,7 +14,7 @@ import { toast } from '../components/toast.js';
 import { el, icon, keepFocus } from '../dom.js';
 import { exactTime, humanize, parseTime, percent, plural, relativeTime } from '../format.js';
 
-const SOURCES = ['ai', 'rule', 'cache', 'human'];
+const SOURCES = ['ai', 'rule', 'cache', 'human', 'guess'];
 const TYPE_LABELS = { single: 'Single choice', multi: 'Multiple choice', select: 'Dropdown', text: 'Text', number: 'Number', date: 'Date' };
 const SHOWN_ANSWERS = 6;
 const SHOWN_APPLICATIONS = 6;
@@ -28,6 +28,7 @@ export const FILTERS = [
   { key: 'ai', label: 'Answered by AI', test: (group) => group.sources.ai > 0 },
   { key: 'rules', label: 'Answered by rules', test: (group) => group.sources.rule > 0 },
   { key: 'you', label: 'Answered by you', test: (group) => group.sources.human > 0 },
+  { key: 'guessed', label: 'Guessed', test: (group) => (group.sources.guess ?? 0) > 0 },
   { key: 'flagged', label: 'Flagged', test: (group) => group.flaggedWrong > 0 },
 ];
 
@@ -78,6 +79,7 @@ const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text 
 function whyItNeedsARule(group) {
   const reasons = [];
   if (group.blocked > 0) reasons.push('The tool stopped at this question in ' + plural(group.blocked, 'application') + ' and nothing has answered it since.');
+  if ((group.sources.guess ?? 0) > 0) reasons.push('Nothing could answer this question, so the tool guessed ' + plural(group.sources.guess, 'time') + '.');
   if (group.flaggedWrong > 0 && group.answers.length > 0 && group.answers.every((answer) => answer.flagged > 0)) reasons.push('Every answer given was flagged as wrong, so none can be reused.');
   return reasons.join(' ') || 'No answer can be reused for this question yet.';
 }
@@ -85,6 +87,7 @@ function whyItNeedsARule(group) {
 function heading(group) {
   const parts = ['asked ' + plural(group.timesAsked, 'time') + ' across ' + plural(group.applicationCount, 'application')];
   if (group.blocked > 0) parts.push('stopped ' + plural(group.blocked, 'application'));
+  if ((group.sources.guess ?? 0) > 0) parts.push('guessed ' + plural(group.sources.guess, 'time'));
   if (group.lastAskedAt) parts.push('last asked ' + relativeTime(group.lastAskedAt));
   const options = group.options ?? [];
   const optionText = options.length === 0 ? null : 'Options: ' + options.slice(0, SHOWN_OPTIONS).join(', ') + (options.length > SHOWN_OPTIONS ? ' and ' + (options.length - SHOWN_OPTIONS) + ' more' : '');

@@ -60,7 +60,8 @@ export interface Question {
   dateFormat?: string;
 }
 
-export type AnswerSource = 'rule' | 'cache' | 'ai' | 'human';
+/** Where an answer came from. `guess` is the last resort when no other source could answer (GUESS_UNKNOWN_ANSWERS). */
+export type AnswerSource = 'rule' | 'cache' | 'ai' | 'human' | 'guess';
 
 export interface Answer {
   optionIndexes?: number[];

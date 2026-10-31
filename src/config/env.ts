@@ -36,6 +36,8 @@ export interface Config {
     headless: boolean;
     dryRun: boolean;
     pauseOnUnknownQuestion: boolean;
+    /** Whether a question no rule, saved answer, or AI can answer gets a guess instead of going to the terminal (GUESS_UNKNOWN_ANSWERS). */
+    guessUnknownAnswers: boolean;
     minDelayMs: number;
     maxDelayMs: number;
     maxConsecutiveFailures: number;
@@ -133,6 +135,7 @@ function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean
     HEADLESS: boolOr(false),
     DRY_RUN: boolOr(false),
     PAUSE_ON_UNKNOWN_QUESTION: boolOr(true),
+    GUESS_UNKNOWN_ANSWERS: boolOr(true),
     MIN_DELAY_MS: intOr(4000),
     MAX_DELAY_MS: intOr(12000),
     MAX_CONSECUTIVE_FAILURES: intOr(5),
@@ -241,6 +244,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       headless: e.HEADLESS,
       dryRun: e.DRY_RUN,
       pauseOnUnknownQuestion: e.PAUSE_ON_UNKNOWN_QUESTION,
+      guessUnknownAnswers: e.GUESS_UNKNOWN_ANSWERS,
       minDelayMs: e.MIN_DELAY_MS,
       maxDelayMs: e.MAX_DELAY_MS,
       maxConsecutiveFailures: e.MAX_CONSECUTIVE_FAILURES,

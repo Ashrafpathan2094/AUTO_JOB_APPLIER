@@ -24,6 +24,7 @@ const SOURCES = [
   { value: 'rule', label: 'Rule' },
   { value: 'cache', label: 'Cache' },
   { value: 'human', label: 'You' },
+  { value: 'guess', label: 'Guess' },
 ];
 const COLUMN_LABELS = { location: 'Location', applied: 'Applied', status: 'Naukri status', match: 'Match', questions: 'Questions', stage: 'Stage', followUp: 'Follow-up' };
 const SKELETON_ROWS = 12;
@@ -130,7 +131,7 @@ function clearedFilters() {
 // ---------------------------------------------------------------------------------------------------------------- the address
 
 const ADDRESS_KEYS = ['search', 'kind', 'stage', 'status', 'company', 'run', 'source', 'matchMin', 'questions', 'starred', 'followUp', 'sort', 'dir', 'page', 'pageSize', 'range'];
-const ANSWER_SOURCES = ['ai', 'rule', 'cache', 'human'];
+const ANSWER_SOURCES = ['ai', 'rule', 'cache', 'human', 'guess'];
 const yesNoOf = (value) => (value === 'yes' || value === 'no' ? value : null);
 const unique = (values) => [...new Set(values.filter((value) => value !== '' && value.length <= 200))].slice(0, 100);
 
