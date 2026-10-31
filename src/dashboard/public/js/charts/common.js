@@ -150,7 +150,11 @@ export function drawGrid(canvas, { plot, ticks, y }) {
   canvas.append(group);
 }
 
-/** Labels under the bands, thinned so they never touch, counted back from the newest so the last one is always there. */
+/**
+ * Labels under the bands, thinned so they never touch, counted back from the newest so the last one is always there. A label is
+ * centred on its band; the newest band of a long range is so near the edge that half the label would stick out of the drawing,
+ * so it ends at the edge instead.
+ */
 export function drawXLabels(canvas, { count, center, plot, labelOf, minGap = 60 }) {
   const fit = Math.max(1, Math.floor((plot.right - plot.left) / minGap));
   const step = Math.max(1, Math.ceil(count / fit));
@@ -159,6 +163,14 @@ export function drawXLabels(canvas, { count, center, plot, labelOf, minGap = 60 
     group.append(svg('text', { class: 'chart__tick', x: center(index), y: plot.bottom + 18, 'text-anchor': 'middle' }, labelOf(index)));
   }
   canvas.append(group);
+  const edge = canvas.viewBox.baseVal.width;
+  for (const text of group.children) {
+    const box = text.getBBox();
+    if (box.width > 0 && box.x + box.width > edge) {
+      text.setAttribute('text-anchor', 'end');
+      text.setAttribute('x', edge);
+    }
+  }
 }
 
 /**
