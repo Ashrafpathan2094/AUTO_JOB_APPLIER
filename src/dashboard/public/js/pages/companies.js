@@ -146,6 +146,7 @@ export function mount(root, ctx) {
   const { signal } = ctx;
   const loader = createLoader(signal);
   let companies = [];
+  let everyCompany = 0;
   let loaded = false;
   let searchTimer = 0;
 
@@ -234,7 +235,8 @@ export function mount(root, ctx) {
 
   function noCompanies() {
     const range = state.get('range');
-    if (range.preset === 'all') {
+    // With no company at all, in any period, the page says so; the range only matters when there are some.
+    if (range.preset === 'all' || everyCompany === 0) {
       return emptyState({
         icon: 'companies',
         title: 'No companies yet',
@@ -282,10 +284,11 @@ export function mount(root, ctx) {
         const params = rangeParams();
         // The API lists every company for all time; with a range the companies are worked out from the applications in it.
         const [all, ranged] = await Promise.all([api.get('/api/companies', params, { signal: s }), limited ? loadTrackedApplications({ params, signal: s }) : null]);
-        return limited ? companiesOf(ranged.rows, all) : all;
+        return { list: limited ? companiesOf(ranged.rows, all) : all, every: all.length };
       });
       if (result === null) return;
-      companies = result.value;
+      companies = result.value.list;
+      everyCompany = result.value.every;
       loaded = true;
       show();
     } catch (error) {

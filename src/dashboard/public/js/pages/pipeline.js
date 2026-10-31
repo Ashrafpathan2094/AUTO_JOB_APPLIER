@@ -93,7 +93,19 @@ export function mount(root, ctx) {
       closePopover();
       void move(row, stage);
     };
-    return el('div', { class: 'popover__body', role: 'group', 'aria-label': 'Move to a stage' }, [
+    // Up and Down (and Home and End) move between the choices that can be taken, as in any menu; Tab still works.
+    const arrows = (event) => {
+      const keys = { ArrowDown: 1, ArrowUp: -1, Home: 'first', End: 'last' };
+      if (!(event.key in keys) || event.ctrlKey || event.metaKey || event.altKey) return;
+      const choices = [...event.currentTarget.querySelectorAll('.menu-item:not(:disabled)')];
+      if (choices.length === 0) return;
+      event.preventDefault();
+      const step = keys[event.key];
+      const at = choices.indexOf(document.activeElement);
+      const next = step === 'first' ? 0 : step === 'last' ? choices.length - 1 : (at + step + choices.length) % choices.length;
+      choices[next].focus();
+    };
+    return el('div', { class: 'popover__body', role: 'group', 'aria-label': 'Move to a stage', on: { keydown: arrows } }, [
       el('p', { class: 'menu__label', text: 'Move to' }),
       STAGES.map((stage) =>
         el('button', { type: 'button', class: 'menu-item', disabled: stage === here, 'aria-current': stage === here ? 'true' : undefined, on: { click: () => choose(stage) } }, [
@@ -178,7 +190,7 @@ export function mount(root, ctx) {
     const name = STAGE_LABELS[stage];
     const bodyId = 'pipeline-' + stage;
     const header = el('header', { class: 'kanban__header' }, [
-      el('h3', { class: 'kanban__name', id: bodyId + '-title', text: name }),
+      el('h2', { class: 'kanban__name', id: bodyId + '-title', text: name }),
       el('span', { class: 'badge', title: plural(list.length, 'application'), text: String(list.length) }),
     ]);
     if (muted) {

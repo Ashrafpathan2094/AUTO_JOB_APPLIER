@@ -98,7 +98,7 @@ function detailOf(run) {
   const f = run.filters;
   return el('div', { class: 'run-detail' }, [
     el('section', {}, [
-      el('h4', { class: 'section__title', text: 'Search filters' }),
+      el('p', { class: 'section__title', text: 'Search filters' }),
       el('dl', { class: 'facts' }, [
         fact('Keywords', words(f.keywords)),
         fact('Locations', words(f.locations)),
@@ -111,7 +111,7 @@ function detailOf(run) {
       ]),
     ]),
     el('section', {}, [
-      el('h4', { class: 'section__title', text: 'Limits' }),
+      el('p', { class: 'section__title', text: 'Limits' }),
       el('dl', { class: 'facts facts--single' }, [
         fact('Applications in one run', orAny(run.caps.perRun)),
         fact('Applications to one company', orAny(run.caps.perCompany)),
