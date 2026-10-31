@@ -78,6 +78,10 @@ export function createRouter({ routes = ROUTES } = {}) {
   const listeners = new Set();
 
   function dispatch() {
+    // The bare address (#/, #, or no hash at all) is the Overview wherever it comes from, as it is when the page opens in
+    // start(): a hand-typed #/ or a link to it must not land on the not-found page.
+    const hash = window.location.hash;
+    if (hash === '' || hash === '#' || hash === '#/') window.history.replaceState(null, '', `#${DEFAULT_PATH}`);
     previous = current;
     current = resolveHash(window.location.hash, routes);
     for (const listener of [...listeners]) listener(current, previous);
