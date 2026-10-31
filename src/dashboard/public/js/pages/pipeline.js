@@ -25,6 +25,12 @@ const REFRESH_RETRY_MS = 1500;
 /** The column a row belongs in. An outcome the tool could not confirm waits in Applied, marked as unknown. */
 const columnOf = (row) => (STAGES.includes(row.stage) ? row.stage : 'applied');
 
+/** "applied 3 d ago", or a plain word when the time is missing. */
+function appliedText(time) {
+  const ago = relativeTime(time);
+  return ago === NO_VALUE ? 'applied at an unknown time' : 'applied ' + ago;
+}
+
 export function mount(root, ctx) {
   const { signal } = ctx;
   const loader = createLoader(signal);
@@ -44,7 +50,14 @@ export function mount(root, ctx) {
       panel.sync(view.open, source);
     },
   });
-  const panel = createPanelLink(ctx, address, { onChanged: (row) => replaceRow(row) });
+  const panel = createPanelLink(ctx, address, {
+    onChanged: (row) => replaceRow(row),
+    // A save made in the panel draws the board again, so the card the panel was opened from may be a new one: focus goes to that.
+    onClosed: (id) => {
+      const active = document.activeElement;
+      if (id !== null && (!active || active === document.body || document.querySelector('.panel')?.contains(active))) focusNear(id);
+    },
+  });
 
   const note = el('p', { class: 'page-note' });
   const count = el('span', { class: 'page-note', 'aria-live': 'polite' });
@@ -87,7 +100,9 @@ export function mount(root, ctx) {
   }
 
   function menuContent(row) {
-    const here = columnOf(row);
+    // The stage the card has now cannot be chosen again. An outcome that could not be confirmed has none of the seven, so the person
+    // who has checked on Naukri can choose Applied to say so.
+    const here = row.stage;
     const manual = row.annotation?.stage != null;
     const choose = (stage) => {
       closePopover();
@@ -171,7 +186,7 @@ export function mount(root, ctx) {
         el('div', { class: 'kanban__top' }, [link, menu]),
         el('div', { class: 'kanban__sub' }, [el('span', { class: 'kanban__company', title: row.company, text: row.company || NO_VALUE }), star]),
         el('div', { class: 'kanban__meta' }, [
-          el('span', { title: exactTime(row.appliedAt), text: 'applied ' + relativeTime(row.appliedAt) }),
+          el('span', { title: exactTime(row.appliedAt), text: appliedText(row.appliedAt) }),
           naukri?.arsScore === null || naukri?.arsScore === undefined ? null : matchBar(naukri.arsScore),
         ]),
         el('div', { class: 'kanban__status', title: naukri?.statusAt ? naukri.status + ', ' + exactTime(naukri.statusAt) : status, text: status }),
@@ -239,6 +254,13 @@ export function mount(root, ctx) {
     return true;
   }
 
+  /** Focuses a control of a card, or, when its column is collapsed, that column's own button, the nearest place. */
+  function focusNear(id, control = 'card') {
+    if (focusCard(id, control)) return;
+    const row = rows.find((entry) => entry.id === id);
+    if (row) host.querySelector('.kanban__column[data-stage="' + columnOf(row) + '"] .kanban__toggle')?.focus({ preventScroll: true });
+  }
+
   function heldFocus() {
     const active = document.activeElement;
     const item = active instanceof HTMLElement ? active.closest('.kanban__card') : null;
@@ -261,12 +283,7 @@ export function mount(root, ctx) {
     setCurrent(cardById(currentId) ? currentId : (host.querySelector('.kanban__card')?.dataset.id ?? null));
     count.textContent = plural(rows.length, 'application');
     const want = focus ?? held;
-    if (want && !focusCard(want.id, want.control)) {
-      // The card is in a column that is collapsed: that column's own button is the nearest place.
-      const row = rows.find((entry) => entry.id === want.id);
-      const stage = row ? columnOf(row) : null;
-      host.querySelector('.kanban__column[data-stage="' + stage + '"] .kanban__toggle')?.focus({ preventScroll: true });
-    }
+    if (want) focusNear(want.id, want.control);
   }
 
   /** Puts a fresh row (from a save, or from the panel) in its place and draws the board. `control` is what to focus on the card after. */
@@ -353,6 +370,7 @@ export function mount(root, ctx) {
   const NOTE = 'Every application the tool made or Naukri lists, by stage. The date range does not apply here.';
 
   async function load({ quiet = false } = {}) {
+    if (signal.aborted) return;
     note.textContent = NOTE;
     if (!quiet || !loaded) {
       host.replaceChildren(skeletonBoard());

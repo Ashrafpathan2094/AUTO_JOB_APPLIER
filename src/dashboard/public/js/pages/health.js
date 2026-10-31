@@ -158,6 +158,7 @@ export function mount(root, ctx) {
   }
 
   async function load({ quiet = false } = {}) {
+    if (ctx.signal.aborted) return;
     if (!quiet || !loaded) root.replaceChildren(skeletonView());
     try {
       const result = await loader.run((signal) => api.get('/api/health', undefined, { signal }));

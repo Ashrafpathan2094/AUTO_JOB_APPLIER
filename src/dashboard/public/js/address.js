@@ -3,9 +3,9 @@
 // the Back button steps through the changes. A key that holds its default is left out of the address. On a page that takes the
 // date range the range is always written, so a bookmark shows the same period.
 
-import { daysBetween, parseDay } from './format.js';
+import { daysBetween, formatDay, parseDay } from './format.js';
 import { hrefFor } from './router.js';
-import { state } from './state.js';
+import { rangeLabel, state } from './state.js';
 
 const PRESETS = ['7d', '30d', '90d', 'all'];
 const MAX_RANGE_DAYS = 3660;
@@ -25,6 +25,13 @@ export function rangeOfQuery(query) {
 /** The keys that name a date range in an address. */
 export function rangeQuery(range = state.get('range')) {
   return range.preset === 'custom' ? { range: 'custom', from: range.from, to: range.to } : { range: range.preset };
+}
+
+/** The range as it reads after a noun: "in the last 30 days", "between 12 Oct and 30 Oct". */
+export function rangePhrase(range = state.get('range')) {
+  if (range.preset === 'custom') return 'between ' + formatDay(range.from) + ' and ' + formatDay(range.to);
+  if (range.preset === 'all') return 'in any period';
+  return 'in the ' + rangeLabel(range).toLowerCase();
 }
 
 /** A list of values from an address: a key given more than once, or values split by commas. Blank values are dropped. */

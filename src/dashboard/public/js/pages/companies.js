@@ -3,7 +3,7 @@
 // and a trend. A company's name opens the applications page filtered to it. The date range limits which applications are counted.
 
 import { api, createLoader } from '../api.js';
-import { bindAddress, rangeQuery } from '../address.js';
+import { bindAddress, rangePhrase, rangeQuery } from '../address.js';
 import { loadTrackedApplications } from '../applications-data.js';
 import { chip, matchBar, monogram, stageLabel, statusChip } from '../components/chip.js';
 import { button } from '../components/controls.js';
@@ -245,7 +245,7 @@ export function mount(root, ctx) {
     }
     return emptyState({
       icon: 'companies',
-      title: 'No applications in ' + rangeLabel(range).toLowerCase(),
+      title: 'No applications ' + rangePhrase(range),
       text: 'Nothing was applied to in this period. Look further back to see the companies.',
       actions: [button({ text: 'Show all time', variant: 'primary', onClick: () => state.set('range', { preset: 'all', from: null, to: null }) })],
     });
@@ -274,6 +274,7 @@ export function mount(root, ctx) {
   }
 
   async function load({ quiet = false } = {}) {
+    if (signal.aborted) return;
     const limited = Object.keys(rangeParams()).length > 0;
     note.textContent = limited
       ? 'Date range: ' + rangeLabel(state.get('range')) + '. Applications are counted in that period; the cap and the 30-day trend are not limited by it.'

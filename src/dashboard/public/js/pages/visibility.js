@@ -238,6 +238,7 @@ export function mount(root, ctx) {
   }
 
   async function load({ quiet = false } = {}) {
+    if (signal.aborted) return;
     if (!quiet || !loaded) root.replaceChildren(skeletonView());
     try {
       const result = await loader.run((s) => api.get('/api/visibility', undefined, { signal: s }));

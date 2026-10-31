@@ -3,7 +3,7 @@
 // search filters and limits the run used. A run in progress is always on top. The date range limits which runs are listed.
 
 import { api, createLoader } from '../api.js';
-import { bindAddress, listOfQuery } from '../address.js';
+import { bindAddress, listOfQuery, rangePhrase } from '../address.js';
 import { chip } from '../components/chip.js';
 import { button, iconButton } from '../components/controls.js';
 import { emptyState, errorCard } from '../components/empty.js';
@@ -180,7 +180,7 @@ export function mount(root, ctx) {
     }
     return emptyState({
       icon: 'runs',
-      title: 'No runs in ' + rangeLabel(range).toLowerCase(),
+      title: 'No runs ' + rangePhrase(range),
       text: 'No run started in this period. Look further back to see the earlier ones.',
       actions: [button({ text: 'Show all time', variant: 'primary', onClick: () => state.set('range', { preset: 'all', from: null, to: null }) })],
     });
@@ -200,6 +200,7 @@ export function mount(root, ctx) {
   }
 
   async function load({ quiet = false } = {}) {
+    if (signal.aborted) return;
     const limited = Object.keys(rangeParams()).length > 0;
     note.textContent = limited
       ? 'Date range: ' + rangeLabel(state.get('range')) + '. Runs that started in that period are listed; a run in progress is always on top.'

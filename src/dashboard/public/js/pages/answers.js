@@ -318,6 +318,8 @@ export function mount(root, ctx) {
   const skeletonView = () => el('div', { class: 'answers', 'aria-busy': 'true' }, [skeletonCard({ height: 150, titleWidth: 320 }), skeletonCard({ height: 150, titleWidth: 260 }), skeletonCard({ height: 150, titleWidth: 300 })]);
 
   async function load({ quiet = false } = {}) {
+    // The panel closing as the page is left asks for a reading too; there is nobody to show it to.
+    if (signal.aborted) return;
     if (!quiet || !loaded) listHost.replaceChildren(skeletonView());
     try {
       const result = await loader.run((s) => api.get('/api/answers', undefined, { signal: s }));
