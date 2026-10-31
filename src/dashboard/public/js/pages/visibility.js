@@ -13,7 +13,7 @@ import { kpiCard, kpiSkeleton } from '../components/kpi.js';
 import { skeletonCard } from '../components/skeleton.js';
 import { syncButton } from '../components/sync-button.js';
 import { el, keepFocus } from '../dom.js';
-import { deltaOf, exactTime, NO_VALUE, number, percent, plural, relativeTime } from '../format.js';
+import { deltaOf, exactTime, NO_VALUE, number, plural, relativeTime } from '../format.js';
 
 const TOP_KEYWORDS = 25;
 const CHART_HEIGHT = 220;
@@ -29,15 +29,10 @@ const FIELD_LABELS = [
 
 const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
 
-/** The change as Naukri states it, in percent against the period before. */
-function percentDelta(change, window) {
-  const direction = change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
-  const text = (change > 0 ? '+' : '') + change + '% vs the previous ' + window;
-  const words = direction === 'up' ? 'up' : direction === 'down' ? 'down' : 'no change';
-  return { direction, text, title: "Naukri's own comparison with the " + window + ' before', sr: words + ' ' + Math.abs(change) + '% on the previous ' + window };
-}
-
-/** The change since the previous sync, when Naukri gave no percentage. */
+/**
+ * The change since the previous sync, for every figure that has an earlier one. The percentage kept in the snapshot is not used
+ * here: it is one figure whatever the window, so it says nothing about a period.
+ */
 function syncDelta(value, previous, previousAt) {
   const delta = deltaOf(value, previous);
   if (delta === null) return null;
@@ -59,8 +54,8 @@ export function matchCounts(score) {
 function kpis(latest, previous) {
   const week = latest.searchAppearances7d;
   const quarter = latest.searchAppearances90d;
-  const weekDelta = typeof week.changePercent === 'number' ? percentDelta(week.changePercent, '7 days') : syncDelta(week.total, previous?.searchAppearances7d.total, previous?.syncedAt);
-  const quarterDelta = typeof quarter.changePercent === 'number' ? percentDelta(quarter.changePercent, '90 days') : syncDelta(quarter.total, previous?.searchAppearances90d.total, previous?.syncedAt);
+  const weekDelta = syncDelta(week.total, previous?.searchAppearances7d.total, previous?.syncedAt);
+  const quarterDelta = syncDelta(quarter.total, previous?.searchAppearances90d.total, previous?.syncedAt);
   const actions = latest.recruiterActions90d;
   const actionsDelta = typeof actions === 'number' ? syncDelta(actions, previous?.recruiterActions90d, previous?.syncedAt) : null;
   const score = latest.matchScore90d;

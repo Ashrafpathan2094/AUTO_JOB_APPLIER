@@ -223,7 +223,9 @@ async function recordPerformance(call: ApiCall, syncedAt: string, deps: SyncDeps
   // - dayWiseSearchAppearance is the window's own total, and equals the sum of its timeline. 7 days gave 67, 90 days 2919.
   // - totalSearchAppearances and recruiterActions are 90-day figures (2919 and 61) whatever `days` says, and Naukri fills them
   //   only when the call passes totalAppearances=1; without it both come back 0. So both calls pass it.
-  // - percentageChange is how the window compares with the one before it (76 for the 7 days, 65 for the 90).
+  // - percentageChange is not a comparison of the window with the one before it: on 2026-10-31 it was 172 for 7, 30 and 90
+  //   days alike, with or without totalAppearances, so it is one figure whatever `days` says. It is recorded as changePercent
+  //   on both windows for the record only, and must not be shown as a comparison of periods.
   // Each window's total is therefore its own dayWiseSearchAppearance, and never totalSearchAppearances, which would give the
   // 7 days the 90-day figure. Where a reply lacks its dayWiseSearchAppearance the total comes from the timeline's sum, and for
   // the 90 days from a totalSearchAppearances above zero first.
