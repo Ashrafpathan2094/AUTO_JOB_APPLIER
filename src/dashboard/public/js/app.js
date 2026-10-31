@@ -4,6 +4,7 @@
 
 import { emptyState, errorCard } from './components/empty.js';
 import { createShell } from './components/shell.js';
+import { installShortcuts } from './components/shortcuts.js';
 import { initTheme } from './components/theme.js';
 import { clear, el } from './dom.js';
 import { createRouter, hrefFor, ROUTES } from './router.js';
@@ -13,6 +14,7 @@ initTheme();
 
 const router = createRouter({ routes: ROUTES });
 const shell = createShell({ routes: ROUTES, router });
+installShortcuts({ router, shell });
 const host = document.getElementById('app');
 host.replaceChildren(shell.root);
 host.removeAttribute('aria-busy');

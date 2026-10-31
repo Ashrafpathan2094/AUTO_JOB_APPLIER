@@ -30,6 +30,11 @@ function buildSidebar(routes) {
   const collapseIcon = icon('chevron', { className: 'sidebar__collapse-icon' });
   const collapseLabel = el('span', { class: 'nav-item__label', text: 'Collapse' });
   const collapse = el('button', { type: 'button', class: 'nav-item' }, [collapseIcon, collapseLabel]);
+  const shortcuts = el('button', { type: 'button', class: 'nav-item', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': 'Keyboard shortcuts' }, [
+    icon('help'),
+    el('span', { class: 'nav-item__label', text: 'Shortcuts' }),
+    el('kbd', { 'aria-hidden': 'true', text: '?' }),
+  ]);
   const brand = el('div', { class: 'sidebar__brand' }, [
     el('span', { class: 'brand-mark', 'aria-hidden': 'true', text: 'JA' }),
     el('span', { class: 'sidebar__brand-name', text: 'Job Applier' }),
@@ -37,9 +42,9 @@ function buildSidebar(routes) {
   const root = el('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, [
     brand,
     el('nav', { class: 'sidebar__nav', 'aria-label': 'Main' }, list),
-    el('div', { class: 'sidebar__footer' }, collapse),
+    el('div', { class: 'sidebar__footer' }, [shortcuts, collapse]),
   ]);
-  return { root, items, collapse };
+  return { root, items, collapse, shortcuts };
 }
 
 function buildSearch(onSubmit) {
@@ -128,6 +133,8 @@ export function createShell({ routes, router }) {
     if (collapsed) sidebar.collapse.title = label;
     else sidebar.collapse.removeAttribute('title');
     sidebar.collapse.hidden = NARROW.matches;
+    if (collapsed) sidebar.shortcuts.title = 'Keyboard shortcuts (?)';
+    else sidebar.shortcuts.removeAttribute('title');
   }
   sidebar.collapse.addEventListener('click', () => state.set('sidebarCollapsed', !state.get('sidebarCollapsed')));
   state.subscribe('sidebarCollapsed', applySidebar);
@@ -154,8 +161,10 @@ export function createShell({ routes, router }) {
   document.addEventListener('keydown', (event) => {
     if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isTypingTarget(event.target)) {
       event.preventDefault();
-      topbar.search.input.focus();
-      topbar.search.input.select();
+      // A page with a search box of its own (the companies page) takes the key; otherwise it is the search in the top bar.
+      const target = main.querySelector('[data-page-search]') ?? topbar.search.input;
+      target.focus();
+      target.select();
     }
   });
 
@@ -165,6 +174,7 @@ export function createShell({ routes, router }) {
     page,
     sync,
     range,
+    shortcutsButton: sidebar.shortcuts,
     /** Sets the title in the top bar and the tab, the route marked current in the sidebar, and whether the date range shows. */
     setPage({ title, routeName, showRange }) {
       topbar.heading.textContent = title;

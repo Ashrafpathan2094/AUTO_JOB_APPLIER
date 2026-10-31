@@ -20,11 +20,6 @@
   line-height: var(--lh-sm);
 }
 
-.page-head__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
 
 .toolbar__note {
   margin-left: auto;
@@ -157,6 +152,8 @@
   min-height: 72px;
   padding-top: 4px;
   overflow-y: auto;
+  /* A card brought into view by the keyboard stops short of the edge, so its focus ring is not cut off there */
+  scroll-padding: 8px;
 }
 
 .kanban__card {
@@ -279,21 +276,6 @@
   background: var(--accent);
 }
 
-.bar-list__fill--ok {
-  background: var(--ok);
-}
-
-.bar-list__fill--warn {
-  background: var(--warn);
-}
-
-.bar-list__fill--danger {
-  background: var(--danger);
-}
-
-.bar-list__fill--info {
-  background: var(--info);
-}
 
 .bar-list__value {
   display: flex;
@@ -311,9 +293,6 @@
 }
 
 /* Status colour for a word or a number (the *-text colours are the ones that hold 4.5:1 as text) */
-.text-ok {
-  color: var(--ok-text);
-}
 
 .text-warn {
   color: var(--warn-text);
@@ -490,6 +469,11 @@
   font-weight: 600;
 }
 
+/* The run that is going on is tinted, as well as marked by its dot */
+.table tbody tr:has(.run-live) {
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+
 .run-expander .icon {
   transition: transform var(--motion);
 }
@@ -620,4 +604,84 @@
   gap: var(--space-1) var(--space-3);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
+}
+
+/* ---------------------------------------------------------------- Keyboard shortcuts */
+.nav-item kbd {
+  margin-left: auto;
+}
+
+:root[data-sidebar="collapsed"] .nav-item kbd {
+  display: none;
+}
+
+.popover--shortcuts {
+  max-width: 560px;
+}
+
+.shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-5);
+  padding: var(--space-4);
+}
+
+.shortcuts__group:first-child {
+  grid-row: span 2;
+}
+
+.shortcuts__heading {
+  margin: 0 0 var(--space-1);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.shortcuts__row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.shortcuts__row dt,
+.shortcuts__row dd {
+  margin: 0;
+}
+
+.shortcuts__keys {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-2);
+}
+
+.shortcut-hint {
+  position: fixed;
+  bottom: var(--page-pad);
+  left: 50%;
+  z-index: var(--z-toast);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: calc(100vw - 32px);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  transform: translateX(-50%);
+}
+
+.shortcut-hint kbd {
+  background: var(--surface);
 }
