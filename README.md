@@ -79,6 +79,7 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 
 - If your profile, your saved answers, and the AI providers cannot answer a question, the terminal asks you, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default). Type an option number or text. Type `s` to skip this job, or `q` to stop after this job.
 - With `PAUSE_ON_UNKNOWN_QUESTION=false`, a job with a question nothing can answer is marked failed instead of asking you.
+- Each answered question prints one line saying what was answered and where the answer came from: a profile rule, an answer saved from an earlier run (the same question wording, type, and options), an AI provider with its model and confidence, or you. With `LOG_LEVEL=debug` the log also shows the question part of the prompt sent to the AI and the raw reply; your profile is never printed.
 - Ctrl+C finishes the current job, writes its record, and exits.
 - A live run ends with a sync (see `npm run sync`) while the browser is still open, so the window stays open a few seconds longer. A dry run, a run you stop with Ctrl+C, a run that ends with an error, and `SYNC_AFTER_RUN=false` skip it. If the sync fails, your applications are already recorded. The log says the sync failed, and you can run `npm run sync` again.
 - A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.

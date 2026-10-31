@@ -11,6 +11,24 @@ export interface ChainLike {
 }
 
 const MAX_PROVIDERS_PER_QUESTION = 2;
+/** The most of a raw reply that goes into the debug log. */
+const MAX_REPLY_SHOWN = 600;
+
+/**
+ * The prompt as sent, minus the candidate profile, for the debug log: the profile is the owner's personal data and is
+ * the same for every question, so the log shows the part that changes, from the job line on.
+ */
+function promptWithoutProfile(messages: ChatMessage[]): string {
+  const user = messages.find((message) => message.role === 'user')?.content ?? '';
+  const start = user.indexOf('\nJob: ');
+  return start === -1 ? '(the profile is left out)' : `(the profile is left out)${user.slice(start)}`;
+}
+
+/** A raw reply on one line, cut to MAX_REPLY_SHOWN characters. */
+function shortReply(text: string): string {
+  const squashed = text.replace(/\s+/g, ' ').trim();
+  return squashed.length > MAX_REPLY_SHOWN ? `${squashed.slice(0, MAX_REPLY_SHOWN - 1)}…` : squashed;
+}
 
 export class AiAnswerer implements Answerer {
   readonly name = 'ai';
@@ -25,12 +43,14 @@ export class AiAnswerer implements Answerer {
 
   async answer(question: Question, context: AnswerContext): Promise<AnswerResult | undefined> {
     const messages = buildMessages({ profileYaml: this.profileYaml, job: context.job, question });
+    this.log?.debug(`ai: prompt for the question (after the system prompt and the profile):\n${promptWithoutProfile(messages)}`);
     const exclude: string[] = [];
 
     for (let attempt = 0; attempt < MAX_PROVIDERS_PER_QUESTION; attempt += 1) {
       let first: ChatResult;
       try {
         first = await this.chain.complete(messages, { exclude: [...exclude] });
+        this.log?.debug(`ai: ${first.provider} (${first.model}) replied: ${shortReply(first.text)}`);
       } catch (err) {
         if (err instanceof AllProvidersExhausted) {
           // Only an empty exclude list means every provider is unavailable. After a failed correction, the
@@ -52,6 +72,7 @@ export class AiAnswerer implements Answerer {
 
       try {
         const retry = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)]);
+        this.log?.debug(`ai: ${retry.provider} (${retry.model}) replied to the correction: ${shortReply(retry.text)}`);
         const reparsed = parseAnswer(retry.text, question);
         if (reparsed.ok) return this.toResult(reparsed, retry);
         this.log?.debug(`ai: ${first.provider} correction was still invalid (${reparsed.problem})`);

@@ -102,6 +102,9 @@ function qaItem(item, onFlag) {
     el('div', { class: 'qa__answer' }, answer ? answer : muted('No answer recorded')),
     el('div', { class: 'qa__meta' }, [
       sourceChip(item.source),
+      item.provider
+        ? el('span', { class: 'muted', title: item.model ? `Answered by ${item.provider} with the model ${item.model}` : `Answered by ${item.provider}`, text: `via ${item.provider}${item.model ? ` · ${item.model}` : ''}` })
+        : null,
       item.confidence === null ? null : el('span', { title: 'How sure the AI was', text: `Confidence ${percent(item.confidence)}` }),
       el('span', { title: exactTime(item.at), text: relativeTime(item.at) }),
       item.rejected ? chip('Naukri did not accept it', { tone: 'warn' }) : null,

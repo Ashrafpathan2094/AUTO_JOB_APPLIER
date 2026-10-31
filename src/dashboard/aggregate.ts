@@ -737,6 +737,9 @@ export interface QaView {
   options: string[] | null;
   answer: { text: string | null; optionIndexes: number[] | null; labels: string[] };
   source: string;
+  /** The AI provider and model that answered; null for the other sources. */
+  provider: string | null;
+  model: string | null;
   confidence: number | null;
   at: string | null;
   rejected: boolean;
@@ -852,6 +855,8 @@ function qaView(dataset: Dataset, record: QaRecord): QaView {
       labels: answerLabels(record),
     },
     source: record.answer.source,
+    provider: textOrNull(record.answer.provider),
+    model: textOrNull(record.answer.model),
     confidence: numberOrNull(record.answer.confidence),
     at: textOrNull(record.at),
     rejected: record.rejected === true,
