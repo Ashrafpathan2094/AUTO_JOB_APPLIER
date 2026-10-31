@@ -1,6 +1,6 @@
 # Job Auto Applier
 
-Applies to matching jobs on Naukri, using the search settings in `.env`. It answers application questions from your profile, from answers saved in earlier runs, and optionally from free AI services. It writes everything to files on your computer, and a dashboard in your browser shows the results.
+Applies to matching jobs on Naukri, using the search settings in `.env`. It answers application questions from your profile, from answers saved in earlier runs, and optionally from free AI services. It writes everything to files on your computer. A dashboard in your browser shows the results, what Naukri reports about each application, and how often recruiters find your profile.
 
 Naukri is the only job site supported so far. Indeed and Wellfound are planned.
 
@@ -55,10 +55,11 @@ Keep your keys private. Never paste a key into a chat, an issue, or a screenshot
 | `npm run check-login` | Opens the browser so you can log in to Naukri once. The login is saved for later runs. No AI keys are needed. |
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. |
+| `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
 
-The dashboard listens on `127.0.0.1` only, so other devices on your network cannot open it. It reads `applications.jsonl`, `qa-log.jsonl`, and `ai-state.json` from your data folder. Refresh the page to see new results.
+`npm run sync` uses the login that `npm run check-login` saved. If that login has expired, it asks you to log in in the browser window and then press Enter in the terminal. Keep `HEADLESS=false`, because Naukri refuses a hidden browser. Do not start a sync while `npm run apply` is running, because both use the same saved browser. A sync takes longer when there are many new or changed applications, because it reads the details of each one, about one second apart. At the end it prints how many applications Naukri knows about and which statuses changed since the last sync. The Dashboard section below describes the Sync button, which does the same thing.
 
 ## First run, in this order
 
@@ -67,6 +68,8 @@ The dashboard listens on `127.0.0.1` only, so other devices on your network cann
 3. `npm run apply` with `DRY_RUN=true`.
 4. `npm run apply` with `DRY_RUN=false`, `MAX_APPLICATIONS_PER_RUN=1`, and `MAX_CONSECUTIVE_FAILURES=1`. The last setting stops the run at the first failed job.
 5. When that run looks right, raise the limits.
+
+You can also run `npm run sync` once after step 1. It fills the dashboard with the applications Naukri already lists for you and with how your profile is doing, before the tool has applied to anything.
 
 `.env.example` sets `DRY_RUN=true`, and it should stay on for the first runs. In a dry run the tool does not submit applications. Jobs it would apply to are recorded as skipped with the reason `dry_run`. The code treats a missing `DRY_RUN` as `false`, so keep the line in `.env`.
 
@@ -77,6 +80,7 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 - If your profile, your saved answers, and the AI providers cannot answer a question, the terminal asks you, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default). Type an option number or text. Type `s` to skip this job, or `q` to stop after this job.
 - With `PAUSE_ON_UNKNOWN_QUESTION=false`, a job with a question nothing can answer is marked failed instead of asking you.
 - Ctrl+C finishes the current job, writes its record, and exits.
+- A live run ends with a sync (see `npm run sync`) while the browser is still open, so the window stays open a few seconds longer. A dry run, a run you stop with Ctrl+C, a run that ends with an error, and `SYNC_AFTER_RUN=false` skip it. If the sync fails, your applications are already recorded. The log says the sync failed, and you can run `npm run sync` again.
 - A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.
 - Only jobs applied to on Naukri itself are tried. Naukri's search reply says which jobs send you to the company's own site, and those are left out before their pages are visited; any that slip through are skipped as `external_apply` on their page.
 - At most `MAX_APPLICATIONS_PER_COMPANY` applications (default 2) go to one company across all your runs (the record file is counted at start-up); that company's other postings are skipped as `company_cap`.
@@ -85,9 +89,125 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 
 If the tool stops with "Access Denied", Naukri refused the automated browser. This always happens with `HEADLESS=true`, so set `HEADLESS=false` and run again. The login check reads Naukri's own search reply, so a changed page layout does not make the tool think you are logged out when you are not. It looks for a sign-in marker on the page only when that reply cannot be read.
 
+## Dashboard
+
+Run `npm run dashboard` and open the address it prints. It is `http://127.0.0.1:3000` unless you changed `DASHBOARD_PORT`. Press Ctrl+C in the terminal to stop it. The dashboard listens on `127.0.0.1` only, so other devices on your network cannot open it. It needs no AI keys, and it never shows your keys or your Naukri login.
+
+It reads the files in your data folder. It also reads the skills, the current job title, and the first sentence of the summary in `profile/profile.yaml`, so it can compare them with jobs and with the words recruiters search for. It writes only when you save something of your own, such as a note or a stage, and when you press Sync. On a new install the pages are empty, and each one says what to do next.
+
+Leave it open during a run. Every 10 seconds it checks for new results and updates the page by itself. While `npm run apply` is going, the top bar shows "Run in progress".
+
+### Around the pages
+
+- The sidebar lists the eight pages: Overview, Applications, Pipeline, Companies, Answers, Runs, Visibility, and Health. The number beside Applications is how many applications you have in all. The number beside Overview is how many things need your attention. The button at the bottom of the sidebar collapses it to icons.
+- The search box in the top bar finds part of a job title, company, location, or question. From any page, it opens Applications with that search.
+- The date range in the top bar offers 7d, 30d, 90d, All, and Custom, which takes two dates. It starts at the last 30 days. It applies to Overview, Applications, Companies, and Runs, and each of those shows which range it is using. Pipeline, Answers, Visibility, and Health do not use it and say so.
+- The Sync button is next to the date range. See Sync below.
+- The sun or moon button switches between the dark theme and the light theme. The first time, the dashboard follows your computer's setting.
+- The browser remembers your theme, your date range, and how you set up the Applications table: its filters, sort, columns, row height, and rows per page.
+- Every page keeps its view in the address: the filters, the sort, the page, the open application, and the date range. A bookmark or a copied link opens the same view on this computer, and Back and Forward step through the views you have seen.
+
+### Keyboard shortcuts
+
+| Keys | What they do |
+| --- | --- |
+| `/` | Go to the search. On Companies it is the page's own search box. On other pages it is the one in the top bar. |
+| `?` | Show the list of shortcuts. The Shortcuts button at the bottom of the sidebar shows it too. |
+| `g` then `o`, `a`, `p`, `c`, `n`, `r`, `v`, or `h` | Go to Overview, Applications, Pipeline, Companies, Answers, Runs, Visibility, or Health. |
+| `j` and `k` | In a table or on the Pipeline board, move to the next or the previous row or card. |
+| Enter | Open the row or card you are on. |
+| Esc | Close the detail panel, a menu, or the list of shortcuts. |
+
+None of them works while you are typing in a box.
+
+### Sync
+
+The Sync button in the top bar does what `npm run sync` does. The Visibility and Health pages have a Sync button too. A browser window opens for a few seconds and closes by itself. The top bar says when the last sync happened, for example "synced 12 min ago". When a sync finishes, a message says how many applications Naukri lists and which statuses changed.
+
+The dashboard will not start a sync while `npm run apply` is running, because both use the same saved browser. If your saved Naukri login has expired, a sync started from the dashboard stops at once and tells you to run `npm run check-login` in a terminal. Then sync again.
+
+### Overview
+
+The six figures at the top cover the date range. They are Applications, Recruiter actions (applications a recruiter has acted on, for example by viewing them), Response rate, Shortlisted or further, Needs attention, and Follow-ups due. The first, second, and fourth show their change from the period before, except for All. Response rate is the share of applications that were viewed or went further, even if they were rejected later. Unknown outcomes are not counted in it. Needs attention and Follow-ups due count what is open now, whatever the date range is.
+
+Below the figures are a chart of applications and recruiter actions, the funnel from Applied to Offer, the stages of your applications, and the latest activity. The Needs attention list shows unknown outcomes, questions the tool stopped at, follow-ups that are due, an AI provider that is waiting out a rate limit, and a sync that is more than a day old or has never been run.
+
+### Applications
+
+One row for each application: the ones the tool made, and the ones Naukri lists that the tool did not make. The columns are the job and company, location, when you applied, Naukri's latest status, Naukri's match score from 0 to 100, how many questions were asked and who answered them, the stage, and the follow-up date. Naukri's status and match score appear after a sync has read the application. Search by title, company, location, or the text of a question. The filters are Kind, Stage, Naukri status, Company, Run, Answer source, Match score, Has questions, Starred, and Follow-up. Each filter you use shows as a label with an x to remove it. Clear all removes the filters and the search, and sets the date range to All time. Click a column heading to sort. The Density and Columns buttons change the row height and which columns show.
+
+The table starts with the last 30 days, and the label "Applied: Last 30 days" says so. Remove it, or choose All in the top bar, to see older applications. Export downloads every row that matches the current filters, search, and date range, not only the page you see, as `applications.csv`, a file that opens in a spreadsheet. It includes your notes and tags. Click a row, or press Enter on it, to open its details.
+
+### Application details
+
+The details panel opens at the right of the table. It also opens from the Pipeline and Answers pages. Its header has a star and a link that opens the job on Naukri. Press Esc to close it. It has four tabs:
+
+- Overview: when you applied, the Naukri status, the match score and Naukri's rating of it, how many people applied, the stage, the run, the salary, experience, and work mode, the skills the job asks for (the ones in your profile are highlighted), the parts of your profile that matched, and the job description. A failed application also has a link to its screenshot.
+- Questions and answers: each question, the answer given, who gave it, and a Wrong button. See Flagging a wrong answer below.
+- Timeline: what the tool did and what Naukri reported, newest first.
+- Notes: your own entries. See Notes, tags, and follow-ups below.
+
+### Pipeline
+
+A board with seven columns, in this order: Applied, Viewed, Shortlisted, Interview, Offer, Rejected, and Withdrawn. Rejected and Withdrawn start collapsed, and a button on each opens it. Each application is a card with its title, company, when you applied, a match bar, and Naukri's latest status. Click the star on a card to turn it on or off. The three dots on a card open a menu that moves it to another stage. Reset to automatic, which shows only when you set the stage yourself, goes back to what the tool and Naukri say. An application whose outcome the tool could not confirm waits in Applied with an "Outcome unknown" label. Click a card, or press Enter on it, to open its details. The date range does not apply here.
+
+### Companies
+
+One row for each company you applied to. It shows the number of applications, how many outcomes are unknown, the newest Naukri status, the stages of the applications, the average match score, whether the limit for one company (`MAX_APPLICATIONS_PER_COMPANY`) is reached, and a trend for the last 30 days. Click a company to open Applications filtered to it. The search box finds a company by name. The date range changes which applications are counted. The limit and the trend do not follow it.
+
+### Answers
+
+Every question the tool was asked, grouped by its wording. Each group shows how often the question was asked, the answers given and how often, and who answered: your rules, answers saved from earlier runs, an AI provider, or you at the terminal. Each group also has a suggested rule with a Copy button. Paste the rule under `defaultAnswers` in `profile/profile.yaml`, after the rules already there and lined up with them. Rules are checked in order, and the first match wins. The suggested answer is the one given most often that you have not flagged, so read it before you paste it.
+
+If no answer can be pasted as it is, the box gives only the `match:` line and leaves `answer:` for you to write. That happens, for example, when none was given, when every answer is flagged, or when the answer holds an email address or a phone number. Questions that need a rule come first, under Needs a rule. They are questions that stopped an application and were never answered, and questions whose every answer you flagged. Email addresses and phone numbers in answers show as `[email]` and `[phone]`. The date range does not apply here.
+
+### Runs
+
+One row for each run of `npm run apply`, newest first. It shows when the run started, how long it took, whether it was live or a dry run, how many applications it made, skipped, and failed, how many jobs it left out, and why it stopped. Left out means jobs that apply on the company's own site and jobs whose link could not be trusted. The arrow at the left of a row opens the search filters and limits that run used. A run from before runs were logged says "not recorded". The run id opens Applications with every attempt of that run, skipped and failed ones included. A run in progress is always on top. The date range changes which runs are listed.
+
+### Visibility
+
+How your profile does on Naukri, from the last sync. The four figures at the top are search appearances over 7 days and over 90 days, recruiter actions on your profile over 90 days (views, downloads, and the like), and the match of your applications: the share that Naukri rates a high or complete match for the job. The first three show their change since the previous sync, for example "+12 vs the previous sync". The first sync has nothing earlier to compare with, so it says "no earlier figure". Charts show search appearances by day and by month, how Naukri rated the applications, and which parts of your profile matched. A list shows the words recruiters searched for, each marked as in your profile or not. Add a missing word to your profile only if it is true of you. The Sync button is on this page too. The date range does not apply here.
+
+### Health
+
+Whether the tool can do its work. It lists the AI providers as ready, cooling down, or not in use, with their number of calls, successes, rate limits, and failures. It also shows the last sync, the version and the data folder, each data file with its size and number of lines, and the settings in use. The settings are the ones the dashboard read when it started, so restart the dashboard after you change `.env`. Keys and logins are never shown. The Sync button is on this page too. The date range does not apply here.
+
+### Stages
+
+A stage says where an application stands.
+
+| Stage | What it means |
+| --- | --- |
+| Applied | The application went in. Naukri has reported nothing more yet. |
+| Viewed | Naukri says a recruiter viewed your application or resume. |
+| Shortlisted | Naukri says you were shortlisted or contacted. |
+| Interview | You have an interview. You set this stage yourself. |
+| Offer | You have an offer. You set this stage yourself. |
+| Rejected | Naukri says you were rejected or not shortlisted. You can also set it yourself. |
+| Withdrawn | You pulled out. You set this stage yourself. |
+
+Viewed, Shortlisted, and Rejected come from Naukri's statuses after a sync. You set Interview, Offer, and Withdrawn. You can set any stage by hand, in the table, on the Pipeline board, or in the Notes tab. A stage you set always wins. Choose Reset to automatic to go back to what the tool and Naukri say. The funnel on the Overview counts the furthest step each application reached, so an application that was viewed and then rejected still counts as viewed.
+
+### Naukri-only and unknown-outcome rows
+
+- **Naukri only.** An application that Naukri lists but this tool did not make, for example one you made by hand, or before you used the tool. It has a "Naukri only" label, and no questions were recorded for it.
+- **Unknown outcome.** The tool clicked Apply but did not see Naukri confirm it, so the application may or may not have gone through. Check it on Naukri. It stays under Needs attention on the Overview until Naukri lists it (its row then shows Naukri's status) or you set its stage. On the Pipeline board it waits in Applied with an "Outcome unknown" label.
+- **Skipped and failed.** Jobs the tool did not apply to. They are hidden by default. Choose them under Kind in the Applications filters, and a Reason column shows why. The figures, charts, Pipeline, and Companies count only real applications: those the tool made, unknown outcomes, and Naukri-only ones.
+
+### Notes, tags, and follow-ups
+
+In the Notes tab you can set the stage, a follow-up date, a star, tags, and a note. A tag is a short label. You can add up to 12, each up to 32 characters. A note can hold up to 4,000 characters, and it saves when you click away or press Ctrl+Enter. Everything else saves as soon as you change it, and a message says so. Stars also show in the table and on the Pipeline board. A follow-up that is due or overdue counts in the Follow-ups due figure on the Overview, and the Follow-up filter on Applications lists it. Your entries are kept in `data/annotations.jsonl`.
+
+### Flagging a wrong answer
+
+If the tool gave a wrong answer, open the application, go to the Questions and answers tab, and press Wrong beside it. Press it again to take the flag off. The next time `npm run apply` starts, the tool will not reuse that answer, so it answers that question again some other way. Flagging does not change an application you already sent, and it does not change the rules in your profile. If a rule gave the wrong answer, edit the rule. When every answer to a question is flagged, the question appears on the Answers page under Needs a rule, with a suggested rule to paste into `profile/profile.yaml`.
+
 ## When Naukri changes its pages
 
 If runs start skipping every job or failing on the questionnaire, Naukri has probably changed its page layout. Run `npm run spike:naukri`: a browser window opens. Browse to the page in question and type `save <name>` to save its HTML to `data/fixtures-raw/` (or `save <name> <CSS selector>` for one part of it), `count <CSS selector>` to see how many elements match, `url` for the current address, and `quit` to finish. Compare what you saved with the selectors in `src/portals/naukri/selectors.ts` and update them. Saved pages can contain personal details, so they stay in the gitignored `data/` folder.
+
+The sync does not read page layouts. It asks Naukri for the same information its own pages show, so it can stop working when Naukri changes how it answers. If a sync warns that it could not read a reply, set `LOG_LEVEL=debug` in `.env` and run `npm run sync` again. The log then shows the names and types of what each reply holds, never the values.
 
 ## Where things are
 
@@ -97,7 +217,13 @@ If runs start skipping every job or failing on the questionnaire, Naukri has pro
   - `applications.jsonl`: one line for each job the tool handled.
   - `qa-log.jsonl`: each question, its answer, and where the answer came from.
   - `ai-state.json`: the state of each AI provider.
+  - `runs.jsonl`: two lines for each run, one when it starts and one when it ends, with the filters and limits it used, its counts, and why it stopped.
+  - `run-state.json`: written every 30 seconds while a run is going, and removed when it ends. The dashboard uses it to show that a run is in progress.
+  - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.
+  - `naukri-performance.jsonl`: one line for each sync, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
+  - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, and answers you flagged as wrong.
   - `screenshots/`: screenshots of failed jobs.
+  - `drawer-captures/`: copies the tool saves for checking: application forms with a checkbox, dropdown, or date question, and pages where it did not see how an application ended.
   - `browser-profile/`: the saved Naukri login.
   - `fixtures-raw/`: captures from `npm run spike:naukri`.
 - `src/`: the code.
