@@ -54,8 +54,10 @@ export const NAUKRI_API = {
   /**
    * How often the profile came up in recruiters' searches, and for which keywords; query days (7 or 90) and
    * totalAppearances=1 (confirmed 2026-10-30). The reply holds searchAppearanceTimeline, dayWiseSearchAppearance (the
-   * window's own total), percentageChange (against the window before), searchKeyWords, and totalSearchAppearances and
-   * recruiterActions, which are 90-day figures whatever `days` says and come back 0 unless totalAppearances=1 is passed.
+   * window's own total), searchKeyWords, percentageChange (one figure whatever `days` says: 172 for 7, 30 and 90 days alike on
+   * 2026-10-31, with or without totalAppearances; kept as changePercent for the record and never shown as a comparison of
+   * periods), and totalSearchAppearances and recruiterActions, which are 90-day figures whatever `days` says and come back 0
+   * unless totalAppearances=1 is passed.
    */
   searchImpressions: '/cloudgateway-apply/profile-performance/v0/jobseeker/self/search-impressions',
   /** How the applications of the last `days` days match their jobs; query days. */

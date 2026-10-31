@@ -315,7 +315,10 @@ export interface Impressions {
   timeline: LabelledCount[];
   /** What recruiters did with the profile over 90 days (`recruiterActions`): like `total90d`, filled only with totalAppearances=1. */
   recruiterActions?: number;
-  /** How the window compares with the one before it (`percentageChange`), in percent; negative when it fell. */
+  /**
+   * `percentageChange`: one figure whatever `days` says (172 for 7, 30 and 90 days alike on 2026-10-31, with or without
+   * totalAppearances), kept as changePercent for the record and never shown as a comparison of periods.
+   */
   changePercent?: number;
   /** The words searched, with how often, when the reply lists them. Entries whose word is only digits are left out. */
   keywords: LabelledCount[];
@@ -330,9 +333,10 @@ export const positive = (figure: number | undefined): number | undefined => (fig
 /**
  * Reads a `search-impressions` reply (the fields were seen live on 2026-10-30): the timeline under
  * `searchAppearanceTimeline`, the window's own total (`dayWiseSearchAppearance`), the 90-day total and the recruiter actions
- * (`totalSearchAppearances`, `recruiterActions`), the change against the window before (`percentageChange`), and the
- * searched keywords (`searchKeyWords`, where Naukri also lists purely numeric keys, which are dropped). Undefined when the
- * reply holds no timeline and no total, which is not a reply this reader knows.
+ * (`totalSearchAppearances`, `recruiterActions`), `percentageChange` (one figure whatever `days` says, kept as changePercent
+ * for the record and never shown as a comparison of periods), and the searched keywords (`searchKeyWords`, where Naukri also
+ * lists purely numeric keys, which are dropped). Undefined when the reply holds no timeline and no total, which is not a
+ * reply this reader knows.
  */
 export function parseImpressions(body: unknown): Impressions | undefined {
   const timeline = labelledCounts(

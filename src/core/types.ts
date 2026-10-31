@@ -174,11 +174,15 @@ export interface PerformanceSnapshot {
   syncedAt: string;
   /**
    * Times the profile came up in recruiters' searches over the last 7 days, and per day (the days sum to the total). Days are
-   * labelled as Naukri gives them. `changePercent` is Naukri's own comparison with the 7 days before, in percent (76 is 76%
-   * more; negative when it fell).
+   * labelled as Naukri gives them. `changePercent` is Naukri's percentageChange, one figure whatever `days` says (172 for 7, 30
+   * and 90 days alike on 2026-10-31, with or without totalAppearances), kept as changePercent for the record and never shown as
+   * a comparison of periods.
    */
   searchAppearances7d: { total: number; changePercent?: number; byDay: Array<{ day: string; count: number }> };
-  /** The same over the last 90 days, per month, with Naukri's own comparison with the 90 days before. */
+  /**
+   * The same over the last 90 days, per month. Its `changePercent` is the same one figure as the 7 days', kept for the record
+   * and never shown as a comparison of periods.
+   */
   searchAppearances90d: { total: number; changePercent?: number; byMonth: Array<{ month: string; count: number }> };
   /** What recruiters did with the profile over the last 90 days (views, downloads, and the like), in all. */
   recruiterActions90d?: number;
