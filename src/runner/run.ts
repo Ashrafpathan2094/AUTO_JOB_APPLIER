@@ -85,6 +85,12 @@ function naukriDay(iso: string): string {
   return Number.isNaN(ms) ? iso.slice(0, 10) : new Date(ms + INDIA_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+/**
+ * Refused applications in a row that stop a run. One can be the job's own trouble or a passing error; a second means the
+ * site refuses every application, as Naukri does once the day's limit is used up.
+ */
+const REFUSALS_IN_A_ROW_TO_STOP = 2;
+
 /** The reason text before any colon, so `excluded_title:senior` counts with every other excluded title. */
 export function reasonKey(reason: string | undefined): string {
   const key = (reason ?? '').split(':', 1)[0].trim();
@@ -153,6 +159,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const cap = config.run.maxApplicationsPerRun;
   let countedTowardCap = 0;
   let consecutiveFailures = 0;
+  // Applications the site refused since the last one that went through (see REFUSALS_IN_A_ROW_TO_STOP).
+  let refusedInARow = 0;
   // Applications per company across every run (seeded from the ledger below), so one employer's many postings cannot
   // take the whole cap, in this run or the next.
   const companyCap = config.run.maxApplicationsPerCompany;
@@ -162,8 +170,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const dailyCap = config.naukri.maxApplicationsPerDay;
   const perDay = new Map<string, number>();
   const madeToday = (): number => perDay.get(naukriDay(now().toISOString())) ?? 0;
-  const dailyCapReached = (): string =>
-    `daily limit of ${dailyCap} reached (${madeToday()} applications made today, India time); the next run can apply after midnight`;
+  const dailyLimitReason = (): string =>
+    `daily limit of ${dailyCap} reached (${madeToday()} applications made today, India time${config.run.dryRun ? ", this dry run's included" : ''}); ` +
+    'the next run can apply after midnight';
   // Skipped jobs by reason, for the run's closing line in runs.jsonl.
   const skippedByReason = new Map<string, number>();
 
@@ -220,7 +229,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         break;
       }
       if (madeToday() >= dailyCap) {
-        summary.stoppedBecause = dailyCapReached();
+        summary.stoppedBecause = dailyLimitReason();
         break;
       }
       if (deps.shouldStop?.()) {
@@ -310,16 +319,18 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       }
 
       if (outcome.refusal !== undefined) {
-        // The site refuses every later application too, so the run stops here, before the failure count reads it as broken
-        // selectors. Nothing was submitted, so a later run tries the job again.
-        summary.stoppedBecause =
-          `${portal.id} refused the application ("${outcome.refusal}") after ${madeToday()} applications today: its daily limit ` +
-          'is likely used up, those made by hand included; the next run can apply after midnight, India time';
-        log.warn(`run ${runId}: ${summary.stoppedBecause}`);
-        break;
-      }
-
-      if (outcome.status === 'failed') {
+        // A refusal says nothing about the selectors, so it stays out of the failure count. Nothing was submitted, so a later
+        // run tries the job again.
+        refusedInARow += 1;
+        if (refusedInARow >= REFUSALS_IN_A_ROW_TO_STOP) {
+          summary.stoppedBecause =
+            `${portal.id} refused ${refusedInARow} applications in a row ("${outcome.refusal}") with ${madeToday()} made today: its ` +
+            'daily limit is likely used up, those made by hand included; the next run can apply after midnight, India time';
+          log.warn(`run ${runId}: ${summary.stoppedBecause}`);
+          break;
+        }
+        log.warn(`${portal.id} refused the application, so nothing was sent and a later run tries it again; one more refusal in a row stops the run`);
+      } else if (outcome.status === 'failed') {
         consecutiveFailures += 1;
         if (consecutiveFailures >= config.run.maxConsecutiveFailures) {
           // The reason is cut to one clean line: this text is printed as it is when the run ends.
@@ -329,9 +340,11 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
           break;
         }
       } else if (outcome.status === 'applied' || dryRunSkip) {
-        // Only a submission, real or dry run, shows the flow works. Any other skip (excluded, external, already applied,
-        // skipped by the person) says nothing about it, so it neither adds to the failure count nor resets it.
+        // Only a submission, real or dry run, shows the flow works and that the site takes applications. Any other skip
+        // (excluded, external, already applied, skipped by the person) says nothing about either, so it neither adds to the
+        // failure and refusal counts nor resets them.
         consecutiveFailures = 0;
+        refusedInARow = 0;
       }
 
       if (outcome.stopRequested) {
@@ -343,7 +356,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         break;
       }
       if (madeToday() >= dailyCap) {
-        summary.stoppedBecause = dailyCapReached();
+        summary.stoppedBecause = dailyLimitReason();
         break;
       }
       if (deps.shouldStop?.()) {

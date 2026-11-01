@@ -46,9 +46,12 @@ export function naukriSyncStores(dataDir: string, log: Logger): Pick<SyncDeps, '
   };
 }
 
-/** Marks the outcome as a submit attempt when Apply was clicked in an earlier try at the same job. */
+/**
+ * Marks the outcome as a submit attempt when Apply was clicked in an earlier try at the same job. A refusal is left as it is:
+ * this try found the job not applied to and clicked Apply, so the earlier click did not submit it either.
+ */
 function withEarlierAttempt(outcome: ApplyOutcome, clickedEarlier: boolean): ApplyOutcome {
-  return clickedEarlier ? { ...outcome, submitAttempted: true } : outcome;
+  return clickedEarlier && outcome.refusal === undefined ? { ...outcome, submitAttempted: true } : outcome;
 }
 
 export class NaukriPortal implements Portal {

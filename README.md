@@ -172,7 +172,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | Every job is skipped, or every questionnaire fails | Naukri may have changed its pages. See When Naukri changes its pages. |
 | `Port 3000 is already in use.` | Stop the other program, or set `DASHBOARD_PORT` to another number, such as 3001. |
 | An application marked "Outcome unknown" | The tool clicked Apply but saw no confirmation. Check that job on Naukri. |
-| `Stopped: daily limit of 50 reached`, or `naukri refused the application` | Naukri takes 50 applications a day, the ones you make by hand included. Run again after midnight, India time. |
+| `Stopped: daily limit of 50 reached`, or `naukri refused 2 applications in a row` | Naukri takes 50 applications a day, the ones you make by hand included. Run again after midnight, India time. |
 
 ## Setting this up with an AI assistant
 
@@ -298,7 +298,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 - Only jobs applied to on Naukri itself are tried. Naukri's search reply says which jobs send you to the company's own site, and those are left out before their pages are visited; any that slip through are skipped as `external_apply` on their page. Each such job is recorded once, the first time it is seen, so the dashboard's Skipped page lists it with its link and you can apply yourself.
 - A job you marked as applied on the Skipped page is never applied to by the tool.
 - At most `MAX_APPLICATIONS_PER_COMPANY` applications (default 2) go to one company across all your runs (the record file is counted at start-up); that company's other postings are skipped as `company_cap`.
-- Naukri takes at most 50 applications a day from one account, and the ones you make by hand count too. After the 50th, every Apply, in the tool or in your own browser, gets "There was an error while processing your request, please try again later" until midnight, India time. So a run stops with `daily limit of 50 reached` once the record file shows `NAUKRI_MAX_APPLICATIONS_PER_DAY` applications (default 50) for the day. If Naukri refuses an application anyway, for example because you applied to some jobs by hand that day, the run stops at once and says so. That job is marked failed as `apply_refused`. Nothing was sent, so a later run tries it again.
+- Naukri takes at most 50 applications a day from one account, and the ones you make by hand count too. After the 50th, every Apply, in the tool or in your own browser, gets "There was an error while processing your request, please try again later" until midnight, India time. So a run stops with `daily limit of 50 reached` once the record file shows `NAUKRI_MAX_APPLICATIONS_PER_DAY` applications (default 50) for the day. If Naukri refuses two applications in a row anyway, for example because you applied to some jobs by hand that day, the run stops and says so. One refusal alone can be that job's own trouble, so the run goes on after it. A refused job is marked failed as `apply_refused`. Nothing was sent, so a later run tries it again.
 - `NAUKRI_REQUIRE_TITLE_KEYWORDS` (optional) keeps a broad search on your stack: a job whose title contains none of those words is skipped as `excluded_title_missing`.
 - Radio-button, checkbox, text, and number questions in the application form have been proven on live applications. When the form shows a dropdown or date question, the tool saves a copy of that form to `data/drawer-captures/` so its layout can be checked if the answer is not accepted.
 

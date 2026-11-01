@@ -44,7 +44,7 @@ export interface ApplyOutcome {
   /**
    * The message the site refused the application with, when it did: Naukri shows one on every Apply once the account's
    * applications for the day are used up, those made by hand included. Nothing was submitted, so the job stays open to a later
-   * run, and the run stops, since the site refuses the rest too.
+   * run. A second refusal in a row stops the run, since the site then refuses the rest too.
    */
   refusal?: string;
   /**
