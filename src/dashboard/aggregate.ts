@@ -1943,7 +1943,8 @@ export interface RunRow {
   dryRun: boolean;
   /** Null for a run from before runs were recorded. */
   filters: RunFilters | null;
-  caps: { perRun: number; perCompany: number; consecutiveFailures: number } | null;
+  /** `perDay` is null for a run from before the daily limit. */
+  caps: { perRun: number; perCompany: number; perDay: number | null; consecutiveFailures: number } | null;
   counts: {
     applied: number;
     skipped: Record<string, number>;
@@ -2019,7 +2020,9 @@ export function buildRuns(
       durationMs: !Number.isNaN(start) && !Number.isNaN(end) && end >= start ? end - start : null,
       dryRun: info.dryRun,
       filters: info.filters,
-      caps: caps ? { perRun: caps.perRun, perCompany: caps.perCompany, consecutiveFailures: caps.consecutiveFailures } : null,
+      caps: caps
+        ? { perRun: caps.perRun, perCompany: caps.perCompany, perDay: caps.perDay ?? null, consecutiveFailures: caps.consecutiveFailures }
+        : null,
       counts,
       stoppedBecause: finished?.stoppedBecause ?? (logged && finished === undefined && !live ? DIED_REASON : null),
       inProgress: live,

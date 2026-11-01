@@ -27,6 +27,11 @@ export interface Config {
     excludeTitleKeywords: string[];
     requireTitleKeywords: string[];
     excludeCompanies: string[];
+    /**
+     * The most applications to make on Naukri in one day, by India's calendar (NAUKRI_MAX_APPLICATIONS_PER_DAY). Naukri's own
+     * limit is 50 a day, those made by hand included; past it, every Apply gets an error message until midnight.
+     */
+    maxApplicationsPerDay: number;
     email?: string;
     password?: string;
   };
@@ -129,6 +134,7 @@ function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean
     NAUKRI_EXCLUDE_TITLE_KEYWORDS: csv,
     NAUKRI_REQUIRE_TITLE_KEYWORDS: csv,
     NAUKRI_EXCLUDE_COMPANIES: csv,
+    NAUKRI_MAX_APPLICATIONS_PER_DAY: intOr(50),
     NAUKRI_EMAIL: optionalString(),
     NAUKRI_PASSWORD: optionalString(),
     MAX_APPLICATIONS_PER_RUN: intOr(20),
@@ -236,6 +242,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       excludeTitleKeywords: e.NAUKRI_EXCLUDE_TITLE_KEYWORDS,
       requireTitleKeywords: e.NAUKRI_REQUIRE_TITLE_KEYWORDS,
       excludeCompanies: e.NAUKRI_EXCLUDE_COMPANIES,
+      maxApplicationsPerDay: e.NAUKRI_MAX_APPLICATIONS_PER_DAY,
       email: e.NAUKRI_EMAIL,
       password: e.NAUKRI_PASSWORD,
     },

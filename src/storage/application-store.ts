@@ -55,4 +55,22 @@ export class ApplicationStore {
     }
     return counts;
   }
+
+  /**
+   * How many jobs have been applied to, or left unknown after their Apply click, on each day: `dayOf` turns a record's finish
+   * time into its day, by the site's own calendar. The newest record of each job counts, so a job is counted once, and a dry
+   * run submits nothing, so its records do not count.
+   */
+  async appliedCountsByDay(portal: PortalId, dayOf: (iso: string) => string): Promise<Map<string, number>> {
+    const latest = new Map<string, ApplicationRecord>();
+    for (const record of await this.readAll()) if (record.portal === portal) latest.set(record.job.id, record);
+    const counts = new Map<string, number>();
+    for (const record of latest.values()) {
+      const unknownAfterApply = record.status === 'failed' && record.submitAttempted === true;
+      if (record.dryRun || (record.status !== 'applied' && !unknownAfterApply)) continue;
+      const day = dayOf(record.finishedAt);
+      counts.set(day, (counts.get(day) ?? 0) + 1);
+    }
+    return counts;
+  }
 }

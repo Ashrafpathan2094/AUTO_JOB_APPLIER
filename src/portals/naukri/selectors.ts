@@ -132,6 +132,13 @@ export const SELECTORS = {
    * isApplySuccessVisible also accepts. Kept in case a banner appears for some jobs.
    */
   applySuccessMarker: '.apply-message, .apply-status-header, [class*="apply-message"]',
+  /**
+   * The error message Naukri shows at the top of the job page when it will not take an application: a section with
+   * role="alert" and the classes styles_user-msg__YLRsE and styles_error__PZ5op, reading "There was an error while processing
+   * your request, please try again later" (seen 2026-11-01 on every Apply after the account's 50th application of the day,
+   * those made by hand included). It goes within seconds. The class names end in build hashes, so only their stable parts count.
+   */
+  applyErrorAlert: '[role="alert"][class*="user-msg"][class*="error"]',
 
   // Chatbot questionnaire drawer. Confirmed on a live application on 2026-10-30: the drawer mounts after Apply, its bot
   // messages, single-choice radio options, and number boxes were read and filled, and Send advanced the form. Checkbox

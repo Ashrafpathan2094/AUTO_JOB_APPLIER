@@ -166,6 +166,7 @@ export function isRunEvent(value: unknown): value is RunEvent {
     isObject(value.caps) &&
     isFiniteNumber(value.caps.perRun) &&
     isFiniteNumber(value.caps.perCompany) &&
+    isOptional(value.caps.perDay, isFiniteNumber) &&
     isFiniteNumber(value.caps.consecutiveFailures) &&
     isOptional(value.counts, isRunCounts) &&
     isOptional(value.stoppedBecause, (reason) => typeof reason === 'string')

@@ -7,7 +7,7 @@ import { normalizeText, questionKey } from '../../core/question-key';
 import { stripTerminalControls } from '../../core/terminal-text';
 import type { Answer, JobRef, Question, QuestionAnswerer, QuestionType } from '../../core/types';
 import type { QaPair } from '../portal';
-import { anyVisible, firstVisible, isApplySuccessVisible } from './page-state';
+import { anyVisible, firstVisible, isApplySuccessVisible, readApplyError } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
 
 export type Widget = 'radio' | 'checkbox' | 'select' | 'date' | 'text';
@@ -24,10 +24,11 @@ export interface DrawerRead {
   optionDomIndexes: number[];
 }
 
-export type DrawerState = 'success' | 'closed' | 'question' | 'pending';
+export type DrawerState = 'success' | 'refused' | 'closed' | 'question' | 'pending';
 
 export type QuestionnaireEnd =
   | 'success'
+  | 'refused'
   | 'drawer_closed'
   | 'dry_run'
   | 'skip_job'
@@ -41,6 +42,8 @@ export interface QuestionnaireResult {
   qa: QaPair[];
   /** With the `unanswered` end: the question no tier could answer. */
   unanswered?: Question;
+  /** With the `refused` end: the text of the error message Naukri showed instead of taking the application. */
+  refusal?: string;
 }
 
 export interface QuestionnaireOptions {
@@ -324,6 +327,8 @@ async function hasVisibleWidget(root: Locator): Promise<boolean> {
 
 export async function drawerState(page: Page): Promise<DrawerState> {
   if (await isApplySuccessVisible(page)) return 'success';
+  // Naukri's error message means the application was not taken, whatever the drawer shows.
+  if ((await readApplyError(page)) !== undefined) return 'refused';
   const root = drawer(page);
   if (!(await visible(root))) return 'closed';
   if (await hasVisibleWidget(root)) return 'question';
@@ -347,17 +352,28 @@ async function pollUntil<T>(
   }
 }
 
-/** Waits for the success marker or a visible drawer, whether or not the drawer shows a question yet. */
-async function waitForDrawer(page: Page, timeoutMs: number): Promise<'success' | 'visible' | 'closed'> {
+/** Waits for the success marker, Naukri's error message, or a visible drawer, whether or not the drawer shows a question yet. */
+async function waitForDrawer(page: Page, timeoutMs: number): Promise<'success' | 'refused' | 'visible' | 'closed'> {
   const state = await pollUntil(page, timeoutMs, async () => {
     const current = await drawerState(page);
     return current === 'closed' ? undefined : current;
   });
   if (state === undefined) return 'closed';
-  return state === 'success' ? 'success' : 'visible';
+  return state === 'success' || state === 'refused' ? state : 'visible';
 }
 
-type QuestionWait = { kind: 'question'; read: DrawerRead } | { kind: 'success' } | { kind: 'closed' } | { kind: 'timeout' };
+/** The end for an application Naukri refused, with the text of its error message. */
+async function refusedEnd(page: Page, qa: QaPair[]): Promise<QuestionnaireResult> {
+  // The message was showing a moment ago; it goes within seconds, so it may be gone by now.
+  return { end: 'refused', qa, refusal: (await readApplyError(page)) ?? 'an error message that went before it could be read' };
+}
+
+type QuestionWait =
+  | { kind: 'question'; read: DrawerRead }
+  | { kind: 'success' }
+  | { kind: 'refused' }
+  | { kind: 'closed' }
+  | { kind: 'timeout' };
 
 /**
  * Widget kinds that live applications have proven: radio and text on 2026-10-30, checkbox on 2026-10-31 (three multi-select
@@ -401,6 +417,7 @@ async function waitForQuestion(page: Page, timeoutMs: number, closedEnds: boolea
     async () => {
       const state = await drawerState(page);
       if (state === 'success') return { kind: 'success' };
+      if (state === 'refused') return { kind: 'refused' };
       if (state === 'closed' && closedEnds) return { kind: 'closed' };
       // Anything but a read (a closed or pending drawer, or a question that cannot be read yet) breaks the run of reads.
       const read = state === 'question' ? await readCurrentQuestion(page) : undefined;
@@ -463,10 +480,15 @@ async function countBotMessages(root: Locator): Promise<number> {
   return root.locator(SELECTORS.botMessage).count().catch(() => 0);
 }
 
-/** After a submit: resolves when the success marker shows, the drawer closes, or a new bot message arrives. */
-async function waitForProgress(page: Page, previousCount: number, timeoutMs: number): Promise<'success' | 'closed' | 'advanced' | 'timeout'> {
+/** After a submit: resolves when the success marker or Naukri's error message shows, the drawer closes, or a new bot message arrives. */
+async function waitForProgress(
+  page: Page,
+  previousCount: number,
+  timeoutMs: number,
+): Promise<'success' | 'refused' | 'closed' | 'advanced' | 'timeout'> {
   const progress = await pollUntil(page, timeoutMs, async () => {
     if (await isApplySuccessVisible(page)) return 'success' as const;
+    if ((await readApplyError(page)) !== undefined) return 'refused' as const;
     const root = drawer(page);
     if (!(await visible(root))) return 'closed' as const;
     return (await countBotMessages(root)) > previousCount ? ('advanced' as const) : undefined;
@@ -498,6 +520,7 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
   // The drawer can mount after the Apply click returns, so before the first question a missing drawer is not an outcome.
   const mounted = await waitForDrawer(page, timeoutMs);
   if (mounted === 'success') return { end: 'success', qa };
+  if (mounted === 'refused') return refusedEnd(page, qa);
   if (mounted === 'closed') return { end: 'timeout', qa };
 
   let submitted = false;
@@ -506,11 +529,13 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
   for (let step = 0; step < MAX_STEPS_PER_JOB; step += 1) {
     const next = await waitForQuestion(page, timeoutMs, submitted, options.log);
     if (next.kind === 'success') return { end: 'success', qa };
+    if (next.kind === 'refused') return refusedEnd(page, qa);
     if (next.kind === 'timeout') return { end: 'timeout', qa };
     if (next.kind === 'closed') {
       // The drawer may be between questions: give it a moment to show the success marker or come back with the next one.
       const settled = await waitForDrawer(page, graceMs);
       if (settled === 'success') return { end: 'success', qa };
+      if (settled === 'refused') return refusedEnd(page, qa);
       if (settled === 'closed') return { end: 'drawer_closed', qa };
       continue;
     }
@@ -560,6 +585,7 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
       // Whatever the drawer did, the next step re-reads it: a new question, the same one again, a closed drawer, or success.
       const progress = await waitForProgress(page, read.botMessageCount, timeoutMs);
       options.log?.debug(`naukri: after the submit the drawer reported ${progress}`);
+      if (progress === 'refused') return await refusedEnd(page, qa);
       // The next bot message can arrive while the answered widget is still on screen, and a read taken then would pair the
       // new question with the old options. So the next read waits, within limits, for that widget to go.
       if (progress !== 'success' && progress !== 'closed' && !(await waitForWidgetToGo(page, read.widget, answered, detachMs))) {

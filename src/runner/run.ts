@@ -13,7 +13,7 @@ export interface RunDeps {
   config: Config;
   portal: Portal;
   answer: QuestionAnswerer;
-  applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany' | 'recordedIds'>;
+  applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany' | 'appliedCountsByDay' | 'recordedIds'>;
   /** Jobs the owner marked on the dashboard as applied to by hand, by job id: the run never applies to them. */
   appliedByHand?: ReadonlySet<string>;
   qaStore: Pick<QaStore, 'append'>;
@@ -72,6 +72,19 @@ export function exclusionReason(
   return undefined;
 }
 
+/** India keeps no daylight time, so its clocks are always UTC+05:30. */
+const INDIA_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+
+/**
+ * The calendar day in India, as YYYY-MM-DD, that an ISO time falls on, whatever zone this machine is in. Naukri counts its
+ * daily limit by this day: its times are Indian Standard Time, and a rolling 24 hours would have counted the 13 applications
+ * of 2026-10-31 and refused those of 2026-11-01 well before the 50th, which it did not.
+ */
+function naukriDay(iso: string): string {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? iso.slice(0, 10) : new Date(ms + INDIA_OFFSET_MS).toISOString().slice(0, 10);
+}
+
 /** The reason text before any colon, so `excluded_title:senior` counts with every other excluded title. */
 export function reasonKey(reason: string | undefined): string {
   const key = (reason ?? '').split(':', 1)[0].trim();
@@ -100,6 +113,7 @@ function runEvent(config: Config, portalId: PortalId, runId: string, event: RunE
     caps: {
       perRun: config.run.maxApplicationsPerRun,
       perCompany: config.run.maxApplicationsPerCompany,
+      perDay: config.naukri.maxApplicationsPerDay,
       consecutiveFailures: config.run.maxConsecutiveFailures,
     },
   };
@@ -143,6 +157,13 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   // take the whole cap, in this run or the next.
   const companyCap = config.run.maxApplicationsPerCompany;
   const perCompany = new Map<string, number>();
+  // Applications per day (seeded from the ledger below), since Naukri takes only so many a day, those made by hand included,
+  // and refuses the rest until midnight. A run that goes past midnight counts the new day from zero.
+  const dailyCap = config.naukri.maxApplicationsPerDay;
+  const perDay = new Map<string, number>();
+  const madeToday = (): number => perDay.get(naukriDay(now().toISOString())) ?? 0;
+  const dailyCapReached = (): string =>
+    `daily limit of ${dailyCap} reached (${madeToday()} applications made today, India time); the next run can apply after midnight`;
   // Skipped jobs by reason, for the run's closing line in runs.jsonl.
   const skippedByReason = new Map<string, number>();
 
@@ -164,8 +185,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     // Jobs the ledger already has a record of: a company-site job the search leaves out is recorded the first time only.
     const recorded = await deps.applications.recordedIds(portal.id);
     for (const [company, count] of await deps.applications.appliedCountsByCompany(portal.id)) perCompany.set(company, count);
+    for (const [day, count] of await deps.applications.appliedCountsByDay(portal.id, naukriDay)) perDay.set(day, count);
     log.info(
-      `run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, ${applied.size} jobs already applied or left with an unknown outcome${byHand > 0 ? ` (${byHand} of them applied by you by hand)` : ''}`,
+      `run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, daily limit ${dailyCap} with ${madeToday()} made today, ${applied.size} jobs already applied or left with an unknown outcome${byHand > 0 ? ` (${byHand} of them applied by you by hand)` : ''}`,
     );
     let leftOutRecorded = 0;
     // The company-site jobs the search left out, recorded once each as skipped, so the Skipped page lists them with their link.
@@ -195,6 +217,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       await recordLeftOut();
       if (countedTowardCap >= cap) {
         summary.stoppedBecause = 'cap reached';
+        break;
+      }
+      if (madeToday() >= dailyCap) {
+        summary.stoppedBecause = dailyCapReached();
         break;
       }
       if (deps.shouldStop?.()) {
@@ -268,6 +294,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       if (outcome.status === 'applied' || dryRunSkip || unknownAfterApply) {
         countedTowardCap += 1;
         perCompany.set(companyKey, (perCompany.get(companyKey) ?? 0) + 1);
+        const day = naukriDay(finishedAt);
+        perDay.set(day, (perDay.get(day) ?? 0) + 1);
       }
       if (unknownAfterApply) {
         log.warn(`outcome unknown after Apply, counted toward the cap; check on Naukri: ${job.title} at ${job.company}`);
@@ -278,6 +306,16 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         // so nothing more is tried.
         summary.stoppedBecause = 'dry run submitted an application';
         log.error(`run ${runId}: dry run submitted an application to ${job.title} at ${job.company}, stopping the run`);
+        break;
+      }
+
+      if (outcome.refusal !== undefined) {
+        // The site refuses every later application too, so the run stops here, before the failure count reads it as broken
+        // selectors. Nothing was submitted, so a later run tries the job again.
+        summary.stoppedBecause =
+          `${portal.id} refused the application ("${outcome.refusal}") after ${madeToday()} applications today: its daily limit ` +
+          'is likely used up, those made by hand included; the next run can apply after midnight, India time';
+        log.warn(`run ${runId}: ${summary.stoppedBecause}`);
         break;
       }
 
@@ -302,6 +340,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       }
       if (countedTowardCap >= cap) {
         summary.stoppedBecause = 'cap reached';
+        break;
+      }
+      if (madeToday() >= dailyCap) {
+        summary.stoppedBecause = dailyCapReached();
         break;
       }
       if (deps.shouldStop?.()) {

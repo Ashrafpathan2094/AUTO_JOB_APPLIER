@@ -220,10 +220,12 @@ export interface RunFilters {
   excludeCompanies: string[];
 }
 
-/** The limits a run used: applications in the run and per company, and failures in a row before it stops. */
+/** The limits a run used: applications in the run, per company, and per day, and failures in a row before it stops. */
 export interface RunCaps {
   perRun: number;
   perCompany: number;
+  /** Applications on the site in one day. Runs from before the daily limit (2026-11-01) have none. */
+  perDay?: number;
   consecutiveFailures: number;
 }
 

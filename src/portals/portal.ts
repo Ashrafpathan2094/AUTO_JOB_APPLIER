@@ -36,10 +36,17 @@ export interface ApplyOutcome {
   screenshot?: string;
   stopRequested?: boolean;
   /**
-   * True when the Apply button was clicked for this job. After the click the job may have been submitted whatever the
-   * outcome reads, so a failure that carries this flag counts toward the run's cap and is not tried again automatically.
+   * True when the Apply button was clicked for this job and the site did not refuse the application. After the click the job
+   * may have been submitted whatever the outcome reads, so a failure that carries this flag counts toward the run's cap and
+   * is not tried again automatically.
    */
   submitAttempted?: boolean;
+  /**
+   * The message the site refused the application with, when it did: Naukri shows one on every Apply once the account's
+   * applications for the day are used up, those made by hand included. Nothing was submitted, so the job stays open to a later
+   * run, and the run stops, since the site refuses the rest too.
+   */
+  refusal?: string;
   /**
    * The job with what its page said about it (skills, salary, counts), when the page was read. The runner records this in
    * place of the job it handed over; an outcome without it records the job as it was.

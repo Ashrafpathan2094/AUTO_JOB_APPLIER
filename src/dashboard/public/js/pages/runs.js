@@ -115,6 +115,7 @@ function detailOf(run) {
       el('dl', { class: 'facts facts--single' }, [
         fact('Applications in one run', orAny(run.caps.perRun)),
         fact('Applications to one company', orAny(run.caps.perCompany)),
+        fact('Applications in one day', orAny(run.caps.perDay)),
         fact('Stop after failures in a row', orAny(run.caps.consecutiveFailures)),
       ]),
     ]),

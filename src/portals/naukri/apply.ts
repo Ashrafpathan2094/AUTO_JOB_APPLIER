@@ -68,6 +68,10 @@ export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutc
       };
       return { status: 'failed', reason: 'unanswered_question', qa, ...(blockedBy ? { blockedBy } : {}) };
     }
+    case 'refused': {
+      const refusal = result.refusal ?? 'an error message';
+      return { status: 'failed', reason: `apply_refused: ${refusal}`, qa, refusal };
+    }
     case 'fill_not_accepted':
       return { status: 'failed', reason: 'fill_not_accepted', qa };
     case 'drawer_closed':
@@ -77,8 +81,9 @@ export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutc
 }
 
 /**
- * The last word on an application whose end the drawer did not show: the job page is loaded again and read. Naukri marks a
- * job applied to with its "Applied" state (confirmed 2026-10-30), so that state means the application went through.
+ * The last word on an application whose end the drawer did not show, or that Naukri's error message said was refused: the
+ * job page is loaded again and read. Naukri marks a job applied to with its "Applied" state (confirmed 2026-10-30), so that
+ * state means the application went through.
  */
 async function confirmAppliedAfterReload(page: Page, job: JobRef, options: ApplyOptions): Promise<boolean> {
   try {
@@ -197,16 +202,20 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
       log: options.log,
       captureDir: options.captureDir,
     });
-    let outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), submitAttempted: true, job: detailed };
+    // Naukri refused the application, so unlike every other end it was not submitted: a later run may try the job again.
+    const refused = result.end === 'refused';
+    let outcome: ApplyOutcome = { ...outcomeFromQuestionnaire(result), ...(refused ? {} : { submitAttempted: true }), job: detailed };
+    const noOutcome = outcome.status === 'failed' && outcome.reason === 'no_outcome';
     // The page still shows how the application ended: it is saved before the reload below replaces it.
-    if (outcome.status === 'failed' && outcome.reason === 'no_outcome') await captureEndState(page, job, options);
-    if (outcome.status === 'failed' && outcome.reason === 'no_outcome' && (await confirmAppliedAfterReload(page, job, options))) {
+    if (noOutcome) await captureEndState(page, job, options);
+    // Another request on the page could raise the same error message, so a refusal is checked against the job page too.
+    if ((noOutcome || refused) && (await confirmAppliedAfterReload(page, job, options))) {
       outcome = { status: 'applied', qa: outcome.qa, submitAttempted: true, job: detailed };
     }
     if (outcome.status === 'failed') {
       // A session can end after the Apply click, so it is checked again before a failure is recorded.
-      if (isLoginRedirect(page.url())) throw new SessionLostError('login', { submitAttempted: true });
-      if (await isCaptchaVisible(page)) throw new SessionLostError('captcha', { submitAttempted: true });
+      if (isLoginRedirect(page.url())) throw new SessionLostError('login', { submitAttempted: !refused });
+      if (await isCaptchaVisible(page)) throw new SessionLostError('captcha', { submitAttempted: !refused });
       outcome.screenshot = await captureScreenshot(page, options.screenshotDir, shotName);
     }
     return outcome;

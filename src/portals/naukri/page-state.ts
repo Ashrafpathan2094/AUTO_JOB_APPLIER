@@ -1,4 +1,5 @@
 import type { Locator, Page } from 'playwright';
+import { stripTerminalControls } from '../../core/terminal-text';
 import { FatalPortalError } from '../portal';
 import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
 
@@ -99,6 +100,21 @@ export async function isApplySuccessVisible(page: Page): Promise<boolean> {
   if (!(await anyVisible(marker))) return false;
   const text = await firstVisible(marker).innerText({ timeout: LABEL_TIMEOUT_MS }).catch(() => '');
   return TEXT.applySuccess.test(text);
+}
+
+/** The longest text kept from Naukri's error message: it goes into the log and the record. */
+const APPLY_ERROR_MAX_LENGTH = 200;
+
+/**
+ * The text of the error message Naukri shows when it will not take an application (see SELECTORS.applyErrorAlert), or
+ * undefined while none is showing. The text comes from the page, so terminal controls are stripped before it is logged.
+ */
+export async function readApplyError(page: Page): Promise<string | undefined> {
+  const alert = page.locator(SELECTORS.applyErrorAlert);
+  if (!(await anyVisible(alert))) return undefined;
+  const text = await firstVisible(alert).innerText({ timeout: LABEL_TIMEOUT_MS }).catch(() => '');
+  const clean = stripTerminalControls(text).replace(/\s+/g, ' ').trim().slice(0, APPLY_ERROR_MAX_LENGTH);
+  return clean === '' ? 'an error message with no text' : clean;
 }
 
 export async function detectJobPageState(page: Page): Promise<JobPageState> {
