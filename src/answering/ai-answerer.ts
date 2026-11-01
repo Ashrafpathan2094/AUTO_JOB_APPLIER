@@ -1,5 +1,5 @@
 import { parseAnswer, type ParsedAnswer } from '../ai/parse-answer';
-import { buildCorrection, buildMessages } from '../ai/prompt';
+import { buildCorrection, buildMessages, type CandidateProfile } from '../ai/prompt';
 import { AllProvidersExhausted, type ChatMessage, type ChatResult } from '../ai/types';
 import type { Logger } from '../core/logger';
 import type { AnswerContext, AnswerResult, Question } from '../core/types';
@@ -36,13 +36,13 @@ export class AiAnswerer implements Answerer {
 
   constructor(
     private readonly chain: ChainLike,
-    private readonly profileYaml: string,
+    private readonly candidate: CandidateProfile,
     private readonly minConfidence: number,
     private readonly log?: Logger,
   ) {}
 
   async answer(question: Question, context: AnswerContext): Promise<AnswerResult | undefined> {
-    const messages = buildMessages({ profileYaml: this.profileYaml, job: context.job, question });
+    const messages = buildMessages({ candidate: this.candidate, job: context.job, question });
     this.log?.debug(`ai: prompt for the question (after the system prompt and the profile):\n${promptWithoutProfile(messages)}`);
     const exclude: string[] = [];
 

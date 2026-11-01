@@ -1,4 +1,5 @@
 import type { ProviderStateFile } from '../ai/provider-state';
+import { redactContacts } from '../core/contacts';
 import { normalizeText, questionKey } from '../core/question-key';
 import {
   ANNOTATION_STAGES,
@@ -86,16 +87,8 @@ function httpsUrl(value: unknown): string | null {
   }
 }
 
-const EMAIL_ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
-const PHONE_NUMBER = /\+?\d(?:[\s().-]{0,2}\d){9,}/g;
-
-/**
- * Text with anything that looks like an email address or a phone number (ten digits or more) replaced, for text that may hold
- * someone's contact details: an answer the tool gave, or a job posting. A response never carries those.
- */
-export function redactContacts(text: string): string {
-  return text.replace(EMAIL_ADDRESS, '[email]').replace(PHONE_NUMBER, '[phone]');
-}
+// Contact details are replaced in every text a response carries (see redactContacts).
+export { redactContacts };
 
 const timeOf = (iso: string): number => Date.parse(iso);
 

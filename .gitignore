@@ -4,6 +4,7 @@ dist/
 data/
 profile/*
 !profile/profile.example.yaml
+!profile/resume.template.txt
 *.log
 
 # Personal documents kept in the project folder (never committed)

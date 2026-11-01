@@ -111,6 +111,7 @@ function settingsCard(config) {
     fact('Browser window', config.headless ? 'Hidden' : 'Visible'),
     fact('Sync after each run', yesNo(config.syncAfterRun)),
     fact('Questions nothing can answer', config.guessUnknownAnswers ? 'Guessed' : config.pauseOnUnknownQuestion ? 'Asked in the terminal' : 'The job is marked failed'),
+    fact('The AI reads', config.resumeFile ? 'Your resume text: ' + config.resumeFile : 'Your profile file, since no filled resume text was found'),
     fact('AI providers', words(config.providers, 'none')),
   ]);
   return card('Settings in use', { id: 'health-settings', aside: 'Keys and logins are never shown', body });

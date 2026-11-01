@@ -1,0 +1,124 @@
+> YOUR RESUME FOR THE JOB AUTO APPLIER
+>
+> The tool's AI reads this file when it answers a recruiter's screening question on Naukri. The more facts it holds, the
+> fewer questions the tool has to guess. Fill it once, save it as profile/resume.txt, and keep it up to date.
+>
+> Lines that start with ">" are instructions like this one. The tool never reads them, so you can leave them in.
+>
+> HOW TO FILL IT, EITHER WAY
+>
+> 1. By hand: write your answer after each colon. Leave a line empty when it does not apply to you.
+>
+> 2. With any AI chat: copy this whole file into the chat, paste your resume after it, and send this request with it:
+>
+>    Fill in the template above using only facts from my resume below. Keep every heading, every label, and every line
+>    that starts with ">" exactly as written. Where my resume does not say, leave the line empty. Do not invent anything.
+>    Reply with only the filled template, from the START OF RESUME line to the END OF RESUME line.
+>
+>    Then copy the reply over the part of this file between the START OF RESUME and END OF RESUME lines.
+>
+> Afterwards, fill the "Job preferences" and "Facts recruiters often ask about" sections yourself, and check the rest.
+> A resume rarely says them, and screening questions ask about them often.
+>
+> Your email and phone number stay in this file only: the tool removes them before anything is sent to an AI service.
+> RESUME_PATH in .env can name another place for the filled file. If it is missing, or holds fewer than five filled lines,
+> the AI reads profile/profile.yaml instead.
+
+--- START OF RESUME ---
+
+## Basics
+Full name:
+Email:
+Phone:
+Current city:
+LinkedIn:
+GitHub or portfolio:
+
+## Headline
+Current job title:
+Current company:
+Total experience (years):
+> A number, such as 3 or 3.5.
+Summary:
+> Two to four sentences: what you build, with which tools, and what you are good at.
+
+## Job preferences
+Roles you want:
+Preferred locations:
+Willing to relocate:
+> Yes or no, and where.
+Work mode:
+> Office, hybrid, remote, or any.
+Notice period (days):
+> 0 if you can join right away.
+Currently serving notice:
+Last working day:
+Current CTC (LPA):
+Expected CTC (LPA):
+Open to night or rotational shifts:
+Open to contract or temporary roles:
+Willing to sign a service bond:
+Willing to travel:
+Work authorization or visa:
+Earliest joining date:
+
+## Skills
+> One skill per line, with the years you have used it at work.
+> Example: - React: 3 years
+-
+
+## Work experience
+> Repeat this block for each job, newest first.
+Company:
+Title:
+From:
+To:
+> Month and year, or Present.
+Location:
+What you did:
+> Three to six points, each on its own line starting with "- ", with numbers where you can.
+-
+Technologies:
+
+## Projects
+> Repeat this block for each project worth mentioning.
+Name:
+What it does:
+Your part:
+Technologies:
+Link:
+
+## Education
+> Repeat this block for each degree, newest first.
+Degree:
+Field:
+Institute:
+Year:
+Grade:
+
+## Certifications
+> One per line: the name, who issued it, and the year.
+-
+
+## Languages
+> One per line: the language and how well you speak it.
+-
+
+## Facts recruiters often ask about
+> Answer each with yes or no, and a few words of detail.
+Led or mentored other engineers:
+Did code reviews:
+Owned technical design or architecture decisions:
+Used AI coding tools such as Copilot or ChatGPT:
+Wrote automated tests:
+Worked with CI/CD and deployments:
+Worked with cloud platforms:
+Worked directly with clients:
+Worked in Agile or Scrum teams:
+Handled production support or on-call:
+Gaps in your career:
+
+## Anything else
+> Facts that help answer screening questions and fit nowhere above.
+
+--- END OF RESUME ---

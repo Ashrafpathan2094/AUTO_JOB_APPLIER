@@ -56,7 +56,8 @@ export interface Config {
     maxCooldownSeconds: number;
   };
   profilePath: string;
-  resumePath?: string;
+  /** The filled resume text the AI reads (RESUME_PATH); the profile is read instead when it is missing or unfilled. */
+  resumePath: string;
   dashboardPort: number;
 }
 
@@ -152,7 +153,7 @@ function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean
     AI_BASE_COOLDOWN_SECONDS: intOr(60),
     AI_MAX_COOLDOWN_SECONDS: intOr(86400),
     PROFILE_PATH: stringOr('./profile/profile.yaml'),
-    RESUME_PATH: optionalString(),
+    RESUME_PATH: stringOr('./profile/resume.txt'),
     DASHBOARD_PORT: intOr(3000),
   });
 }

@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
 import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
+import { resumeCandidate, yamlCandidate } from '../ai/prompt';
 import { ProviderStateStore } from '../ai/provider-state';
 import { AiAnswerer, type ChainLike } from '../answering/ai-answerer';
 import { AnswerService } from '../answering/answer-service';
@@ -11,6 +12,7 @@ import { RuleAnswerer } from '../answering/rule-answerer';
 import type { Answerer } from '../answering/types';
 import { loadConfig, type Config } from '../config/env';
 import { loadProfile, renderProfileForPrompt, type Profile } from '../config/profile';
+import { loadResumeText, type ResumeText } from '../config/resume';
 import { describeFailure } from '../core/failure-text';
 import { createLogger, type Logger } from '../core/logger';
 import { CHOICE_TYPES, type QuestionAnswerer } from '../core/types';
@@ -44,11 +46,13 @@ export function buildAnswerer(service: QuestionAnswerer, cache: Pick<CacheAnswer
 /**
  * The answer tiers in the order they are tried: the profile rules, the answer cache, the AI providers, then a guess
  * (GUESS_UNKNOWN_ANSWERS, the default) or the person at the terminal. With no AI providers the AI tier is left out
- * altogether, so no question waits on a chain that cannot answer.
+ * altogether, so no question waits on a chain that cannot answer. With a filled resume text the AI reads it, and the guesses
+ * take its total years; without one, both use the profile.
  */
 export function buildAnswerTiers(deps: {
   config: Config;
   profile: Profile;
+  resume?: ResumeText;
   chain: ChainLike;
   cache: CacheAnswerer;
   prompt: PromptFn;
@@ -56,10 +60,11 @@ export function buildAnswerTiers(deps: {
   /** Where the human tier prints. Defaults to the console. */
   out?: (line: string) => void;
 }): Answerer[] {
-  const { config, profile, chain, cache, prompt, log, out } = deps;
+  const { config, profile, resume, chain, cache, prompt, log, out } = deps;
   const tiers: Answerer[] = [new RuleAnswerer(profile.defaultAnswers), cache];
   if (config.ai.providers.length > 0) {
-    tiers.push(new AiAnswerer(chain, renderProfileForPrompt(profile), config.ai.minConfidence, log));
+    const candidate = resume ? resumeCandidate(resume.text) : yamlCandidate(renderProfileForPrompt(profile));
+    tiers.push(new AiAnswerer(chain, candidate, config.ai.minConfidence, log));
   } else {
     log.info(
       `AI answers are off (AI_PROVIDERS=none): questions are answered from the profile rules and the answer cache, and anything else is ${config.run.guessUnknownAnswers ? 'guessed' : 'left to you'}.`,
@@ -67,7 +72,7 @@ export function buildAnswerTiers(deps: {
   }
   if (config.run.guessUnknownAnswers) {
     log.info('a question nothing else can answer gets a guess: a random option, or "Yes" in a text box (GUESS_UNKNOWN_ANSWERS=false asks you instead)');
-    tiers.push(new GuessAnswerer(profile.experience.totalYears));
+    tiers.push(new GuessAnswerer(resume?.totalYears ?? profile.experience.totalYears));
   } else {
     tiers.push(new HumanAnswerer(prompt, config.run.pauseOnUnknownQuestion, out));
   }
@@ -79,6 +84,15 @@ export async function run(): Promise<void> {
   const log = createLogger(config.run.logLevel);
   warnIfHeadless(config.run.headless, log);
   const profile = loadProfile(config.profilePath);
+  // The owner's filled resume text, when there is one: the AI reads it instead of the profile.
+  const resume = loadResumeText(config.resumePath, log);
+  if (config.ai.providers.length > 0) {
+    log.info(
+      resume
+        ? `the AI reads your resume text from ${config.resumePath}`
+        : `the AI reads ${config.profilePath}; fill ${config.resumePath} from profile/resume.template.txt to give it your whole resume`,
+    );
+  }
   const dataDir = config.run.dataDir;
 
   const applications = new ApplicationStore(join(dataDir, 'applications.jsonl'), log);
@@ -102,7 +116,7 @@ export async function run(): Promise<void> {
   const appliedByHand = appliedByHandIds(latestAnnotations);
   if (flagged.size > 0) log.info(`${flagged.size} answers you flagged as wrong are kept out of the answer cache`);
   const cache = new CacheAnswerer(await qaStore.latestByKey(flagged), config.ai.minConfidence, await qaStore.flaggedAnswers(flagged));
-  const service = new AnswerService(buildAnswerTiers({ config, profile, chain, cache, prompt, log }), log);
+  const service = new AnswerService(buildAnswerTiers({ config, profile, resume, chain, cache, prompt, log }), log);
   const answer = buildAnswerer(service.answer, cache, log);
 
   // runApply closes the portal, and with it the browser, on every way out of the run.

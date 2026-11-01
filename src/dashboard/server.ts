@@ -31,6 +31,8 @@ export interface DashboardSettings {
   dryRun: boolean;
   headless: boolean;
   syncAfterRun: boolean;
+  /** The filled resume text the AI reads, or null when it reads the profile. */
+  resumeFile: string | null;
   /** Whether a question nothing else can answer is guessed, asked at the terminal, or fails the job. */
   guessUnknownAnswers: boolean;
   pauseOnUnknownQuestion: boolean;

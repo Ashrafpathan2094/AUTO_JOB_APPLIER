@@ -12,9 +12,25 @@ Run every command from the project folder, the one that holds `.env` and `data/`
 2. Run `npm install`, then `npx playwright install chromium`. The second command installs the browser the tool drives.
 3. Copy `.env.example` to `.env` and edit it. `NAUKRI_KEYWORDS` (the words to search jobs for) must be set before `npm run apply` will run.
 4. Copy `profile/profile.example.yaml` to `profile/profile.yaml` and fill in your details and default answers, which are the answers the tool gives to common questions.
-5. Either get one free key from an AI provider and set it up as described under AI answers below, or set `AI_PROVIDERS=none` in `.env`. If you do neither, `npm run apply` and `npm run test-ai` stop with a configuration error.
+5. Copy `profile/resume.template.txt` to `profile/resume.txt` and fill it, by hand or with any AI chat. See Your resume for the AI below.
+6. Either get one free key from an AI provider and set it up as described under AI answers below, or set `AI_PROVIDERS=none` in `.env`. If you do neither, `npm run apply` and `npm run test-ai` stop with a configuration error.
 
-`.env`, `data/`, and `profile/profile.yaml` are gitignored. Keys are sent only to the provider they belong to.
+`.env`, `data/`, `profile/profile.yaml`, and `profile/resume.txt` are gitignored. Keys are sent only to the provider they belong to.
+
+## Your resume for the AI
+
+When the AI answers a screening question, it reads `profile/resume.txt`: a text file in a fixed format with your resume, your job preferences, and the facts recruiters often ask about, such as mentoring, code reviews, or night shifts. The more it holds, the fewer questions the tool has to guess.
+
+- Make it from `profile/resume.template.txt`. Copy the template to `profile/resume.txt` and fill it in.
+- To fill it by hand, write your answer after each colon, and leave a line empty when it does not apply.
+- To fill it with an AI chat, copy the whole template into the chat, paste your resume after it, and send the request written at the top of the template. Then copy the reply over the part of the file between the START OF RESUME and END OF RESUME lines.
+- After either, fill the Job preferences and Facts recruiters often ask about sections yourself, and check the rest. A resume rarely says them.
+- Lines that start with `>` are instructions, and the tool never reads them.
+- Your email and phone number stay in the file. The tool removes them, and anything else that looks like an email address or a phone number, before the text goes to an AI service.
+- The total years, skills, job title, and summary in the file are also what the guesses and the dashboard use.
+- While the file is missing, or holds fewer than five filled lines, the AI reads `profile/profile.yaml` instead. Each run says at the start which one it reads, and the Health page shows it too.
+- `profile/profile.yaml` still holds your default answers, the rules the tool tries before the AI, so keep it.
+- `RESUME_PATH` in `.env` can point to another place for the filled file.
 
 ## AI answers
 
@@ -77,7 +93,7 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 
 ## During a run
 
-- If your profile, your saved answers, and the AI providers cannot answer a question, the tool guesses, so a run never stops to wait for you. This is `GUESS_UNKNOWN_ANSWERS=true`, the default. A choice question gets one option picked at random. A text box gets "Yes". A box that asks for a number gets your total years of experience from your profile, unless the question is a yes-or-no question, which gets "Yes". A date box gets today's date.
+- If your profile, your saved answers, and the AI providers cannot answer a question, the tool guesses, so a run never stops to wait for you. This is `GUESS_UNKNOWN_ANSWERS=true`, the default. A choice question gets one option picked at random. A text box gets "Yes". A box that asks for a number gets your total years of experience from your resume text or profile, unless the question is a yes-or-no question, which gets "Yes". A date box gets today's date.
 - A guessed answer is marked Guess on the dashboard, and its question is listed on the Answers page under Needs a rule, so you can write the answer you want as a rule. A later run never reuses a guess: it asks the AI again first.
 - To be asked in the terminal instead, set `GUESS_UNKNOWN_ANSWERS=false`. The terminal then asks you, as long as `PAUSE_ON_UNKNOWN_QUESTION=true` (the default). Type an option number or text. Type `s` to skip this job, or `q` to stop after this job. With both set to false, a job with a question nothing can answer is marked failed.
 - Each answered question prints one line saying what was answered and where the answer came from: a profile rule, an answer saved from an earlier run (the same question wording, type, and options), an AI provider with its model and confidence, a guess, or you. With `LOG_LEVEL=debug` the log also shows the question part of the prompt sent to the AI and the raw reply; your profile is never printed.
@@ -96,7 +112,7 @@ If the tool stops with "Access Denied", Naukri refused the automated browser. Th
 
 Run `npm run dashboard` and open the address it prints. It is `http://127.0.0.1:3000` unless you changed `DASHBOARD_PORT`. Press Ctrl+C in the terminal to stop it. The dashboard listens on `127.0.0.1` only, so other devices on your network cannot open it. It needs no AI keys, and it never shows your keys or your Naukri login.
 
-It reads the files in your data folder. It also reads the skills, the current job title, and the first sentence of the summary in `profile/profile.yaml`, so it can compare them with jobs and with the words recruiters search for. It writes only when you save something of your own, such as a note or a stage, and when you press Sync. On a new install the pages are empty, and each one says what to do next.
+It reads the files in your data folder. It also reads the skills, the current job title, and the first sentence of the summary from `profile/resume.txt`, or from `profile/profile.yaml` when there is no filled resume text, so it can compare them with jobs and with the words recruiters search for. It writes only when you save something of your own, such as a note or a stage, and when you press Sync. On a new install the pages are empty, and each one says what to do next.
 
 Leave it open during a run. Every 10 seconds it checks for new results and updates the page by itself. While `npm run apply` is going, the top bar shows "Run in progress".
 
@@ -241,6 +257,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
 
 - `.env`: your settings. Copy it from `.env.example`. Gitignored.
 - `profile/profile.yaml`: your details and default answers. Gitignored. The example file beside it is committed.
+- `profile/resume.txt`: your resume for the AI, made from `profile/resume.template.txt`. Gitignored. The template is committed.
 - `data/`: everything the tool writes. Gitignored.
   - `applications.jsonl`: one line for each job the tool handled.
   - `qa-log.jsonl`: each question, its answer, and where the answer came from.

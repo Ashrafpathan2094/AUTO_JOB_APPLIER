@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
 import { parseAnswer } from '../ai/parse-answer';
-import { buildMessages } from '../ai/prompt';
+import { buildMessages, yamlCandidate } from '../ai/prompt';
 import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
 import { ProviderStateStore } from '../ai/provider-state';
 import { loadConfig } from '../config/env';
@@ -32,7 +32,7 @@ export async function runTestAi(deps: { chain: ProviderChain; out: (line: string
     return 1;
   }
   const messages = buildMessages({
-    profileYaml: SAMPLE_PROFILE_YAML,
+    candidate: yamlCandidate(SAMPLE_PROFILE_YAML),
     job: { title: 'Test job', company: 'Test company' },
     question: SAMPLE_QUESTION,
   });

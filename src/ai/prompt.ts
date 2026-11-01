@@ -17,16 +17,27 @@ export const SYSTEM_PROMPT = [
   'Reply with a single JSON object and nothing else.',
 ].join(' ');
 
+/** What the AI is told about the candidate: a heading line, and the text under it. */
+export interface CandidateProfile {
+  label: string;
+  text: string;
+}
+
+/** The profile file, as YAML. */
+export const yamlCandidate = (yaml: string): CandidateProfile => ({ label: 'Candidate profile (YAML):', text: yaml });
+/** The owner's filled resume text, contact details removed (see config/resume.ts). */
+export const resumeCandidate = (text: string): CandidateProfile => ({ label: 'Candidate resume:', text });
+
 export interface PromptInput {
-  profileYaml: string;
+  candidate: CandidateProfile;
   job: Pick<JobRef, 'title' | 'company'>;
   question: Question;
 }
 
-export function buildMessages({ profileYaml, job, question }: PromptInput): ChatMessage[] {
+export function buildMessages({ candidate, job, question }: PromptInput): ChatMessage[] {
   const lines: string[] = [
-    'Candidate profile (YAML):',
-    profileYaml.trim(),
+    candidate.label,
+    candidate.text.trim(),
     '',
     `Job: ${job.title} at ${job.company}`,
     '',

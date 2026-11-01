@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ProviderStateStore } from '../ai/provider-state';
 import { listConfiguredProviders, loadConfig, type Config, type ConfigOptions } from '../config/env';
 import { loadProfile } from '../config/profile';
+import { loadResumeText } from '../config/resume';
 import { isRecord } from '../core/json-fields';
 import { createLogger, type Logger } from '../core/logger';
 import type { ProfileTerms } from '../dashboard/aggregate';
@@ -40,6 +41,7 @@ export function dashboardSettings(config: Config, env: NodeJS.ProcessEnv = proce
     dryRun: config.run.dryRun,
     headless: config.run.headless,
     syncAfterRun: config.run.syncAfterRun,
+    resumeFile: loadResumeText(config.resumePath) ? config.resumePath : null,
     guessUnknownAnswers: config.run.guessUnknownAnswers,
     pauseOnUnknownQuestion: config.run.pauseOnUnknownQuestion,
     providers: listConfiguredProviders(env),
@@ -61,20 +63,28 @@ function firstSentence(text: string | undefined): string {
 }
 
 /**
- * Reads, each time it is asked, the skills the profile lists, and its title and the first sentence of its summary, and nothing
- * else of it. A profile that cannot be read gives nothing.
+ * Reads, each time it is asked, the skills the owner lists, and their title and the first sentence of their summary, and nothing
+ * else: from the filled resume text when it has them, otherwise from the profile. Neither readable gives nothing.
  */
-function profileTermsReader(profilePath: string, log: Logger): () => ProfileTerms {
+function profileTermsReader(profilePath: string, resumePath: string, log: Logger): () => ProfileTerms {
   return () => {
+    let skills: string[] = [];
+    let headlines: string[] = [];
     try {
       const profile = loadProfile(profilePath);
-      const skills = profile.skills.map((skill) => skill.trim()).filter((skill) => skill !== '');
-      const headlines = [profile.experience.currentTitle ?? '', firstSentence(profile.summary)].filter((text) => text.trim() !== '');
-      return { skills: [...new Set(skills)].slice(0, MAX_PROFILE_SKILLS), headlines };
+      skills = profile.skills;
+      headlines = [profile.experience.currentTitle ?? '', firstSentence(profile.summary)];
     } catch {
-      log.debug('dashboard: the profile could not be read, so no profile skills are shown');
-      return { skills: [], headlines: [] };
+      log.debug('dashboard: the profile could not be read');
     }
+    const resume = loadResumeText(resumePath);
+    if (resume !== undefined) {
+      if (resume.skills.length > 0) skills = resume.skills;
+      const fromResume = [resume.currentTitle ?? '', firstSentence(resume.summary)];
+      if (fromResume.some((text) => text.trim() !== '')) headlines = fromResume;
+    }
+    const cleaned = skills.map((skill) => skill.trim()).filter((skill) => skill !== '');
+    return { skills: [...new Set(cleaned)].slice(0, MAX_PROFILE_SKILLS), headlines: headlines.filter((text) => text.trim() !== '') };
   };
 }
 
@@ -102,7 +112,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     publicDir: join(fileURLToPath(new URL('.', import.meta.url)), '..', 'dashboard', 'public'),
     dataDir,
     settings: dashboardSettings(config, env),
-    profile: profileTermsReader(config.profilePath, log),
+    profile: profileTermsReader(config.profilePath, config.resumePath, log),
     sync: new SyncRunner(
       async () => {
         // Loaded when a sync is asked for, so the dashboard does not load the browser library just to show its pages.
