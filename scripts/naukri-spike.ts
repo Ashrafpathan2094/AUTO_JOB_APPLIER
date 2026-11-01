@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { config as loadDotenv } from 'dotenv';
-import { chromium } from 'playwright';
+import { BrowserContext, chromium } from 'playwright';
 import { stripTerminalControls } from '../src/core/terminal-text';
 import { NAUKRI_URLS } from '../src/portals/naukri/selectors';
 
@@ -35,9 +35,17 @@ function errorText(err: unknown): string {
   return stripTerminalControls(err instanceof Error ? err.message : String(err));
 }
 
-const context = await chromium.launchPersistentContext(join(dataDir, 'browser-profile'), {
+const browser = await chromium.launch({
   headless: false,
-  viewport: { width: 1280, height: 900 },
+  channel: 'chrome', // Use installed Google Chrome
+  args: ['--start-maximized'],
+});
+// A null viewport lets pages see the maximized window's real size. Playwright refuses deviceScaleFactor alongside it.
+const context: BrowserContext = await browser.newContext({
+  viewport: null,
+  locale: 'en-IN',
+  timezoneId: 'Asia/Kolkata',
+  colorScheme: 'light',
 });
 const page = context.pages()[0] ?? (await context.newPage());
 
@@ -131,5 +139,6 @@ try {
   }
 } finally {
   rl.close();
-  await context.close();
+  // Closing the browser closes its context too. Closing only the context would leave Chrome running and the script waiting.
+  await browser.close();
 }
