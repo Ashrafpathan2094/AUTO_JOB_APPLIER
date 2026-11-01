@@ -1392,7 +1392,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The jobs the tool skipped, for the Skipped page: what each job is, why it was skipped, its link, and whether the owner has
-// since applied to it by hand (or Naukri lists the application).
+// marked it applied by hand. Everything here comes from the tool's own files, never from what Naukri says.
 
 /** Skips the page leaves out: a dry run submits nothing on purpose, and a live run applies to such a job itself. */
 const UNLISTED_SKIPS: ReadonlySet<string> = new Set(['dry_run']);
@@ -1417,8 +1417,8 @@ export interface SkippedJob {
   skippedAt: string;
   timesSkipped: number;
   runId: string;
-  /** Null while the owner has yet to apply. `you`: marked on the dashboard; `naukri`: Naukri lists the application. */
-  applied: { by: 'you' | 'naukri'; at: string | null } | null;
+  /** When the owner marked the job applied on the dashboard, or null while it is pending. */
+  applied: { by: 'you'; at: string } | null;
 }
 
 export type SkippedState = 'pending' | 'applied';
@@ -1464,12 +1464,9 @@ function skippedJobOf(entry: JobEntry): SkippedJob | undefined {
   if (UNLISTED_SKIPS.has(reasonKey)) return undefined;
   const job = record.job;
   const handAt = isoOrNull(entry.annotation?.appliedByHandAt);
-  let applied: SkippedJob['applied'] = null;
-  if (handAt !== null) applied = { by: 'you', at: handAt };
-  // Naukri lists the job among the applications: the owner applied on Naukri, so the row became a Naukri-only one.
-  else if (entry.row.kind === 'naukri_only') applied = { by: 'naukri', at: isoOrNull(entry.row.appliedAt) };
-  // The job page itself said the job was applied to.
-  else if (reasonKey === 'already_applied') applied = { by: 'naukri', at: isoOrNull(record.finishedAt) };
+  // Only the owner's own mark counts. The owner may apply elsewhere (LinkedIn, the company's site), which Naukri cannot know,
+  // so nothing Naukri says, in its list of applications or on the job page, moves a job out of Pending.
+  const applied: SkippedJob['applied'] = handAt === null ? null : { by: 'you', at: handAt };
   return {
     id: entry.row.id,
     jobId: entry.row.jobId,

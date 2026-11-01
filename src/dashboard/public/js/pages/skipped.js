@@ -1,7 +1,7 @@
 // The skipped page: every job the tool skipped, with what it is, why it was skipped, and a link to its page on Naukri, so the owner
-// can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. A job Naukri
-// lists among the applications, or whose page said it was applied to, is under Applied by itself. Dry runs are not listed: a live
-// run applies to those jobs itself. The date range limits which skips are shown.
+// can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. Only that
+// mark counts, never what Naukri says, since the owner may apply elsewhere. Dry runs are not listed: a live run applies to those
+// jobs itself. The date range limits which skips are shown.
 
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, rangePhrase } from '../address.js';
@@ -41,7 +41,7 @@ const REASONS = {
     text: (detail) => `The tool had already applied to ${detail ?? 'the limit of'} jobs at this company (MAX_APPLICATIONS_PER_COMPANY).`,
   },
   no_apply_button: { label: 'No Apply button', text: () => 'The job page showed no Apply button: a walk-in, a closed posting, or a page that did not load fully.' },
-  already_applied: { label: 'Already applied', text: () => 'The job page said the job was already applied to.' },
+  already_applied: { label: 'Already applied', text: () => 'The job page said the job was already applied to. Mark it applied if that is right.' },
   redirected_off_site: { label: 'Left Naukri', text: () => 'The job link led away from naukri.com, so the tool did not touch the page.' },
   untrusted_job_url: { label: 'Link not on Naukri', text: () => 'The job link was not a naukri.com address, so the tool did not open it.' },
   skipped_by_user: { label: 'You skipped it', text: () => 'You typed s at the terminal when the tool asked you a question.' },
@@ -174,14 +174,6 @@ export function mount(root, ctx) {
         label: 'Mark ' + (row.title || 'this job') + ' as applied',
         title: 'You applied to this job yourself: move it to Applied, and the tool will never apply to it',
         onClick: () => setApplied(row, true),
-      });
-    }
-    if (row.applied.by === 'naukri') {
-      const when = relativeTime(row.applied.at);
-      return chip('On Naukri', {
-        tone: 'ok',
-        iconName: 'check',
-        title: (row.reasonKey === 'already_applied' ? 'The job page said it was applied to' : 'Naukri lists this application') + (when === NO_VALUE ? '' : ', ' + exactTime(row.applied.at)),
       });
     }
     const when = relativeTime(row.applied.at);
@@ -382,7 +374,7 @@ export function mount(root, ctx) {
       return emptyState({
         icon: 'check',
         title: 'Nothing applied to by hand ' + (range.preset === 'all' ? 'yet' : rangePhrase(range)),
-        text: 'Open a pending job, apply on its page, then press Mark applied. A job Naukri lists after a sync shows here by itself.',
+        text: 'Open a pending job, apply on its page or anywhere else, then press Mark applied.',
       });
     }
     if (everything === 0 && range.preset !== 'all') {

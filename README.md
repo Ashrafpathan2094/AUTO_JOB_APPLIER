@@ -173,7 +173,7 @@ Every job the tool skipped, so you can apply to it yourself. Each row shows the 
 The page has two tabs:
 
 - **Pending**: jobs you have not applied to yet. After you apply on the job's page, press Mark applied. The job moves to Applied, and the tool never applies to it, in this run or later ones.
-- **Applied**: jobs you marked, with an Undo button, and jobs Naukri already lists as applied. A job you applied to on Naukri itself shows here after the next sync without being marked, as does one whose page said it was already applied to.
+- **Applied**: jobs you marked, each with an Undo button. Only your own marks count. Nothing Naukri says moves a job here, not even after a sync, because you may apply somewhere Naukri cannot see, such as LinkedIn or the company's own site.
 
 The buttons under the tabs filter by reason, each with its count. The search box finds part of a title, company, or location. The date range limits the list to jobs skipped in that period. Dry runs are not listed, since a live run applies to those jobs itself. The reasons are:
 
@@ -185,7 +185,7 @@ The buttons under the tabs filter by reason, each with its count. The search box
 | Company excluded | The company matches `NAUKRI_EXCLUDE_COMPANIES`. |
 | Company limit | The tool already applied to `MAX_APPLICATIONS_PER_COMPANY` jobs at that company. |
 | No Apply button | The job page showed no Apply button, for example a walk-in, a closed posting, or a page that did not load fully. |
-| Already applied | The job page said it was applied to already. These are under Applied. |
+| Already applied | The job page said it was applied to already. Mark it applied if that is right. |
 | Left Naukri, or Link not on Naukri | The job link led away from naukri.com, so the tool did not touch the page. |
 | You skipped it, or You stopped the run | You typed `s` or `q` at the terminal prompt, which only shows with `GUESS_UNKNOWN_ANSWERS=false`. |
 
