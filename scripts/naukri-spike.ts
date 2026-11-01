@@ -2,10 +2,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { config as loadDotenv } from 'dotenv';
-import { chromium } from 'playwright';
-import { BROWSER_CONTEXT_OPTIONS, BROWSER_LAUNCH_OPTIONS } from '../src/core/browser';
 import { stripTerminalControls } from '../src/core/terminal-text';
+import { naukriPaths } from '../src/portals/naukri/naukri-portal';
 import { NAUKRI_URLS } from '../src/portals/naukri/selectors';
+import { launchNaukri } from '../src/portals/naukri/session';
 
 loadDotenv({ quiet: true });
 const dataDir = process.env.DATA_DIR?.trim() || './data';
@@ -36,10 +36,8 @@ function errorText(err: unknown): string {
   return stripTerminalControls(err instanceof Error ? err.message : String(err));
 }
 
-// The browser every launch opens (src/core/browser), in a fresh context rather than the saved login.
-const browser = await chromium.launch({ ...BROWSER_LAUNCH_OPTIONS, headless: false });
-const context = await browser.newContext(BROWSER_CONTEXT_OPTIONS);
-const page = await context.newPage();
+// The tool's own launcher over its saved profile, so the window opens logged in, as the runs do.
+const { context, page } = await launchNaukri({ userDataDir: naukriPaths(dataDir).userDataDir, headless: false });
 
 let apiCount = 0;
 page.on('response', async (response) => {
@@ -131,6 +129,5 @@ try {
   }
 } finally {
   rl.close();
-  // Closing the browser closes its context too. Closing only the context would leave Chrome running and the script waiting.
-  await browser.close();
+  await context.close();
 }
