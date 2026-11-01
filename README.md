@@ -1,21 +1,190 @@
 # Job Auto Applier
 
-Applies to matching jobs on Naukri, using the search settings in `.env`. It answers application questions from your profile, from answers saved in earlier runs, and optionally from free AI services. It writes everything to files on your computer. A dashboard in your browser shows the results, what Naukri reports about each application, and how often recruiters find your profile.
+Applies to matching jobs on Naukri for you. It searches with the settings in `.env`, opens each matching job, and answers the application questions from your own rules, from answers saved in earlier runs, and from a free AI service that reads your resume text. It writes everything to files on your computer. A dashboard in your browser shows your applications, what Naukri reports about each one, the jobs it skipped so you can apply to them yourself, and how often recruiters find your profile.
 
 Naukri is the only job site supported so far. Indeed and Wellfound are planned.
 
-## Setup
+## What you need
 
-Run every command from the project folder, the one that holds `.env` and `data/`.
+- A Windows, macOS, or Linux computer with a screen. The tool drives a visible browser window, because Naukri refuses hidden ones.
+- Node.js 22 or newer, from nodejs.org. To check, run `node --version`. It should print v22 or higher.
+- Git, from git-scm.com, to download the project. To check, run `git --version`.
+- A Naukri account with an up-to-date profile and resume. The tool applies with the resume your Naukri profile holds. It uploads nothing.
+- Recommended: a free API key from at least one AI service, such as Groq, Google AI Studio for Gemini, or OpenRouter. Step 5 says how. Without one the tool still runs, and a question your rules cannot answer is guessed.
 
-1. Install Node.js 22 or newer.
-2. Run `npm install`, then `npx playwright install chromium`. The second command installs the browser the tool drives.
-3. Copy `.env.example` to `.env` and edit it. `NAUKRI_KEYWORDS` (the words to search jobs for) must be set before `npm run apply` will run.
-4. Copy `profile/profile.example.yaml` to `profile/profile.yaml` and fill in your details and default answers, which are the answers the tool gives to common questions.
-5. Copy `profile/resume.template.txt` to `profile/resume.txt` and fill it, by hand or with any AI chat. See Your resume for the AI below.
-6. Either get one free key from an AI provider and set it up as described under AI answers below, or set `AI_PROVIDERS=none` in `.env`. If you do neither, `npm run apply` and `npm run test-ai` stop with a configuration error.
+## Setup, step by step
 
-`.env`, `data/`, `profile/profile.yaml`, and `profile/resume.txt` are gitignored. Keys are sent only to the provider they belong to.
+Open a terminal: PowerShell on Windows, or Terminal on macOS and Linux. Run every command from the project folder, the one that holds `package.json`. Each step ends with a check, so you know it worked before you go on. Where a command differs between systems, both forms are shown; on Windows, Git Bash takes the macOS and Linux form.
+
+### 1. Download and install
+
+```
+git clone https://github.com/Ashrafpathan2094/AUTO_JOB_APPLIER.git
+cd AUTO_JOB_APPLIER
+npm install
+npx playwright install chromium
+```
+
+The last command downloads the browser the tool drives. On Linux, if that browser later fails to start, run `npx playwright install --with-deps chromium` once to add the system libraries it needs.
+
+Check: `npm run typecheck` prints its own command line and no errors.
+
+### 2. Create your settings file, `.env`
+
+Copy the example, then open `.env` in any text editor.
+
+```
+cp .env.example .env                  # macOS, Linux, or Git Bash
+Copy-Item .env.example .env           # Windows PowerShell
+```
+
+Set these lines for your search. Leave the others as they are for now. All settings, further down, explains every line.
+
+| Setting | What to put |
+| --- | --- |
+| `NAUKRI_KEYWORDS` | The job titles to search for, separated by commas, for example `react developer,frontend developer`. Required. |
+| `NAUKRI_LOCATIONS` | Cities, and `remote`, separated by commas. |
+| `NAUKRI_EXPERIENCE_YEARS` | Your years of experience, as a whole number. |
+| `NAUKRI_JOB_AGE_DAYS` | Only jobs posted within this many days. |
+| `NAUKRI_EXCLUDE_TITLE_KEYWORDS` | Skip jobs whose title has one of these words, for example `senior,lead,manager`. |
+| `DRY_RUN` | Keep `true` until step 9. A dry run applies to nothing. |
+| `HEADLESS` | Keep `false`. Naukri blocks a hidden browser. |
+
+Check: the commands in the next steps refuse to start when a required line is missing or wrong, and name the line.
+
+### 3. Create your profile file, `profile/profile.yaml`
+
+```
+cp profile/profile.example.yaml profile/profile.yaml                  # macOS, Linux, or Git Bash
+Copy-Item profile/profile.example.yaml profile/profile.yaml           # Windows PowerShell
+```
+
+Open it and replace the example details with yours: your name, email, phone, and city; your total years of experience, current title and company, current and expected CTC in lakhs, and notice period in days; your skills; your education; and a short summary.
+
+The `defaultAnswers` part holds your rules, the answers the tool gives without asking anyone. Each rule has a `match`, a pattern looked for in the question text where capitals do not matter, and an `answer`. Rules are tried in order, and the first match wins. The example has rules for notice period, CTC, relocation, and total experience; change their answers to yours. For a question with options, write the answer the way the option reads. The dashboard's Answers page later suggests more rules for the questions you are asked.
+
+Check: a later command stops with `Invalid profile:` and the name of the field when something required is missing. The required fields are your name, email, phone, current location, and total years of experience.
+
+### 4. Create your resume file for the AI, `profile/resume.txt`
+
+```
+cp profile/resume.template.txt profile/resume.txt                     # macOS, Linux, or Git Bash
+Copy-Item profile/resume.template.txt profile/resume.txt              # Windows PowerShell
+```
+
+Fill it by hand, or with any AI chat: the request to send is written at the top of the file. Then fill the Job preferences and Facts recruiters often ask about sections yourself, since a resume rarely says them. Your resume for the AI, further down, explains the file.
+
+Check: once an AI key is set up in step 5, the first lines of every run include `the AI reads your resume text from ./profile/resume.txt`. While the file is still the empty template, they say the AI reads `./profile/profile.yaml` instead.
+
+### 5. Add a free AI key
+
+Create a key with one or more of these services, and paste it into `.env` on its line. Keep the model lines as `.env.example` has them unless the service's page lists other models for your account.
+
+| Service | Where to get a key | Lines in `.env` |
+| --- | --- | --- |
+| Groq | Sign in at console.groq.com and create an API key. | `AI_GROQ_API_KEY` and `AI_GROQ_MODEL` |
+| Gemini | Sign in at aistudio.google.com and create an API key. | `AI_GEMINI_API_KEY` and `AI_GEMINI_MODEL` |
+| OpenRouter | Sign in at openrouter.ai and create a key. | `AI_OPENROUTER_API_KEY` and `AI_OPENROUTER_MODEL` |
+
+Then list the services you have keys for in `AI_PROVIDERS`, in the order to try them, for example `AI_PROVIDERS=groq,gemini`. When one reaches its free limit, the next one answers. Every service you list needs its key and model, or the tool stops with a configuration error. With no key at all, set `AI_PROVIDERS=none`. AI answers, further down, has more detail.
+
+Never paste a key anywhere but `.env`: not into a chat, an issue, or a screenshot. `.env` is never committed.
+
+Check: `npm run test-ai` prints the service that answered and a line such as `Parsed: option 2 = "30 days", confidence 0.99`.
+
+### 6. Log in to Naukri once
+
+```
+npm run check-login
+```
+
+A browser window opens at Naukri. When you are not logged in, the terminal says `Log in to Naukri in the browser window.` and `Press Enter to continue...`. Log in in that window, including any one-time code or "prove you are not a robot" check, then press Enter in the terminal.
+
+Check: it prints `Logged in. The session is saved in the browser profile for future runs.`, and on later runs `Naukri session is valid.` The login is kept in `data/browser-profile/`, so you log in again only when Naukri ends the session.
+
+`NAUKRI_EMAIL` and `NAUKRI_PASSWORD` in `.env` are optional. With them, the tool tries Naukri's login form once before it asks you. Logging in by hand keeps your password out of the file.
+
+### 7. Optional: load what Naukri already knows
+
+```
+npm run sync
+```
+
+This fills the dashboard with the applications Naukri already lists for you, and with how often recruiters find your profile. A browser window opens for a few seconds and closes by itself.
+
+### 8. Do a dry run
+
+With `DRY_RUN=true` still in `.env`, run:
+
+```
+npm run apply
+```
+
+The tool searches, opens the matching jobs, and stops before it applies.
+
+Check: the first lines say `DRY RUN`, jobs end with `would click Apply` and `(dry_run)`, and the last line reads like `Run 20261101-140156 (dry run): applied 0, skipped 12, failed 0`.
+
+Then open the dashboard in a second terminal, and leave it running there:
+
+```
+npm run dashboard
+```
+
+Go to http://127.0.0.1:3000. The Runs page shows the dry run, and the Skipped page lists the jobs left for you, such as those that apply on the company's own site. Press Ctrl+C in that terminal to stop the dashboard.
+
+### 9. Apply to one job for real
+
+In `.env`, set `DRY_RUN=false`, `MAX_APPLICATIONS_PER_RUN=1`, and `MAX_CONSECUTIVE_FAILURES=1`. The last one stops the run at the first failed job. Then run `npm run apply`.
+
+Check: the last line reads like `Run 20261101-141502: applied 1, skipped 3, failed 0`. The application shows in Naukri's list of your applications and on the dashboard's Applications page. A live run ends with a sync, so the browser window stays open a few seconds longer.
+
+### 10. Run it for real
+
+Raise `MAX_APPLICATIONS_PER_RUN`, for example to 20, and `MAX_CONSECUTIVE_FAILURES`, for example to 5. From then on:
+
+```
+npm run apply          # searches, applies, then syncs with Naukri
+npm run dashboard      # in a second terminal, to watch and review
+```
+
+After a run, look at the dashboard's Answers page for questions the tool had to guess, and add rules for them to `profile/profile.yaml`. The Skipped page lists the jobs you can apply to yourself.
+
+## Updating
+
+```
+git pull
+npm install
+npx playwright install chromium
+```
+
+Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folder are not part of the project's files, so an update never touches them. After an update, compare your `.env` with `.env.example`, in case new settings arrived.
+
+## If something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| `Invalid configuration:` and a list | Each line names a setting in `.env` that is missing or wrong. Fix it and run the command again. |
+| `Invalid profile:` and a list | Each line names a field in `profile/profile.yaml`. Fix it and run the command again. |
+| "Access Denied" | Naukri refused a hidden browser. Set `HEADLESS=false`. |
+| `Log in to Naukri in the browser window.` during a run | The saved login ended. Log in in that window and press Enter in the terminal. |
+| `Naukri is showing a captcha. Solve it in the browser window.` | Solve it in the window, then press Enter in the terminal. |
+| Warnings about an AI rate limit | Normal on free plans. The tool rests that service and asks the next one in `AI_PROVIDERS`. A second service helps. |
+| Every job is skipped, or every questionnaire fails | Naukri may have changed its pages. See When Naukri changes its pages. |
+| `Port 3000 is already in use.` | Stop the other program, or set `DASHBOARD_PORT` to another number, such as 3001. |
+| An application marked "Outcome unknown" | The tool clicked Apply but saw no confirmation. Check that job on Naukri. |
+
+## Setting this up with an AI assistant
+
+You can hand this project to an AI coding assistant and ask it to set it up. It should follow Setup, step by step, in order, and keep to these rules. If you are that assistant, these rules are for you.
+
+- Run every command from the project folder, with Node.js 22 or newer.
+- Make `.env`, `profile/profile.yaml`, and `profile/resume.txt` from their templates. They are gitignored on purpose: never commit them, and never print their contents back.
+- Ask the person for their search settings, their details, and their resume. Have them paste their AI keys into `.env` themselves. Never write a key into any other file, a commit, or a message.
+- The person logs in to Naukri themselves, in the browser window that `npm run check-login` opens, because it may ask for a one-time code that only they receive. Wait for them to press Enter.
+- Keep `HEADLESS=false`. Keep `DRY_RUN=true` until a dry run has worked and the person agrees to apply for real, then start with `MAX_APPLICATIONS_PER_RUN=1`.
+- Never delete the `data/` folder. It holds the saved Naukri login and the record of every application.
+- The setup is done when `npm run typecheck` shows no errors, `npm run test-ai` shows an answer, `npm run check-login` says the session is valid, and a dry run lists jobs with `would click Apply`.
+- The terminal logs, the dashboard, and the files listed under Where things are show what happened.
 
 ## Your resume for the AI
 
@@ -64,6 +233,44 @@ AI is optional. The tool tries your profile and your saved answers first, and as
 
 Keep your keys private. Never paste a key into a chat, an issue, or a screenshot. If a key ends up in one of those places, regenerate it at the provider and put the new one in `.env`.
 
+## All settings
+
+Every line of `.env`. A line that is left out, or left empty, takes its default.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `NAUKRI_KEYWORDS` | none, required | The job titles to search for, separated by commas. |
+| `NAUKRI_LOCATIONS` | any | Cities, and `remote`, separated by commas. |
+| `NAUKRI_EXPERIENCE_YEARS` | any | Your years of experience, a whole number, for Naukri's experience filter. |
+| `NAUKRI_SALARY_MIN_LPA` | none | Optional. The lowest yearly salary in lakhs, for Naukri's salary filter. |
+| `NAUKRI_JOB_AGE_DAYS` | any | Only jobs posted within this many days. |
+| `NAUKRI_MAX_PAGES` | 3 | Result pages read for each keyword, 20 jobs to a page. |
+| `NAUKRI_EXCLUDE_TITLE_KEYWORDS` | none | Skip jobs whose title has one of these words. |
+| `NAUKRI_REQUIRE_TITLE_KEYWORDS` | none | When set, skip jobs whose title has none of these words. |
+| `NAUKRI_EXCLUDE_COMPANIES` | none | Skip jobs at companies whose name has one of these words. |
+| `NAUKRI_EMAIL`, `NAUKRI_PASSWORD` | none | Optional. The login step tries Naukri's login form with them once before it asks you. |
+| `MAX_APPLICATIONS_PER_RUN` | 20 | A run stops after this many applications. |
+| `MAX_APPLICATIONS_PER_COMPANY` | 2 | At most this many applications go to one company, across all runs. |
+| `DRY_RUN` | false | `true` applies to nothing. `.env.example` sets it to `true` for your first runs, so keep the line. |
+| `HEADLESS` | false | Keep `false`. Naukri blocks a hidden browser. |
+| `GUESS_UNKNOWN_ANSWERS` | true | Guess a question that nothing else can answer, instead of asking you. |
+| `PAUSE_ON_UNKNOWN_QUESTION` | true | With guessing off, ask you at the terminal. With both off, the job is marked failed. |
+| `MIN_DELAY_MS`, `MAX_DELAY_MS` | 4000, 12000 | The random pause between two jobs, in milliseconds. |
+| `MAX_CONSECUTIVE_FAILURES` | 5 | A run stops after this many failed jobs in a row. |
+| `SYNC_AFTER_RUN` | true | A live run ends by syncing Naukri's statuses. |
+| `DATA_DIR` | `./data` | Where the tool keeps its records and the saved login. |
+| `LOG_LEVEL` | info | `debug` adds detail, such as the question part of each AI prompt. `warn` and `error` show less. |
+| `AI_PROVIDERS` | groq | The AI services to try, in order, or `none`. |
+| `AI_<NAME>_API_KEY`, `AI_<NAME>_MODEL` | none | The key and model of each listed service, for example `AI_GROQ_API_KEY` and `AI_GROQ_MODEL`. |
+| `AI_<NAME>_BASE_URL` | known for groq, gemini, openrouter, and cerebras | The web address of a service the tool does not know. |
+| `AI_MIN_CONFIDENCE` | 0.6 | An AI answer less sure than this is not used. |
+| `AI_TIMEOUT_MS` | 30000 | How long to wait for one AI answer, in milliseconds. |
+| `AI_MAX_TOKENS` | 1024 | The longest AI reply, in tokens. |
+| `AI_BASE_COOLDOWN_SECONDS`, `AI_MAX_COOLDOWN_SECONDS` | 60, 86400 | How long a service rests after a rate limit: doubling each time, up to the maximum. |
+| `PROFILE_PATH` | `./profile/profile.yaml` | Your profile and rules. |
+| `RESUME_PATH` | `./profile/resume.txt` | Your resume text for the AI. |
+| `DASHBOARD_PORT` | 3000 | The dashboard's port. |
+
 ## Commands
 
 | Command | What it does |
@@ -76,20 +283,6 @@ Keep your keys private. Never paste a key into a chat, an issue, or a screenshot
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
 
 `npm run sync` uses the login that `npm run check-login` saved. If that login has expired, it asks you to log in in the browser window and then press Enter in the terminal. Keep `HEADLESS=false`, because Naukri refuses a hidden browser. Do not start a sync while `npm run apply` is running, because both use the same saved browser. A sync takes longer when there are many new or changed applications, because it reads the details of each one, about one second apart. At the end it prints how many applications Naukri knows about and which statuses changed since the last sync. The Dashboard section below describes the Sync button, which does the same thing.
-
-## First run, in this order
-
-1. `npm run check-login`. Log in to Naukri in the browser window.
-2. `npm run test-ai`. Skip this step if you set `AI_PROVIDERS=none`.
-3. `npm run apply` with `DRY_RUN=true`.
-4. `npm run apply` with `DRY_RUN=false`, `MAX_APPLICATIONS_PER_RUN=1`, and `MAX_CONSECUTIVE_FAILURES=1`. The last setting stops the run at the first failed job.
-5. When that run looks right, raise the limits.
-
-You can also run `npm run sync` once after step 1. It fills the dashboard with the applications Naukri already lists for you and with how your profile is doing, before the tool has applied to anything.
-
-`.env.example` sets `DRY_RUN=true`, and it should stay on for the first runs. In a dry run the tool does not submit applications. Jobs it would apply to are recorded as skipped with the reason `dry_run`. The code treats a missing `DRY_RUN` as `false`, so keep the line in `.env`.
-
-Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visible browser to log in and to solve a captcha, the "prove you are not a robot" check that Naukri sometimes shows.
 
 ## During a run
 
@@ -104,7 +297,7 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 - A job you marked as applied on the Skipped page is never applied to by the tool.
 - At most `MAX_APPLICATIONS_PER_COMPANY` applications (default 2) go to one company across all your runs (the record file is counted at start-up); that company's other postings are skipped as `company_cap`.
 - `NAUKRI_REQUIRE_TITLE_KEYWORDS` (optional) keeps a broad search on your stack: a job whose title contains none of those words is skipped as `excluded_title_missing`.
-- Radio-button and number questions in the application form have been proven on live applications. When the form shows a checkbox, dropdown, or date question, the tool saves a copy of that form to `data/drawer-captures/` so its layout can be checked if the answer is not accepted.
+- Radio-button, checkbox, text, and number questions in the application form have been proven on live applications. When the form shows a dropdown or date question, the tool saves a copy of that form to `data/drawer-captures/` so its layout can be checked if the answer is not accepted.
 
 If the tool stops with "Access Denied", Naukri refused the automated browser. This always happens with `HEADLESS=true`, so set `HEADLESS=false` and run again. The login check reads Naukri's own search reply, so a changed page layout does not make the tool think you are logged out when you are not. It looks for a sign-in marker on the page only when that reply cannot be read.
 
