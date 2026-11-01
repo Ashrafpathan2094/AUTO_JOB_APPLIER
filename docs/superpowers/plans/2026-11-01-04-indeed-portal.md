@@ -11,7 +11,8 @@ records serve any site. Phase 0 studies Indeed's live pages with the owner logge
 groundwork and the site-aware dashboard on Naukri alone; phases 3 to 6 build the Indeed portal from phase 0's facts.
 
 **Tech Stack:** Node.js 22, TypeScript strict ESM (extensionless relative imports in `src/`), tsx, Playwright 1.64 persistent
-Chromium, zod, the existing node:http dashboard with plain ES modules in `src/dashboard/public/js/` (`.js` extensions, no build).
+contexts in the installed Google Chrome (`src/core/browser.ts`), zod, the existing node:http dashboard with plain ES modules in
+`src/dashboard/public/js/` (`.js` extensions, no build).
 
 **Spec:** `docs/superpowers/specs/2026-11-01-indeed-portal-design.md` (approved by the owner on 2026-11-01, with the owner's answers
 in its section 13). Read it before any task.

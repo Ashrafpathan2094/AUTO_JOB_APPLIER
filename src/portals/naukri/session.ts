@@ -1,4 +1,5 @@
 import { chromium, type BrowserContext, type Page } from 'playwright';
+import { BROWSER_CONTEXT_OPTIONS, BROWSER_LAUNCH_OPTIONS } from '../../core/browser';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import { FatalPortalError } from '../portal';
@@ -23,11 +24,15 @@ const PROBE_TIMEOUT_MS = 15000;
 /** How long the header gets to settle before its marker is read, when no search reply answered. */
 const MARKER_SETTLE_MS = 1500;
 
-/** The options for Playwright's persistent context. Its signal handling stays at the defaults unless `handleSignals` is false. */
+/**
+ * The options for Playwright's persistent context: the browser every launch opens (core/browser), over the saved profile.
+ * Its signal handling stays at the defaults unless `handleSignals` is false.
+ */
 export function naukriLaunchOptions(options: SessionOptions): NonNullable<Parameters<typeof chromium.launchPersistentContext>[1]> {
   return {
+    ...BROWSER_LAUNCH_OPTIONS,
+    ...BROWSER_CONTEXT_OPTIONS,
     headless: options.headless,
-    viewport: { width: 1280, height: 900 },
     ...(options.handleSignals === false ? { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false } : {}),
   };
 }

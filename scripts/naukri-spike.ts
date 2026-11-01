@@ -2,7 +2,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { config as loadDotenv } from 'dotenv';
-import { BrowserContext, chromium } from 'playwright';
+import { chromium } from 'playwright';
+import { BROWSER_CONTEXT_OPTIONS, BROWSER_LAUNCH_OPTIONS } from '../src/core/browser';
 import { stripTerminalControls } from '../src/core/terminal-text';
 import { NAUKRI_URLS } from '../src/portals/naukri/selectors';
 
@@ -35,19 +36,10 @@ function errorText(err: unknown): string {
   return stripTerminalControls(err instanceof Error ? err.message : String(err));
 }
 
-const browser = await chromium.launch({
-  headless: false,
-  channel: 'chrome', // Use installed Google Chrome
-  args: ['--start-maximized'],
-});
-// A null viewport lets pages see the maximized window's real size. Playwright refuses deviceScaleFactor alongside it.
-const context: BrowserContext = await browser.newContext({
-  viewport: null,
-  locale: 'en-IN',
-  timezoneId: 'Asia/Kolkata',
-  colorScheme: 'light',
-});
-const page = context.pages()[0] ?? (await context.newPage());
+// The browser every launch opens (src/core/browser), in a fresh context rather than the saved login.
+const browser = await chromium.launch({ ...BROWSER_LAUNCH_OPTIONS, headless: false });
+const context = await browser.newContext(BROWSER_CONTEXT_OPTIONS);
+const page = await context.newPage();
 
 let apiCount = 0;
 page.on('response', async (response) => {

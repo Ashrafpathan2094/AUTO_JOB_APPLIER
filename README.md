@@ -7,6 +7,7 @@ Naukri is the only job site supported so far. Indeed and Wellfound are planned.
 ## What you need
 
 - A Windows, macOS, or Linux computer with a screen. The tool drives a visible browser window, because Naukri refuses hidden ones.
+- Google Chrome, from google.com/chrome. The tool opens the Chrome installed on the computer, in a maximized window, rather than a browser of its own.
 - Node.js 22 or newer, from nodejs.org. To check, run `node --version`. It should print v22 or higher.
 - Git, from git-scm.com, to download the project. To check, run `git --version`.
 - A Naukri account with an up-to-date profile and resume. The tool applies with the resume your Naukri profile holds. It uploads nothing.
@@ -22,10 +23,9 @@ Open a terminal: PowerShell on Windows, or Terminal on macOS and Linux. Run ever
 git clone https://github.com/Ashrafpathan2094/AUTO_JOB_APPLIER.git
 cd AUTO_JOB_APPLIER
 npm install
-npx playwright install chromium
 ```
 
-The last command downloads the browser the tool drives. On Linux, if that browser later fails to start, run `npx playwright install --with-deps chromium` once to add the system libraries it needs.
+The tool drives the Google Chrome installed on your computer, so there is no browser to download. If Chrome is missing, install it from google.com/chrome, or run `npx playwright install chrome`.
 
 Check: `npm run typecheck` prints its own command line and no errors.
 
@@ -154,7 +154,6 @@ After a run, look at the dashboard's Answers page for questions the tool had to 
 ```
 git pull
 npm install
-npx playwright install chromium
 ```
 
 Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folder are not part of the project's files, so an update never touches them. After an update, compare your `.env` with `.env.example`, in case new settings arrived.
@@ -166,6 +165,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | `Invalid configuration:` and a list | Each line names a setting in `.env` that is missing or wrong. Fix it and run the command again. |
 | `Invalid profile:` and a list | Each line names a field in `profile/profile.yaml`. Fix it and run the command again. |
 | "Access Denied" | Naukri refused a hidden browser. Set `HEADLESS=false`. |
+| `Chromium distribution 'chrome' is not found` | Google Chrome is not installed. Install it from google.com/chrome, or run `npx playwright install chrome`. |
 | `Log in to Naukri in the browser window.` during a run | The saved login ended. Log in in that window and press Enter in the terminal. |
 | `Naukri is showing a captcha. Solve it in the browser window.` | Solve it in the window, then press Enter in the terminal. |
 | Warnings about an AI rate limit | Normal on free plans. The tool rests that service and asks the next one in `AI_PROVIDERS`. A second service helps. |
