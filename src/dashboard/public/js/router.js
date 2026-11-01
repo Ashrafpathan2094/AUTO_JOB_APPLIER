@@ -4,6 +4,7 @@
 export const ROUTES = [
   { name: 'overview', path: '/overview', title: 'Overview', icon: 'overview', range: true, load: () => import('./pages/overview.js') },
   { name: 'applications', path: '/applications/:id?', title: 'Applications', icon: 'applications', range: true, load: () => import('./pages/applications.js') },
+  { name: 'skipped', path: '/skipped', title: 'Skipped', icon: 'skipped', range: true, load: () => import('./pages/skipped.js') },
   { name: 'pipeline', path: '/pipeline', title: 'Pipeline', icon: 'pipeline', range: false, load: () => import('./pages/pipeline.js') },
   { name: 'companies', path: '/companies', title: 'Companies', icon: 'companies', range: true, load: () => import('./pages/companies.js') },
   { name: 'answers', path: '/answers', title: 'Answers', icon: 'answers', range: false, load: () => import('./pages/answers.js') },

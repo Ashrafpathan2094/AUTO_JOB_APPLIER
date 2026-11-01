@@ -32,6 +32,13 @@ export class ApplicationStore {
     return ids;
   }
 
+  /** Every job the ledger has a record of, whatever became of it. */
+  async recordedIds(portal: PortalId): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (const record of await this.readAll()) if (record.portal === portal) ids.add(record.job.id);
+    return ids;
+  }
+
   /**
    * How many jobs per company (name in lower case) have been applied to, or left unknown after their Apply click, across
    * every run. The newest record of each job counts, so a job seen in several runs is counted once.

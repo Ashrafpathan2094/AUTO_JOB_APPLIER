@@ -7,6 +7,7 @@ import { closePopover, togglePopover } from './popover.js';
 const GO = [
   ['o', '/overview', 'Overview'],
   ['a', '/applications', 'Applications'],
+  ['s', '/skipped', 'Skipped'],
   ['p', '/pipeline', 'Pipeline'],
   ['c', '/companies', 'Companies'],
   ['n', '/answers', 'Answers'],

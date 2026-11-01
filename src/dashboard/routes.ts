@@ -10,6 +10,7 @@ import {
   buildOverview,
   buildProviders,
   buildRuns,
+  buildSkipped,
   buildVisibility,
   facetsOf,
   filterRows,
@@ -34,7 +35,7 @@ import {
   readRunState,
   readStatuses,
 } from './records';
-import { parseApplicationsQuery, parseOverviewQuery, resolveNames, type ApplicationsQuery } from './request-guard';
+import { parseApplicationsQuery, parseOverviewQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
 import type { DashboardDeps, Route, RouteContext } from './server';
 import { computeStats } from './stats';
 import { MAX_FLAGGED_ANSWERS, parseAnnotationBody, parseFlagBody, readWriteBody } from './write-guard';
@@ -125,6 +126,16 @@ async function applicationDetail({ deps, params, json }: RouteContext): Promise<
     return;
   }
   json(200, detail);
+}
+
+async function skipped({ deps, url, json }: RouteContext): Promise<void> {
+  const query = parseSkippedQuery(url.searchParams);
+  if ('error' in query) {
+    json(400, { error: query.error });
+    return;
+  }
+  const { dataset } = await loadDataset(deps);
+  json(200, buildSkipped(dataset, query.value));
 }
 
 async function companies({ deps, json }: RouteContext): Promise<void> {
@@ -303,7 +314,10 @@ async function annotate({ deps, req, params, json }: RouteContext): Promise<void
     const entry = dataset.byId.get(params.id);
     if (entry === undefined) return refuse(json, 404, 'not found');
     const { portal, jobId } = entry.row;
-    await deps.annotations.append({ portal, jobId, at: nowOf(deps).toISOString(), ...patch.value });
+    const at = nowOf(deps).toISOString();
+    const { appliedByHand, ...fields } = patch.value;
+    const handApplied = appliedByHand === undefined ? {} : { appliedByHandAt: appliedByHand ? at : null };
+    await deps.annotations.append({ portal, jobId, at, ...fields, ...handApplied });
     const merged = mergeAnnotations(await readAnnotations(deps.annotations, deps.logger)).get(jobId);
     json(200, annotationView(merged));
   });
@@ -370,6 +384,9 @@ function syncStatus({ deps, json }: RouteContext): void {
  *   `page`, `pageSize` (50, at most 200). A list filter takes a value more than once or several split by commas; a company or
  *   status the data has counts as one name even when it holds a comma ("Acme, Inc."). The export ignores `page` and `pageSize`.
  * - `GET /api/applications/:id`: the id as in a row, for example `naukri:123456`.
+ * - `GET /api/skipped`: the jobs the tool skipped (dry runs left out). `state` (pending, the default, or applied), `reason`
+ *   (reason keys such as external_apply or company_cap, several with commas), `search`, `from`, `to` (the day of the skip),
+ *   `sort` (skippedAt, title, company, postedAt), `dir`, `page`, `pageSize` (50, at most 200).
  * - `POST /api/applications/:id/annotation`, `POST /api/qa/flag`, `POST /api/sync`: they need the `X-Requested-With:
  *   job-auto-applier` header and a JSON body of at most 16 KB (see write-guard.ts). A sync is refused with 409 when one is
  *   running (`{ running: true }`) or when a run is in progress (`{ running: true, runInProgress: true }`).
@@ -382,6 +399,7 @@ export const ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/api\/qa\/flag$/, handler: flagAnswer },
   { method: 'POST', pattern: /^\/api\/sync$/, handler: startSync },
   { method: 'GET', pattern: /^\/api\/sync\/status$/, handler: syncStatus },
+  { method: 'GET', pattern: /^\/api\/skipped$/, handler: skipped },
   { method: 'GET', pattern: /^\/api\/companies$/, handler: companies },
   { method: 'GET', pattern: /^\/api\/answers$/, handler: answers },
   { method: 'GET', pattern: /^\/api\/runs$/, handler: runs },

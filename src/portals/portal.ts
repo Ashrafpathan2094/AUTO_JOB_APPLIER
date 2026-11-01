@@ -11,6 +11,8 @@ import type {
 
 /** The outcome reason recorded when a dry run stops before submitting. */
 export const DRY_RUN_REASON = 'dry_run';
+/** The reason recorded for a job that is applied to on the company's own site, whether the search or the job page says so. */
+export const EXTERNAL_APPLY_REASON = 'external_apply';
 
 /** An error no login or retry can fix; the run stops and the message is shown as is. */
 export class FatalPortalError extends Error {
@@ -72,6 +74,11 @@ export interface Portal {
   search(filters: SearchFilters): AsyncIterable<JobRef>;
   /** An error thrown here becomes a failed record for the job, unless it is a FatalPortalError, which ends the run with no record. */
   apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome>;
+  /**
+   * The jobs the search has left out since the last call because they are applied to on the company's own site, so the
+   * runner can record them for the dashboard's Skipped page. Each job is handed over once.
+   */
+  takeLeftOut?(): JobRef[];
   close(): Promise<void>;
   /**
    * Counts the portal kept while it ran, by name, read when the run ends. The runner records `leftOutCompanySite` (jobs the

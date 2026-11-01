@@ -2,7 +2,7 @@ import type { Config } from '../config/env';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
 import type { ApplicationRecord, JobRef, PortalId, Question, QuestionAnswerer, RunCounts, RunEvent } from '../core/types';
-import { DRY_RUN_REASON, FatalPortalError, type ApplyOutcome, type Portal } from '../portals/portal';
+import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome, type Portal } from '../portals/portal';
 import type { ApplicationStore } from '../storage/application-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
@@ -13,7 +13,9 @@ export interface RunDeps {
   config: Config;
   portal: Portal;
   answer: QuestionAnswerer;
-  applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany'>;
+  applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany' | 'recordedIds'>;
+  /** Jobs the owner marked on the dashboard as applied to by hand, by job id: the run never applies to them. */
+  appliedByHand?: ReadonlySet<string>;
   qaStore: Pick<QaStore, 'append'>;
   /** Where the run writes its start and its end, so the dashboard can list runs and tell one in progress. */
   runs: Pick<RunStore, 'append'>;
@@ -153,12 +155,44 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   try {
     // Jobs applied to in earlier runs, and jobs left with an unknown outcome after their Apply click.
     const applied = await deps.applications.appliedIds(portal.id);
+    let byHand = 0;
+    for (const id of deps.appliedByHand ?? []) {
+      if (applied.has(id)) continue;
+      applied.add(id);
+      byHand += 1;
+    }
+    // Jobs the ledger already has a record of: a company-site job the search leaves out is recorded the first time only.
+    const recorded = await deps.applications.recordedIds(portal.id);
     for (const [company, count] of await deps.applications.appliedCountsByCompany(portal.id)) perCompany.set(company, count);
     log.info(
-      `run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, ${applied.size} jobs already applied or left with an unknown outcome`,
+      `run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, ${applied.size} jobs already applied or left with an unknown outcome${byHand > 0 ? ` (${byHand} of them applied by you by hand)` : ''}`,
     );
+    let leftOutRecorded = 0;
+    // The company-site jobs the search left out, recorded once each as skipped, so the Skipped page lists them with their link.
+    // They are not counted as skipped in the run's numbers: those count them as left out, as before.
+    const recordLeftOut = async (): Promise<void> => {
+      for (const job of portal.takeLeftOut?.() ?? []) {
+        if (recorded.has(job.id) || applied.has(job.id)) continue;
+        recorded.add(job.id);
+        const at = now().toISOString();
+        await deps.applications.append({
+          id: `${portal.id}:${job.id}`,
+          runId,
+          portal: portal.id,
+          job,
+          status: 'skipped',
+          reason: EXTERNAL_APPLY_REASON,
+          questionsAsked: 0,
+          dryRun: config.run.dryRun,
+          startedAt: at,
+          finishedAt: at,
+        });
+        leftOutRecorded += 1;
+      }
+    };
     await portal.ensureLoggedIn();
     for await (const job of portal.search(config.naukri.filters)) {
+      await recordLeftOut();
       if (countedTowardCap >= cap) {
         summary.stoppedBecause = 'cap reached';
         break;
@@ -211,6 +245,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         blockedBy: outcome.blockedBy,
       };
       await deps.applications.append(record);
+      recorded.add(job.id);
       for (const pair of outcome.qa) {
         const { question, answer } = pair;
         await deps.qaStore.append({ applicationId, runId, question, answer, at: finishedAt, ...(pair.rejected ? { rejected: true } : {}) });
@@ -274,6 +309,11 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         break;
       }
       if (!excluded) await wait(randomDelayMs(config.run.minDelayMs, config.run.maxDelayMs));
+    }
+    await recordLeftOut();
+    if (leftOutRecorded > 0) {
+      const jobs = leftOutRecorded === 1 ? 'job that applies' : 'jobs that apply';
+      log.info(`recorded ${leftOutRecorded} new ${jobs} on the company site, for the dashboard's Skipped page`);
     }
     endedAt = now();
     if (deps.afterRun) {

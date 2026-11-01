@@ -5,7 +5,7 @@ import { appendJsonl, readJsonl } from './jsonl';
 import { flaggedAnswerKey } from './qa-store';
 
 /** The fields a line can set or clear. `portal`, `jobId`, and `at` identify and date the line. */
-const FIELDS = ['stage', 'note', 'tags', 'followUpAt', 'starred', 'wrongQa'] as const;
+const FIELDS = ['stage', 'note', 'tags', 'followUpAt', 'starred', 'wrongQa', 'appliedByHandAt'] as const;
 
 /**
  * Each application's annotation, by job id: the lines for it merged in order, field by field. A later line's value replaces
@@ -51,6 +51,15 @@ export function flaggedAnswerPairs(annotations: ReadonlyMap<string, MergedAnnota
 }
 
 /** The owner's own notes on applications (`annotations.jsonl`): each line changes some fields of one application. */
+/** The jobs the owner marked on the dashboard as applied to by hand, by job id. The runner never applies to them again. */
+export function appliedByHandIds(annotations: ReadonlyMap<string, MergedAnnotation>): Set<string> {
+  const ids = new Set<string>();
+  for (const [jobId, annotation] of annotations) {
+    if (typeof annotation.appliedByHandAt === 'string' && annotation.appliedByHandAt !== '') ids.add(jobId);
+  }
+  return ids;
+}
+
 export class AnnotationStore {
   constructor(
     private readonly path: string,

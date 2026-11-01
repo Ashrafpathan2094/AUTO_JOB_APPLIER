@@ -60,6 +60,8 @@ export class NaukriPortal implements Portal {
   private leftOutCompanySite = 0;
   /** Jobs the search found whose link is not an https naukri.com address, and so were left out. */
   private leftOutUntrusted = 0;
+  /** The company-site jobs left out since the runner last took them (see `takeLeftOut`). */
+  private leftOutJobs: JobRef[] = [];
 
   constructor(private readonly deps: NaukriPortalDeps) {
     this.paths = naukriPaths(deps.config.run.dataDir);
@@ -199,14 +201,24 @@ export class NaukriPortal implements Portal {
         if (job.applyType === 'company_site') {
           companySite += 1;
           this.leftOutCompanySite += 1;
+          this.leftOutJobs.push(job);
           this.deps.log.debug(`naukri: left out job ${job.id}, it is applied to on the company site`);
           continue;
         }
         yield job;
       }
     } finally {
-      if (companySite > 0) this.deps.log.info(`naukri: left out ${companySite} jobs that are applied to on the company site`);
+      if (companySite > 0) {
+        const jobs = companySite === 1 ? 'job that is' : 'jobs that are';
+        this.deps.log.info(`naukri: left out ${companySite} ${jobs} applied to on the company site`);
+      }
     }
+  }
+
+  takeLeftOut(): JobRef[] {
+    const jobs = this.leftOutJobs;
+    this.leftOutJobs = [];
+    return jobs;
   }
 
   private requirePage(): Page {

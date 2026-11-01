@@ -58,7 +58,7 @@ export function createSyncControls() {
   }
 
   function changeSignature(next) {
-    return `${next.applications}|${next.lastSync?.at ?? ''}|${next.runInProgress?.applied ?? ''}|${next.runInProgress ? 'run' : ''}`;
+    return `${next.applications}|${next.skippedPending}|${next.lastSync?.at ?? ''}|${next.runInProgress?.applied ?? ''}|${next.runInProgress ? 'run' : ''}`;
   }
 
   async function refresh() {
@@ -67,6 +67,7 @@ export function createSyncControls() {
       const next = {
         applications: overview.kpis.applications.value,
         attention: overview.kpis.attention.value,
+        skippedPending: overview.skippedPending ?? 0,
         runInProgress: overview.runInProgress,
         lastSync: overview.lastSync,
       };

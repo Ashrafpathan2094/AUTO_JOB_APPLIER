@@ -41,8 +41,10 @@ function factsList(detail) {
   const rating = naukri?.matchScore ? chip(naukri.matchScore, { tone: MATCH_TONES[naukri.matchScore] ?? 'neutral', title: 'Naukri\u2019s rating of the match' }) : null;
   const count = (value) => (value === null || value === undefined ? muted(NO_VALUE) : number(value));
   const applicants = naukri?.totalApplicants;
+  // A skipped or failed job was never applied to: its time is when the tool skipped it or tried.
+  const whenLabel = row.kind === 'skipped' ? 'Skipped' : row.kind === 'failed' ? 'Tried' : 'Applied';
   return el('dl', { class: 'facts' }, [
-    fact('Applied', el('span', { title: exactTime(row.appliedAt) }, [formatDateTime(row.appliedAt), ' ', muted(`(${relativeTime(row.appliedAt)})`)])),
+    fact(whenLabel, el('span', { title: exactTime(row.appliedAt) }, [formatDateTime(row.appliedAt), ' ', muted(`(${relativeTime(row.appliedAt)})`)])),
     fact('Naukri status', status),
     fact('Match score', hasScore ? el('span', { class: 'cell' }, [matchBar(naukri.arsScore), rating]) : muted(NO_VALUE)),
     fact('Applicants', applicants === null || applicants === undefined ? muted(NO_VALUE) : plural(applicants, 'applicant')),

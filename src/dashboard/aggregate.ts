@@ -231,6 +231,8 @@ export interface RowAnnotation {
   tags: string[];
   followUpAt: string | null;
   starred: boolean;
+  /** When the owner marked that they applied to the job by hand, or null. */
+  appliedByHandAt: string | null;
 }
 
 /** An annotation as the owner left it, with the keys of the answers flagged as wrong and when it was last changed. */
@@ -373,6 +375,7 @@ function cleanAnnotation(merged: MergedAnnotation | undefined): AnnotationView {
     tags: stringList(merged?.tags, 12),
     followUpAt: followUpAt !== null && isCalendarDay(followUpAt) ? followUpAt : null,
     starred: merged?.starred === true,
+    appliedByHandAt: isoOrNull(merged?.appliedByHandAt),
     wrongQa: stringList(merged?.wrongQa, 500),
     at: textOrNull(merged?.at),
   };
@@ -382,9 +385,9 @@ function cleanAnnotation(merged: MergedAnnotation | undefined): AnnotationView {
 export const annotationView = (merged: MergedAnnotation | undefined): AnnotationView => cleanAnnotation(merged);
 
 function rowAnnotation(merged: MergedAnnotation | undefined): RowAnnotation | null {
-  const { stage, note, tags, followUpAt, starred } = cleanAnnotation(merged);
-  const empty = stage === null && note === null && tags.length === 0 && followUpAt === null && !starred;
-  return empty ? null : { stage, note, tags, followUpAt, starred };
+  const { stage, note, tags, followUpAt, starred, appliedByHandAt } = cleanAnnotation(merged);
+  const empty = stage === null && note === null && tags.length === 0 && followUpAt === null && !starred && appliedByHandAt === null;
+  return empty ? null : { stage, note, tags, followUpAt, starred, appliedByHandAt };
 }
 
 function rowJob(job: Partial<ApplicationRecord['job']> | undefined, fallbackLogo: string | undefined): RowJob {
@@ -1031,6 +1034,8 @@ export interface Overview {
   activity: ActivityItem[];
   lastSync: LastSync | null;
   runInProgress: RunInProgress | null;
+  /** Skipped jobs still left for the owner to apply to, all time: the number beside Skipped in the sidebar. */
+  skippedPending: number;
 }
 
 export interface Range {
@@ -1388,6 +1393,169 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     activity: activityItems(dataset, input.runs),
     lastSync: input.lastSync,
     runInProgress: runInProgressOf(input.runs, input.heartbeat, dataset.records, dataset.now),
+    skippedPending: skippedJobs(dataset).filter((job) => job.applied === null).length,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The jobs the tool skipped, for the Skipped page: what each job is, why it was skipped, its link, and whether the owner has
+// since applied to it by hand (or Naukri lists the application).
+
+/** Skips the page leaves out: a dry run submits nothing on purpose, and a live run applies to such a job itself. */
+const UNLISTED_SKIPS: ReadonlySet<string> = new Set(['dry_run']);
+
+export interface SkippedJob {
+  id: string;
+  jobId: string;
+  title: string;
+  company: string;
+  location: string | null;
+  experience: string | null;
+  salary: string | null;
+  postedAt: string | null;
+  tags: string[];
+  /** The job's page on Naukri, an https address, or null when the record holds none. */
+  url: string | null;
+  /** The reason as recorded (`excluded_title:senior`), the key before its colon, and the detail after it. */
+  reason: string;
+  reasonKey: string;
+  reasonDetail: string | null;
+  /** When the job was last skipped, how many times it was skipped across runs, and in which run last. */
+  skippedAt: string;
+  timesSkipped: number;
+  runId: string;
+  /** Null while the owner has yet to apply. `you`: marked on the dashboard; `naukri`: Naukri lists the application. */
+  applied: { by: 'you' | 'naukri'; at: string | null } | null;
+}
+
+export type SkippedState = 'pending' | 'applied';
+export const SKIPPED_SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt'] as const;
+export type SkippedSortKey = (typeof SKIPPED_SORT_KEYS)[number];
+
+export interface SkippedQuery {
+  state: SkippedState;
+  reasons?: ReadonlySet<string>;
+  search?: string;
+  from?: string;
+  to?: string;
+  sort: SkippedSortKey;
+  dir: 'asc' | 'desc';
+  page: number;
+  pageSize: number;
+}
+
+export interface SkippedList {
+  rows: SkippedJob[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Jobs still to apply to, and jobs applied to, under the range, the search, and the reasons asked for. */
+  counts: { pending: number; applied: number };
+  /** Each reason with how many jobs of the state asked for it has, under the range and the search: the reason filter's counts. */
+  reasons: Array<{ key: string; count: number }>;
+}
+
+/** ISO text that reads as a time, or null. */
+function isoOrNull(value: unknown): string | null {
+  const text = textOrNull(value);
+  return text !== null && !Number.isNaN(timeOf(text)) ? text : null;
+}
+
+/** The job as the Skipped page lists it, or undefined when its newest record is not a skip the page lists. */
+function skippedJobOf(entry: JobEntry): SkippedJob | undefined {
+  const record = entry.record;
+  if (record === undefined || record.status !== 'skipped') return undefined;
+  const reason = textOrNull(record.reason) ?? 'unknown';
+  const colon = reason.indexOf(':');
+  const reasonKey = (colon === -1 ? reason : reason.slice(0, colon)).trim();
+  if (UNLISTED_SKIPS.has(reasonKey)) return undefined;
+  const job = record.job;
+  const handAt = isoOrNull(entry.annotation?.appliedByHandAt);
+  let applied: SkippedJob['applied'] = null;
+  if (handAt !== null) applied = { by: 'you', at: handAt };
+  // Naukri lists the job among the applications: the owner applied on Naukri, so the row became a Naukri-only one.
+  else if (entry.row.kind === 'naukri_only') applied = { by: 'naukri', at: isoOrNull(entry.row.appliedAt) };
+  // The job page itself said the job was applied to.
+  else if (reasonKey === 'already_applied') applied = { by: 'naukri', at: isoOrNull(record.finishedAt) };
+  return {
+    id: entry.row.id,
+    jobId: entry.row.jobId,
+    title: textOrNull(job.title) ?? '',
+    company: textOrNull(job.company) ?? '',
+    location: textOrNull(job.location),
+    experience: textOrNull(job.experienceText) ?? textOrNull(job.experience),
+    salary: textOrNull(job.salaryText) ?? textOrNull(job.salary),
+    postedAt: isoOrNull(job.postedAt),
+    tags: stringList(job.tags, 12),
+    url: httpsUrl(job.url),
+    reason,
+    reasonKey,
+    reasonDetail: colon === -1 ? null : textOrNull(reason.slice(colon + 1)),
+    skippedAt: textOrNull(record.finishedAt) ?? textOrNull(record.startedAt) ?? '',
+    timesSkipped: entry.attempts.filter((attempt) => attempt.status === 'skipped').length,
+    runId: record.runId,
+    applied,
+  };
+}
+
+/** Every skipped job the page lists, in no particular order. */
+export function skippedJobs(dataset: Dataset): SkippedJob[] {
+  const jobs: SkippedJob[] = [];
+  for (const entry of dataset.byId.values()) {
+    const job = skippedJobOf(entry);
+    if (job !== undefined) jobs.push(job);
+  }
+  return jobs;
+}
+
+const byNumber = (a: number, b: number): number => (a < b ? -1 : a > b ? 1 : 0);
+const timeOrLowest = (iso: string | null): number => {
+  const time = iso === null ? Number.NaN : timeOf(iso);
+  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+};
+const SKIPPED_COMPARE: Record<SkippedSortKey, (a: SkippedJob, b: SkippedJob) => number> = {
+  skippedAt: (a, b) => byNumber(timeOrLowest(a.skippedAt), timeOrLowest(b.skippedAt)),
+  title: (a, b) => a.title.localeCompare(b.title),
+  company: (a, b) => a.company.localeCompare(b.company),
+  postedAt: (a, b) => byNumber(timeOrLowest(a.postedAt), timeOrLowest(b.postedAt)),
+};
+
+/** The page of skipped jobs the query asks for, with the counts its tabs and reason filter show. */
+export function buildSkipped(dataset: Dataset, query: SkippedQuery): SkippedList {
+  const needle = query.search?.toLowerCase();
+  const inScope = skippedJobs(dataset).filter((job) => {
+    if (query.from !== undefined || query.to !== undefined) {
+      const day = job.skippedAt === '' ? '' : dataset.dayKey(job.skippedAt);
+      if (query.from !== undefined && day < query.from) return false;
+      if (query.to !== undefined && day > query.to) return false;
+    }
+    if (needle !== undefined && !`${job.title} ${job.company} ${job.location ?? ''}`.toLowerCase().includes(needle)) return false;
+    return true;
+  });
+  const stateOf = (job: SkippedJob): SkippedState => (job.applied === null ? 'pending' : 'applied');
+  const reasonFits = (job: SkippedJob): boolean => query.reasons === undefined || query.reasons.has(job.reasonKey);
+  const counts = { pending: 0, applied: 0 };
+  const reasons = new Map<string, number>();
+  for (const job of inScope) {
+    if (reasonFits(job)) counts[stateOf(job)] += 1;
+    if (stateOf(job) === query.state) reasons.set(job.reasonKey, (reasons.get(job.reasonKey) ?? 0) + 1);
+  }
+  const sign = query.dir === 'asc' ? 1 : -1;
+  const matched = inScope
+    .filter((job) => stateOf(job) === query.state && reasonFits(job))
+    .sort(
+      (a, b) =>
+        sign * SKIPPED_COMPARE[query.sort](a, b) ||
+        byNumber(timeOrLowest(b.skippedAt), timeOrLowest(a.skippedAt)) ||
+        a.id.localeCompare(b.id),
+    );
+  return {
+    rows: matched.slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
+    total: matched.length,
+    page: query.page,
+    pageSize: query.pageSize,
+    counts,
+    reasons: [...reasons.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, count]) => ({ key, count })),
   };
 }
 

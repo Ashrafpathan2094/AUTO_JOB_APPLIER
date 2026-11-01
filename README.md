@@ -84,7 +84,8 @@ Keep `HEADLESS=false`, which is the default in `.env.example`. You need a visibl
 - Ctrl+C finishes the current job, writes its record, and exits.
 - A live run ends with a sync (see `npm run sync`) while the browser is still open, so the window stays open a few seconds longer. A dry run, a run you stop with Ctrl+C, a run that ends with an error, and `SYNC_AFTER_RUN=false` skip it. If the sync fails, your applications are already recorded. The log says the sync failed, and you can run `npm run sync` again.
 - A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.
-- Only jobs applied to on Naukri itself are tried. Naukri's search reply says which jobs send you to the company's own site, and those are left out before their pages are visited; any that slip through are skipped as `external_apply` on their page.
+- Only jobs applied to on Naukri itself are tried. Naukri's search reply says which jobs send you to the company's own site, and those are left out before their pages are visited; any that slip through are skipped as `external_apply` on their page. Each such job is recorded once, the first time it is seen, so the dashboard's Skipped page lists it with its link and you can apply yourself.
+- A job you marked as applied on the Skipped page is never applied to by the tool.
 - At most `MAX_APPLICATIONS_PER_COMPANY` applications (default 2) go to one company across all your runs (the record file is counted at start-up); that company's other postings are skipped as `company_cap`.
 - `NAUKRI_REQUIRE_TITLE_KEYWORDS` (optional) keeps a broad search on your stack: a job whose title contains none of those words is skipped as `excluded_title_missing`.
 - Radio-button and number questions in the application form have been proven on live applications. When the form shows a checkbox, dropdown, or date question, the tool saves a copy of that form to `data/drawer-captures/` so its layout can be checked if the answer is not accepted.
@@ -101,9 +102,9 @@ Leave it open during a run. Every 10 seconds it checks for new results and updat
 
 ### Around the pages
 
-- The sidebar lists the eight pages: Overview, Applications, Pipeline, Companies, Answers, Runs, Visibility, and Health. The number beside Applications is how many applications you have in all. The number beside Overview is how many things need your attention. The button at the bottom of the sidebar collapses it to icons.
+- The sidebar lists the nine pages: Overview, Applications, Skipped, Pipeline, Companies, Answers, Runs, Visibility, and Health. The number beside Applications is how many applications you have in all. The number beside Skipped is how many skipped jobs are left for you to apply to by hand. The number beside Overview is how many things need your attention. The button at the bottom of the sidebar collapses it to icons.
 - The search box in the top bar finds part of a job title, company, location, or question. From any page, it opens Applications with that search.
-- The date range in the top bar offers 7d, 30d, 90d, All, and Custom, which takes two dates. It starts at the last 30 days. It applies to Overview, Applications, Companies, and Runs, and each of those shows which range it is using. Pipeline, Answers, Visibility, and Health do not use it and say so.
+- The date range in the top bar offers 7d, 30d, 90d, All, and Custom, which takes two dates. It starts at the last 30 days. It applies to Overview, Applications, Skipped, Companies, and Runs, and each of those shows which range it is using. Pipeline, Answers, Visibility, and Health do not use it and say so.
 - The Sync button is next to the date range. See Sync below.
 - The sun or moon button switches between the dark theme and the light theme. The first time, the dashboard follows your computer's setting.
 - The browser remembers your theme, your date range, and how you set up the Applications table: its filters, sort, columns, row height, and rows per page.
@@ -115,7 +116,7 @@ Leave it open during a run. Every 10 seconds it checks for new results and updat
 | --- | --- |
 | `/` | Go to the search. On Companies it is the page's own search box. On other pages it is the one in the top bar. |
 | `?` | Show the list of shortcuts. The Shortcuts button at the bottom of the sidebar shows it too. |
-| `g` then `o`, `a`, `p`, `c`, `n`, `r`, `v`, or `h` | Go to Overview, Applications, Pipeline, Companies, Answers, Runs, Visibility, or Health. |
+| `g` then `o`, `a`, `s`, `p`, `c`, `n`, `r`, `v`, or `h` | Go to Overview, Applications, Skipped, Pipeline, Companies, Answers, Runs, Visibility, or Health. |
 | `j` and `k` | In a table or on the Pipeline board, move to the next or the previous row or card. |
 | Enter | Open the row or card you are on. |
 | Esc | Close the detail panel, a menu, or the list of shortcuts. |
@@ -148,6 +149,31 @@ The details panel opens at the right of the table. It also opens from the Pipeli
 - Questions and answers: each question, the answer given, who gave it, and a Wrong button. See Flagging a wrong answer below.
 - Timeline: what the tool did and what Naukri reported, newest first.
 - Notes: your own entries. See Notes, tags, and follow-ups below.
+
+### Skipped
+
+Every job the tool skipped, so you can apply to it yourself. Each row shows the job and company, the location, experience, salary, when it was posted, why it was skipped, when it was skipped, and an Open link to the job on Naukri. For a job that applies on the company's site, Open takes you to its Naukri page, where the button for the company's site is. Click the title, or press Enter on a row, to see the job's details.
+
+The page has two tabs:
+
+- **Pending**: jobs you have not applied to yet. After you apply on the job's page, press Mark applied. The job moves to Applied, and the tool never applies to it, in this run or later ones.
+- **Applied**: jobs you marked, with an Undo button, and jobs Naukri already lists as applied. A job you applied to on Naukri itself shows here after the next sync without being marked, as does one whose page said it was already applied to.
+
+The buttons under the tabs filter by reason, each with its count. The search box finds part of a title, company, or location. The date range limits the list to jobs skipped in that period. Dry runs are not listed, since a live run applies to those jobs itself. The reasons are:
+
+| Reason | What it means |
+| --- | --- |
+| Company site | The job is applied to on the company's own site, which the tool does not do. |
+| Title word excluded | The title has a word in `NAUKRI_EXCLUDE_TITLE_KEYWORDS`. |
+| Title lacks your words | `NAUKRI_REQUIRE_TITLE_KEYWORDS` is set and the title has none of those words. |
+| Company excluded | The company matches `NAUKRI_EXCLUDE_COMPANIES`. |
+| Company limit | The tool already applied to `MAX_APPLICATIONS_PER_COMPANY` jobs at that company. |
+| No Apply button | The job page showed no Apply button, for example a walk-in, a closed posting, or a page that did not load fully. |
+| Already applied | The job page said it was applied to already. These are under Applied. |
+| Left Naukri, or Link not on Naukri | The job link led away from naukri.com, so the tool did not touch the page. |
+| You skipped it, or You stopped the run | You typed `s` or `q` at the terminal prompt, which only shows with `GUESS_UNKNOWN_ANSWERS=false`. |
+
+Jobs the tool applied to in an earlier run, or left with an unknown outcome, are not skipped again and are not listed here. They are under Applications.
 
 ### Pipeline
 
@@ -195,7 +221,7 @@ Viewed, Shortlisted, and Rejected come from Naukri's statuses after a sync. You 
 
 - **Naukri only.** An application that Naukri lists but this tool did not make, for example one you made by hand, or before you used the tool. It has a "Naukri only" label, and no questions were recorded for it.
 - **Unknown outcome.** The tool clicked Apply but did not see Naukri confirm it, so the application may or may not have gone through. Check it on Naukri. It stays under Needs attention on the Overview until Naukri lists it (its row then shows Naukri's status) or you set its stage. On the Pipeline board it waits in Applied with an "Outcome unknown" label.
-- **Skipped and failed.** Jobs the tool did not apply to. They are hidden by default. Choose them under Kind in the Applications filters, and a Reason column shows why. The figures, charts, Pipeline, and Companies count only real applications: those the tool made, unknown outcomes, and Naukri-only ones.
+- **Skipped and failed.** Jobs the tool did not apply to. Skipped jobs have their own page, Skipped, described above. In the Applications table both are hidden by default. Choose them under Kind in the filters, and a Reason column shows why. The figures, charts, Pipeline, and Companies count only real applications: those the tool made, unknown outcomes, and Naukri-only ones.
 
 ### Notes, tags, and follow-ups
 
@@ -223,7 +249,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `run-state.json`: written every 30 seconds while a run is going, and removed when it ends. The dashboard uses it to show that a run is in progress.
   - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.
   - `naukri-performance.jsonl`: one line for each sync, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
-  - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, and answers you flagged as wrong.
+  - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, answers you flagged as wrong, and skipped jobs you marked as applied by hand.
   - `screenshots/`: screenshots of failed jobs.
   - `drawer-captures/`: copies the tool saves for checking: application forms with a checkbox, dropdown, or date question, and pages where it did not see how an application ended.
   - `browser-profile/`: the saved Naukri login.

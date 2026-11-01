@@ -277,6 +277,8 @@ export interface Annotation {
   /** A calendar day, YYYY-MM-DD. */
   followUpAt?: string | null;
   starred?: boolean | null;
+  /** When the owner marked on the dashboard that they applied to this job by hand (a job the tool skipped), as ISO text. */
+  appliedByHandAt?: string | null;
   /** The keys of the questions whose answers the owner marked as wrong. */
   wrongQa?: string[] | null;
 }

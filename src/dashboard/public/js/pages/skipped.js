@@ -1,0 +1,464 @@
+// The skipped page: every job the tool skipped, with what it is, why it was skipped, and a link to its page on Naukri, so the owner
+// can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. A job Naukri
+// lists among the applications, or whose page said it was applied to, is under Applied by itself. Dry runs are not listed: a live
+// run applies to those jobs itself. The date range limits which skips are shown.
+
+import { api, createLoader, saveAnnotation } from '../api.js';
+import { bindAddress, rangePhrase } from '../address.js';
+import { chip, monogram } from '../components/chip.js';
+import { button, selectControl } from '../components/controls.js';
+import { emptyState, errorCard } from '../components/empty.js';
+import { createPanelLink } from '../components/panel-link.js';
+import { skeleton } from '../components/skeleton.js';
+import { DataTable } from '../components/table.js';
+import { toast } from '../components/toast.js';
+import { el, icon, keepFocus } from '../dom.js';
+import { exactTime, NO_VALUE, number, plural, relativeTime } from '../format.js';
+import { detailHref } from '../router.js';
+import { rangeLabel, rangeParams, state } from '../state.js';
+
+const STATES = ['pending', 'applied'];
+const SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt'];
+const DEFAULT_SORT = 'skippedAt';
+const DEFAULT_DIR = { skippedAt: 'desc', title: 'asc', company: 'asc', postedAt: 'desc' };
+const PAGE_SIZES = [25, 50, 100];
+const DEFAULT_PAGE_SIZE = 50;
+const SEARCH_DEBOUNCE_MS = 250;
+const SKELETON_ROWS = 10;
+const SHOWN_TAGS = 3;
+const LEFT_QUOTE = '“';
+const RIGHT_QUOTE = '”';
+const quoted = (text) => LEFT_QUOTE + text + RIGHT_QUOTE;
+
+/** Why a job was skipped, in plain words: a short label for the chip and a sentence for its tooltip. */
+const REASONS = {
+  external_apply: { label: 'Company site', text: () => "The job is applied to on the company's own site, which the tool does not do." },
+  excluded_title: { label: 'Title word excluded', text: (detail) => `The title has ${quoted(detail ?? '')}, a word in NAUKRI_EXCLUDE_TITLE_KEYWORDS.` },
+  excluded_title_missing: { label: 'Title lacks your words', text: () => 'The title has none of the words in NAUKRI_REQUIRE_TITLE_KEYWORDS.' },
+  excluded_company: { label: 'Company excluded', text: (detail) => `The company matches ${quoted(detail ?? '')} in NAUKRI_EXCLUDE_COMPANIES.` },
+  company_cap: {
+    label: 'Company limit',
+    text: (detail) => `The tool had already applied to ${detail ?? 'the limit of'} jobs at this company (MAX_APPLICATIONS_PER_COMPANY).`,
+  },
+  no_apply_button: { label: 'No Apply button', text: () => 'The job page showed no Apply button: a walk-in, a closed posting, or a page that did not load fully.' },
+  already_applied: { label: 'Already applied', text: () => 'The job page said the job was already applied to.' },
+  redirected_off_site: { label: 'Left Naukri', text: () => 'The job link led away from naukri.com, so the tool did not touch the page.' },
+  untrusted_job_url: { label: 'Link not on Naukri', text: () => 'The job link was not a naukri.com address, so the tool did not open it.' },
+  skipped_by_user: { label: 'You skipped it', text: () => 'You typed s at the terminal when the tool asked you a question.' },
+  stopped_by_user: { label: 'You stopped the run', text: () => 'You typed q at the terminal, which ended the run at this job.' },
+};
+const reasonLabel = (key) => REASONS[key]?.label ?? key.replace(/_/g, ' ');
+const reasonText = (row) => REASONS[row.reasonKey]?.text(row.reasonDetail) ?? 'Recorded as ' + quoted(row.reason) + '.';
+
+const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
+const plainClick = (event) => event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+
+// ---------------------------------------------------------------------------------------------------------------- cells
+
+const jobSkeleton = () =>
+  el('div', { class: 'job' }, [
+    skeleton({ width: 28, height: 28, shape: 'circle' }),
+    el('div', { style: { flex: '1' } }, [skeleton({ width: '70%', height: 12 }), el('div', { style: { height: '5px' } }), skeleton({ width: '40%', height: 10 })]),
+  ]);
+
+function textCell(value, title) {
+  return value ? el('span', { class: 'cell__text', title: title ?? value, text: value }) : muted(NO_VALUE);
+}
+
+function timeCell(value, prefix) {
+  const when = relativeTime(value);
+  if (when === NO_VALUE) return muted(NO_VALUE);
+  return el('span', { class: 'cell__text', title: prefix + ' ' + exactTime(value), text: when });
+}
+
+function reasonCell(row) {
+  return chip(reasonLabel(row.reasonKey), { tone: row.reasonKey === 'external_apply' ? 'info' : undefined, title: reasonText(row) });
+}
+
+function skippedCell(row) {
+  const when = relativeTime(row.skippedAt);
+  if (when === NO_VALUE) return muted(NO_VALUE);
+  const times = row.timesSkipped > 1 ? ' (skipped ' + row.timesSkipped + ' times)' : '';
+  return el('span', { class: 'cell__text', title: 'Last skipped ' + exactTime(row.skippedAt) + times, text: when });
+}
+
+function linkCell(row) {
+  if (!row.url) return muted(NO_VALUE, { title: 'No link was recorded for this job.' });
+  const where = row.reasonKey === 'external_apply' ? ", then use its button for the company's site" : '';
+  return el('a', { class: 'btn btn--sm', href: row.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open the job on Naukri in a new tab' + where }, [
+    icon('external'),
+    el('span', { text: 'Open' }),
+  ]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the page
+
+export function mount(root, ctx) {
+  const { signal } = ctx;
+  const loader = createLoader(signal);
+  let data = { rows: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE, counts: { pending: 0, applied: 0 }, reasons: [] };
+  let loaded = false;
+  let searchTimer = 0;
+  let queryKey = null;
+  const saving = new Set();
+
+  const address = bindAddress(ctx, {
+    range: true,
+    read: (query) => {
+      const sort = SORT_KEYS.includes(query.get('sort')) ? query.get('sort') : DEFAULT_SORT;
+      const page = Number(query.get('page'));
+      const size = Number(query.get('pageSize'));
+      return {
+        status: STATES.includes(query.get('status')) ? query.get('status') : 'pending',
+        reason: /^[a-z_]{1,40}$/.test(query.get('reason') ?? '') ? query.get('reason') : null,
+        q: (query.get('q') ?? '').trim().slice(0, 200),
+        sort,
+        dir: ['asc', 'desc'].includes(query.get('dir')) ? query.get('dir') : DEFAULT_DIR[sort],
+        page: Number.isInteger(page) && page >= 1 ? page : 1,
+        pageSize: PAGE_SIZES.includes(size) ? size : DEFAULT_PAGE_SIZE,
+        open: query.get('open') || null,
+      };
+    },
+    write: (view) => ({
+      status: view.status === 'pending' ? undefined : view.status,
+      reason: view.reason ?? undefined,
+      q: view.q || undefined,
+      sort: view.sort === DEFAULT_SORT ? undefined : view.sort,
+      dir: view.dir === DEFAULT_DIR[view.sort] ? undefined : view.dir,
+      page: view.page > 1 ? view.page : undefined,
+      pageSize: view.pageSize === DEFAULT_PAGE_SIZE ? undefined : view.pageSize,
+      open: view.open ?? undefined,
+    }),
+    onView: (view, source) => {
+      table.setSort({ key: view.sort, dir: view.dir });
+      if (source === 'address' && search.value.trim() !== view.q) search.value = view.q;
+      // Opening or closing the detail panel changes the address but not the list, so the list is read again only when it changes.
+      if (keyOf(view) !== queryKey) void load();
+      panel.sync(view.open, source);
+    },
+  });
+  const keyOf = (view) => [view.status, view.reason, view.q, view.sort, view.dir, view.page, view.pageSize].join('|');
+  // The panel can change the job (a note, a stage), so the list is read again, quietly, when it closes.
+  const panel = createPanelLink(ctx, address, { onClosed: () => load({ quiet: true }) });
+
+  // ------------------------------------------------------------------------------------------ marking a job applied
+
+  async function setApplied(row, applied) {
+    if (saving.has(row.id)) return;
+    saving.add(row.id);
+    table.updateRow(row.id, row);
+    try {
+      await saveAnnotation(row.id, { appliedByHand: applied });
+      const job = row.title + (row.company ? ' at ' + row.company : '');
+      toast({
+        tone: applied ? 'ok' : 'info',
+        title: applied ? 'Marked as applied' : 'Moved back to Pending',
+        message: applied ? job + '. The tool will not apply to it.' : job,
+      });
+    } catch (error) {
+      toast({ tone: 'danger', title: 'Could not save', message: error.message });
+    } finally {
+      saving.delete(row.id);
+    }
+    await load({ quiet: true });
+  }
+
+  function actionCell(row) {
+    const busy = saving.has(row.id);
+    if (row.applied === null) {
+      return button({
+        text: busy ? 'Saving…' : 'Mark applied',
+        iconName: 'check',
+        small: true,
+        disabled: busy,
+        label: 'Mark ' + (row.title || 'this job') + ' as applied',
+        title: 'You applied to this job yourself: move it to Applied, and the tool will never apply to it',
+        onClick: () => setApplied(row, true),
+      });
+    }
+    if (row.applied.by === 'naukri') {
+      const when = relativeTime(row.applied.at);
+      return chip('On Naukri', {
+        tone: 'ok',
+        iconName: 'check',
+        title: (row.reasonKey === 'already_applied' ? 'The job page said it was applied to' : 'Naukri lists this application') + (when === NO_VALUE ? '' : ', ' + exactTime(row.applied.at)),
+      });
+    }
+    const when = relativeTime(row.applied.at);
+    return el('span', { class: 'cell' }, [
+      chip('Applied by you', { tone: 'ok', iconName: 'check', title: 'You marked it applied ' + exactTime(row.applied.at) }),
+      when === NO_VALUE ? null : el('span', { class: 'cell__text muted', title: exactTime(row.applied.at), text: when }),
+      button({ text: busy ? 'Saving…' : 'Undo', small: true, disabled: busy, label: 'Move ' + (row.title || 'this job') + ' back to Pending', onClick: () => setApplied(row, false) }),
+    ]);
+  }
+
+  function jobCell(row) {
+    const title = row.title || 'Untitled job';
+    const link = el('a', {
+      class: 'job__title',
+      href: detailHref(row.id),
+      title,
+      text: title,
+      on: {
+        click: (event) => {
+          if (!plainClick(event)) return;
+          event.preventDefault();
+          panel.open(row.id);
+        },
+      },
+    });
+    const tags = row.tags.slice(0, SHOWN_TAGS).join(', ') + (row.tags.length > SHOWN_TAGS ? ' and ' + (row.tags.length - SHOWN_TAGS) + ' more' : '');
+    return el('div', { class: 'job' }, [
+      monogram(row.company),
+      el('div', { class: 'job__text' }, [
+        link,
+        el('span', { class: 'job__company', title: row.company, text: row.company || NO_VALUE }),
+        tags ? el('span', { class: 'job__company muted', title: row.tags.join(', '), text: tags }) : null,
+      ]),
+    ]);
+  }
+
+  const columns = [
+    { key: 'job', label: 'Job', min: 220, sort: 'title', render: jobCell, skeleton: jobSkeleton },
+    { key: 'location', label: 'Location', width: 150, optional: true, priority: 50, render: (row) => textCell(row.location) },
+    { key: 'experience', label: 'Experience', width: 104, optional: true, priority: 40, render: (row) => textCell(row.experience) },
+    { key: 'salary', label: 'Salary', width: 120, optional: true, priority: 20, render: (row) => textCell(row.salary) },
+    { key: 'posted', label: 'Posted', width: 96, optional: true, priority: 30, sort: 'postedAt', render: (row) => timeCell(row.postedAt, 'Posted') },
+    { key: 'reason', label: 'Why skipped', width: 168, render: reasonCell },
+    { key: 'skipped', label: 'Skipped', width: 96, optional: true, priority: 60, sort: 'skippedAt', render: skippedCell },
+    { key: 'link', label: 'Link', width: 84, render: linkCell },
+    { key: 'action', label: 'Applied?', width: 196, render: actionCell, skeleton: () => skeleton({ width: 96, height: 24 }) },
+  ];
+
+  const table = new DataTable({
+    caption: 'Skipped jobs',
+    columns,
+    getKey: (row) => row.id,
+    density: state.get('density'),
+    onOpen: (row) => panel.open(row.id),
+    onSort: (key) => {
+      const { sort, dir } = address.view;
+      address.set({ sort: key, dir: sort === key ? (dir === 'asc' ? 'desc' : 'asc') : DEFAULT_DIR[key], page: 1 });
+    },
+  });
+  table.setSort({ key: address.view.sort, dir: address.view.dir });
+  state.subscribe('density', (value) => table.setDensity(value), { signal });
+
+  // ------------------------------------------------------------------------------------------ the toolbar
+
+  const stateButtons = new Map();
+  const stateRow = el(
+    'div',
+    { class: 'segmented', role: 'group', 'aria-label': 'Show' },
+    STATES.map((key) => {
+      const count = el('span', { class: 'segmented__count', text: '0' });
+      const control = el('button', { type: 'button', class: 'segmented__btn', 'aria-pressed': 'false', on: { click: () => address.set({ status: key, reason: null, page: 1 }) } }, [
+        el('span', { text: key === 'pending' ? 'Pending' : 'Applied' }),
+        count,
+      ]);
+      stateButtons.set(key, { control, count });
+      return control;
+    }),
+  );
+
+  const search = el('input', {
+    type: 'search',
+    class: 'input',
+    placeholder: 'Search skipped jobs',
+    'aria-label': 'Search skipped jobs',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    value: address.view.q,
+    dataset: { pageSearch: '' },
+  });
+  const commitSearch = () => {
+    window.clearTimeout(searchTimer);
+    address.set({ q: search.value.trim(), page: 1 }, { replace: true });
+  };
+  search.addEventListener('input', () => {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(commitSearch, SEARCH_DEBOUNCE_MS);
+  });
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && search.value !== '') {
+      event.stopPropagation();
+      search.value = '';
+      commitSearch();
+    }
+  });
+  signal.addEventListener('abort', () => window.clearTimeout(searchTimer), { once: true });
+
+  const reasonHost = el('div', { class: 'segmented segmented--wrap', role: 'group', 'aria-label': 'Why skipped' });
+  const summary = el('span', { class: 'toolbar__note', 'aria-live': 'polite' });
+  const note = el('p', { class: 'page-note' });
+  const footerHost = el('div', { class: 'table-footer', hidden: true });
+  root.replaceChildren(
+    el('div', { class: 'apps' }, [
+      el('p', { class: 'page-note', text: "Jobs the tool skipped, and why. Open a job, apply on its page, then mark it applied: the tool will never apply to it. Dry runs are not listed, since a live run applies to those jobs itself." }),
+      el('div', { class: 'toolbar' }, [stateRow, el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]), summary]),
+      reasonHost,
+      note,
+      el('div', { class: 'table-card' }, [table.element, footerHost]),
+    ]),
+  );
+
+  function renderStates() {
+    for (const [key, { control, count }] of stateButtons) {
+      control.setAttribute('aria-pressed', String(address.view.status === key));
+      count.textContent = number(data.counts[key] ?? 0);
+    }
+  }
+
+  function renderReasons() {
+    const current = address.view.reason;
+    const total = data.reasons.reduce((sum, entry) => sum + entry.count, 0);
+    const entries = [{ key: null, label: 'All reasons', count: total }, ...data.reasons.map((entry) => ({ key: entry.key, label: reasonLabel(entry.key), count: entry.count }))];
+    // A reason that is asked for but has no job here still gets its button, so it can be turned off.
+    if (current !== null && !data.reasons.some((entry) => entry.key === current)) entries.push({ key: current, label: reasonLabel(current), count: 0 });
+    keepFocus(reasonHost, () =>
+      reasonHost.replaceChildren(
+        ...entries.map((entry) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'segmented__btn',
+              'aria-pressed': String(entry.key === current),
+              on: { click: () => address.set({ reason: entry.key, page: 1 }) },
+            },
+            [el('span', { text: entry.label }), el('span', { class: 'segmented__count', text: number(entry.count) })],
+          ),
+        ),
+      ),
+    );
+    reasonHost.hidden = entries.length <= 1 && current === null;
+  }
+
+  function renderFooter() {
+    const { total, page, pageSize } = data;
+    if (total === 0) {
+      footerHost.hidden = true;
+      return;
+    }
+    const first = (page - 1) * pageSize + 1;
+    const last = Math.min(total, page * pageSize);
+    const size = selectControl({
+      label: 'Rows per page',
+      small: true,
+      value: String(pageSize),
+      options: PAGE_SIZES.map((value) => ({ value: String(value), label: `${value} per page` })),
+      onChange: (value) => address.set({ pageSize: Number(value), page: 1 }),
+    });
+    const move = (to) => {
+      address.set({ page: to });
+      ctx.shell.main.scrollTop = 0;
+    };
+    const previous = button({ text: 'Previous', iconName: 'chevron', small: true, onClick: () => move(page - 1), disabled: page <= 1 });
+    previous.querySelector('.icon').classList.add('icon--prev');
+    const next = button({ text: 'Next', iconName: 'chevron', small: true, onClick: () => move(page + 1), disabled: last >= total });
+    next.append(next.querySelector('.icon'));
+    footerHost.hidden = false;
+    keepFocus(footerHost, () =>
+      footerHost.replaceChildren(
+        el('span', { class: 'num', 'aria-live': 'polite', text: `${number(first)}–${number(last)} of ${number(total)}` }),
+        el('div', { class: 'table-footer__group' }, [size, previous, next]),
+      ),
+    );
+  }
+
+  function emptyMessage() {
+    const { status, reason, q } = address.view;
+    const range = state.get('range');
+    const everything = data.counts.pending + data.counts.applied;
+    if (q !== '' || reason !== null) {
+      const clear = () => {
+        search.value = '';
+        address.set({ q: '', reason: null, page: 1 });
+      };
+      const what = q !== '' ? 'No skipped job matches ' + quoted(q) : 'No ' + (status === 'pending' ? 'pending' : 'applied') + ' job was skipped for this reason';
+      return emptyState({ icon: 'search', title: what, text: 'Clear the search and the reason to see every skipped job.', actions: [button({ text: 'Clear filters', variant: 'primary', onClick: clear })] });
+    }
+    if (status === 'applied') {
+      return emptyState({
+        icon: 'check',
+        title: 'Nothing applied to by hand ' + (range.preset === 'all' ? 'yet' : rangePhrase(range)),
+        text: 'Open a pending job, apply on its page, then press Mark applied. A job Naukri lists after a sync shows here by itself.',
+      });
+    }
+    if (everything === 0 && range.preset !== 'all') {
+      return emptyState({
+        icon: 'skipped',
+        title: 'Nothing skipped ' + rangePhrase(range),
+        text: 'Look further back to see older skipped jobs.',
+        actions: [button({ text: 'Show all time', variant: 'primary', onClick: () => state.set('range', { preset: 'all', from: null, to: null }) })],
+      });
+    }
+    return emptyState({
+      icon: 'skipped',
+      title: everything === 0 ? 'Nothing skipped yet' : 'Every skipped job is applied to',
+      text:
+        everything === 0
+          ? ['Jobs the tool skips show here with their link, so you can apply to them yourself. Run ', el('code', { text: 'npm run apply' }), ' from the project folder.']
+          : 'Nothing is left to apply to by hand in this period.',
+    });
+  }
+
+  async function load({ quiet = false } = {}) {
+    if (signal.aborted) return;
+    const view = address.view;
+    queryKey = keyOf(view);
+    const limited = Object.keys(rangeParams()).length > 0;
+    note.textContent = limited ? 'Date range: ' + rangeLabel(state.get('range')) + '. Jobs skipped in that period.' : 'All time.';
+    if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
+    try {
+      const params = {
+        ...rangeParams(),
+        state: view.status,
+        reason: view.reason ?? undefined,
+        search: view.q || undefined,
+        sort: view.sort,
+        dir: view.dir,
+        page: view.page,
+        pageSize: view.pageSize,
+      };
+      const result = await loader.run((s) => api.get('/api/skipped', params, { signal: s }));
+      if (result === null) return;
+      data = result.value;
+      loaded = true;
+      // A page past the end, after jobs moved to Applied, goes back to the last page that has rows.
+      const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
+      if (data.total > 0 && view.page > lastPage) {
+        address.set({ page: lastPage }, { replace: true });
+        return;
+      }
+      renderStates();
+      renderReasons();
+      const shown = plural(data.total, view.status === 'pending' ? 'job to apply to' : 'job applied to', view.status === 'pending' ? 'jobs to apply to' : 'jobs applied to');
+      summary.textContent = shown;
+      if (data.rows.length > 0) table.setRows(data.rows);
+      else table.setMessage(emptyMessage());
+      renderFooter();
+    } catch (error) {
+      if (quiet && loaded) return;
+      loaded = false;
+      summary.textContent = '';
+      footerHost.hidden = true;
+      table.setMessage(errorCard({ title: 'Could not load the skipped jobs', message: error.message, onRetry: () => load() }));
+    }
+  }
+
+  state.subscribe('range', () => (address.view.page > 1 ? address.set({ page: 1 }, { replace: true }) : load()), { signal });
+  ctx.onDataChanged(() => load({ quiet: true }));
+  renderStates();
+  void load();
+  panel.sync(address.view.open, 'initial');
+
+  return {
+    update(route) {
+      address.sync(route);
+    },
+    unmount() {
+      table.destroy();
+    },
+  };
+}

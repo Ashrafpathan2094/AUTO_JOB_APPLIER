@@ -1,6 +1,19 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { AnswerSource } from '../core/types';
-import { isCalendarDay, isStage, ROW_KINDS, SORT_KEYS, TRACKED_KINDS, type RowFilter, type RowKind, type SortKey, type Stage } from './aggregate';
+import {
+  isCalendarDay,
+  isStage,
+  ROW_KINDS,
+  SKIPPED_SORT_KEYS,
+  SORT_KEYS,
+  TRACKED_KINDS,
+  type RowFilter,
+  type RowKind,
+  type SkippedQuery,
+  type SkippedSortKey,
+  type SortKey,
+  type Stage,
+} from './aggregate';
 
 export type Parsed<T> = { value: T } | { error: string };
 
@@ -168,6 +181,43 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
 }
 
 /** Reads the `from` and `to` days of `/api/overview`. */
+/** A reason key as the runner writes it: lower-case letters and underscores. */
+const SKIP_REASON_KEY = /^[a-z_]{1,40}$/;
+
+export function parseSkippedQuery(params: URLSearchParams): Parsed<SkippedQuery> {
+  const stateRaw = (params.get('state') ?? '').trim() || 'pending';
+  if (stateRaw !== 'pending' && stateRaw !== 'applied') return { error: 'invalid state' };
+  const reasons = listOf(params, 'reason');
+  if (reasons !== undefined && !reasons.every((reason) => SKIP_REASON_KEY.test(reason))) return { error: 'invalid reason' };
+  const from = dayOf(params, 'from');
+  if ('error' in from) return from;
+  const to = dayOf(params, 'to');
+  if ('error' in to) return to;
+  if (from.value !== undefined && to.value !== undefined && from.value > to.value) return { error: 'from is after to' };
+  const sortRaw = (params.get('sort') ?? '').trim() || 'skippedAt';
+  if (!(SKIPPED_SORT_KEYS as readonly string[]).includes(sortRaw)) return { error: 'invalid sort' };
+  const dirRaw = (params.get('dir') ?? '').trim() || 'desc';
+  if (dirRaw !== 'asc' && dirRaw !== 'desc') return { error: 'invalid dir' };
+  const page = integerOf(params, 'page', 1, 1, MAX_PAGE);
+  if ('error' in page) return page;
+  const pageSize = integerOf(params, 'pageSize', DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
+  if ('error' in pageSize) return pageSize;
+  const search = capped(params.get('search') ?? '').toLowerCase();
+  return {
+    value: {
+      state: stateRaw,
+      reasons: reasons === undefined ? undefined : new Set(reasons),
+      search: search === '' ? undefined : search,
+      from: from.value,
+      to: to.value,
+      sort: sortRaw as SkippedSortKey,
+      dir: dirRaw,
+      page: page.value,
+      pageSize: pageSize.value,
+    },
+  };
+}
+
 export function parseOverviewQuery(params: URLSearchParams): Parsed<{ from?: string; to?: string }> {
   const from = dayOf(params, 'from');
   if ('error' in from) return from;

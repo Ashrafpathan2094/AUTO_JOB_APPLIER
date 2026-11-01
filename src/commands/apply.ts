@@ -17,7 +17,7 @@ import { CHOICE_TYPES, type QuestionAnswerer } from '../core/types';
 import { NaukriPortal } from '../portals/naukri/naukri-portal';
 import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pause';
 import { runApply } from '../runner/run';
-import { AnnotationStore, flaggedAnswerPairs } from '../storage/annotation-store';
+import { AnnotationStore, appliedByHandIds, flaggedAnswerPairs } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
 import { QaStore } from '../storage/qa-store';
 import { RunStore } from '../storage/run-store';
@@ -96,7 +96,10 @@ export async function run(): Promise<void> {
 
   const prompt = createTerminalPrompt();
   // Answers the owner flagged as wrong on the dashboard stay out of the cache, so the question is asked again.
-  const flagged = flaggedAnswerPairs(await annotations.latestByJob());
+  const latestAnnotations = await annotations.latestByJob();
+  const flagged = flaggedAnswerPairs(latestAnnotations);
+  // Jobs the owner applied to by hand after the tool skipped them: the run must never apply to them again.
+  const appliedByHand = appliedByHandIds(latestAnnotations);
   if (flagged.size > 0) log.info(`${flagged.size} answers you flagged as wrong are kept out of the answer cache`);
   const cache = new CacheAnswerer(await qaStore.latestByKey(flagged), config.ai.minConfidence, await qaStore.flaggedAnswers(flagged));
   const service = new AnswerService(buildAnswerTiers({ config, profile, chain, cache, prompt, log }), log);
@@ -120,6 +123,7 @@ export async function run(): Promise<void> {
     runs,
     runStatePath: join(dataDir, 'run-state.json'),
     log,
+    appliedByHand,
     shouldStop: () => interrupted,
     // A rejected answer must not be replayed from the cache for the next job that asks the same question.
     onRejectedAnswer: (question) => cache.forget(question.key),

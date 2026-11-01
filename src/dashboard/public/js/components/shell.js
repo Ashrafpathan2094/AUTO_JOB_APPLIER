@@ -141,8 +141,14 @@ export function createShell({ routes, router }) {
   NARROW.addEventListener('change', applySidebar);
   applySidebar();
 
-  function setBadges({ applications, attention }) {
+  function setBadges({ applications, attention, skippedPending = 0 }) {
     const apps = sidebar.items.get('applications');
+    const skipped = sidebar.items.get('skipped');
+    if (skipped) {
+      skipped.badge.hidden = !(skippedPending > 0);
+      skipped.badge.textContent = skippedPending > 0 ? number(skippedPending) : '';
+      skipped.badge.title = skippedPending > 0 ? `${skippedPending} skipped jobs to apply to by hand` : '';
+    }
     const overview = sidebar.items.get('overview');
     if (apps) {
       apps.badge.hidden = !(applications > 0);

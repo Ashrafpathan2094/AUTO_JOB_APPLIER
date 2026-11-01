@@ -116,14 +116,16 @@ function cleanTags(value: unknown): WriteResult<string[] | null> {
 /** A name for a field in an error, when it is plain enough to print. */
 const describeField = (name: string): string => (/^\w{1,40}$/.test(name) ? `"${name}"` : '');
 
-export type AnnotationPatch = Pick<Annotation, 'stage' | 'note' | 'tags' | 'followUpAt' | 'starred'>;
+/** `appliedByHand` is a switch; the route stores it as `appliedByHandAt`, the time it was turned on, or null when turned off. */
+export type AnnotationPatch = Pick<Annotation, 'stage' | 'note' | 'tags' | 'followUpAt' | 'starred'> & { appliedByHand?: boolean };
 
-const ANNOTATION_FIELDS: ReadonlySet<string> = new Set(['stage', 'note', 'tags', 'followUpAt', 'starred']);
+const ANNOTATION_FIELDS: ReadonlySet<string> = new Set(['stage', 'note', 'tags', 'followUpAt', 'starred', 'appliedByHand']);
 const STAGES: readonly string[] = ANNOTATION_STAGES;
 
 /**
- * Checks the body of an annotation change. Each of `stage`, `note`, `tags`, `followUpAt`, and `starred` is optional; one that
- * is left out stays as it was and one set to null is cleared. Any other field, or a value that is not valid, is a 400.
+ * Checks the body of an annotation change. Each of `stage`, `note`, `tags`, `followUpAt`, `starred`, and `appliedByHand` is
+ * optional; one that is left out stays as it was and one set to null is cleared (`appliedByHand` takes true or false only).
+ * Any other field, or a value that is not valid, is a 400.
  */
 export function parseAnnotationBody(body: unknown): WriteResult<AnnotationPatch> {
   if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
@@ -156,6 +158,11 @@ export function parseAnnotationBody(body: unknown): WriteResult<AnnotationPatch>
     const { starred } = body;
     if (starred !== null && typeof starred !== 'boolean') return fail(400, 'invalid starred');
     patch.starred = starred;
+  }
+  if (Object.hasOwn(body, 'appliedByHand')) {
+    const { appliedByHand } = body;
+    if (typeof appliedByHand !== 'boolean') return fail(400, 'invalid appliedByHand');
+    patch.appliedByHand = appliedByHand;
   }
   if (Object.keys(patch).length === 0) return fail(400, 'no field to change');
   return succeed(patch);
