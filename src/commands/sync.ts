@@ -1,3 +1,4 @@
+import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
 import { createLogger, type Logger } from '../core/logger';
 import { stripTerminalControls } from '../core/terminal-text';
@@ -5,6 +6,7 @@ import { syncNaukri } from '../portals/naukri/history';
 import { naukriPaths, naukriSyncStores } from '../portals/naukri/naukri-portal';
 import { ensureLoggedIn, launchNaukri } from '../portals/naukri/session';
 import type { SyncSummary } from '../portals/portal';
+import { siteInfo } from '../portals/sites';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
 import { warnIfHeadless } from './headless-warning';
 
@@ -64,7 +66,9 @@ export function syncSummaryLines(summary: SyncSummary): string[] {
 }
 
 /** The sync reads the saved login and the data folder only, so search keywords and AI settings are not required of it. */
-export async function run(): Promise<number> {
+export async function run(context: CommandContext): Promise<number> {
+  // Only Naukri has statuses to pull until Indeed's own sync is built.
+  if (context.portal !== 'naukri') throw new Error(`${siteInfo(context.portal).name} is not built yet.`);
   const config = loadConfig({ requireAi: false, requireKeywords: false });
   const log = createLogger(config.run.logLevel);
   const summary = await runSync(config, log);

@@ -4,6 +4,7 @@ import { parseAnswer } from '../ai/parse-answer';
 import { buildMessages, yamlCandidate } from '../ai/prompt';
 import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
 import { ProviderStateStore } from '../ai/provider-state';
+import type { CommandContext } from '../cli';
 import { loadConfig } from '../config/env';
 import { createLogger } from '../core/logger';
 import { questionKey } from '../core/question-key';
@@ -59,7 +60,8 @@ export async function runTestAi(deps: { chain: ProviderChain; out: (line: string
   return 0;
 }
 
-export async function run(): Promise<number> {
+/** The AI is shared by every site, so the site is of no use here. */
+export async function run(_context: CommandContext): Promise<number> {
   // test-ai does not search, so NAUKRI_KEYWORDS may be missing. The AI settings are still required.
   const config = loadConfig({ requireKeywords: false });
   const log = createLogger(config.run.logLevel);

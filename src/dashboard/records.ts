@@ -8,9 +8,11 @@ import {
   type ApplicationStatus,
   type NaukriStatusSnapshot,
   type PerformanceSnapshot,
+  type PortalId,
   type QaRecord,
   type RunEvent,
 } from '../core/types';
+import { runStatePath } from '../runner/heartbeat';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
 import type { NaukriStatusStore } from '../storage/naukri-status-store';
@@ -246,14 +248,23 @@ export function readAnnotations(store: Pick<AnnotationStore, 'readAll'>, logger?
   return readGuarded(() => store.readAll(), isAnnotation, 'annotation', logger);
 }
 
-/** The state file of a run in progress, or null when there is none or it cannot be read. */
-export async function readRunState(dataDir: string): Promise<RunState | null> {
+async function readRunStateFile(path: string): Promise<RunState | null> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(join(dataDir, 'run-state.json'), 'utf8'));
+    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
     return isRunState(parsed) ? parsed : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The state file of a site's run in progress, or null when there is none or it cannot be read. For Naukri, a missing
+ * run-state-naukri.json falls back to run-state.json, which a run started before the per-site files still writes.
+ */
+export async function readRunState(dataDir: string, site: PortalId = 'naukri'): Promise<RunState | null> {
+  const state = await readRunStateFile(runStatePath(dataDir, site));
+  if (state !== null || site !== 'naukri') return state;
+  return readRunStateFile(join(dataDir, 'run-state.json'));
 }
 
 /** The data files the health page lists, in the order it lists them. */
@@ -265,7 +276,8 @@ export const DATA_FILES = [
   'runs.jsonl',
   'annotations.jsonl',
   'ai-state.json',
-  'run-state.json',
+  'run-state-naukri.json',
+  'run-state-indeed.json',
 ] as const;
 
 export interface DataFileInfo {

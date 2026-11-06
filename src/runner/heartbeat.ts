@@ -1,10 +1,36 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { describeFailure } from '../core/failure-text';
+import { isRecord } from '../core/json-fields';
 import type { Logger } from '../core/logger';
+import type { PortalId } from '../core/types';
 
 /** How often a run in progress writes its state file. A reader can take a file much older than this for a run that died. */
 export const HEARTBEAT_INTERVAL_MS = 30000;
+
+/** The run-in-progress file of one site, `<dataDir>/run-state-<site>.json`: each site has its own, since each runs on its own. */
+export function runStatePath(dataDir: string, site: PortalId): string {
+  return join(dataDir, `run-state-${site}.json`);
+}
+
+/** What a run-in-progress file holds, or null when there is no readable one. */
+export async function readHeartbeat(path: string): Promise<{ runId: string; at: string } | null> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
+    if (isRecord(parsed) && typeof parsed.runId === 'string' && typeof parsed.at === 'string') {
+      return { runId: parsed.runId, at: parsed.at };
+    }
+  } catch {
+    // Missing or unreadable: no run is on record.
+  }
+  return null;
+}
+
+/** A beat within three intervals of now is a run still going; an older one is a run that died without cleaning up. */
+export function isFresh(state: { at: string }, now: Date, intervalMs = HEARTBEAT_INTERVAL_MS): boolean {
+  const beat = Date.parse(state.at);
+  return !Number.isNaN(beat) && now.getTime() - beat <= 3 * intervalMs;
+}
 
 export interface HeartbeatOptions {
   /** The state file: `{ runId, at }`, with `at` as ISO text. */

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
+import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
 import { findChrome } from '../core/browser';
 import { stripTerminalControls } from '../core/terminal-text';
@@ -58,14 +59,13 @@ export async function openBrowser(deps: BrowserDeps): Promise<number> {
   return code ?? 0;
 }
 
-export async function run(): Promise<number> {
-  // `npm run browser` opens Naukri; `npm run browser -- indeed` opens Indeed.
-  const name = process.argv[3] ?? 'naukri';
-  if (!Object.hasOwn(SITES, name)) {
-    console.error(`Unknown site "${stripTerminalControls(name)}". Sites: ${Object.keys(SITES).join(', ')}.`);
+/** `npm run browser` opens Naukri's profile; `npm run browser:indeed`, or `-- --portal indeed`, opens Indeed's. */
+export async function run(context: CommandContext): Promise<number> {
+  if (!Object.hasOwn(SITES, context.portal)) {
+    console.error(`${stripTerminalControls(context.portal)} has no saved browser profile yet. Sites: ${Object.keys(SITES).join(', ')}.`);
     return 2;
   }
   // Only the path settings are needed: no search keywords and no AI keys.
   const config = loadConfig({ requireAi: false, requireKeywords: false });
-  return openBrowser({ config, site: name as BrowserSite, out: (line) => console.log(line) });
+  return openBrowser({ config, site: context.portal as BrowserSite, out: (line) => console.log(line) });
 }

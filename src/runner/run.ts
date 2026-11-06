@@ -1,8 +1,9 @@
-import type { Config } from '../config/env';
+import { siteRunSettings, type Config } from '../config/env';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
 import type { ApplicationRecord, JobRef, PortalId, Question, QuestionAnswerer, RunCounts, RunEvent } from '../core/types';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome, type Portal } from '../portals/portal';
+import { indiaDay, siteInfo } from '../portals/sites';
 import type { ApplicationStore } from '../storage/application-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
@@ -72,19 +73,6 @@ export function exclusionReason(
   return undefined;
 }
 
-/** India keeps no daylight time, so its clocks are always UTC+05:30. */
-const INDIA_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
-
-/**
- * The calendar day in India, as YYYY-MM-DD, that an ISO time falls on, whatever zone this machine is in. Naukri counts its
- * daily limit by this day: its times are Indian Standard Time, and a rolling 24 hours would have counted the 13 applications
- * of 2026-10-31 and refused those of 2026-11-01 well before the 50th, which it did not.
- */
-function naukriDay(iso: string): string {
-  const ms = Date.parse(iso);
-  return Number.isNaN(ms) ? iso.slice(0, 10) : new Date(ms + INDIA_OFFSET_MS).toISOString().slice(0, 10);
-}
-
 /**
  * Refused applications in a row that stop a run. One can be the job's own trouble or a passing error; a second means the
  * site refuses every application, as Naukri does once the day's limit is used up.
@@ -99,27 +87,29 @@ export function reasonKey(reason: string | undefined): string {
 
 /** A line for runs.jsonl, carrying the settings the run was started under. */
 function runEvent(config: Config, portalId: PortalId, runId: string, event: RunEvent['event'], at: Date): RunEvent {
-  const { filters } = config.naukri;
+  // The site's own search, exclusions, dry-run line, and caps; the company limit and the failure limit are shared.
+  const site = siteRunSettings(config, portalId);
+  const { filters } = site;
   return {
     runId,
     portal: portalId,
     event,
     at: at.toISOString(),
-    dryRun: config.run.dryRun,
+    dryRun: site.dryRun,
     filters: {
       keywords: [...filters.keywords],
       locations: [...filters.locations],
       experienceYears: filters.experienceYears,
       jobAgeDays: filters.jobAgeDays,
       maxPages: filters.maxPages,
-      excludeTitleKeywords: [...config.naukri.excludeTitleKeywords],
-      requireTitleKeywords: [...config.naukri.requireTitleKeywords],
-      excludeCompanies: [...config.naukri.excludeCompanies],
+      excludeTitleKeywords: [...site.excludeTitleKeywords],
+      requireTitleKeywords: [...site.requireTitleKeywords],
+      excludeCompanies: [...site.excludeCompanies],
     },
     caps: {
-      perRun: config.run.maxApplicationsPerRun,
+      perRun: site.maxApplicationsPerRun,
       perCompany: config.run.maxApplicationsPerCompany,
-      perDay: config.naukri.maxApplicationsPerDay,
+      perDay: site.maxApplicationsPerDay,
       consecutiveFailures: config.run.maxConsecutiveFailures,
     },
   };
@@ -156,7 +146,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const wait = deps.sleep ?? sleep;
   const runId = makeRunId(now());
   const summary: RunSummary = { runId, applied: 0, skipped: 0, failed: 0 };
-  const cap = config.run.maxApplicationsPerRun;
+  // The site's own search, exclusions, dry-run line, caps, and delays; the company limit and the failure limit are shared.
+  const site = siteRunSettings(config, portal.id);
+  const siteName = siteInfo(portal.id).name;
+  const cap = site.maxApplicationsPerRun;
   let countedTowardCap = 0;
   let consecutiveFailures = 0;
   // Applications the site refused since the last one that went through (see REFUSALS_IN_A_ROW_TO_STOP).
@@ -165,13 +158,13 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   // take the whole cap, in this run or the next.
   const companyCap = config.run.maxApplicationsPerCompany;
   const perCompany = new Map<string, number>();
-  // Applications per day (seeded from the ledger below), since Naukri takes only so many a day, those made by hand included,
-  // and refuses the rest until midnight. A run that goes past midnight counts the new day from zero.
-  const dailyCap = config.naukri.maxApplicationsPerDay;
+  // Applications per day (seeded from the ledger below), since a site takes only so many a day (Naukri: 50, those made by hand
+  // included) and refuses the rest until midnight. A run that goes past midnight counts the new day from zero.
+  const dailyCap = site.maxApplicationsPerDay;
   const perDay = new Map<string, number>();
-  const madeToday = (): number => perDay.get(naukriDay(now().toISOString())) ?? 0;
+  const madeToday = (): number => perDay.get(indiaDay(now().toISOString())) ?? 0;
   const dailyLimitReason = (): string =>
-    `daily limit of ${dailyCap} reached (${madeToday()} applications made today, India time${config.run.dryRun ? ", this dry run's included" : ''}); ` +
+    `${siteName} daily limit of ${dailyCap} reached (${madeToday()} applications made today, India time${site.dryRun ? ", this dry run's included" : ''}); ` +
     'the next run can apply after midnight';
   // Skipped jobs by reason, for the run's closing line in runs.jsonl.
   const skippedByReason = new Map<string, number>();
@@ -194,9 +187,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     // Jobs the ledger already has a record of: a company-site job the search leaves out is recorded the first time only.
     const recorded = await deps.applications.recordedIds(portal.id);
     for (const [company, count] of await deps.applications.appliedCountsByCompany(portal.id)) perCompany.set(company, count);
-    for (const [day, count] of await deps.applications.appliedCountsByDay(portal.id, naukriDay)) perDay.set(day, count);
+    for (const [day, count] of await deps.applications.appliedCountsByDay(portal.id, indiaDay)) perDay.set(day, count);
     log.info(
-      `run ${runId}: ${config.run.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, daily limit ${dailyCap} with ${madeToday()} made today, ${applied.size} jobs already applied or left with an unknown outcome${byHand > 0 ? ` (${byHand} of them applied by you by hand)` : ''}`,
+      `run ${runId}: ${siteName}, ${site.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, daily limit ${dailyCap} with ${madeToday()} made today, ${applied.size} jobs already applied or left with an unknown outcome${byHand > 0 ? ` (${byHand} of them applied by you by hand)` : ''}`,
     );
     let leftOutRecorded = 0;
     // The company-site jobs the search left out, recorded once each as skipped, so the Skipped page lists them with their link.
@@ -214,7 +207,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
           status: 'skipped',
           reason: EXTERNAL_APPLY_REASON,
           questionsAsked: 0,
-          dryRun: config.run.dryRun,
+          dryRun: site.dryRun,
           startedAt: at,
           finishedAt: at,
         });
@@ -222,7 +215,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       }
     };
     await portal.ensureLoggedIn();
-    for await (const job of portal.search(config.naukri.filters)) {
+    for await (const job of portal.search(site.filters)) {
       await recordLeftOut();
       if (countedTowardCap >= cap) {
         summary.stoppedBecause = 'cap reached';
@@ -243,7 +236,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
 
       const companyKey = job.company.trim().toLowerCase();
       const excluded =
-        exclusionReason(job, config.naukri.excludeTitleKeywords, config.naukri.excludeCompanies, config.naukri.requireTitleKeywords) ??
+        exclusionReason(job, site.excludeTitleKeywords, site.excludeCompanies, site.requireTitleKeywords) ??
         ((perCompany.get(companyKey) ?? 0) >= companyCap ? `company_cap:${companyCap}` : undefined);
       const startedAt = now().toISOString();
       let outcome: ApplyOutcome;
@@ -272,7 +265,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         status: outcome.status,
         reason: outcome.reason,
         questionsAsked: outcome.qa.length,
-        dryRun: config.run.dryRun,
+        dryRun: site.dryRun,
         startedAt,
         finishedAt,
         screenshot: outcome.screenshot,
@@ -303,14 +296,14 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       if (outcome.status === 'applied' || dryRunSkip || unknownAfterApply) {
         countedTowardCap += 1;
         perCompany.set(companyKey, (perCompany.get(companyKey) ?? 0) + 1);
-        const day = naukriDay(finishedAt);
+        const day = indiaDay(finishedAt);
         perDay.set(day, (perDay.get(day) ?? 0) + 1);
       }
       if (unknownAfterApply) {
-        log.warn(`outcome unknown after Apply, counted toward the cap; check on Naukri: ${job.title} at ${job.company}`);
+        log.warn(`outcome unknown after Apply, counted toward the cap; check on ${siteName}: ${job.title} at ${job.company}`);
       }
 
-      if (config.run.dryRun && outcome.status === 'applied') {
+      if (site.dryRun && outcome.status === 'applied') {
         // A dry run must never submit. This one did (the Apply click submitted by itself, against the portal's setting),
         // so nothing more is tried.
         summary.stoppedBecause = 'dry run submitted an application';
@@ -324,18 +317,18 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         refusedInARow += 1;
         if (refusedInARow >= REFUSALS_IN_A_ROW_TO_STOP) {
           summary.stoppedBecause =
-            `${portal.id} refused ${refusedInARow} applications in a row ("${outcome.refusal}") with ${madeToday()} made today: its ` +
+            `${siteName} refused ${refusedInARow} applications in a row ("${outcome.refusal}") with ${madeToday()} made today: its ` +
             'daily limit is likely used up, those made by hand included; the next run can apply after midnight, India time';
           log.warn(`run ${runId}: ${summary.stoppedBecause}`);
           break;
         }
-        log.warn(`${portal.id} refused the application, so nothing was sent and a later run tries it again; one more refusal in a row stops the run`);
+        log.warn(`${siteName} refused the application, so nothing was sent and a later run tries it again; one more refusal in a row stops the run`);
       } else if (outcome.status === 'failed') {
         consecutiveFailures += 1;
         if (consecutiveFailures >= config.run.maxConsecutiveFailures) {
           // The reason is cut to one clean line: this text is printed as it is when the run ends.
           const last = (outcome.reason && describeFailure(outcome.reason)) || 'no reason given';
-          summary.stoppedBecause = `${consecutiveFailures} consecutive failures (last: ${last}), ${portal.id} selectors may have changed`;
+          summary.stoppedBecause = `${consecutiveFailures} consecutive failures (last: ${last}), ${siteName} selectors may have changed`;
           log.error(`run ${runId}: ${summary.stoppedBecause}`);
           break;
         }
@@ -363,7 +356,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         summary.stoppedBecause = 'interrupted';
         break;
       }
-      if (!excluded) await wait(randomDelayMs(config.run.minDelayMs, config.run.maxDelayMs));
+      if (!excluded) await wait(randomDelayMs(site.minDelayMs, site.maxDelayMs));
     }
     await recordLeftOut();
     if (leftOutRecorded > 0) {

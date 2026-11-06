@@ -83,7 +83,7 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
     readRuns(deps.runs, deps.logger),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
-    readRunState(deps.dataDir),
+    readRunState(deps.dataDir, 'naukri'),
   ]);
   const range = resolveRange(dataset, query.value.from, query.value.to);
   if ('error' in range) {
@@ -152,7 +152,7 @@ async function runs({ deps, json }: RouteContext): Promise<void> {
   const [records, lines, heartbeat] = await Promise.all([
     readApplications(deps.applications, deps.logger),
     readRuns(deps.runs, deps.logger),
-    readRunState(deps.dataDir),
+    readRunState(deps.dataDir, 'naukri'),
   ]);
   json(200, buildRuns(lines, records, runInProgressOf(lines, heartbeat, records, nowOf(deps))));
 }
@@ -356,7 +356,7 @@ async function startSync({ deps, req, json }: RouteContext): Promise<void> {
   if (!body.ok) return refuse(json, body.status, body.error);
   const empty = body.value === undefined || (typeof body.value === 'object' && body.value !== null && !Array.isArray(body.value) && Object.keys(body.value).length === 0);
   if (!empty) return refuse(json, 400, 'the body must be empty');
-  const [lines, heartbeat] = await Promise.all([readRuns(deps.runs, deps.logger), readRunState(deps.dataDir)]);
+  const [lines, heartbeat] = await Promise.all([readRuns(deps.runs, deps.logger), readRunState(deps.dataDir, 'naukri')]);
   if (runInProgressOf(lines, heartbeat, [], nowOf(deps)) !== null) {
     json(409, { running: true, runInProgress: true });
     return;

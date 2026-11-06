@@ -10,13 +10,17 @@ import { GuessAnswerer } from '../answering/guess-answerer';
 import { HumanAnswerer } from '../answering/human-answerer';
 import { RuleAnswerer } from '../answering/rule-answerer';
 import type { Answerer } from '../answering/types';
-import { loadConfig, type Config } from '../config/env';
+import type { CommandContext } from '../cli';
+import { loadConfig, siteRunSettings, type Config } from '../config/env';
 import { loadProfile, renderProfileForPrompt, type Profile } from '../config/profile';
 import { loadResumeText, type ResumeText } from '../config/resume';
 import { describeFailure } from '../core/failure-text';
 import { createLogger, type Logger } from '../core/logger';
+import { stripTerminalControls } from '../core/terminal-text';
 import { CHOICE_TYPES, type QuestionAnswerer } from '../core/types';
-import { NaukriPortal } from '../portals/naukri/naukri-portal';
+import { createPortal } from '../portals/create-portal';
+import { siteInfo } from '../portals/sites';
+import { isFresh, readHeartbeat, runStatePath } from '../runner/heartbeat';
 import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pause';
 import { runApply } from '../runner/run';
 import { AnnotationStore, appliedByHandIds, flaggedAnswerPairs } from '../storage/annotation-store';
@@ -79,9 +83,21 @@ export function buildAnswerTiers(deps: {
   return tiers;
 }
 
-export async function run(): Promise<void> {
-  const config = loadConfig();
+export async function run(context: CommandContext): Promise<number | void> {
+  const config = loadConfig({ site: context.portal });
   const log = createLogger(config.run.logLevel);
+  const site = siteRunSettings(config, context.portal);
+  // One run per site at a time, since two cannot share one browser profile: a fresh run-in-progress file means one is going.
+  const statePath = runStatePath(config.run.dataDir, context.portal);
+  const going = await readHeartbeat(statePath);
+  if (going && isFresh(going, new Date())) {
+    const seconds = Math.max(0, Math.round((Date.now() - Date.parse(going.at)) / 1000));
+    console.log(
+      `A ${siteInfo(context.portal).name} run is already going (run ${stripTerminalControls(going.runId)}, last seen ${seconds} s ago). ` +
+        'Wait for it to end, or stop it, before starting another.',
+    );
+    return 1;
+  }
   warnIfHeadless(config.run.headless, log);
   const profile = loadProfile(config.profilePath);
   // The owner's filled resume text, when there is one: the AI reads it instead of the profile.
@@ -120,7 +136,7 @@ export async function run(): Promise<void> {
   const answer = buildAnswerer(service.answer, cache, log);
 
   // runApply closes the portal, and with it the browser, on every way out of the run.
-  const portal = new NaukriPortal({ config, log, waitForEnter: (message) => waitForEnter(message, prompt) });
+  const portal = createPortal(context.portal, { config, log, waitForEnter: (message) => waitForEnter(message, prompt) });
 
   let interrupted = false;
   process.once('SIGINT', () => {
@@ -135,7 +151,7 @@ export async function run(): Promise<void> {
     applications,
     qaStore,
     runs,
-    runStatePath: join(dataDir, 'run-state.json'),
+    runStatePath: statePath,
     log,
     appliedByHand,
     shouldStop: () => interrupted,
@@ -144,7 +160,7 @@ export async function run(): Promise<void> {
     // Naukri's own word on every application, pulled while the browser is still open. A dry run has submitted nothing, and an
     // interrupt means the person asked to stop, so neither syncs. A failure is a warning and never changes the outcome.
     afterRun: async (finishing) => {
-      if (!config.run.syncAfterRun || config.run.dryRun || interrupted || !finishing.syncStatuses) return;
+      if (!config.run.syncAfterRun || site.dryRun || interrupted || !finishing.syncStatuses) return;
       log.info('syncing what Naukri says about your applications (SYNC_AFTER_RUN=false turns this off)');
       try {
         for (const line of syncSummaryLines(await finishing.syncStatuses())) log.info(line);
@@ -154,7 +170,7 @@ export async function run(): Promise<void> {
     },
   });
   console.log('');
-  console.log(`Run ${summary.runId}${config.run.dryRun ? ' (dry run)' : ''}: applied ${summary.applied}, skipped ${summary.skipped}, failed ${summary.failed}`);
+  console.log(`Run ${summary.runId}${site.dryRun ? ' (dry run)' : ''}: applied ${summary.applied}, skipped ${summary.skipped}, failed ${summary.failed}`);
   if (summary.stoppedBecause) console.log(`Stopped: ${summary.stoppedBecause}`);
   console.log(`Records: ${join(dataDir, 'applications.jsonl')}`);
 }

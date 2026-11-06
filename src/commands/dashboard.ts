@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ProviderStateStore } from '../ai/provider-state';
+import type { CommandContext } from '../cli';
 import { listConfiguredProviders, loadConfig, type Config, type ConfigOptions } from '../config/env';
 import { loadProfile } from '../config/profile';
 import { loadResumeText } from '../config/resume';
@@ -146,7 +147,8 @@ export function listenOnLoopback(server: Server, port: number): Promise<number> 
   });
 }
 
-export async function run(): Promise<void> {
+/** The dashboard shows every site, so the site is of no use here. */
+export async function run(_context: CommandContext): Promise<void> {
   const config = loadConfig(DASHBOARD_CONFIG_OPTIONS);
   const log = createLogger(config.run.logLevel);
   const server = createDashboardServer(buildDashboardDeps(config, log));

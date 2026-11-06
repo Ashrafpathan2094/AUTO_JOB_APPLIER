@@ -1,7 +1,9 @@
+import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
 import { createLogger, type Logger } from '../core/logger';
 import { naukriPaths } from '../portals/naukri/naukri-portal';
 import { ensureLoggedIn, launchNaukri, probeSession } from '../portals/naukri/session';
+import { siteInfo } from '../portals/sites';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
 import { warnIfHeadless } from './headless-warning';
 
@@ -43,7 +45,9 @@ export function loadCheckLoginConfig(env: NodeJS.ProcessEnv = process.env): Conf
   return loadConfig({ requireAi: false, requireKeywords: false }, env);
 }
 
-export async function run(): Promise<void> {
+export async function run(context: CommandContext): Promise<void> {
+  // Only Naukri's login can be checked until Indeed's portal is built.
+  if (context.portal !== 'naukri') throw new Error(`${siteInfo(context.portal).name} is not built yet.`);
   const config = loadCheckLoginConfig();
   const log = createLogger(config.run.logLevel);
   const prompt = createTerminalPrompt();
