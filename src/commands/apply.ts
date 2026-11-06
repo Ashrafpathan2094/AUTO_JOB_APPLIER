@@ -38,7 +38,7 @@ import { syncSummaryLines } from './sync';
 export function buildAnswerer(service: QuestionAnswerer, cache: Pick<CacheAnswerer, 'remember'>, log: Logger): QuestionAnswerer {
   return async (question, context) => {
     if (CHOICE_TYPES.has(question.type) && (question.options?.length ?? 0) === 0) {
-      log.warn(`naukri: no options were read for a ${question.type} question, so it cannot be answered: ${question.text}`);
+      log.warn(`no options were read for a ${question.type} question, so it cannot be answered: ${question.text}`);
       return { kind: 'unanswered' };
     }
     const result = await service(question, context);
