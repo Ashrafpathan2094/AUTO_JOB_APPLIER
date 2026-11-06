@@ -1,21 +1,21 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
 import { findChrome } from '../core/browser';
 import { stripTerminalControls } from '../core/terminal-text';
-import { naukriPaths } from '../portals/naukri/naukri-portal';
 import { NAUKRI_URLS } from '../portals/naukri/selectors';
+import { browserProfileDir } from '../portals/sites';
 
 /** A Chrome that ends sooner than this handed its page to a Chrome already open on the profile and went away. */
 const HANDED_OFF_MS = 3000;
 
 /** The sites the command can open: the name shown, where each keeps its saved profile, and the page it starts on. */
 const SITES = {
-  naukri: { label: 'Naukri', profile: (dataDir: string) => naukriPaths(dataDir).userDataDir, home: NAUKRI_URLS.home },
+  naukri: { label: 'Naukri', profile: (dataDir: string) => browserProfileDir(dataDir, 'naukri'), home: NAUKRI_URLS.home },
   // Indeed's own profile, so that a Naukri run and an Indeed run can be open at the same time.
-  indeed: { label: 'Indeed', profile: (dataDir: string) => join(dataDir, 'indeed', 'browser-profile'), home: 'https://in.indeed.com/' },
+  indeed: { label: 'Indeed', profile: (dataDir: string) => browserProfileDir(dataDir, 'indeed'), home: 'https://in.indeed.com/' },
 } as const;
 export type BrowserSite = keyof typeof SITES;
 

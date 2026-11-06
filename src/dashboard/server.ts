@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type Serv
 import { extname, resolve, sep } from 'node:path';
 import type { ProviderStateStore } from '../ai/provider-state';
 import type { Logger } from '../core/logger';
+import type { PortalId } from '../core/types';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
 import type { NaukriStatusStore } from '../storage/naukri-status-store';
@@ -38,6 +39,17 @@ export interface DashboardSettings {
   pauseOnUnknownQuestion: boolean;
   /** The AI providers in use, by name and model. */
   providers: Array<{ name: string; model: string | null }>;
+  /** Each site's own settings, and whether its saved browser profile exists. */
+  sites: Array<{
+    id: PortalId;
+    name: string;
+    dryRun: boolean;
+    maxApplicationsPerRun: number;
+    maxApplicationsPerDay: number;
+    keywords: string[];
+    locations: string[];
+    profileExists: boolean;
+  }>;
 }
 
 export interface DashboardDeps {

@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
+import type { PortalId } from '../core/types';
+import { SITES } from '../portals/sites';
 import { annotationKey, mergeAnnotations } from '../storage/annotation-store';
 import {
   annotationView,
@@ -15,10 +17,14 @@ import {
   facetsOf,
   filterRows,
   lastSyncOf,
+  narrowDataset,
   resolveRange,
   runInProgressOf,
+  runsInProgressOf,
   screenshotNameOf,
+  siteCounts,
   sortRows,
+  todayBySite,
   type DashboardData,
   type Dataset,
   type Row,
@@ -35,7 +41,7 @@ import {
   readRunState,
   readStatuses,
 } from './records';
-import { parseApplicationsQuery, parseOverviewQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
+import { parseApplicationsQuery, parseOverviewQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
 import type { DashboardDeps, Route, RouteContext } from './server';
 import { computeStats } from './stats';
 import { MAX_FLAGGED_ANSWERS, parseAnnotationBody, parseFlagBody, readWriteBody } from './write-guard';
@@ -48,6 +54,13 @@ const isMissing = (err: unknown): boolean => {
 };
 
 const nowOf = (deps: DashboardDeps): Date => deps.now?.() ?? new Date();
+
+/** Each site's run-in-progress file, as it reads now. */
+const readRunStates = (deps: DashboardDeps) =>
+  Promise.all(SITES.map(async (site) => ({ site: site.id, heartbeat: await readRunState(deps.dataDir, site.id) })));
+
+/** Each site's daily cap, from the settings. */
+const dailyCaps = (deps: DashboardDeps) => deps.settings.sites.map((site) => ({ site: site.id, cap: site.maxApplicationsPerDay }));
 
 /** Reads what the application rows are made from and makes the dataset. Every request reads the files afresh. */
 async function loadDataset(deps: DashboardDeps): Promise<{ dataset: Dataset; data: DashboardData }> {
@@ -78,19 +91,39 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
     json(400, { error: query.error });
     return;
   }
-  const [{ dataset, data }, runs, performance, providers, heartbeat] = await Promise.all([
+  const [{ dataset, data }, runs, performance, providers, states] = await Promise.all([
     loadDataset(deps),
     readRuns(deps.runs, deps.logger),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
-    readRunState(deps.dataDir, 'naukri'),
+    readRunStates(deps),
   ]);
+  // The range is settled over every site, so a site with no data yet still gets the same period as the others.
   const range = resolveRange(dataset, query.value.from, query.value.to);
   if ('error' in range) {
     json(400, { error: range.error });
     return;
   }
-  json(200, buildOverview(dataset, { range, runs, providers, heartbeat, lastSync: lastSyncOf(data.snapshots, performance) }));
+  const now = nowOf(deps);
+  json(
+    200,
+    buildOverview(narrowDataset(dataset, query.value.portals), {
+      range,
+      runs,
+      providers,
+      heartbeat: states.find((state) => state.site === 'naukri')?.heartbeat ?? null,
+      lastSync: lastSyncOf(data.snapshots, performance),
+      // Over every site's records, whatever site is shown: the runs going and today's counts are facts about the tool.
+      runsInProgress: runsInProgressOf(runs, states, dataset.records, now),
+      today: todayBySite(dataset.records, dailyCaps(deps), now),
+    }),
+  );
+}
+
+/** The sites with their application counts for all time, for the site switch. */
+async function sites({ deps, json }: RouteContext): Promise<void> {
+  const { dataset } = await loadDataset(deps);
+  json(200, siteCounts(dataset));
 }
 
 async function listApplications({ deps, url, json }: RouteContext): Promise<void> {
@@ -109,7 +142,7 @@ async function listApplications({ deps, url, json }: RouteContext): Promise<void
     page,
     pageSize,
     // What can be filtered on, counted over the rows of the kinds asked for.
-    facets: facetsOf(filterRows(dataset, { kinds: filter.kinds })),
+    facets: facetsOf(filterRows(dataset, { kinds: filter.kinds, portals: filter.portals })),
   });
 }
 
@@ -135,12 +168,17 @@ async function skipped({ deps, url, json }: RouteContext): Promise<void> {
     return;
   }
   const { dataset } = await loadDataset(deps);
-  json(200, buildSkipped(dataset, query.value));
+  json(200, buildSkipped(narrowDataset(dataset, query.value.portals), query.value));
 }
 
-async function companies({ deps, json }: RouteContext): Promise<void> {
+async function companies({ deps, url, json }: RouteContext): Promise<void> {
+  const query = parseSiteQuery(url.searchParams);
+  if ('error' in query) {
+    json(400, { error: query.error });
+    return;
+  }
   const { dataset } = await loadDataset(deps);
-  json(200, buildCompanies(dataset, deps.settings.maxApplicationsPerCompany));
+  json(200, buildCompanies(narrowDataset(dataset, query.value.portals), deps.settings.maxApplicationsPerCompany));
 }
 
 async function answers({ deps, json }: RouteContext): Promise<void> {
@@ -148,13 +186,20 @@ async function answers({ deps, json }: RouteContext): Promise<void> {
   json(200, buildAnswers(dataset));
 }
 
-async function runs({ deps, json }: RouteContext): Promise<void> {
-  const [records, lines, heartbeat] = await Promise.all([
+async function runs({ deps, url, json }: RouteContext): Promise<void> {
+  const query = parseSiteQuery(url.searchParams);
+  if ('error' in query) {
+    json(400, { error: query.error });
+    return;
+  }
+  const [records, lines, states] = await Promise.all([
     readApplications(deps.applications, deps.logger),
     readRuns(deps.runs, deps.logger),
-    readRunState(deps.dataDir, 'naukri'),
+    readRunStates(deps),
   ]);
-  json(200, buildRuns(lines, records, runInProgressOf(lines, heartbeat, records, nowOf(deps))));
+  const rows = buildRuns(lines, records, runsInProgressOf(lines, states, records, nowOf(deps)));
+  const { portals } = query.value;
+  json(200, portals === undefined ? rows : rows.filter((row) => portals.has(row.portal)));
 }
 
 async function visibility({ deps, json }: RouteContext): Promise<void> {
@@ -163,19 +208,25 @@ async function visibility({ deps, json }: RouteContext): Promise<void> {
 }
 
 async function health({ deps, json }: RouteContext): Promise<void> {
-  const [snapshots, performance, state, files] = await Promise.all([
+  const [snapshots, performance, state, files, lines, states] = await Promise.all([
     readStatuses(deps.statuses, deps.logger),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
     readDataFiles(deps.dataDir),
+    readRuns(deps.runs, deps.logger),
+    readRunStates(deps),
   ]);
   const { providers, ...settings } = deps.settings;
+  // Which sites have a run going now, from their run-in-progress files.
+  const running: Partial<Record<PortalId, boolean>> = Object.fromEntries(SITES.map((site) => [site.id, false]));
+  for (const run of runsInProgressOf(lines, states, [], nowOf(deps))) running[run.site] = true;
   json(200, {
     providers: buildProviders(state, providers),
     lastSync: lastSyncOf(snapshots, performance),
     files,
     // The names only: no key, no login, and nothing of the profile is ever in the settings.
     config: { ...settings, providers: providers.map(({ name }) => name) },
+    running,
     dataDir: deps.dataDir,
     version: deps.version,
   });
@@ -376,8 +427,12 @@ function syncStatus({ deps, json }: RouteContext): void {
  * The routes. The shapes of the answers are the interfaces in aggregate.ts (Overview, Row, Detail, CompanyRow, AnswerGroup,
  * RunRow, Visibility, ProviderRow) and sync-runner.ts (SyncStatus). What a request may carry:
  *
+ * - `GET /api/sites`: the sites with their application counts for all time.
+ * - `site=<id>` (naukri or indeed) on the overview, applications, export, skipped, companies, and runs routes keeps one site's
+ *   rows; any other value is 400 `invalid site`. Left out, every site is listed together.
  * - `GET /api/overview?from&to`: days as YYYY-MM-DD; `to` is today and `from` the first day with data unless given.
- * - `GET /api/applications` and `GET /api/export.csv`: `search`, `kind` (application, unknown, naukri_only, failed, skipped;
+ * - `GET /api/applications` and `GET /api/export.csv`: `search`, `kind` (application, unknown, site_only, failed, skipped;
+ *   `naukri_only` still reads as site_only;
  *   several with commas; the real applications when left out), `stage`, `status` (Naukri's newest status text), `company`,
  *   `run`, `source` (ai, rule, cache, human), `from`, `to`, `matchMin` (0 to 100), `questions` (yes or no), `starred` (yes or
  *   no), `followUp=due`, `sort` (appliedAt, title, company, location, stage, match, questions, followUp, statusAt), `dir`,
@@ -393,6 +448,7 @@ function syncStatus({ deps, json }: RouteContext): void {
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
+  { method: 'GET', pattern: /^\/api\/sites$/, handler: sites },
   { method: 'GET', pattern: /^\/api\/applications$/, handler: listApplications },
   { method: 'GET', pattern: /^\/api\/applications\/(?<id>[^/]+)$/, handler: applicationDetail },
   { method: 'POST', pattern: /^\/api\/applications\/(?<id>[^/]+)\/annotation$/, handler: annotate },

@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import type { AnswerSource } from '../core/types';
+import type { AnswerSource, PortalId } from '../core/types';
+import { isSiteId } from '../portals/sites';
 import {
   isCalendarDay,
   isStage,
@@ -96,6 +97,20 @@ function dayOf(params: URLSearchParams, name: string): Parsed<string | undefined
   return isCalendarDay(raw) ? { value: raw } : { error: `invalid ${name}` };
 }
 
+/** The `site` a request asks for: a site in the list, or none when the parameter is absent. Any other value is an error. */
+function siteOf(params: URLSearchParams): Parsed<PortalId | undefined> {
+  const raw = (params.get('site') ?? '').trim();
+  if (raw === '') return { value: undefined };
+  return isSiteId(raw) ? { value: raw } : { error: 'invalid site' };
+}
+
+/** Reads the `site` of a route that takes nothing else (`/api/companies`, `/api/runs`): the sites to keep, or every site. */
+export function parseSiteQuery(params: URLSearchParams): Parsed<{ portals?: ReadonlySet<PortalId> }> {
+  const site = siteOf(params);
+  if ('error' in site) return site;
+  return { value: { portals: site.value === undefined ? undefined : new Set([site.value]) } };
+}
+
 function integerOf(params: URLSearchParams, name: string, fallback: number, min: number, max: number): Parsed<number> {
   const raw = (params.get(name) ?? '').trim();
   if (raw === '') return { value: fallback };
@@ -106,13 +121,16 @@ function integerOf(params: URLSearchParams, name: string, fallback: number, min:
 
 /**
  * Reads the query of `/api/applications` and `/api/export.csv`. With no `kind` the rows are the real applications (made by
- * the tool, outcome unknown, or only on Naukri). A value that is not one of the known ones is an error, not a filter that
- * matches nothing; a `pageSize` above the most allowed is cut to it.
+ * the tool, outcome unknown, or only on the site). A value that is not one of the known ones is an error, not a filter that
+ * matches nothing; a `pageSize` above the most allowed is cut to it. `site` keeps one site's rows.
  */
 export function parseApplicationsQuery(params: URLSearchParams): Parsed<ApplicationsQuery> {
-  const kinds = listOf(params, 'kind');
+  // Links from before the kind was renamed still say naukri_only.
+  const kinds = listOf(params, 'kind')?.map((kind) => (kind === 'naukri_only' ? 'site_only' : kind));
   const knownKinds = kinds === undefined ? undefined : oneOf<RowKind>(kinds, ROW_KINDS);
   if (kinds !== undefined && knownKinds === undefined) return { error: 'invalid kind' };
+  const site = siteOf(params);
+  if ('error' in site) return site;
 
   const stages = listOf(params, 'stage');
   if (stages !== undefined && !stages.every(isStage)) return { error: 'invalid stage' };
@@ -158,6 +176,7 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
   return {
     value: {
       filter: {
+        portals: site.value === undefined ? undefined : new Set([site.value]),
         search: search === '' ? undefined : search,
         kinds: new Set<RowKind>(knownKinds ?? TRACKED_KINDS),
         stages: stages === undefined ? undefined : new Set(stages as Stage[]),
@@ -185,6 +204,8 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
 const SKIP_REASON_KEY = /^[a-z_]{1,40}$/;
 
 export function parseSkippedQuery(params: URLSearchParams): Parsed<SkippedQuery> {
+  const site = siteOf(params);
+  if ('error' in site) return site;
   const stateRaw = (params.get('state') ?? '').trim() || 'pending';
   if (stateRaw !== 'pending' && stateRaw !== 'applied') return { error: 'invalid state' };
   const reasons = listOf(params, 'reason');
@@ -205,6 +226,7 @@ export function parseSkippedQuery(params: URLSearchParams): Parsed<SkippedQuery>
   const search = capped(params.get('search') ?? '').toLowerCase();
   return {
     value: {
+      portals: site.value === undefined ? undefined : new Set([site.value]),
       state: stateRaw,
       reasons: reasons === undefined ? undefined : new Set(reasons),
       search: search === '' ? undefined : search,
@@ -218,12 +240,14 @@ export function parseSkippedQuery(params: URLSearchParams): Parsed<SkippedQuery>
   };
 }
 
-export function parseOverviewQuery(params: URLSearchParams): Parsed<{ from?: string; to?: string }> {
+export function parseOverviewQuery(params: URLSearchParams): Parsed<{ from?: string; to?: string; portals?: ReadonlySet<PortalId> }> {
   const from = dayOf(params, 'from');
   if ('error' in from) return from;
   const to = dayOf(params, 'to');
   if ('error' in to) return to;
-  return { value: { from: from.value, to: to.value } };
+  const site = siteOf(params);
+  if ('error' in site) return site;
+  return { value: { from: from.value, to: to.value, portals: site.value === undefined ? undefined : new Set([site.value]) } };
 }
 
 const LOOPBACK_NAMES = ['127.0.0.1', 'localhost', '[::1]'];

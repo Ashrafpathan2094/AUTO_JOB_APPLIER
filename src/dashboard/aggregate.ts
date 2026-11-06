@@ -17,6 +17,7 @@ import {
   type RunFilters,
 } from '../core/types';
 import { hasRecruiterAction, naukriTimeMs, newestStatus } from '../portals/naukri/history-parse';
+import { indiaDay, isSiteId, SITES } from '../portals/sites';
 import { HEARTBEAT_INTERVAL_MS } from '../runner/heartbeat';
 import { reasonKey } from '../runner/run';
 import { annotationKey } from '../storage/annotation-store';
@@ -98,17 +99,17 @@ const timeOf = (iso: string): number => Date.parse(iso);
 
 /**
  * What a row is. An `application` was submitted. An `unknown` failed after its Apply click, so it may have gone through. A
- * `naukri_only` is an application Naukri lists that the tool did not make. A `failed` or `skipped` job is an attempt that did
- * not submit anything.
+ * `site_only` is an application the site lists that the tool did not make (only Naukri lists any today; the kind's old name,
+ * `naukri_only`, is still read from links). A `failed` or `skipped` job is an attempt that did not submit anything.
  */
-export type RowKind = 'application' | 'unknown' | 'naukri_only' | 'failed' | 'skipped';
-export const ROW_KINDS: readonly RowKind[] = ['application', 'unknown', 'naukri_only', 'failed', 'skipped'];
+export type RowKind = 'application' | 'unknown' | 'site_only' | 'failed' | 'skipped';
+export const ROW_KINDS: readonly RowKind[] = ['application', 'unknown', 'site_only', 'failed', 'skipped'];
 /** The kinds that are real applications. The numbers, the funnel, the companies, and the pipeline count these. */
-export const TRACKED_KINDS: readonly RowKind[] = ['application', 'unknown', 'naukri_only'];
+export const TRACKED_KINDS: readonly RowKind[] = ['application', 'unknown', 'site_only'];
 const TRACKED: ReadonlySet<RowKind> = new Set(TRACKED_KINDS);
 
-/** The kind of a tool's own record (never `naukri_only`). */
-export function kindOfRecord(record: ApplicationRecord): Exclude<RowKind, 'naukri_only'> {
+/** The kind of a tool's own record (never `site_only`). */
+export function kindOfRecord(record: ApplicationRecord): Exclude<RowKind, 'site_only'> {
   if (record.status === 'applied') return 'application';
   if (record.status === 'failed') return record.submitAttempted === true ? 'unknown' : 'failed';
   return 'skipped';
@@ -196,7 +197,7 @@ export function resolveStage(input: { kind: RowKind; statuses: NaukriStatusEntry
   if (manual !== null) stage = manual;
   else if (rejected) stage = 'rejected';
   else if (progress > 0) stage = REACHED_BY_RANK[progress];
-  else if (kind === 'application' || kind === 'naukri_only') stage = 'applied';
+  else if (kind === 'application' || kind === 'site_only') stage = 'applied';
   else if (kind === 'unknown') stage = statuses.length > 0 ? 'applied' : 'unknown';
   else stage = 'none';
   return { stage, reached, closed };
@@ -418,7 +419,7 @@ const jobKey = (portal: string, jobId: string): string => `${portal}:${jobId}`;
 /**
  * Makes one row for every job the tool or Naukri knows. The tool's newest record stands for a job. A job whose newest record is
  * an application or an unknown outcome is a row of that kind; a job Naukri lists that the tool did not apply to (no record of
- * those kinds) is `naukri_only`; the rest are attempts, `failed` or `skipped`.
+ * those kinds) is `site_only`; the rest are attempts, `failed` or `skipped`.
  */
 export function buildDataset(data: DashboardData, options: { now: Date; timeZone?: string }): Dataset {
   const dayKey = dayKeyOf(options.timeZone);
@@ -461,8 +462,8 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
     const annotation = data.annotations.get(annotationKey(portal, jobId));
     const botKind = record ? kindOfRecord(record) : undefined;
     const kind: RowKind =
-      botKind === 'application' || botKind === 'unknown' ? botKind : snapshot ? 'naukri_only' : (botKind ?? 'skipped');
-    const botRow = kind !== 'naukri_only' && record !== undefined;
+      botKind === 'application' || botKind === 'unknown' ? botKind : snapshot ? 'site_only' : (botKind ?? 'skipped');
+    const botRow = kind !== 'site_only' && record !== undefined;
 
     // Naukri's status times, as ISO text in UTC from here on: the stage rules, the order, and everything returned use these.
     const statuses = isoStatuses(snapshot?.statuses ?? []);
@@ -542,6 +543,8 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
 // Filtering, sorting, and facets for the applications table
 
 export interface RowFilter {
+  /** The sites to keep; every site when left out. Applied before every other filter. */
+  portals?: ReadonlySet<PortalId>;
   /** Lower case, trimmed. Matches the title, company, location, and the text of the questions asked. */
   search?: string;
   kinds: ReadonlySet<RowKind>;
@@ -567,7 +570,7 @@ export interface RowFilter {
 function questionTexts(dataset: Dataset, row: Row): string {
   const entry = dataset.byId.get(row.id);
   const record = entry?.record;
-  if (record === undefined || row.kind === 'naukri_only') return '';
+  if (record === undefined || row.kind === 'site_only') return '';
   return (dataset.qaByApplication.get(record.id) ?? [])
     .filter((answer) => answer.runId === record.runId)
     .map((answer) => answer.question.text)
@@ -576,6 +579,7 @@ function questionTexts(dataset: Dataset, row: Row): string {
 }
 
 function matchesFilter(dataset: Dataset, row: Row, filter: RowFilter): boolean {
+  if (filter.portals && !filter.portals.has(row.portal)) return false;
   if (!filter.kinds.has(row.kind)) return false;
   if (filter.stages && !filter.stages.has(row.stage)) return false;
   if (filter.statuses && !filter.statuses.has((row.naukri?.status ?? '').trim().toLowerCase())) return false;
@@ -602,6 +606,33 @@ function matchesFilter(dataset: Dataset, row: Row, filter: RowFilter): boolean {
 }
 
 export const filterRows = (dataset: Dataset, filter: RowFilter): Row[] => dataset.rows.filter((row) => matchesFilter(dataset, row, filter));
+
+/**
+ * The dataset as it reads for some sites only: the rows, entries, records, and answers of those sites, everything else as it
+ * was. With no sites named, the dataset itself.
+ */
+export function narrowDataset(dataset: Dataset, portals: ReadonlySet<PortalId> | undefined): Dataset {
+  if (portals === undefined) return dataset;
+  const byId = new Map([...dataset.byId].filter(([, entry]) => portals.has(entry.row.portal)));
+  return {
+    ...dataset,
+    rows: dataset.rows.filter((row) => portals.has(row.portal)),
+    byId,
+    records: dataset.records.filter((record) => portals.has(record.portal)),
+    qa: dataset.qa.filter((record) => byId.has(record.applicationId)),
+    qaByApplication: new Map([...dataset.qaByApplication].filter(([id]) => byId.has(id))),
+  };
+}
+
+/** The sites with their application counts for all time (the tracked rows), for the site switch. */
+export function siteCounts(dataset: Dataset): Array<{ id: PortalId; name: string; short: string; applications: number }> {
+  return SITES.map((site) => ({
+    id: site.id,
+    name: site.name,
+    short: site.short,
+    applications: dataset.rows.filter((row) => row.portal === site.id && TRACKED.has(row.kind)).length,
+  }));
+}
 
 export const SORT_KEYS = ['appliedAt', 'title', 'company', 'location', 'stage', 'match', 'questions', 'followUp', 'statusAt'] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
@@ -926,7 +957,7 @@ export function buildDetail(dataset: Dataset, id: string, runs: readonly RunEven
     })
     .map(({ item }) => item);
 
-  const answers = record && row.kind !== 'naukri_only' ? (dataset.qaByApplication.get(record.id) ?? []).filter((answer) => answer.runId === record.runId) : [];
+  const answers = record && row.kind !== 'site_only' ? (dataset.qaByApplication.get(record.id) ?? []).filter((answer) => answer.runId === record.runId) : [];
   const screenshot = record ? screenshotNameOf(record) : undefined;
   return {
     row,
@@ -1028,6 +1059,10 @@ export interface Overview {
   activity: ActivityItem[];
   lastSync: LastSync | null;
   runInProgress: RunInProgress | null;
+  /** Each site's run in progress, from its own run-in-progress file. `runInProgress` stays Naukri's. */
+  runsInProgress: Array<RunInProgress & { site: PortalId }>;
+  /** Today's live applications and unknown outcomes against each site's daily cap, by India's calendar, whatever the range or the site shown. */
+  today: Array<{ site: PortalId; made: number; cap: number }>;
   /** Skipped jobs still left for the owner to apply to, all time: the number beside Skipped in the sidebar. */
   skippedPending: number;
 }
@@ -1175,6 +1210,38 @@ export function runInProgressOf(
   };
 }
 
+/** Each site's run in progress, from its own run-in-progress file, read as `runInProgressOf` reads one. */
+export function runsInProgressOf(
+  runs: readonly RunEvent[],
+  states: ReadonlyArray<{ site: PortalId; heartbeat: RunState | null }>,
+  records: readonly ApplicationRecord[],
+  now: Date,
+): Array<RunInProgress & { site: PortalId }> {
+  return states.flatMap(({ site, heartbeat }) => {
+    const run = runInProgressOf(runs, heartbeat, records, now);
+    return run === null ? [] : [{ ...run, site }];
+  });
+}
+
+/**
+ * Today's live applications and unknown outcomes against each site's daily cap, counted by India's calendar as the runner
+ * counts them: an application, or any record whose Apply click may have gone through, made outside a dry run.
+ */
+export function todayBySite(
+  records: readonly ApplicationRecord[],
+  caps: ReadonlyArray<{ site: PortalId; cap: number }>,
+  now: Date,
+): Array<{ site: PortalId; made: number; cap: number }> {
+  const today = indiaDay(now.toISOString());
+  return caps.map(({ site, cap }) => ({
+    site,
+    made: records.filter(
+      (record) => record.portal === site && !record.dryRun && (record.status === 'applied' || record.submitAttempted === true) && indiaDay(record.finishedAt) === today,
+    ).length,
+    cap,
+  }));
+}
+
 const UNKNOWN_OUTCOME_DETAIL = 'Apply was clicked but no confirmation was seen. Check the application on Naukri.';
 
 /** Cuts text to one short line for a list. */
@@ -1195,7 +1262,7 @@ export function attentionItems(
     const { row, record } = entry;
     // Naukri listing the application, or the owner setting a stage, settles what the tool could not.
     const settled = (row.naukri?.statuses.length ?? 0) > 0 || row.annotation?.stage != null;
-    if (record !== undefined && row.kind !== 'naukri_only' && !settled && record.status !== 'applied') {
+    if (record !== undefined && row.kind !== 'site_only' && !settled && record.status !== 'applied') {
       const rejected = (dataset.qaByApplication.get(record.id) ?? []).find((answer) => answer.runId === record.runId && answer.rejected === true);
       if (record.reason === 'unanswered_question' || rejected !== undefined) {
         const text = row.blockedBy?.text ?? (rejected === undefined ? undefined : redactContacts(rejected.question.text));
@@ -1297,6 +1364,9 @@ export interface OverviewInput {
   providers: ProviderStateFile;
   heartbeat: RunState | null;
   lastSync: LastSync | null;
+  /** Each site's run in progress and today's count against its cap, worked out over every site's records (see `runsInProgressOf`, `todayBySite`). */
+  runsInProgress: Array<RunInProgress & { site: PortalId }>;
+  today: Array<{ site: PortalId; made: number; cap: number }>;
 }
 
 export function buildOverview(dataset: Dataset, input: OverviewInput): Overview {
@@ -1337,8 +1407,8 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
   const followUpsByDay = tally(followUps.map((row) => row.annotation?.followUpAt ?? null));
 
   const scoped = tracked.filter(inRange);
-  const responders = scoped.filter((row) => (row.kind === 'application' || row.kind === 'naukri_only') && RANK[row.reached] >= RANK.viewed);
-  const madeByAnyone = scoped.filter((row) => row.kind === 'application' || row.kind === 'naukri_only');
+  const responders = scoped.filter((row) => (row.kind === 'application' || row.kind === 'site_only') && RANK[row.reached] >= RANK.viewed);
+  const madeByAnyone = scoped.filter((row) => row.kind === 'application' || row.kind === 'site_only');
 
   // Each step counts the applications that got that far, and its rate is the share of the step before that went on to it.
   const funnel: FunnelStep[] = FUNNEL_STAGES.map((stage) => ({
@@ -1387,6 +1457,8 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     activity: activityItems(dataset, input.runs),
     lastSync: input.lastSync,
     runInProgress: runInProgressOf(input.runs, input.heartbeat, dataset.records, dataset.now),
+    runsInProgress: input.runsInProgress,
+    today: input.today,
     skippedPending: skippedJobs(dataset).filter((job) => job.applied === null).length,
   };
 }
@@ -1400,6 +1472,7 @@ const UNLISTED_SKIPS: ReadonlySet<string> = new Set(['dry_run']);
 
 export interface SkippedJob {
   id: string;
+  portal: PortalId;
   jobId: string;
   title: string;
   company: string;
@@ -1427,6 +1500,8 @@ export const SKIPPED_SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt'] a
 export type SkippedSortKey = (typeof SKIPPED_SORT_KEYS)[number];
 
 export interface SkippedQuery {
+  /** The sites to list; every site when left out. */
+  portals?: ReadonlySet<PortalId>;
   state: SkippedState;
   reasons?: ReadonlySet<string>;
   search?: string;
@@ -1470,6 +1545,7 @@ function skippedJobOf(entry: JobEntry): SkippedJob | undefined {
   const applied: SkippedJob['applied'] = handAt === null ? null : { by: 'you', at: handAt };
   return {
     id: entry.row.id,
+    portal: entry.row.portal,
     jobId: entry.row.jobId,
     title: textOrNull(job.title) ?? '',
     company: textOrNull(job.company) ?? '',
@@ -1561,8 +1637,11 @@ export interface CompanyRow {
   newestAt: string | null;
   stages: Array<{ stage: Stage; count: number }>;
   avgMatch: number | null;
-  /** The tool has applied to as many jobs at this company as the per-company limit allows. */
+  /** The tool has applied to as many jobs at this company as the per-company limit allows, on at least one site. */
   capReached: boolean;
+  /** The applications by site, and on which sites the limit is reached: it counts each site on its own. */
+  bySite: Partial<Record<PortalId, number>>;
+  capReachedBySite: Partial<Record<PortalId, boolean>>;
   /** Applications per day over the last 30 days, oldest first. */
   spark: number[];
 }
@@ -1599,7 +1678,15 @@ export function buildCompanies(dataset: Dataset, perCompanyLimit: number): Compa
         newest = { value: row.naukri.status, at: at as string, time };
       }
     }
-    const botMade = group.rows.filter((row) => row.kind === 'application' || row.kind === 'unknown').length;
+    // The limit counts each site on its own (the owner's decision): a company that is full on Naukri is still open on Indeed.
+    const bySite: Partial<Record<PortalId, number>> = {};
+    const botMadeBySite: Partial<Record<PortalId, number>> = {};
+    for (const row of group.rows) {
+      bySite[row.portal] = (bySite[row.portal] ?? 0) + 1;
+      if (row.kind === 'application' || row.kind === 'unknown') botMadeBySite[row.portal] = (botMadeBySite[row.portal] ?? 0) + 1;
+    }
+    const capReachedBySite: Partial<Record<PortalId, boolean>> = {};
+    for (const site of SITES) capReachedBySite[site.id] = perCompanyLimit > 0 && (botMadeBySite[site.id] ?? 0) >= perCompanyLimit;
     const perDay = tally(group.rows.map((row) => dataset.dayKey(row.appliedAt)));
     companies.push({
       company: name,
@@ -1609,7 +1696,9 @@ export function buildCompanies(dataset: Dataset, perCompanyLimit: number): Compa
       newestAt: newest?.at ?? null,
       stages: STAGE_ORDER.filter((stage) => stages.has(stage)).map((stage) => ({ stage, count: stages.get(stage) ?? 0 })),
       avgMatch: scores.length > 0 ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 10) / 10 : null,
-      capReached: perCompanyLimit > 0 && botMade >= perCompanyLimit,
+      capReached: Object.values(capReachedBySite).some(Boolean),
+      bySite,
+      capReachedBySite,
       spark: sparkDays.map((day) => perDay.get(day) ?? 0),
     });
   }
@@ -1631,6 +1720,8 @@ export interface AnswerGroup {
   /** The distribution of answers given, most common first. `flagged` is how many of them the owner flagged as wrong. */
   answers: Array<{ label: string; count: number; flagged: number }>;
   sources: Record<AnswerSource, number>;
+  /** The sites of the applications the question was asked in. */
+  sites: PortalId[];
   avgConfidence: number | null;
   flaggedWrong: number;
   /**
@@ -1917,6 +2008,8 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
       blocked: group.blocked,
       answers: labels.slice(0, MAX_ANSWER_LABELS).map(({ label, count, flagged }) => ({ label, count, flagged })),
       sources: group.sources,
+      // An application id is `<site>:<jobId>`, so the sites come from the ids.
+      sites: [...new Set([...group.applications.keys()].map((id) => id.split(':', 1)[0]))].filter(isSiteId),
       avgConfidence:
         group.confidences.length > 0
           ? Math.round((group.confidences.reduce((sum, value) => sum + value, 0) / group.confidences.length) * 100) / 100
@@ -1938,6 +2031,7 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
 
 export interface RunRow {
   runId: string;
+  portal: PortalId;
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;
@@ -1982,7 +2076,7 @@ const DIED_REASON = 'no end was recorded; the run may have stopped abruptly';
 export function buildRuns(
   runs: readonly RunEvent[],
   records: readonly ApplicationRecord[],
-  inProgress: RunInProgress | null,
+  inProgress: readonly RunInProgress[],
 ): RunRow[] {
   const byRun = new Map<string, ApplicationRecord[]>();
   for (const record of records) {
@@ -2000,7 +2094,7 @@ export function buildRuns(
     const started = lines.find((line) => line.event === 'started');
     const finished = lines.filter((line) => line.event === 'finished').at(-1);
     const caps = (started ?? finished)?.caps ?? null;
-    const live = inProgress?.runId === runId;
+    const live = inProgress.some((run) => run.runId === runId);
     const start = timeOf(info.startedAt);
     const end = info.finishedAt === null ? Number.NaN : timeOf(info.finishedAt);
     const counts =
@@ -2016,6 +2110,8 @@ export function buildRuns(
     const logged = lines.length > 0;
     rows.push({
       runId,
+      // The site from the run's own line; a run from before runs were logged is Naukri's, as its records say.
+      portal: (started ?? finished)?.portal ?? mine[0]?.portal ?? 'naukri',
       startedAt: info.startedAt,
       finishedAt: info.finishedAt,
       durationMs: !Number.isNaN(start) && !Number.isNaN(end) && end >= start ? end - start : null,

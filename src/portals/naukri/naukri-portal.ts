@@ -7,6 +7,7 @@ import { ApplicationStore } from '../../storage/application-store';
 import { NaukriStatusStore } from '../../storage/naukri-status-store';
 import { PerformanceStore } from '../../storage/performance-store';
 import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal, type SyncSummary } from '../portal';
+import { browserProfileDir } from '../sites';
 import { applyToJob, describeFailure } from './apply';
 import { syncNaukri, type SyncDeps } from './history';
 import { isNaukriJobUrl, SessionLostError } from './page-state';
@@ -31,7 +32,7 @@ export interface NaukriPortalDeps {
 /** Where the Naukri portal keeps its browser profile and failure screenshots. The login commands use the same profile. */
 export function naukriPaths(dataDir: string): { userDataDir: string; screenshotDir: string; captureDir: string } {
   return {
-    userDataDir: join(dataDir, 'browser-profile'),
+    userDataDir: browserProfileDir(dataDir, 'naukri'),
     screenshotDir: join(dataDir, 'screenshots'),
     captureDir: join(dataDir, 'drawer-captures'),
   };

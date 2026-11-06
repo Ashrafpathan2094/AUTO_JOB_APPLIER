@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ProviderStateStore } from '../ai/provider-state';
 import type { CommandContext } from '../cli';
-import { listConfiguredProviders, loadConfig, type Config, type ConfigOptions } from '../config/env';
+import { listConfiguredProviders, loadConfig, siteRunSettings, type Config, type ConfigOptions } from '../config/env';
 import { loadProfile } from '../config/profile';
 import { loadResumeText } from '../config/resume';
 import { isRecord } from '../core/json-fields';
@@ -13,6 +13,7 @@ import { createLogger, type Logger } from '../core/logger';
 import type { ProfileTerms } from '../dashboard/aggregate';
 import { createDashboardServer, type DashboardDeps, type DashboardSettings } from '../dashboard/server';
 import { SyncRunner } from '../dashboard/sync-runner';
+import { browserProfileDir, SITES } from '../portals/sites';
 import { AnnotationStore } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
 import { NaukriStatusStore } from '../storage/naukri-status-store';
@@ -46,6 +47,19 @@ export function dashboardSettings(config: Config, env: NodeJS.ProcessEnv = proce
     guessUnknownAnswers: config.run.guessUnknownAnswers,
     pauseOnUnknownQuestion: config.run.pauseOnUnknownQuestion,
     providers: listConfiguredProviders(env),
+    sites: SITES.map((site) => {
+      const settings = siteRunSettings(config, site.id);
+      return {
+        id: site.id,
+        name: site.name,
+        dryRun: settings.dryRun,
+        maxApplicationsPerRun: settings.maxApplicationsPerRun,
+        maxApplicationsPerDay: settings.maxApplicationsPerDay,
+        keywords: [...settings.filters.keywords],
+        locations: [...settings.filters.locations],
+        profileExists: existsSync(browserProfileDir(config.run.dataDir, site.id)),
+      };
+    }),
   };
 }
 

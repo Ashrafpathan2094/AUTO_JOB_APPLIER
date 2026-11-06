@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { PortalId } from '../core/types';
 
 /** One job site the tool knows: what to call it, the short label chips use, and the daily cap its settings start from. */
@@ -24,6 +25,11 @@ export function siteInfo(id: PortalId): SiteInfo {
   const site = SITES.find((candidate) => candidate.id === id);
   if (!site) throw new Error(`Unknown site "${id}"`);
   return site;
+}
+
+/** Where a site keeps its saved browser profile: Naukri's is the original folder, and every later site has its own under its name. */
+export function browserProfileDir(dataDir: string, site: PortalId): string {
+  return site === 'naukri' ? join(dataDir, 'browser-profile') : join(dataDir, site, 'browser-profile');
 }
 
 /** India keeps no daylight time, so its clocks are always UTC+05:30. */
