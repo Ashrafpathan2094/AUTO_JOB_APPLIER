@@ -91,14 +91,23 @@ Domain: `in.indeed.com`. Profile: `data/indeed/browser-profile/` in the main dat
     looked like an unknown step (the first dry run failed both its jobs on it). After the answers, Indeed can show
     `questions-module/intervention`, "It looks like you don't meet these employer requirements", with Go back, Return to job
     search, and Apply anyway (a hashed test id): the owner's rule is to always apply anyway.
+  - Seen in a seven-question form: yes-or-no questions are `fieldset role="radiogroup" aria-required="true"` with a `legend`
+    and radio cards; a date question is an `input type="text"` with the id `date-question-input-<React id>`, the placeholder
+    `DD/MM/YYYY`, and `aria-describedby` naming a `date-question-helper-text` and a `date-question-error-text`; an answer in
+    words is refused, a date in that format is taken. One employer wrote its required mark into its own question text,
+    "... *required", with no `required` attribute; Indeed refused the field left empty.
+  - Indeed keeps an unfinished application as a draft: a job whose form a dry run had filled opened on the review step the next
+    time, with the earlier answers in place.
 - **Not seen:** the contact, experience, documents, and phone-verification steps; radio, checkbox, select, and date questions;
   the error marker after a refused answer; the confirmation page after Submit.
 
 ## 8. My jobs
 
-- **Not seen:** `https://myjobs.indeed.com/applied` and its status texts. The sync's reader is a hypothesis (a job is a link
-  carrying `jk=`, its card the block around it, the status words of Indeed's help pages); a page from which no application can
-  be read is saved, masked, to `data/indeed/captures/myjobs-<time>.html`, so the first sync shows whether it holds.
+- **Seen (2026-11-06, the first `npm run sync:indeed`):** `https://myjobs.indeed.com/applied` listed the owner's 27 applications
+  (made by hand before the tool), every one read with a 16-character job key from a link carrying `jk=`, a title, and a company;
+  their statuses were Indeed's own words: Applied (24), Not selected by employer (2), Application viewed (1). The reader's
+  structure (each job's card the largest block around its link holding no other job's link) holds. The page's markup itself
+  was not saved, since nothing failed to read.
 
 ## 9. Go or no-go
 
@@ -121,4 +130,4 @@ the tool cannot place; the first live run at `INDEED_MAX_APPLICATIONS_PER_RUN=1`
 | `TEXT.submitted`, `TEXT.confirmationPath` | the first live run (`applied`, or a capture tagged `end`) |
 | `TEXT.refusal` | a refused Submit (an `apply_refused` record) |
 | `TEXT.checkTitle`, `TEXT.checkPath` | a check page, should one ever appear |
-| The My jobs reader | the first `npm run sync:indeed` (statuses, or a `myjobs-<time>.html` capture) |
+| The My jobs status words beyond the three seen (Interviewing, Offer received, Hired) | a later sync that meets them |
