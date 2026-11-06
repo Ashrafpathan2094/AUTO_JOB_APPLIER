@@ -54,7 +54,7 @@ export const SELECTORS = {
   // Header
   /** The Sign in link of a logged-out header (seen 2026-11-06). */
   signInLink: '[data-gnav-element-name="SignIn"]',
-  /** The account menu of a logged-in header (hypothesis 2026-11-06: the logged-in header was not seen). */
+  /** The account menu of a logged-in header (seen 2026-11-06, with Myjobs, Inbox, and Notifications beside it). */
   accountMenu: '[data-gnav-element-name="AccountMenu"], [aria-label*="account" i][aria-haspopup]',
 
   // Search results
@@ -71,21 +71,32 @@ export const SELECTORS = {
   /** The mark of a job already applied to (hypothesis 2026-11-06: none of the five study jobs was applied to). */
   appliedMarker: '[data-testid="viewjob-applied"], [data-testid*="applied" i]',
 
-  // Application form (every one a hypothesis 2026-11-06: the form needs the login). The text fallbacks in TEXT are tried too.
+  // Application form, on smartapply.indeed.com in the same tab (seen 2026-11-06 with the owner logged in). The text fallbacks
+  // in TEXT are tried too.
+  /**
+   * Seen on the resume step (with hidden twins hp-continue-button-0 to 2, which firstVisible passes over). The questions
+   * step's Continue carries a hashed test id instead, so it is found by its name.
+   */
   continueButton: 'button[data-testid="continue-button"], button[data-testid="ia-continueButton"]',
-  submitButton: 'button[data-testid="ia-SubmitButton"], button[data-testid="submit-button"]',
+  /** Seen on the review step, disabled for a moment after the step loads. */
+  submitButton: 'button[data-testid="submit-application-button"], button[name="submit-application"]',
   /** Error messages a step shows after Continue. Only visible matches with text count. */
   formAlert: '[role="alert"], [aria-live="assertive"], [data-testid*="error" i]',
-  /** The resume choices of the resume step: a card or a radio per resume. */
-  resumeChoice: '[data-testid*="ResumeCard" i], [data-testid*="resume" i] input[type="radio"], input[name*="resume" i]',
+  /**
+   * The resume choices of the resume step: the owner's Indeed resume is a radio named resume-selection, checked (seen
+   * 2026-11-06); the other alternatives are hypotheses.
+   */
+  resumeChoice: 'input[name="resume-selection"], [data-testid*="ResumeCard" i], [data-testid*="resume" i] input[type="radio"], input[name*="resume" i]',
   fileInput: 'input[type="file"]',
 } as const;
 
 export const TEXT = {
-  // Buttons of the form (hypotheses 2026-11-06). Matched against the whole button text, trimmed.
+  // Buttons of the form, matched against the whole button text, trimmed. Continue, Submit your application, and Apply anyway
+  // were seen 2026-11-06; Review your application is a hypothesis.
   continueButton: /^continue$/i,
   submitButton: /^submit( your)? application$/i,
   reviewButton: /^review( your)? application$/i,
+  applyAnyway: /^apply anyway$/i,
   // Job page controls (the "Apply now" and "Apply on company site" texts were seen 2026-11-06; "Applied" is a hypothesis).
   applied: /^applied\b/i,
   companySite: /apply on company site/i,
@@ -101,6 +112,11 @@ export const TEXT = {
   submitted: /application (has been |was )?(submitted|sent)|you('ve| have) applied|applied to this job/i,
   /** The confirmation by its address path (hypothesis). */
   confirmationPath: /post-?apply|confirmation|success/i,
+  /**
+   * The page Apply now opens first, with a loading indicator and no field, which goes on to the first step by itself within
+   * a few seconds (seen 2026-11-06).
+   */
+  loadingPath: /applybyapplyablejobid/i,
   /** An alert after Submit that says the application was not taken (hypothesis). */
   refusal: /no longer (accepting|available)|already applied|cannot be submitted|could not submit|limit/i,
   /** A label that marks its field required, or optional, in words. */
@@ -110,12 +126,27 @@ export const TEXT = {
   statusWords: /application viewed|not selected|interviewing|offer received|hired|applied|submitted|draft/i,
 } as const;
 
-/** The kinds of step the application form shows (spec section 7.4). */
-export type StepKind = 'phone' | 'contact' | 'resume' | 'experience' | 'questions' | 'documents' | 'review' | 'confirmation' | 'unknown';
+/**
+ * The kinds of step the application form shows (spec section 7.4), plus Indeed's warning that the answers do not meet the
+ * employer's requirements (`requirements`), after which the owner always applies anyway (owner's decision, 2026-11-06).
+ */
+export type StepKind =
+  | 'phone'
+  | 'contact'
+  | 'resume'
+  | 'experience'
+  | 'questions'
+  | 'requirements'
+  | 'documents'
+  | 'review'
+  | 'confirmation'
+  | 'unknown';
 
 /**
- * How a step is placed, by its address path first and its headings second; the first rule that matches wins. Every rule is a
- * hypothesis (2026-11-06) except the host of the form.
+ * How a step is placed, by its address path first and its headings second; the first rule that matches wins. Seen
+ * 2026-11-06: /beta/indeedapply/form/resume-selection-module/resume-selection, .../questions-module/questions/1 (with an h1
+ * "Answer these questions from the employer"), and .../review-module; the page's first h1 is always the job's title, so
+ * the address decides. The other rules are hypotheses.
  */
 export const STEP_RULES: ReadonlyArray<{ kind: Exclude<StepKind, 'unknown'>; path?: RegExp; heading?: RegExp }> = [
   { kind: 'phone', path: /phone|verify/i, heading: /verify.*phone|phone (number )?verification|enter the code/i },
@@ -124,6 +155,9 @@ export const STEP_RULES: ReadonlyArray<{ kind: Exclude<StepKind, 'unknown'>; pat
   { kind: 'contact', path: /contact/i, heading: /contact information/i },
   { kind: 'resume', path: /resume/i, heading: /\bresume\b|\bcv\b/i },
   { kind: 'experience', path: /experience|work-?history/i, heading: /relevant experience|past job|work experience/i },
+  // Seen 2026-11-06 after the questions: .../questions-module/intervention, "It looks like you don't meet these employer
+  // requirements", with Go back, Return to job search, and Apply anyway. Before `questions`, whose path it also matches.
+  { kind: 'requirements', path: /intervention/i, heading: /meet these employer requirements/i },
   { kind: 'questions', path: /question/i, heading: /question/i },
   { kind: 'documents', path: /document|cover-?letter|supporting/i, heading: /cover letter|supporting document|document/i },
 ];

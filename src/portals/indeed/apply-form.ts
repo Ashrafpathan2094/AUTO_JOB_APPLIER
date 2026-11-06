@@ -8,7 +8,7 @@ import type { Logger } from '../../core/logger';
 import { normalizeText } from '../../core/question-key';
 import type { Answer, JobRef, Question, QuestionAnswerer } from '../../core/types';
 import type { QaPair } from '../portal';
-import { fillField, pressContinue, pressSubmit, profileValueFor, stepSignature } from './form-fill';
+import { fillField, pressApplyAnyway, pressContinue, pressSubmit, profileValueFor, stepSignature } from './form-fill';
 import { describeStep, questionOf, readFormStep, type FormField, type FormStep } from './form-read';
 import { isApplySuccessVisible, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
@@ -109,6 +109,40 @@ export async function captureStep(
     options.log?.info(`indeed: saved the ${tag} step of job ${options.job.id} to ${join(options.captureDir, `${name}.html`)} for inspection`);
   } catch (err) {
     options.log?.debug(`indeed: could not save the step (${describeFailure(err)})`);
+  }
+}
+
+/** How long a step gets to be drawn: the loading page Apply now opens first, or a step whose fields come a moment late. */
+const STEP_READY_MS = 15000;
+const STEP_READY_POLL_MS = 500;
+
+/**
+ * Waits, within STEP_READY_MS, for the page to show a step the loop can act on: one with a field, a button that moves on
+ * (Continue, Review, Submit), or a confirmation. Indeed's loading page (TEXT.loadingPath) is never one: seen 2026-11-06, read
+ * 1.5 seconds after Apply now, it held no field and no button, and the first step came a moment later. Returns at once when
+ * the page leaves Indeed or shows its sign-in, which the loop deals with.
+ */
+async function waitForReadyStep(page: Page, domain: string): Promise<void> {
+  const deadline = Date.now() + STEP_READY_MS;
+  for (;;) {
+    const url = page.url();
+    if (!isIndeedUrl(url, domain) || (await isLoginPage(page))) return;
+    let path = '';
+    try {
+      path = new URL(url).pathname;
+    } catch {
+      path = '';
+    }
+    if (!TEXT.loadingPath.test(path)) {
+      const step = await readFormStep(page);
+      const movesOn = step.buttons.some(
+        (text) => TEXT.continueButton.test(text) || TEXT.reviewButton.test(text) || TEXT.submitButton.test(text) || TEXT.applyAnyway.test(text),
+      );
+      if (step.fields.length > 0 || movesOn || step.kind === 'confirmation' || (await isApplySuccessVisible(page))) return;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return;
+    await page.waitForTimeout(Math.min(STEP_READY_POLL_MS, remaining));
   }
 }
 
@@ -263,6 +297,7 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
 
   for (let n = 1; n <= BEHAVIOUR.maxStepsPerJob; n += 1) {
     await page.waitForTimeout(settleMs);
+    await waitForReadyStep(page, options.domain);
     await passCheck(page, checkOptions);
     if (await isLoginPage(page)) throw new SessionLostError('login', { submitAttempted: submitPressed });
     const url = page.url();
@@ -369,6 +404,17 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
           if (outcome) return outcome;
         }
         break;
+      }
+      case 'requirements': {
+        // The owner's decision (2026-11-06): when Indeed warns that the answers may not meet the employer's requirements,
+        // apply anyway. In a dry run this only moves on to the review step, which still stops before Submit.
+        options.log?.info(`indeed: Indeed says the answers may not meet the employer's requirements; applying anyway, as you chose`);
+        if (!(await pressApplyAnyway(page))) {
+          await captureStep(page, step, options, n, 'requirements');
+          return result('timeout');
+        }
+        await waitForChange(page, signature, url, afterContinueMs);
+        continue;
       }
       case 'unknown': {
         await captureStep(page, step, options, n, 'unknown');

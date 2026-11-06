@@ -8,6 +8,8 @@ import { SELECTORS, TEXT } from './selectors';
 
 /** Longest a click or a fill may wait for its control. Playwright's default is 30 seconds, far past a form step. */
 const ACTION_TIMEOUT_MS = 5000;
+/** Submit is disabled for a moment after the review step loads (seen 2026-11-06), so its click may wait this long. */
+const SUBMIT_TIMEOUT_MS = 20000;
 /** How long a hidden radio or checkbox gets before its label is clicked instead. */
 const CHECK_TIMEOUT_MS = 1500;
 const PROBE_TIMEOUT_MS = 1000;
@@ -116,16 +118,16 @@ export async function fillField(page: Page, field: FormField, answer: Answer): P
 }
 
 /** Clicks the first visible button among the selector's matches, else the first visible button with a matching name. */
-async function pressButton(page: Page, selector: string, names: RegExp[]): Promise<boolean> {
+async function pressButton(page: Page, selector: string, names: RegExp[], timeoutMs = ACTION_TIMEOUT_MS): Promise<boolean> {
   const bySelector = firstVisible(page.locator(selector));
   if (await bySelector.isVisible().catch(() => false)) {
-    await bySelector.click({ timeout: ACTION_TIMEOUT_MS });
+    await bySelector.click({ timeout: timeoutMs });
     return true;
   }
   for (const name of names) {
     const byName = page.getByRole('button', { name }).filter({ visible: true }).first();
     if (await byName.isVisible().catch(() => false)) {
-      await byName.click({ timeout: ACTION_TIMEOUT_MS });
+      await byName.click({ timeout: timeoutMs });
       return true;
     }
   }
@@ -137,9 +139,20 @@ export async function pressContinue(page: Page): Promise<boolean> {
   return pressButton(page, SELECTORS.continueButton, [TEXT.continueButton, TEXT.reviewButton]);
 }
 
-/** Presses the Submit button of the review step. False when none is visible. */
+/** Presses the Submit button of the review step, waiting for it to be enabled. False when none is visible. */
 export async function pressSubmit(page: Page): Promise<boolean> {
-  return pressButton(page, SELECTORS.submitButton, [TEXT.submitButton]);
+  return pressButton(page, SELECTORS.submitButton, [TEXT.submitButton], SUBMIT_TIMEOUT_MS);
+}
+
+/**
+ * Presses Apply anyway on Indeed's warning that the answers may not meet the employer's requirements (the owner's decision,
+ * 2026-11-06: always apply anyway). The button carries a hashed test id, so it is found by its name. False when none shows.
+ */
+export async function pressApplyAnyway(page: Page): Promise<boolean> {
+  const button = page.getByRole('button', { name: TEXT.applyAnyway }).filter({ visible: true }).first();
+  if (!(await button.isVisible().catch(() => false))) return false;
+  await button.click({ timeout: ACTION_TIMEOUT_MS });
+  return true;
 }
 
 const FIRST_NAME = /first name|given name/i;

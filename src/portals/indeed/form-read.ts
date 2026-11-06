@@ -98,7 +98,16 @@ async function readRawStep(page: Page): Promise<RawStep> {
           }
           return `body > ${steps.join(' > ')}`;
         };
-        const selectorOf = (el: Element): string => (el.id ? `#${CSS.escape(el.id)}` : pathOf(el));
+        // A field is found again by its name when no other element shares it (Indeed's questions are named q_<hash>, which
+        // stays put while their React ids change on a re-render, seen 2026-11-06), else by its id, else by its place.
+        const selectorOf = (el: Element): string => {
+          const name = el.getAttribute('name');
+          if (name && el.matches('input:not([type="radio"]):not([type="checkbox"]), select, textarea')) {
+            const byName = `${el.tagName.toLowerCase()}[name="${escapeAttr(name)}"]`;
+            if (document.querySelectorAll(byName).length === 1) return byName;
+          }
+          return el.id ? `#${CSS.escape(el.id)}` : pathOf(el);
+        };
         const labelFor = (el: Element): Element | null =>
           (el.id ? document.querySelector(`label[for="${escapeAttr(el.id)}"]`) : null) ?? el.closest('label');
         const labelledBy = (el: Element): string =>
@@ -238,10 +247,18 @@ async function readRawStep(page: Page): Promise<RawStep> {
           const tag = el.tagName.toLowerCase();
           const type = el instanceof HTMLInputElement ? el.type.toLowerCase() : tag;
           const label = ownLabel(el);
+          // Indeed builds its number questions as text boxes: an id starting number-input, a helper text named
+          // number-question, and min and max (seen 2026-11-06). Those, and numeric input modes, are number questions.
+          const numeric =
+            /^number-input/i.test(el.id) ||
+            /number-question/i.test(el.getAttribute('aria-describedby') ?? '') ||
+            el.hasAttribute('min') ||
+            el.hasAttribute('max') ||
+            /^(numeric|decimal)$/i.test(el.getAttribute('inputmode') ?? '');
           let kind: string;
           if (tag === 'select') kind = 'select';
           else if (tag === 'textarea') kind = 'textarea';
-          else if (['text', 'search', 'url', ''].includes(type)) kind = 'text';
+          else if (['text', 'search', 'url', ''].includes(type)) kind = numeric ? 'number' : 'text';
           else if (['number', 'date', 'tel', 'email', 'file'].includes(type)) kind = type;
           else kind = 'other';
           let empty: boolean;
@@ -310,6 +327,15 @@ function clean(text: string): string {
   return stripTerminalControls(text).replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT_CHARS);
 }
 
+/**
+ * A label without the mark that says whether it is required: a trailing asterisk (Indeed puts one in its own element in the
+ * label, seen 2026-11-06), "(required)", or "(optional)". The question's text, and so its saved answers, are the same as the
+ * same question's on Naukri, which carries no such mark. The mark was read before it was dropped.
+ */
+function withoutRequiredMark(label: string): string {
+  return label.replace(/\s*(\*|\((required|optional)\))\s*$/i, '').trim();
+}
+
 const FIELD_KINDS: ReadonlySet<string> = new Set<FieldKind>(['radio', 'checkbox', 'select', 'text', 'textarea', 'number', 'date', 'tel', 'email', 'file', 'other']);
 
 /**
@@ -341,7 +367,7 @@ export async function readFormStep(page: Page): Promise<FormStep> {
   const fields: FormField[] = raw.fields.map((field) => ({
     selector: field.selector,
     kind: FIELD_KINDS.has(field.kind) ? (field.kind as FieldKind) : 'other',
-    label: clean(field.label),
+    label: withoutRequiredMark(clean(field.label)),
     required: field.required,
     empty: field.empty,
     invalid: field.invalid,
