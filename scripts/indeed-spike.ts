@@ -11,12 +11,14 @@ import { launchNaukri } from '../src/portals/naukri/session';
  * The phase 0 study of Indeed's pages: `npm run spike:indeed -- <step> [args]`. Each step opens the saved Indeed profile,
  * saves copies of the pages it visits under data/indeed/study/<step>-<time>/, and closes the browser. Nothing is submitted
  * and nothing is typed into any field. The owner logs in, and passes any check Indeed shows, in the window.
+ *
+ * The captures are the pages as the logged-in owner sees them: emails and phone numbers are masked, but the owner's name,
+ * resume text, and answers stay in them. They live under the gitignored data folder and are read for their structure only.
  */
 const STEPS = ['login', 'search <keyword> [location]', 'job <jobKey>', 'form <jobKey>', 'record', 'myjobs'];
 
 const config = loadConfig({ requireAi: false, requireKeywords: false });
-// INDEED_DOMAIN joins the settings with the site list; until then the study reads it here.
-const DOMAIN = process.env.INDEED_DOMAIN?.trim() || 'in.indeed.com';
+const DOMAIN = config.indeed.domain;
 const STUDY_DIR = join(config.run.dataDir, 'indeed', 'study');
 const PROFILE_DIR = join(config.run.dataDir, 'indeed', 'browser-profile');
 /** Without a terminal, waitForOwner waits for this file instead of Enter, and deletes it once seen. */
@@ -327,6 +329,20 @@ async function form(context: BrowserContext, page: Page, jobKey: string): Promis
     console.log('no Apply now button on this job');
     return;
   }
+  // A link that leaves Indeed is a company-site job however it is labelled; those are not walked.
+  const href = await applyNow.getAttribute('href');
+  if (href !== null) {
+    let host = '';
+    try {
+      host = new URL(href, page.url()).host;
+    } catch {
+      host = 'invalid';
+    }
+    if (!(host === 'indeed.com' || host.endsWith('.indeed.com'))) {
+      console.log(`Apply now leads to ${host}, outside Indeed: not walked`);
+      return;
+    }
+  }
   // The form may open in a new tab; whichever it is becomes the form page.
   const popup = context.waitForEvent('page', { timeout: 8000 }).catch(() => null);
   await applyNow.click();
@@ -433,10 +449,10 @@ context.setDefaultTimeout(30000);
 try {
   if (step === 'login') await login(context, page);
   else if (step === 'search') {
-    // Without arguments, the first of the owner's Naukri keywords and places.
-    const keyword = first ?? config.naukri.filters.keywords[0];
-    if (!keyword) throw new Error('give a keyword, or set NAUKRI_KEYWORDS');
-    await search(page, keyword, rest.join(' ') || config.naukri.filters.locations[0] || '');
+    // Without arguments, the first of the owner's Indeed keywords and places (which fall back to Naukri's).
+    const keyword = first ?? config.indeed.filters.keywords[0];
+    if (!keyword) throw new Error('give a keyword, or set INDEED_KEYWORDS or NAUKRI_KEYWORDS');
+    await search(page, keyword, rest.join(' ') || config.indeed.filters.locations[0] || '');
   } else if (step === 'job') await job(page, first);
   else if (step === 'form') await form(context, page, first);
   else if (step === 'record') await record(context, page);

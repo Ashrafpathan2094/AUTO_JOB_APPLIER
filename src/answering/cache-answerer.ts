@@ -1,4 +1,4 @@
-import { answerFingerprint, normalizeText, questionKey } from '../core/question-key';
+import { answerFingerprint, normalizeText, siblingKey } from '../core/question-key';
 import { CHOICE_TYPES, type Answer, type AnswerContext, type AnswerResult, type QaRecord, type Question } from '../core/types';
 import type { Answerer } from './types';
 
@@ -30,22 +30,29 @@ export class CacheAnswerer implements Answerer {
     });
   }
 
-  /** Drops the answer held for a question key, so the question goes to the other tiers again: the portal rejected it. */
-  forget(key: string): void {
-    this.latestByKey.delete(key);
+  /**
+   * Drops the answer held for a question, under its own key and under the other type's key of the same wording (see
+   * `otherTypeMatch`), so the question goes to the other tiers again: the portal rejected it.
+   */
+  forget(question: Question): void {
+    this.latestByKey.delete(question.key);
+    const sibling = siblingKey(question);
+    if (sibling !== undefined) this.latestByKey.delete(sibling);
   }
 
   /**
    * A saved answer to the same wording under the other of the number and text types. Naukri guesses a number box from the
    * question's words while Indeed's inputs say their own type, so one question can be `text` on one site and `number` on
-   * the other. A text answer serves a number box only when it is a plain number.
+   * the other. A text answer serves a number box only when it is a plain number, and an answer the owner flagged as wrong
+   * for this question is refused whichever key it comes through.
    */
   private otherTypeMatch(question: Question): QaRecord | undefined {
-    const other = question.type === 'number' ? 'text' : question.type === 'text' ? 'number' : undefined;
-    if (other === undefined) return undefined;
-    const previous = this.latestByKey.get(questionKey(question.text, other, question.options));
+    const sibling = siblingKey(question);
+    if (sibling === undefined) return undefined;
+    const previous = this.latestByKey.get(sibling);
     if (!previous) return undefined;
     if (question.type === 'number' && !PLAIN_NUMBER.test((previous.answer.text ?? '').trim())) return undefined;
+    if (this.flagged.get(question.key)?.has(answerFingerprint(question, previous.answer))) return undefined;
     return previous;
   }
 

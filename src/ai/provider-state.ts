@@ -47,8 +47,10 @@ export function mergeProviderStates(file: ProviderStateFile, ours: ProviderState
     const before = base.providers[name] ?? emptyProviderState();
     const counter = (key: keyof ProviderStateEntry['totals']): number =>
       Math.max(0, theirs.totals[key] + mine.totals[key] - before.totals[key]);
+    // A cooldown that has passed is as good as none, so the file does not keep stale times.
+    const cooldownUntil = later(theirs.cooldownUntil, mine.cooldownUntil);
     providers[name] = {
-      cooldownUntil: later(theirs.cooldownUntil, mine.cooldownUntil),
+      cooldownUntil: cooldownUntil !== null && Date.parse(cooldownUntil) > Date.now() ? cooldownUntil : null,
       consecutiveRateLimits:
         mine.consecutiveRateLimits !== before.consecutiveRateLimits ? mine.consecutiveRateLimits : theirs.consecutiveRateLimits,
       lastSuccessAt: later(theirs.lastSuccessAt, mine.lastSuccessAt),
@@ -63,13 +65,18 @@ const LOCK_STALE_MS = 5000;
 /** How long a save waits for another process's lock before going on without it, rather than losing the state. */
 const LOCK_WAIT_MS = 3000;
 
-/** Runs `work` while holding the lock file, so two processes never read, merge, and write the state at the same time. */
+/**
+ * Runs `work` while holding the lock file, so two processes never read, merge, and write the state at the same time. A holder
+ * that keeps the lock past LOCK_WAIT_MS is given up on: the work goes ahead without the lock and leaves the holder's lock alone.
+ */
 async function withLock<T>(lockPath: string, work: () => Promise<T>): Promise<T> {
   const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
+  let acquired = false;
+  while (!acquired) {
     try {
       const handle = await open(lockPath, 'wx');
       await handle.close();
+      acquired = true;
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
@@ -89,7 +96,7 @@ async function withLock<T>(lockPath: string, work: () => Promise<T>): Promise<T>
   try {
     return await work();
   } finally {
-    await rm(lockPath, { force: true });
+    if (acquired) await rm(lockPath, { force: true });
   }
 }
 

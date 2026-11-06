@@ -89,7 +89,8 @@ export async function run(context: CommandContext): Promise<number | void> {
   const site = siteRunSettings(config, context.portal);
   // One run per site at a time, since two cannot share one browser profile: a fresh run-in-progress file means one is going.
   const statePath = runStatePath(config.run.dataDir, context.portal);
-  const going = await readHeartbeat(statePath);
+  // A Naukri run started before the per-site files still writes the old run-state.json, which the dashboard reads too.
+  const going = (await readHeartbeat(statePath)) ?? (context.portal === 'naukri' ? await readHeartbeat(join(config.run.dataDir, 'run-state.json')) : null);
   if (going && isFresh(going, new Date())) {
     const seconds = Math.max(0, Math.round((Date.now() - Date.parse(going.at)) / 1000));
     console.log(
@@ -99,6 +100,10 @@ export async function run(context: CommandContext): Promise<number | void> {
     return 1;
   }
   warnIfHeadless(config.run.headless, log);
+  const prompt = createTerminalPrompt();
+  // Built before anything is loaded, so a site that is not built yet is refused here. runApply closes the portal, and with it
+  // the browser, on every way out of the run.
+  const portal = createPortal(context.portal, { config, log, waitForEnter: (message) => waitForEnter(message, prompt) });
   const profile = loadProfile(config.profilePath);
   // The owner's filled resume text, when there is one: the AI reads it instead of the profile.
   const resume = loadResumeText(config.resumePath, log);
@@ -124,7 +129,6 @@ export async function run(context: CommandContext): Promise<number | void> {
   );
   await chain.init();
 
-  const prompt = createTerminalPrompt();
   // Answers the owner flagged as wrong on the dashboard stay out of the cache, so the question is asked again.
   const latestAnnotations = await annotations.latestByJob();
   const flagged = flaggedAnswerPairs(latestAnnotations);
@@ -134,9 +138,6 @@ export async function run(context: CommandContext): Promise<number | void> {
   const cache = new CacheAnswerer(await qaStore.latestByKey(flagged), config.ai.minConfidence, await qaStore.flaggedAnswers(flagged));
   const service = new AnswerService(buildAnswerTiers({ config, profile, resume, chain, cache, prompt, log }), log);
   const answer = buildAnswerer(service.answer, cache, log);
-
-  // runApply closes the portal, and with it the browser, on every way out of the run.
-  const portal = createPortal(context.portal, { config, log, waitForEnter: (message) => waitForEnter(message, prompt) });
 
   let interrupted = false;
   process.once('SIGINT', () => {
@@ -156,7 +157,7 @@ export async function run(context: CommandContext): Promise<number | void> {
     appliedByHand,
     shouldStop: () => interrupted,
     // A rejected answer must not be replayed from the cache for the next job that asks the same question.
-    onRejectedAnswer: (question) => cache.forget(question.key),
+    onRejectedAnswer: (question) => cache.forget(question),
     // Naukri's own word on every application, pulled while the browser is still open. A dry run has submitted nothing, and an
     // interrupt means the person asked to stop, so neither syncs. A failure is a warning and never changes the outcome.
     afterRun: async (finishing) => {

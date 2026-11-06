@@ -22,3 +22,12 @@ export function questionKey(text: string, type: QuestionType, options?: string[]
   // SHA-1 is a non-security fingerprint for a local cache key, so its collision weaknesses do not matter here.
   return createHash('sha1').update(payload).digest('hex');
 }
+
+/**
+ * The key the same wording has under the other of the number and text types, or undefined for any other type. One site reads
+ * a number box from the question's words and another from the input itself, so the two keys stand for one question.
+ */
+export function siblingKey(question: Pick<Question, 'text' | 'type' | 'options'>): string | undefined {
+  const other = question.type === 'number' ? 'text' : question.type === 'text' ? 'number' : undefined;
+  return other === undefined ? undefined : questionKey(question.text, other, question.options);
+}

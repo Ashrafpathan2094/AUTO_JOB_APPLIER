@@ -1,5 +1,5 @@
 import type { Logger } from '../core/logger';
-import { answerFingerprint } from '../core/question-key';
+import { answerFingerprint, siblingKey } from '../core/question-key';
 import type { QaRecord } from '../core/types';
 import { appendJsonl, readJsonl } from './jsonl';
 
@@ -48,7 +48,8 @@ export class QaStore {
   /**
    * The latest answer for each question key, for the answer cache. Answers that came from the cache are left out, and so
    * are rejected ones, which the portal would not take. A rejected answer that says the same as the cached answer for its
-   * key (a cached answer replayed and turned down) drops that cached answer too, so a later run asks again.
+   * key (a cached answer replayed and turned down) drops that cached answer too, so a later run asks again; so does the
+   * cached answer under the other of the number and text types for the same wording, which the cache would serve instead.
    *
    * `excluded` is the set of `applicationId|questionKey` pairs the owner flagged as wrong. Those answers are left out, and
    * so is any other answer to the same question that says the same (see `flaggedContents`), so the next application asks
@@ -60,8 +61,11 @@ export class QaStore {
     const latest = new Map<string, QaRecord>();
     for (const record of records) {
       if (record.rejected) {
-        const cached = latest.get(record.question.key);
-        if (cached && contentOf(cached) === contentOf(record)) latest.delete(record.question.key);
+        const sibling = siblingKey(record.question);
+        for (const key of sibling === undefined ? [record.question.key] : [record.question.key, sibling]) {
+          const cached = latest.get(key);
+          if (cached && contentOf(cached) === contentOf(record)) latest.delete(key);
+        }
         continue;
       }
       if (record.answer.source === 'cache') continue;
