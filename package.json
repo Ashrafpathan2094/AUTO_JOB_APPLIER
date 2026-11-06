@@ -14,6 +14,7 @@
     "browser": "tsx src/cli.ts browser",
     "test-ai": "tsx src/cli.ts test-ai",
     "spike:naukri": "tsx scripts/naukri-spike.ts",
+    "spike:indeed": "tsx scripts/indeed-spike.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
