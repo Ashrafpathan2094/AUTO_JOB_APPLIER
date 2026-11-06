@@ -6,7 +6,7 @@ import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
 import { captureScreenshot } from '../naukri/apply';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
-import { captureStep, runApplyForm, type FormResult } from './apply-form';
+import { captureStep, newFormProgress, runApplyForm, type FormResult } from './apply-form';
 import { readFormStep } from './form-read';
 import { detectJobPageState, firstVisible, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
 import { SELECTORS } from './selectors';
@@ -30,6 +30,7 @@ export interface ApplyOptions {
   /** Passed to the form loop; checks shorten them. */
   settleMs?: number;
   afterContinueMs?: number;
+  afterSubmitMs?: number;
 }
 
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
@@ -138,7 +139,8 @@ export async function applyToJob(page: Page, context: BrowserContext, job: JobRe
   const checkOptions = { waitForEnter: options.waitForEnter, log: options.log, checks: options.checks };
   let popup: Page | undefined;
   let keepPages = false;
-  let submitPressed = false;
+  // Held here, not in the walk, so that an error after Submit still knows Submit was pressed and what was answered.
+  const progress = newFormProgress();
   try {
     await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS });
     if (await isLoginPage(page)) throw new SessionLostError('login');
@@ -170,8 +172,10 @@ export async function applyToJob(page: Page, context: BrowserContext, job: JobRe
       captureDir: options.captureDir,
       settleMs: options.settleMs,
       afterContinueMs: options.afterContinueMs,
+      afterSubmitMs: options.afterSubmitMs,
+      progress,
     });
-    submitPressed = result.submitPressed;
+    const submitPressed = result.submitPressed;
     let outcome = outcomeFromForm(result, job);
     if (outcome.status !== 'failed') return outcome;
 
@@ -191,18 +195,30 @@ export async function applyToJob(page: Page, context: BrowserContext, job: JobRe
     outcome.screenshot = screenshot;
     return outcome;
   } catch (err) {
-    if (err instanceof SessionLostError || err instanceof FatalPortalError) {
+    if (err instanceof SessionLostError) {
+      // The person needs this page to log in or pass the check, so it is left where it is. A loss after Submit says so, and
+      // carries the answers, whichever step noticed it.
       keepPages = true;
+      if (progress.submitPressed && !err.submitAttempted) throw new SessionLostError(err.kind, { submitAttempted: true, qa: progress.qa });
+      if (err.qa.length === 0 && progress.qa.length > 0) throw new SessionLostError(err.kind, { submitAttempted: err.submitAttempted, qa: progress.qa });
       throw err;
+    }
+    if (err instanceof FatalPortalError) {
+      keepPages = true;
+      if (!progress.submitPressed) throw err;
+      // A fatal error after Submit (a second check): the application may have gone in, so it is recorded as an unknown
+      // outcome, counted and never tried again, and the run stops with the error's own message.
+      options.log?.error(`indeed: ${describeFailure(err)} (after Submit on job ${job.id}, recorded as an unknown outcome)`);
+      return { status: 'failed', reason: 'no_outcome', qa: progress.qa, job, submitAttempted: true, stopRequested: true, stopReason: describeFailure(err) };
     }
     const screenshot = await captureScreenshot(popup ?? page, options.screenshotDir, shotName);
     return {
       status: 'failed',
       reason: `error: ${describeFailure(err)}`,
-      qa: [],
+      qa: progress.qa,
       screenshot,
       job,
-      ...(submitPressed ? { submitAttempted: true } : {}),
+      ...(progress.submitPressed ? { submitAttempted: true } : {}),
     };
   } finally {
     if (!keepPages) {

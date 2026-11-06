@@ -10,13 +10,13 @@ import type { Answer, JobRef, Question, QuestionAnswerer } from '../../core/type
 import type { QaPair } from '../portal';
 import { fillField, pressApplyAnyway, pressContinue, pressSubmit, profileValueFor, stepSignature } from './form-fill';
 import { describeStep, questionOf, readFormStep, type FormField, type FormStep } from './form-read';
-import { isApplySuccessVisible, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
+import { isApplySuccessVisible, isCheckPage, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
 import { passCheck, type CheckCounter } from './session';
 
 export type FormEnd =
   | 'submitted'
-  /** The form showed its confirmation before anything was submitted: the job was applied to already. */
+  /** The form showed its confirmation before anything was pressed: the job was applied to already. */
   | 'already_applied'
   | 'dry_run'
   | 'skip_job'
@@ -37,10 +37,24 @@ export interface FormResult {
   unanswered?: Question;
   /** With the `refused` end: the text of the message Indeed showed instead of taking the application. */
   refusal?: string;
-  /** With the `unknown_step` end: the heading (else the path) of the step the tool could not place. */
+  /** With the `unknown_step` end: the step's own heading, else its address path. */
   step?: string;
   /** True once Submit was pressed: from then on the application may have gone in, whatever the end says. */
   submitPressed: boolean;
+}
+
+/**
+ * What a walk has done so far, held by its caller so that nothing of it is lost when the walk ends in an error: whether
+ * Submit was pressed, whether anything that moves the form on was pressed, and the answers given.
+ */
+export interface FormProgress {
+  submitPressed: boolean;
+  pressed: boolean;
+  qa: QaPair[];
+}
+
+export function newFormProgress(): FormProgress {
+  return { submitPressed: false, pressed: false, qa: [] };
 }
 
 export interface FormOptions {
@@ -57,13 +71,26 @@ export interface FormOptions {
   captureDir?: string;
   /** How long a page gets to settle before a read. Defaults to BEHAVIOUR.settleMs; checks shorten it. */
   settleMs?: number;
-  /** How long to wait, after Continue or Submit, for the step to change or an error to show. Defaults to BEHAVIOUR.afterContinueMs. */
+  /** How long to wait, after Continue, for the step to change or an error to show. Defaults to BEHAVIOUR.afterContinueMs. */
   afterContinueMs?: number;
+  /** How long, after Submit, the page gets to show how the application ended. Defaults to AFTER_SUBMIT_MS. */
+  afterSubmitMs?: number;
+  /** Where the walk keeps what it has done; the caller reads it after an error. A fresh one is made when left out. */
+  progress?: FormProgress;
 }
 
 const PHONE_MESSAGE = 'Indeed asks you to verify your phone number. Do it in the browser window.';
 const CHANGE_POLL_MS = 250;
 const MAX_SHOWN = 100;
+/** How long, after Submit, the page gets to show how the application ended before the outcome counts as unknown. */
+const AFTER_SUBMIT_MS = 30000;
+const AFTER_SUBMIT_POLL_MS = 500;
+/**
+ * A field on a questions step that asks for a contact detail, by its whole label: it is filled from the profile, never by
+ * the AI or a guess (spec 7.5). Only such plain labels count, so "Why do you want to join our company?" is a question.
+ */
+const CONTACT_LABEL = /^((full|first|last|your) )?name$|^surname$|^e-?mail( address)?$|^(mobile|phone)( number)?$/i;
+const CONTACT_KINDS: ReadonlySet<string> = new Set(['text', 'email', 'tel']);
 
 const shortText = (text: string): string => {
   const squashed = text.replace(/\s+/g, ' ').trim();
@@ -77,9 +104,15 @@ function redact(text: string): string {
     .replace(/(?<!\d)(?:\+?91[-\s]?)?[6-9]\d{9}(?!\d)/g, '9999999999');
 }
 
-/** Drops script blocks and hidden inputs (which can carry tokens) from an HTML capture. */
-function stripHtml(html: string): string {
-  return html.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '');
+/**
+ * Drops script blocks, hidden inputs, and reCAPTCHA's token field from an HTML capture: each can carry a token, and the tool
+ * never keeps reCAPTCHA's.
+ */
+export function stripHtml(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '')
+    .replace(/<textarea\b[^>]*g-recaptcha-response[^>]*>[\s\S]*?<\/textarea>/gi, '');
 }
 
 /** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a job key cannot add a path segment. */
@@ -87,10 +120,15 @@ function safeFilePart(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, '_');
 }
 
+/** What a step is called in a reason or a log line: its own heading (the job's title is never one), else its address path. */
+function stepName(step: FormStep): string {
+  return step.headings[0] ?? step.path;
+}
+
 /**
- * Saves a copy of the step (the page body with scripts stripped and contact details masked, and the step as it was read)
- * to `<captureDir>/<jobKey>-<n>-<tag>.html` and `.json`, so an unplaced or stuck step can be studied and the selectors
- * corrected. Never throws; nothing is saved without a capture folder.
+ * Saves a copy of the step (the page body with scripts and tokens stripped and contact details masked, and the step as it
+ * was read) to `<captureDir>/<jobKey>-<n>-<tag>.html` and `.json`, so an unplaced or stuck step can be studied and the
+ * selectors corrected. Never throws; nothing is saved without a capture folder.
  */
 export async function captureStep(
   page: Page,
@@ -118,9 +156,9 @@ const STEP_READY_POLL_MS = 500;
 
 /**
  * Waits, within STEP_READY_MS, for the page to show a step the loop can act on: one with a field, a button that moves on
- * (Continue, Review, Submit), or a confirmation. Indeed's loading page (TEXT.loadingPath) is never one: seen 2026-11-06, read
- * 1.5 seconds after Apply now, it held no field and no button, and the first step came a moment later. Returns at once when
- * the page leaves Indeed or shows its sign-in, which the loop deals with.
+ * (Continue, Review, Submit, Apply anyway), or a confirmation. Indeed's loading page (TEXT.loadingPath) is never one: seen
+ * 2026-11-06, read 1.5 seconds after Apply now, it held no field and no button, and the first step came a moment later.
+ * Returns at once when the page leaves Indeed or shows its sign-in, which the loop deals with.
  */
 async function waitForReadyStep(page: Page, domain: string): Promise<void> {
   const deadline = Date.now() + STEP_READY_MS;
@@ -200,63 +238,85 @@ function profileAnswer(field: FormField, value: string): Answer | undefined {
 type StepOutcome = FormResult | undefined;
 
 /**
+ * After Submit nothing more is pressed: the page is only read until it shows how the application ended. A confirmation, or
+ * Indeed saying the job is already applied to, means it went in. A refusal counts only when it is new since the press and
+ * reads as one (TEXT.refusal); an alert that was there before, or says anything else, does not. A sign-in page is a session
+ * lost after the submit, and a check goes to the owner as everywhere else. Leaving Indeed, a closed page, or nothing
+ * recognisable within the time is an unknown outcome, saved for study: counted toward the caps and never tried again.
+ */
+async function awaitSubmitOutcome(
+  page: Page,
+  options: FormOptions,
+  alertsBefore: readonly string[],
+  result: (end: FormEnd, extra?: Partial<FormResult>) => FormResult,
+  n: number,
+): Promise<FormResult> {
+  const deadline = Date.now() + (options.afterSubmitMs ?? AFTER_SUBMIT_MS);
+  const checkOptions = { waitForEnter: options.waitForEnter, log: options.log, checks: options.checks };
+  const before = new Set(alertsBefore);
+  let last: FormStep | undefined;
+  for (;;) {
+    if (page.isClosed()) {
+      options.log?.warn(`indeed: the form of job ${options.job.id} closed after Submit; its outcome is unknown`);
+      return result('timeout');
+    }
+    if (await isLoginPage(page)) throw new SessionLostError('login', { submitAttempted: true });
+    if (!isIndeedUrl(page.url(), options.domain)) {
+      options.log?.warn(`indeed: the form of job ${options.job.id} left Indeed after Submit; its outcome is unknown`);
+      return result('timeout');
+    }
+    if (await isCheckPage(page)) await passCheck(page, checkOptions);
+    if (await isApplySuccessVisible(page)) return result('submitted');
+    const step = await readFormStep(page);
+    last = step;
+    if (step.kind === 'confirmation') return result('submitted');
+    const fresh = step.alerts.filter((alert) => !before.has(alert));
+    if (fresh.some((alert) => TEXT.alreadyAppliedNotice.test(alert))) {
+      options.log?.info(`indeed: Indeed says job ${options.job.id} is applied to`);
+      return result('submitted');
+    }
+    const refusal = fresh.find((alert) => TEXT.refusal.test(alert));
+    if (refusal !== undefined) return result('refused', { refusal });
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await page.waitForTimeout(Math.min(AFTER_SUBMIT_POLL_MS, remaining));
+  }
+  options.log?.warn(`indeed: no confirmation showed for job ${options.job.id} after Submit; its outcome is unknown`);
+  if (last) await captureStep(page, last, options, n, 'after-submit');
+  return result('timeout');
+}
+
+/**
  * Walks Indeed's application form (spec section 7.4): read the step, act on it by its kind, press Continue, and read what
- * comes next, until the confirmation, the review step of a dry run, or an end the job cannot get past. Required questions
- * go through the answer pipeline; optional ones are asked too, and left empty when the rules and the saved answers have
- * nothing (the pipeline's AI and guess tiers do not answer optional questions). Fields Indeed filled in are left alone.
+ * comes next, until the review step (where a dry run stops and a live run presses Submit and only watches), or an end the
+ * job cannot get past. Employer questions go through the answer pipeline, those Indeed filled in from a draft or an earlier
+ * application too, so the answers sent are the ones the rules and saved answers give now; optional ones are left as they are
+ * when the rules and the saved answers have nothing. Contact and experience fields come from the profile alone.
  */
 export async function runApplyForm(page: Page, options: FormOptions): Promise<FormResult> {
   const settleMs = options.settleMs ?? BEHAVIOUR.settleMs;
   const afterContinueMs = options.afterContinueMs ?? BEHAVIOUR.afterContinueMs;
-  const qa: QaPair[] = [];
-  let submitPressed = false;
+  const progress = options.progress ?? newFormProgress();
+  const qa = progress.qa;
   let phoneAsked = false;
   let previousSignature: string | undefined;
-  /** One more Continue is tried when a step does not move on and shows no error. */
+  /** One more Continue is tried when a step does not move on, with no error, or with an error on no field the tool answered. */
   let continueRetried = false;
   /** The fields re-answered once on the current step after Indeed marked them wrong. */
   let reasked = new Set<string>();
   /** The fields answered on the current step, with the position of their pair in `qa`. */
   let answeredHere = new Map<string, number>();
-  const result = (end: FormEnd, extra: Partial<FormResult> = {}): FormResult => ({ end, qa, submitPressed, ...extra });
+  const result = (end: FormEnd, extra: Partial<FormResult> = {}): FormResult => ({ end, qa, submitPressed: progress.submitPressed, ...extra });
   const checkOptions = { waitForEnter: options.waitForEnter, log: options.log, checks: options.checks };
 
-  const rejectPair = (selector: string): void => {
+  const rejectPair = (selector: string): Answer | undefined => {
     const index = answeredHere.get(selector);
-    if (index !== undefined) qa[index] = { ...qa[index], rejected: true };
+    if (index === undefined) return undefined;
+    qa[index] = { ...qa[index], rejected: true };
+    return qa[index].answer;
   };
 
-  /** Asks the pipeline for a field's answer and fills it. Undefined when the step can go on; a result when the job ends here. */
-  const answerField = async (field: FormField): Promise<StepOutcome> => {
-    if (field.kind === 'file') return field.required ? result('needs_document') : undefined;
-    const question = questionOf(field);
-    if (field.kind === 'other' || question.text === '') {
-      if (field.required) return result('unanswered', { unanswered: question });
-      options.log?.debug(`indeed: leaving an optional ${field.kind} field with no label empty`);
-      return undefined;
-    }
-    options.log?.debug(`indeed: question (${question.type}${question.required ? '' : ', optional'}): ${question.text}`);
-    const answered = await options.answer(question, { job: options.job });
-    if (answered.kind === 'skip_job') return result('skip_job');
-    if (answered.kind === 'stop_run') return result('stop_run');
-    if (answered.kind === 'unanswered') {
-      if (field.required) return result('unanswered', { unanswered: question });
-      options.log?.info(`indeed: no rule or saved answer for the optional question "${shortText(question.text)}", leaving it empty`);
-      return undefined;
-    }
-    qa.push({ question, answer: answered.answer });
-    answeredHere.set(field.selector, qa.length - 1);
-    try {
-      await fillField(page, field, answered.answer);
-    } catch (err) {
-      options.log?.warn(`indeed: could not fill the answer to "${shortText(question.text)}": ${describeFailure(err)}`);
-      rejectPair(field.selector);
-      return result('fill_not_accepted');
-    }
-    return undefined;
-  };
-
-  /** Fills a required empty contact or experience field from the profile alone (spec 7.5). */
+  /** Fills a contact or experience field from the profile alone (spec 7.5). Undefined when the step can go on. */
   const fillFromProfile = async (field: FormField): Promise<StepOutcome> => {
     if (field.kind === 'file') return result('needs_document');
     const value = profileValueFor(field, options.profile, options.resume);
@@ -274,34 +334,87 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
     return undefined;
   };
 
-  /** Indeed marked fields wrong after Continue: each is answered once more; a second rejection of a field ends the job. */
-  const retryInvalid = async (step: FormStep): Promise<StepOutcome> => {
+  /**
+   * Answers an employer question through the pipeline and fills it. Undefined when the step can go on; a result when the job
+   * ends here. A contact question goes to the profile instead. A field Indeed filled in keeps its value when the pipeline
+   * has nothing for it. `rejected` is the answer Indeed has just refused, which the saved answers must not hand back.
+   */
+  const answerField = async (field: FormField, rejected?: Answer): Promise<StepOutcome> => {
+    if (field.kind === 'file') return field.required ? result('needs_document') : undefined;
+    if (CONTACT_KINDS.has(field.kind) && CONTACT_LABEL.test(field.label)) {
+      if (field.prefilled && rejected === undefined) return undefined;
+      return fillFromProfile(field);
+    }
+    const question = questionOf(field);
+    if (field.kind === 'other' || question.text === '') {
+      if (field.required && !field.prefilled) return result('unanswered', { unanswered: question });
+      options.log?.debug(`indeed: leaving a ${field.kind} field with no label as it is`);
+      return undefined;
+    }
+    options.log?.debug(`indeed: question (${question.type}${question.required ? '' : ', optional'}): ${question.text}`);
+    const answered = await options.answer(question, { job: options.job, ...(rejected ? { rejected } : {}) });
+    if (answered.kind === 'skip_job') return result('skip_job');
+    if (answered.kind === 'stop_run') return result('stop_run');
+    if (answered.kind === 'unanswered') {
+      if (field.prefilled) {
+        options.log?.debug(`indeed: nothing in the pipeline for "${shortText(question.text)}", keeping what Indeed filled in`);
+        return undefined;
+      }
+      if (field.required) return result('unanswered', { unanswered: question });
+      options.log?.info(`indeed: no rule or saved answer for the optional question "${shortText(question.text)}", leaving it empty`);
+      return undefined;
+    }
+    qa.push({ question, answer: answered.answer });
+    answeredHere.set(field.selector, qa.length - 1);
+    try {
+      await fillField(page, field, answered.answer);
+    } catch (err) {
+      options.log?.warn(`indeed: could not fill the answer to "${shortText(question.text)}": ${describeFailure(err)}`);
+      rejectPair(field.selector);
+      return result('fill_not_accepted');
+    }
+    return undefined;
+  };
+
+  /**
+   * Indeed marked fields wrong after Continue: each is answered once more by the rules of its step's kind, and a second
+   * refusal of a field ends the job. Contact and experience fields come from the profile alone; a refused field on a
+   * documents step means a document is needed; on a step the tool does not know, the job stops there. When `retried` is 0,
+   * no field could be named, and the caller treats the step as one that did not move on.
+   */
+  const retryInvalid = async (step: FormStep, n: number): Promise<{ outcome?: FormResult; retried: number }> => {
     const wrong = step.fields.filter((field) => field.invalid);
     // No field is marked: whatever was answered on this step is tried again.
     const targets = wrong.length > 0 ? wrong : step.fields.filter((field) => answeredHere.has(field.selector));
-    if (targets.length === 0) return undefined;
+    if (targets.length === 0) return { retried: 0 };
+    if (step.kind === 'documents') return { outcome: result('needs_document'), retried: targets.length };
+    if (step.kind === 'unknown') {
+      await captureStep(page, step, options, n, 'refused');
+      return { outcome: result('unknown_step', { step: stepName(step) }), retried: targets.length };
+    }
     for (const field of targets) {
       if (reasked.has(field.selector)) {
         options.log?.warn(`indeed: "${shortText(field.label)}" was refused twice, giving up on the job`);
         rejectPair(field.selector);
-        return result('fill_not_accepted');
+        return { outcome: result('fill_not_accepted'), retried: targets.length };
       }
       reasked.add(field.selector);
-      rejectPair(field.selector);
+      const refused = rejectPair(field.selector);
       options.log?.warn(`indeed: Indeed did not take the answer to "${shortText(field.label)}", answering it once more`);
       // A field Indeed refuses is one it needs, whatever its marks said: seen 2026-11-06, a question labelled
       // "... *required" with no required attribute was left empty as optional, and refused. So it is answered as required.
-      const outcome = await answerField({ ...field, prefilled: false, empty: true, required: true });
-      if (outcome) return outcome;
+      const needed: FormField = { ...field, prefilled: false, empty: true, required: true };
+      const outcome = step.kind === 'contact' || step.kind === 'experience' ? await fillFromProfile(needed) : await answerField(needed, refused);
+      if (outcome) return { outcome, retried: targets.length };
     }
-    return undefined;
+    return { retried: targets.length };
   };
 
   for (let n = 1; n <= BEHAVIOUR.maxStepsPerJob; n += 1) {
     await page.waitForTimeout(settleMs);
     await waitForReadyStep(page, options.domain);
     await passCheck(page, checkOptions);
-    if (await isLoginPage(page)) throw new SessionLostError('login', { submitAttempted: submitPressed });
+    if (await isLoginPage(page)) throw new SessionLostError('login', { submitAttempted: progress.submitPressed });
     const url = page.url();
     if (!isIndeedUrl(url, options.domain)) {
       options.log?.warn(`indeed: the form left Indeed, skipping job ${options.job.id}`);
@@ -312,38 +425,39 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
     const signature = stepSignature(step);
 
     // The confirmation is read from the step's kind, or from the page's title and headings too, so a confirmation at an
-    // address the rules do not know still counts. Before Submit it can only be an earlier application, and the page must
-    // then hold no field, so a question that mentions applying cannot end the job. Before Submit it is that earlier one.
-    const saysApplied = (submitPressed || step.fields.length === 0) && (await isApplySuccessVisible(page));
+    // address the rules do not know still counts. With nothing pressed in this walk it can only be an earlier application,
+    // and the page must then hold no field, so a question that mentions applying cannot end the job. Once anything was
+    // pressed, a confirmation means this walk sent the application, whichever button did it.
+    const saysApplied = (progress.pressed || step.fields.length === 0) && (await isApplySuccessVisible(page));
     if (step.kind === 'confirmation' || saysApplied) {
-      if (submitPressed) return result('submitted');
+      if (progress.pressed) return result('submitted');
       options.log?.info(`indeed: the form of job ${options.job.id} says it was applied to already`);
       return result('already_applied');
     }
 
     if (signature === previousSignature) {
-      // Continue, or Submit, did not move on.
-      if (submitPressed) {
-        const refusal = step.alerts.find((alert) => TEXT.refusal.test(alert)) ?? step.alerts[0];
-        if (refusal !== undefined) return result('refused', { refusal });
-        await captureStep(page, step, options, n, 'after-submit');
-        return result('timeout');
+      // Continue did not move on.
+      if (step.kind === 'phone' && phoneAsked) {
+        // The owner was asked once and the step is still there.
+        await captureStep(page, step, options, n, 'phone');
+        return result('unknown_step', { step: stepName(step) });
       }
       const errored = step.alerts.length > 0 || step.fields.some((field) => field.invalid);
-      if (errored) {
-        const outcome = await retryInvalid(step);
-        if (outcome) return outcome;
-      } else if (continueRetried) {
-        options.log?.warn(`indeed: step ${n} did not move on after Continue twice, giving up on the job`);
-        await captureStep(page, step, options, n, 'stuck');
-        return result('timeout');
-      } else {
+      const retry = errored ? await retryInvalid(step, n) : { retried: 0 };
+      if (retry.outcome) return retry.outcome;
+      if (retry.retried === 0) {
+        if (continueRetried) {
+          options.log?.warn(`indeed: step ${n} did not move on after Continue twice, giving up on the job`);
+          await captureStep(page, step, options, n, 'stuck');
+          return result('timeout');
+        }
         continueRetried = true;
       }
       if (!(await pressContinue(page))) {
         await captureStep(page, step, options, n, 'no-continue');
         return result('timeout');
       }
+      progress.pressed = true;
       await waitForChange(page, signature, url, afterContinueMs);
       continue;
     }
@@ -358,7 +472,7 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
       case 'phone': {
         if (phoneAsked) {
           await captureStep(page, step, options, n, 'phone');
-          return result('unknown_step', { step: step.headings[0] ?? step.path });
+          return result('unknown_step', { step: stepName(step) });
         }
         phoneAsked = true;
         options.log?.warn('indeed: a phone verification step is showing, asking you to deal with it');
@@ -371,13 +485,18 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
           options.log?.info(`indeed: dry run, stopping at the review step of job ${options.job.id} without submitting`);
           return result('dry_run');
         }
+        if (!progress.pressed) {
+          // Indeed opened the form straight on review: a job with no questions, or a draft an earlier walk left, sent as it is.
+          options.log?.info(`indeed: job ${options.job.id} opened on its review step (no questions, or a saved draft); submitting it as it is`);
+        }
+        const alertsBefore = step.alerts;
         if (!(await pressSubmit(page))) {
           await captureStep(page, step, options, n, 'review');
           return result('timeout');
         }
-        submitPressed = true;
-        await waitForChange(page, signature, url, afterContinueMs);
-        continue;
+        progress.submitPressed = true;
+        progress.pressed = true;
+        return awaitSubmitOutcome(page, options, alertsBefore, result, n);
       }
       case 'resume': {
         if (!(await resumeChosen(page, step))) {
@@ -387,7 +506,8 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
         break;
       }
       case 'documents': {
-        if (step.fields.some((field) => field.kind === 'file' && field.required && field.empty)) return result('needs_document');
+        // A required document of any kind (a file, or a cover letter written in a box) skips the job: nothing is uploaded or written.
+        if (step.fields.some((field) => field.required && field.empty)) return result('needs_document');
         break;
       }
       case 'contact':
@@ -401,7 +521,6 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
       }
       case 'questions': {
         for (const field of step.fields) {
-          if (field.prefilled) continue;
           const outcome = await answerField(field);
           if (outcome) return outcome;
         }
@@ -409,19 +528,24 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
       }
       case 'requirements': {
         // The owner's decision (2026-11-06): when Indeed warns that the answers may not meet the employer's requirements,
-        // apply anyway. In a dry run this only moves on to the review step, which still stops before Submit.
+        // apply anyway. Where Apply anyway leads has not been seen live, so a dry run stops here rather than press it.
+        if (options.dryRun) {
+          options.log?.info(`indeed: dry run, stopping at the employer's requirements warning of job ${options.job.id}; a live run presses Apply anyway`);
+          return result('dry_run');
+        }
         options.log?.info(`indeed: Indeed says the answers may not meet the employer's requirements; applying anyway, as you chose`);
         if (!(await pressApplyAnyway(page))) {
           await captureStep(page, step, options, n, 'requirements');
           return result('timeout');
         }
+        progress.pressed = true;
         await waitForChange(page, signature, url, afterContinueMs);
         continue;
       }
       case 'unknown': {
         await captureStep(page, step, options, n, 'unknown');
         if (step.fields.some((field) => field.required && field.empty)) {
-          return result('unknown_step', { step: step.headings[0] ?? step.path });
+          return result('unknown_step', { step: stepName(step) });
         }
         options.log?.warn(`indeed: step ${n} is not one the tool knows, but nothing on it is required, so pressing Continue`);
         break;
@@ -432,6 +556,7 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
       await captureStep(page, step, options, n, 'no-continue');
       return result('timeout');
     }
+    progress.pressed = true;
     await waitForChange(page, signature, url, afterContinueMs);
   }
   options.log?.warn(`indeed: the form of job ${options.job.id} ran past ${BEHAVIOUR.maxStepsPerJob} steps, giving up`);

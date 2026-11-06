@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { anyVisible, firstVisible } from '../naukri/page-state';
-import { FatalPortalError } from '../portal';
+import { FatalPortalError, type QaPair } from '../portal';
 import { INDEED_HOSTS, SELECTORS, TEXT } from './selectors';
 
 export { anyVisible, firstVisible };
@@ -10,12 +10,15 @@ export class SessionLostError extends Error {
   readonly kind: 'login' | 'check';
   /** True when the session was lost after Submit was pressed, so the application may have gone in. */
   readonly submitAttempted: boolean;
+  /** The answers the walk had given when the session was lost, so a record made after it still holds them. */
+  readonly qa: QaPair[];
 
-  constructor(kind: 'login' | 'check' = 'login', options: { submitAttempted?: boolean } = {}) {
+  constructor(kind: 'login' | 'check' = 'login', options: { submitAttempted?: boolean; qa?: QaPair[] } = {}) {
     super(kind === 'check' ? 'indeed is showing a check' : 'indeed asked for a sign-in');
     this.name = 'SessionLostError';
     this.kind = kind;
     this.submitAttempted = options.submitAttempted ?? false;
+    this.qa = options.qa ?? [];
   }
 }
 

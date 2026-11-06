@@ -9,7 +9,7 @@ import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
 import { StatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal, type SyncSummary } from '../portal';
 import { browserProfileDir } from '../sites';
-import { applyToJob, type ApplyOptions } from './apply';
+import { applyToJob, confirmAppliedAfterReload, type ApplyOptions } from './apply';
 import { isIndeedUrl, SessionLostError } from './page-state';
 import { searchJobs } from './search';
 import { ensureLoggedIn, launchIndeed, passCheck, type CheckCounter } from './session';
@@ -139,19 +139,35 @@ export class IndeedPortal implements Portal {
     };
 
     let pressedEarlier = false;
+    let earlierQa: ApplyOutcome['qa'] = [];
     try {
       return await applyJob(page, context, job, options);
     } catch (err) {
       if (!(err instanceof SessionLostError)) throw err;
       pressedEarlier = err.submitAttempted;
+      earlierQa = err.qa;
       this.deps.log.warn(`indeed: lost the session on job ${job.id} (${err.kind}), asking you to deal with it`);
       try {
         await this.restoreSession(err);
       } catch (cause) {
-        // No login or retry fixes a fatal error, so it ends the run as it is, not as a session that could not be restored.
-        if (cause instanceof FatalPortalError) throw cause;
+        if (cause instanceof FatalPortalError) {
+          // No login or retry fixes a fatal error, so it ends the run as it is. After Submit, though, the job is put on record
+          // first, as an unknown outcome, counted and never tried again.
+          if (!pressedEarlier) throw cause;
+          return { status: 'failed', reason: 'no_outcome', qa: earlierQa, job, submitAttempted: true, stopRequested: true, stopReason: describeFailure(cause) };
+        }
         this.deps.log.warn(`indeed: could not restore the session (${describeFailure(cause)}), stopping the run`);
-        return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: [], stopRequested: true }, pressedEarlier);
+        return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: earlierQa, stopRequested: true }, pressedEarlier);
+      }
+      if (pressedEarlier) {
+        // Submit was pressed before the session went: the form is never walked again, since Indeed reopens a draft on its
+        // review step and a second walk could send it twice. Only the job page is read.
+        await this.closeStrayPages();
+        const applied = await confirmAppliedAfterReload(page, job, { domain: this.domain, log: this.deps.log });
+        await page.goto('about:blank').catch(() => {});
+        return applied
+          ? { status: 'applied', qa: earlierQa, job, submitAttempted: true }
+          : { status: 'failed', reason: 'no_outcome', qa: earlierQa, job, submitAttempted: true };
       }
     }
 

@@ -147,6 +147,8 @@ async function readRawStep(page: Page): Promise<RawStep> {
         const controls = Array.from(document.querySelectorAll<Control>('input, select, textarea')).filter((el) => {
           const type = (el.getAttribute('type') ?? '').toLowerCase();
           if (SKIPPED_TYPES.includes(type)) return false;
+          // reCAPTCHA's token field is never read or filled, wherever it shows.
+          if (el.matches(arg.recaptcha) || el.closest(arg.recaptcha) !== null) return false;
           // A radio or checkbox is often hidden under a styled label: it counts when it or its label can be seen.
           const label = labelFor(el);
           return visible(el) || (label !== null && visible(label));
@@ -310,8 +312,9 @@ async function readRawStep(page: Page): Promise<RawStep> {
         }
         fields.sort((a, b) => a.position - b.position);
 
+        // The headings that carry the job's title on every step say nothing about the step, so they are left out.
         const headings = Array.from(document.querySelectorAll('h1, h2, h3'))
-          .filter(visible)
+          .filter((el) => visible(el) && !el.matches(arg.jobTitleHeading))
           .map(textOf)
           .filter((text) => text !== '')
           .slice(0, arg.maxHeadings);
@@ -332,6 +335,8 @@ async function readRawStep(page: Page): Promise<RawStep> {
         maxButtons: MAX_BUTTONS,
         maxAlerts: MAX_ALERTS,
         alertSelector: SELECTORS.formAlert,
+        jobTitleHeading: SELECTORS.jobTitleHeading,
+        recaptcha: SELECTORS.recaptcha,
         requiredMark: { source: TEXT.requiredMark.source, flags: TEXT.requiredMark.flags },
         optionalMark: { source: TEXT.optionalMark.source, flags: TEXT.optionalMark.flags },
         selectPlaceholder: { source: NAUKRI_TEXT.selectPlaceholder.source, flags: NAUKRI_TEXT.selectPlaceholder.flags },

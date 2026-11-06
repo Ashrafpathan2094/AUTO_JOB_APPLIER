@@ -80,6 +80,8 @@ export type AnswerResult =
 
 export interface AnswerContext {
   job: JobRef;
+  /** On a retry after the site refused an answer: that answer, which the saved-answers tier must not hand back. */
+  rejected?: Answer;
 }
 
 export type QuestionAnswerer = (question: Question, context: AnswerContext) => Promise<AnswerResult>;

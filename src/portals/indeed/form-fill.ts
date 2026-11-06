@@ -177,6 +177,13 @@ export async function pressContinue(page: Page): Promise<boolean> {
 
 /** Presses the Submit button of the review step, waiting for it to be enabled. False when none is visible. */
 export async function pressSubmit(page: Page): Promise<boolean> {
+  // The review step can show a moment before its Submit button does (seen 2026-11-06), so the button gets time to appear.
+  await page
+    .locator(SELECTORS.submitButton)
+    .filter({ visible: true })
+    .first()
+    .waitFor({ state: 'visible', timeout: SUBMIT_TIMEOUT_MS })
+    .catch(() => {});
   return pressButton(page, SELECTORS.submitButton, [TEXT.submitButton], SUBMIT_TIMEOUT_MS);
 }
 

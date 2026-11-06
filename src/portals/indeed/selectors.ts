@@ -1,8 +1,9 @@
 /**
- * Every address, selector, text marker, and timing the Indeed portal uses. Each is marked "seen" with the date the phase 0
- * study (scripts/indeed-spike.ts, 2026-11-06, logged out) saw it, or "hypothesis": the application form, the applied marker,
- * the logged-in header, and My jobs were not seen, since the owner's login had gone into Naukri's profile. A hypothesis is
- * replaced from a capture under data/indeed/captures/, never from a second guess.
+ * Every address, selector, text marker, and timing the Indeed portal uses. Each is marked "seen" with the date it was seen on
+ * Indeed's pages (the study of scripts/indeed-spike.ts and the tool's own dry runs and syncs, 2026-11-06, logged out and then
+ * logged in), or "hypothesis". Still hypotheses: the applied mark on a job page, the confirmation after Submit, an alert's
+ * markup, and the contact, experience, documents, and phone steps. A hypothesis is replaced from a capture under
+ * data/indeed/captures/, never from a second guess.
  */
 
 export const INDEED_HOSTS = {
@@ -88,6 +89,13 @@ export const SELECTORS = {
    */
   resumeChoice: 'input[name="resume-selection"], [data-testid*="ResumeCard" i], [data-testid*="resume" i] input[type="radio"], input[name*="resume" i]',
   fileInput: 'input[type="file"]',
+  /**
+   * The headings that carry the job's title on every step of the form (seen 2026-11-06): they say nothing about the step, so
+   * the reader leaves them out, and a job called "Phone Verification Executive" cannot pass for a phone step.
+   */
+  jobTitleHeading: '#ia-JobHeader-title, #ia-JobInfoCard-header-title',
+  /** reCAPTCHA's token field and its box, on every step (seen 2026-11-06): never read, filled, or saved. */
+  recaptcha: 'textarea[name="g-recaptcha-response"], [data-testid="captcha"]',
 } as const;
 
 export const TEXT = {
@@ -117,11 +125,16 @@ export const TEXT = {
    * a few seconds (seen 2026-11-06).
    */
   loadingPath: /applybyapplyablejobid/i,
-  /** An alert after Submit that says the application was not taken (hypothesis). */
-  refusal: /no longer (accepting|available)|already applied|cannot be submitted|could not submit|limit/i,
-  /** A label that marks its field required, or optional, in words. */
+  /**
+   * An alert after Submit that says the application was not taken (hypothesis). Narrow on purpose: an alert that only
+   * mentions a limit ("Answer exceeds the character limit") or says the job is already applied to is no refusal.
+   */
+  refusal: /no longer (accepting|available)|cannot be submitted|could not (be )?submit|unable to submit|daily (application )?limit|application limit|limit (has been |was )?reached/i,
+  /** An alert after Submit that says the job is applied to: the application is in, whoever sent it (hypothesis). */
+  alreadyAppliedNotice: /already applied/i,
   /** A label marked required: "(required)", a trailing asterisk, or "*required" (seen 2026-11-06 in an employer's own question). */
   requiredMark: /\(required\)|\*\s*required\s*$|\*\s*$/i,
+  /** A label marked optional in words. */
   optionalMark: /\(optional\)/i,
   /** The status words of My jobs, from Indeed's help pages, plus the plain ones. */
   statusWords: /application viewed|not selected|interviewing|offer received|hired|applied|submitted|draft/i,

@@ -341,7 +341,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       }
 
       if (outcome.stopRequested) {
-        summary.stoppedBecause = 'stopped by user';
+        summary.stoppedBecause = outcome.stopReason ?? 'stopped by user';
         break;
       }
       if (countedTowardCap >= cap) {
