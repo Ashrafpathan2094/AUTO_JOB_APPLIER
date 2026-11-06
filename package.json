@@ -11,6 +11,7 @@
     "sync": "tsx src/cli.ts sync",
     "dashboard": "tsx src/cli.ts dashboard",
     "check-login": "tsx src/cli.ts check-login",
+    "browser": "tsx src/cli.ts browser",
     "test-ai": "tsx src/cli.ts test-ai",
     "spike:naukri": "tsx scripts/naukri-spike.ts",
     "typecheck": "tsc --noEmit"
