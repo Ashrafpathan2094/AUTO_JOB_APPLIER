@@ -279,7 +279,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | Command | What it does |
 | --- | --- |
 | `npm run check-login` | Opens the browser so you can log in to Naukri once. The login is saved for later runs. No AI keys are needed. |
-| `npm run browser` | Opens Chrome on the tool's saved profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. No AI keys are needed. |
+| `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser -- indeed` opens Indeed's own saved profile the same way. No AI keys are needed. |
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |

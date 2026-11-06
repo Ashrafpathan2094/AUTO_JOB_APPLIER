@@ -1,22 +1,32 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { loadConfig, type Config } from '../config/env';
 import { findChrome } from '../core/browser';
+import { stripTerminalControls } from '../core/terminal-text';
 import { naukriPaths } from '../portals/naukri/naukri-portal';
 import { NAUKRI_URLS } from '../portals/naukri/selectors';
 
 /** A Chrome that ends sooner than this handed its page to a Chrome already open on the profile and went away. */
 const HANDED_OFF_MS = 3000;
 
+/** The sites the command can open: the name shown, where each keeps its saved profile, and the page it starts on. */
+const SITES = {
+  naukri: { label: 'Naukri', profile: (dataDir: string) => naukriPaths(dataDir).userDataDir, home: NAUKRI_URLS.home },
+  // Indeed's own profile, so that a Naukri run and an Indeed run can be open at the same time.
+  indeed: { label: 'Indeed', profile: (dataDir: string) => join(dataDir, 'indeed', 'browser-profile'), home: 'https://in.indeed.com/' },
+} as const;
+export type BrowserSite = keyof typeof SITES;
+
 export interface BrowserDeps {
   config: Config;
+  site: BrowserSite;
   out: (line: string) => void;
 }
 
 /**
- * Opens the saved browser profile in Chrome itself, as a normal browser that nothing drives, on Naukri's home page, and
- * waits until the window is closed. Playwright is kept out on purpose: a browser it drives says so to every page, and
+ * Opens a site's saved browser profile in Chrome itself, as a normal browser that nothing drives, on the site's home page,
+ * and waits until the window is closed. Playwright is kept out on purpose: a browser it drives says so to every page, and
  * Google, for one, refuses to sign in to such a browser. Whatever is logged in to here is kept for the runs, which open
  * the same profile.
  */
@@ -26,15 +36,18 @@ export async function openBrowser(deps: BrowserDeps): Promise<number> {
     deps.out('Google Chrome was not found. Install it from google.com/chrome and run this again.');
     return 1;
   }
-  const userDataDir = resolve(naukriPaths(deps.config.run.dataDir).userDataDir);
+  const site = SITES[deps.site];
+  const userDataDir = resolve(site.profile(deps.config.run.dataDir));
   const child = spawn(
     chrome,
-    [`--user-data-dir=${userDataDir}`, '--start-maximized', '--no-first-run', '--no-default-browser-check', NAUKRI_URLS.home],
+    [`--user-data-dir=${userDataDir}`, '--start-maximized', '--no-first-run', '--no-default-browser-check', site.home],
     { stdio: 'ignore' },
   );
   await once(child, 'spawn');
   const started = Date.now();
-  deps.out('Chrome is open on the saved profile, as a normal browser. Whatever you log in to there is kept for the runs. Close the window to finish.');
+  deps.out(
+    `Chrome is open on the saved ${site.label} profile, as a normal browser. Whatever you log in to there is kept for the runs. Close the window to finish.`,
+  );
   const [code] = (await once(child, 'exit')) as [number | null, NodeJS.Signals | null];
   if (Date.now() - started < HANDED_OFF_MS) {
     deps.out(
@@ -46,7 +59,13 @@ export async function openBrowser(deps: BrowserDeps): Promise<number> {
 }
 
 export async function run(): Promise<number> {
+  // `npm run browser` opens Naukri; `npm run browser -- indeed` opens Indeed.
+  const name = process.argv[3] ?? 'naukri';
+  if (!Object.hasOwn(SITES, name)) {
+    console.error(`Unknown site "${stripTerminalControls(name)}". Sites: ${Object.keys(SITES).join(', ')}.`);
+    return 2;
+  }
   // Only the path settings are needed: no search keywords and no AI keys.
   const config = loadConfig({ requireAi: false, requireKeywords: false });
-  return openBrowser({ config, out: (line) => console.log(line) });
+  return openBrowser({ config, site: name as BrowserSite, out: (line) => console.log(line) });
 }
