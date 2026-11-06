@@ -19,6 +19,7 @@ import {
 import { hasRecruiterAction, naukriTimeMs, newestStatus } from '../portals/naukri/history-parse';
 import { HEARTBEAT_INTERVAL_MS } from '../runner/heartbeat';
 import { reasonKey } from '../runner/run';
+import { annotationKey } from '../storage/annotation-store';
 import { flaggedAnswerKey } from '../storage/qa-store';
 import type { RunState } from './records';
 import { dayKeyOf, type DayKey } from './stats';
@@ -457,7 +458,7 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
     const snapshot = snapshots.at(-1);
     const jobId = record?.job.id ?? snapshot?.jobId ?? key;
     const portal = (record?.portal ?? snapshot?.portal ?? 'naukri') as PortalId;
-    const annotation = data.annotations.get(jobId);
+    const annotation = data.annotations.get(annotationKey(portal, jobId));
     const botKind = record ? kindOfRecord(record) : undefined;
     const kind: RowKind =
       botKind === 'application' || botKind === 'unknown' ? botKind : snapshot ? 'naukri_only' : (botKind ?? 'skipped');

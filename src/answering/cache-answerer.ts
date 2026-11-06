@@ -1,6 +1,9 @@
-import { answerFingerprint, normalizeText } from '../core/question-key';
+import { answerFingerprint, normalizeText, questionKey } from '../core/question-key';
 import { CHOICE_TYPES, type Answer, type AnswerContext, type AnswerResult, type QaRecord, type Question } from '../core/types';
 import type { Answerer } from './types';
+
+/** What a text answer must look like to serve a number box. */
+const PLAIN_NUMBER = /^\d+(\.\d+)?$/;
 
 export class CacheAnswerer implements Answerer {
   readonly name = 'cache';
@@ -32,8 +35,22 @@ export class CacheAnswerer implements Answerer {
     this.latestByKey.delete(key);
   }
 
+  /**
+   * A saved answer to the same wording under the other of the number and text types. Naukri guesses a number box from the
+   * question's words while Indeed's inputs say their own type, so one question can be `text` on one site and `number` on
+   * the other. A text answer serves a number box only when it is a plain number.
+   */
+  private otherTypeMatch(question: Question): QaRecord | undefined {
+    const other = question.type === 'number' ? 'text' : question.type === 'text' ? 'number' : undefined;
+    if (other === undefined) return undefined;
+    const previous = this.latestByKey.get(questionKey(question.text, other, question.options));
+    if (!previous) return undefined;
+    if (question.type === 'number' && !PLAIN_NUMBER.test((previous.answer.text ?? '').trim())) return undefined;
+    return previous;
+  }
+
   async answer(question: Question, _context: AnswerContext): Promise<AnswerResult | undefined> {
-    const previous = this.latestByKey.get(question.key);
+    const previous = this.latestByKey.get(question.key) ?? this.otherTypeMatch(question);
     if (!previous) return undefined;
     const { source, confidence } = previous.answer;
     const eligible = source === 'rule' || source === 'human' || (source === 'ai' && (confidence ?? 0) >= this.minConfidence);

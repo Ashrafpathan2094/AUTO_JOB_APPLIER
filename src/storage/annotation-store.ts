@@ -1,26 +1,33 @@
 import { isRecord } from '../core/json-fields';
 import type { Logger } from '../core/logger';
-import type { Annotation, MergedAnnotation } from '../core/types';
+import type { Annotation, MergedAnnotation, PortalId } from '../core/types';
 import { appendJsonl, readJsonl } from './jsonl';
 import { flaggedAnswerKey } from './qa-store';
 
 /** The fields a line can set or clear. `portal`, `jobId`, and `at` identify and date the line. */
 const FIELDS = ['stage', 'note', 'tags', 'followUpAt', 'starred', 'wrongQa', 'appliedByHandAt'] as const;
 
+/** The key of one application's annotation, `<portal>:<jobId>`. A line without a portal, from before there were two sites, is Naukri's. */
+export function annotationKey(portal: string | undefined, jobId: string): string {
+  return `${portal ?? 'naukri'}:${jobId}`;
+}
+
 /**
- * Each application's annotation, by job id: the lines for it merged in order, field by field. A later line's value replaces
- * an earlier one's (an array replaces the whole array), a field a line leaves out keeps its earlier value, and a field set to
- * null is cleared, so the merged annotation has no such field. `at` is the time of the newest line. A line with no job id is
- * skipped.
+ * Each application's annotation, by site and job id (see `annotationKey`): the lines for it merged in order, field by field.
+ * A later line's value replaces an earlier one's (an array replaces the whole array), a field a line leaves out keeps its
+ * earlier value, and a field set to null is cleared, so the merged annotation has no such field. `at` is the time of the
+ * newest line. A line with no job id is skipped.
  */
 export function mergeAnnotations(lines: readonly unknown[]): Map<string, MergedAnnotation> {
   const merged = new Map<string, MergedAnnotation>();
   for (const line of lines) {
     if (!isRecord(line) || typeof line.jobId !== 'string' || line.jobId === '') continue;
-    const before = merged.get(line.jobId);
+    const portal = typeof line.portal === 'string' ? line.portal : 'naukri';
+    const key = annotationKey(portal, line.jobId);
+    const before = merged.get(key);
     const next: Record<string, unknown> = {
       ...before,
-      portal: typeof line.portal === 'string' ? line.portal : (before?.portal ?? 'naukri'),
+      portal,
       jobId: line.jobId,
       at: typeof line.at === 'string' ? line.at : (before?.at ?? ''),
     };
@@ -30,7 +37,7 @@ export function mergeAnnotations(lines: readonly unknown[]): Map<string, MergedA
       if (value === null) delete next[field];
       else next[field] = value;
     }
-    merged.set(line.jobId, next as unknown as MergedAnnotation);
+    merged.set(key, next as unknown as MergedAnnotation);
   }
   return merged;
 }
@@ -50,15 +57,17 @@ export function flaggedAnswerPairs(annotations: ReadonlyMap<string, MergedAnnota
   return pairs;
 }
 
-/** The owner's own notes on applications (`annotations.jsonl`): each line changes some fields of one application. */
-/** The jobs the owner marked on the dashboard as applied to by hand, by job id. The runner never applies to them again. */
-export function appliedByHandIds(annotations: ReadonlyMap<string, MergedAnnotation>): Set<string> {
+/** The jobs of one site the owner marked on the dashboard as applied to by hand, by job id. That site's runs never apply to them again. */
+export function appliedByHandIds(annotations: ReadonlyMap<string, MergedAnnotation>, portal: PortalId): Set<string> {
   const ids = new Set<string>();
-  for (const [jobId, annotation] of annotations) {
-    if (typeof annotation.appliedByHandAt === 'string' && annotation.appliedByHandAt !== '') ids.add(jobId);
+  for (const annotation of annotations.values()) {
+    if (annotation.portal !== portal) continue;
+    if (typeof annotation.appliedByHandAt === 'string' && annotation.appliedByHandAt !== '') ids.add(annotation.jobId);
   }
   return ids;
 }
+
+/** The owner's own notes on applications (`annotations.jsonl`): each line changes some fields of one application. */
 
 export class AnnotationStore {
   constructor(

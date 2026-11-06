@@ -129,7 +129,7 @@ export async function run(context: CommandContext): Promise<number | void> {
   const latestAnnotations = await annotations.latestByJob();
   const flagged = flaggedAnswerPairs(latestAnnotations);
   // Jobs the owner applied to by hand after the tool skipped them: the run must never apply to them again.
-  const appliedByHand = appliedByHandIds(latestAnnotations);
+  const appliedByHand = appliedByHandIds(latestAnnotations, context.portal);
   if (flagged.size > 0) log.info(`${flagged.size} answers you flagged as wrong are kept out of the answer cache`);
   const cache = new CacheAnswerer(await qaStore.latestByKey(flagged), config.ai.minConfidence, await qaStore.flaggedAnswers(flagged));
   const service = new AnswerService(buildAnswerTiers({ config, profile, resume, chain, cache, prompt, log }), log);

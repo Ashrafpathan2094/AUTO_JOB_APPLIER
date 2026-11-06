@@ -172,7 +172,7 @@ export class ProviderChain {
 
   private async persist(): Promise<void> {
     try {
-      await this.store.save(this.state);
+      this.state = await this.store.save(this.state);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.opts.log?.warn(`ai: could not save provider state: ${message}`);

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
-import { mergeAnnotations } from '../storage/annotation-store';
+import { annotationKey, mergeAnnotations } from '../storage/annotation-store';
 import {
   annotationView,
   buildAnswers,
@@ -318,7 +318,7 @@ async function annotate({ deps, req, params, json }: RouteContext): Promise<void
     const { appliedByHand, ...fields } = patch.value;
     const handApplied = appliedByHand === undefined ? {} : { appliedByHandAt: appliedByHand ? at : null };
     await deps.annotations.append({ portal, jobId, at, ...fields, ...handApplied });
-    const merged = mergeAnnotations(await readAnnotations(deps.annotations, deps.logger)).get(jobId);
+    const merged = mergeAnnotations(await readAnnotations(deps.annotations, deps.logger)).get(annotationKey(portal, jobId));
     json(200, annotationView(merged));
   });
 }
@@ -340,13 +340,13 @@ async function flagAnswer({ deps, req, json }: RouteContext): Promise<void> {
       return refuse(json, 404, 'question not found');
     }
     const { portal, jobId } = entry.row;
-    const merged = mergeAnnotations(await readAnnotations(deps.annotations, deps.logger)).get(jobId);
+    const merged = mergeAnnotations(await readAnnotations(deps.annotations, deps.logger)).get(annotationKey(portal, jobId));
     const flagged = annotationView(merged).wrongQa;
     if (wrong === flagged.includes(questionKey)) return json(200, annotationView(merged));
     const next = wrong ? [...flagged, questionKey] : flagged.filter((key) => key !== questionKey);
     if (next.length > MAX_FLAGGED_ANSWERS) return refuse(json, 400, 'too many answers flagged');
     await deps.annotations.append({ portal, jobId, at: nowOf(deps).toISOString(), wrongQa: next.length > 0 ? next : null });
-    json(200, annotationView(mergeAnnotations(await readAnnotations(deps.annotations, deps.logger)).get(jobId)));
+    json(200, annotationView(mergeAnnotations(await readAnnotations(deps.annotations, deps.logger)).get(annotationKey(portal, jobId))));
   });
 }
 
