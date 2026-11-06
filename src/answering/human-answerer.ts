@@ -49,6 +49,8 @@ export class HumanAnswerer implements Answerer {
 
   async answer(question: Question, _context: AnswerContext): Promise<AnswerResult | undefined> {
     if (!this.enabled) return undefined;
+    // An optional question is left empty rather than put to the person.
+    if (!question.required) return undefined;
 
     this.out('');
     this.out('The bot could not answer this question:');

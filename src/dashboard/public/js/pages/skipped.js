@@ -43,6 +43,8 @@ const REASONS = {
   },
   no_apply_button: { label: 'No Apply button', text: () => 'The job page showed no Apply button: a walk-in, a closed posting, or a page that did not load fully.' },
   already_applied: { label: 'Already applied', text: () => 'The job page said the job was already applied to. Mark it applied if that is right.' },
+  no_resume: { label: 'No resume on Indeed', text: () => 'Indeed had no resume chosen for the application. Add a resume to your Indeed profile, then run again.' },
+  needs_document: { label: 'Needs a document', text: () => 'The application asks for a file (a cover letter or another document). The tool uploads nothing; apply by hand if you want this job.' },
   redirected_off_site: { label: 'Left Naukri', text: () => 'The job link led away from naukri.com, so the tool did not touch the page.' },
   untrusted_job_url: { label: 'Link not on Naukri', text: () => 'The job link was not a naukri.com address, so the tool did not open it.' },
   skipped_by_user: { label: 'You skipped it', text: () => 'You typed s at the terminal when the tool asked you a question.' },

@@ -1,10 +1,14 @@
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright';
-import type { Config } from '../../config/env';
+import { siteRunSettings, type Config } from '../../config/env';
+import type { Profile } from '../../config/profile';
+import type { ResumeText } from '../../config/resume';
+import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
-import type { ApplyOutcome, ApplyRunContext, Portal } from '../portal';
+import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal } from '../portal';
 import { browserProfileDir } from '../sites';
+import { applyToJob, type ApplyOptions } from './apply';
 import { isIndeedUrl, SessionLostError } from './page-state';
 import { searchJobs } from './search';
 import { ensureLoggedIn, launchIndeed, passCheck, type CheckCounter } from './session';
@@ -13,10 +17,23 @@ export interface IndeedPortalDeps {
   config: Config;
   log: Logger;
   waitForEnter: (message: string) => Promise<void>;
+  /** The profile, and the resume text when there is one: the contact and experience steps are filled from these alone. */
+  profile: Profile;
+  resume?: ResumeText;
   /** Opens the browser. Defaults to launchIndeed; tests replace it. */
   launch?: typeof launchIndeed;
+  /** Applies to one job. Defaults to applyToJob; tests replace it to script session losses. */
+  applyJob?: typeof applyToJob;
   /** Overrides the session check, as the session's LoginOptions.probe does. Tests use it; production leaves it undefined. */
   probe?: () => Promise<boolean>;
+}
+
+/**
+ * Marks the outcome as a submit attempt when Submit was pressed in an earlier try at the same job. A refusal is left as it
+ * is: this try found the job not applied to and went through the form again, so the earlier press did not submit it either.
+ */
+function withEarlierAttempt(outcome: ApplyOutcome, pressedEarlier: boolean): ApplyOutcome {
+  return pressedEarlier && outcome.refusal === undefined ? { ...outcome, submitAttempted: true } : outcome;
 }
 
 /** Where the Indeed portal keeps its browser profile, its failure screenshots (shared with Naukri's), and its captures. */
@@ -78,13 +95,70 @@ export class IndeedPortal implements Portal {
     );
   }
 
-  async apply(job: JobRef, _answer: QuestionAnswerer, _run: ApplyRunContext): Promise<ApplyOutcome> {
+  /**
+   * Applies to one job. A lost session (a sign-in page, or a check) is put right once, by the person, and the job is tried
+   * again; if the session is lost again the job fails as `session_lost` and the run goes on. When the session cannot be put
+   * right the run is asked to stop, because every later job would hit the same wall. A session lost after Submit was pressed
+   * may follow a submission, so whatever this returns then is marked submitAttempted. A fatal portal error (a second check in
+   * the run) is not handled here: it reaches the runner and ends the run.
+   */
+  async apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome> {
     // The link came from a results page, so it is checked before the browser is pointed at it.
     if (!isIndeedUrl(job.url, this.domain)) {
       this.deps.log.warn(`indeed: skipping job ${job.id}, its link is not an https Indeed address`);
       return { status: 'skipped', reason: 'untrusted_job_url', qa: [] };
     }
-    throw new Error('IndeedPortal.apply arrives with the application form (Task 4.4)');
+    const page = this.requirePage();
+    const context = this.requireContext();
+    const applyJob = this.deps.applyJob ?? applyToJob;
+    const options: ApplyOptions = {
+      answer,
+      // Indeed is dry whenever DRY_RUN or INDEED_DRY_RUN says so.
+      dryRun: siteRunSettings(this.deps.config, 'indeed').dryRun,
+      profile: this.deps.profile,
+      resume: this.deps.resume,
+      domain: this.domain,
+      screenshotDir: this.paths.screenshotDir,
+      captureDir: this.paths.captureDir,
+      runId: run.runId,
+      waitForEnter: this.deps.waitForEnter,
+      checks: this.checks,
+      log: this.deps.log,
+    };
+
+    let pressedEarlier = false;
+    try {
+      return await applyJob(page, context, job, options);
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      pressedEarlier = err.submitAttempted;
+      this.deps.log.warn(`indeed: lost the session on job ${job.id} (${err.kind}), asking you to deal with it`);
+      try {
+        await this.restoreSession(err);
+      } catch (cause) {
+        // No login or retry fixes a fatal error, so it ends the run as it is, not as a session that could not be restored.
+        if (cause instanceof FatalPortalError) throw cause;
+        this.deps.log.warn(`indeed: could not restore the session (${describeFailure(cause)}), stopping the run`);
+        return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: [], stopRequested: true }, pressedEarlier);
+      }
+    }
+
+    // A form tab left open by the first try would be taken for the next one's.
+    await this.closeStrayPages();
+    try {
+      return withEarlierAttempt(await applyJob(page, context, job, options), pressedEarlier);
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      this.deps.log.warn(`indeed: lost the session again on job ${job.id} (${err.kind}), giving up on it`);
+      return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: [] }, pressedEarlier || err.submitAttempted);
+    }
+  }
+
+  /** Closes every tab but the portal's own. */
+  private async closeStrayPages(): Promise<void> {
+    const context = this.context;
+    if (!context) return;
+    for (const other of context.pages()) if (other !== this.page) await other.close().catch(() => {});
   }
 
   async close(): Promise<void> {
@@ -147,5 +221,10 @@ export class IndeedPortal implements Portal {
   private requirePage(): Page {
     if (!this.page) throw new Error('IndeedPortal: call ensureLoggedIn() before search() or apply()');
     return this.page;
+  }
+
+  private requireContext(): BrowserContext {
+    if (!this.context) throw new Error('IndeedPortal: call ensureLoggedIn() before search() or apply()');
+    return this.context;
   }
 }

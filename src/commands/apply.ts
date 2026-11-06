@@ -101,12 +101,13 @@ export async function run(context: CommandContext): Promise<number | void> {
   }
   warnIfHeadless(config.run.headless, log);
   const prompt = createTerminalPrompt();
-  // Built before anything is loaded, so a site that is not built yet is refused here. runApply closes the portal, and with it
-  // the browser, on every way out of the run.
-  const portal = createPortal(context.portal, { config, log, waitForEnter: (message) => waitForEnter(message, prompt) });
   const profile = loadProfile(config.profilePath);
-  // The owner's filled resume text, when there is one: the AI reads it instead of the profile.
+  // The owner's filled resume text, when there is one: the AI reads it instead of the profile, and Indeed's contact and
+  // experience steps take the current title from it.
   const resume = loadResumeText(config.resumePath, log);
+  // Built before the stores and the AI are set up, so a site that is not built yet is refused here. runApply closes the
+  // portal, and with it the browser, on every way out of the run.
+  const portal = createPortal(context.portal, { config, log, profile, resume, waitForEnter: (message) => waitForEnter(message, prompt) });
   if (config.ai.providers.length > 0) {
     log.info(
       resume

@@ -42,6 +42,8 @@ export class AiAnswerer implements Answerer {
   ) {}
 
   async answer(question: Question, context: AnswerContext): Promise<AnswerResult | undefined> {
+    // An optional question is answered from the rules and the saved answers alone: no AI call is spent on it.
+    if (!question.required) return undefined;
     const messages = buildMessages({ candidate: this.candidate, job: context.job, question });
     this.log?.debug(`ai: prompt for the question (after the system prompt and the profile):\n${promptWithoutProfile(messages)}`);
     const exclude: string[] = [];

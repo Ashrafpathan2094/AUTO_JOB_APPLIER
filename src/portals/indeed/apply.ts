@@ -1,0 +1,177 @@
+import type { BrowserContext, Page } from 'playwright';
+import type { Profile } from '../../config/profile';
+import type { ResumeText } from '../../config/resume';
+import { describeFailure } from '../../core/failure-text';
+import type { Logger } from '../../core/logger';
+import type { JobRef, QuestionAnswerer } from '../../core/types';
+import { captureScreenshot } from '../naukri/apply';
+import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
+import { captureStep, runApplyForm, type FormResult } from './apply-form';
+import { readFormStep } from './form-read';
+import { detectJobPageState, firstVisible, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
+import { SELECTORS } from './selectors';
+import { passCheck, type CheckCounter } from './session';
+
+export interface ApplyOptions {
+  answer: QuestionAnswerer;
+  dryRun: boolean;
+  profile: Profile;
+  resume?: ResumeText;
+  domain: string;
+  screenshotDir: string;
+  /** Folder for copies of form steps the tool cannot place or get past. Optional. */
+  captureDir?: string;
+  runId: string;
+  waitForEnter: (message: string) => Promise<void>;
+  checks: CheckCounter;
+  log?: Logger;
+  /** How long the job page may take to load before the attempt fails. Defaults to 30 seconds. */
+  navigationTimeoutMs?: number;
+  /** Passed to the form loop; checks shorten them. */
+  settleMs?: number;
+  afterContinueMs?: number;
+}
+
+const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
+/** How long Apply now gets to open the form, in a new tab or in the same one. */
+const FORM_OPEN_TIMEOUT_MS = 8000;
+/** Longest the Apply now click may wait for its control. */
+const CLICK_TIMEOUT_MS = 10000;
+/** The three job-page markers. Whichever one is visible first settles the page state, so none of them is waited for alone. */
+const JOB_PAGE_MARKERS = [SELECTORS.applyNow, SELECTORS.companySiteApply, SELECTORS.appliedMarker].join(', ');
+const MARKER_WAIT_MS = 10000;
+
+/** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a job key cannot add a path segment. */
+function safeFilePart(value: string): string {
+  return value.replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+/**
+ * The outcome of a job from how its form ended (spec sections 7.4 and 7.6). Every outcome after a Submit press says the
+ * application may have gone in, except a refusal, which Indeed itself said it did not take.
+ */
+export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
+  const { qa } = result;
+  const base = { qa, job, ...(result.submitPressed ? { submitAttempted: true } : {}) };
+  switch (result.end) {
+    case 'submitted':
+      return { status: 'applied', qa, job, submitAttempted: true };
+    case 'dry_run':
+      return { status: 'skipped', reason: DRY_RUN_REASON, ...base };
+    case 'skip_job':
+      return { status: 'skipped', reason: 'skipped_by_user', ...base };
+    case 'stop_run':
+      return { status: 'skipped', reason: 'stopped_by_user', stopRequested: true, ...base };
+    case 'unanswered': {
+      const { unanswered } = result;
+      const blockedBy = unanswered && { text: unanswered.text, type: unanswered.type, ...(unanswered.options ? { options: unanswered.options } : {}) };
+      return { status: 'failed', reason: 'unanswered_question', ...base, ...(blockedBy ? { blockedBy } : {}) };
+    }
+    case 'fill_not_accepted':
+      return { status: 'failed', reason: 'fill_not_accepted', ...base };
+    case 'no_resume':
+      return { status: 'skipped', reason: 'no_resume', ...base };
+    case 'needs_document':
+      return { status: 'skipped', reason: 'needs_document', ...base };
+    case 'external':
+      return { status: 'skipped', reason: EXTERNAL_APPLY_REASON, ...base };
+    case 'unknown_step':
+      return { status: 'failed', reason: `unknown_step: ${result.step ?? 'no heading'}`, ...base };
+    case 'refused': {
+      const refusal = result.refusal ?? 'an error message';
+      return { status: 'failed', reason: `apply_refused: ${refusal}`, refusal, qa, job };
+    }
+    case 'timeout':
+      return { status: 'failed', reason: 'no_outcome', ...base };
+  }
+}
+
+/**
+ * Waits for Apply now to open the form: a new tab (resolves with it), or a navigation of the job page itself (resolves with
+ * undefined). Resolves with undefined too when neither happens in time, and the job page is read as it is.
+ */
+async function waitForForm(page: Page, context: BrowserContext, jobUrl: string): Promise<Page | undefined> {
+  const popup = context.waitForEvent('page', { timeout: FORM_OPEN_TIMEOUT_MS }).then(
+    (opened) => opened,
+    () => undefined,
+  );
+  const navigated = page.waitForURL((url) => url.toString() !== jobUrl, { timeout: FORM_OPEN_TIMEOUT_MS, waitUntil: 'commit' }).then(
+    () => undefined,
+    () => undefined,
+  );
+  return Promise.race([popup, navigated]);
+}
+
+/**
+ * Applies to one job: opens its page, reads what it offers, presses Apply now, and walks the form that opens (in a new tab
+ * or in the same one). A failed outcome takes a screenshot of the form page; an unknown outcome also saves the page for
+ * study. The tab is closed and the job page left blank at the end, unless the session was lost: the page the person needs
+ * to log in on, or to pass a check on, is left in front of them.
+ */
+export async function applyToJob(page: Page, context: BrowserContext, job: JobRef, options: ApplyOptions): Promise<ApplyOutcome> {
+  const shotName = `indeed-${safeFilePart(options.runId)}-${safeFilePart(job.id)}.png`;
+  const checkOptions = { waitForEnter: options.waitForEnter, log: options.log, checks: options.checks };
+  let popup: Page | undefined;
+  let keepPages = false;
+  let submitPressed = false;
+  try {
+    await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS });
+    if (await isLoginPage(page)) throw new SessionLostError('login');
+    await passCheck(page, checkOptions);
+    // The job link was checked before the navigation, but a redirect can still land elsewhere. Nothing there is clicked.
+    if (!isIndeedUrl(page.url(), options.domain)) {
+      options.log?.warn(`indeed: job ${job.id} redirected away from Indeed, skipping it`);
+      return { status: 'skipped', reason: 'redirected_off_site', qa: [] };
+    }
+    await page.locator(JOB_PAGE_MARKERS).filter({ visible: true }).first().waitFor({ timeout: MARKER_WAIT_MS }).catch(() => {});
+    const state = await detectJobPageState(page, options.domain);
+    if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job };
+
+    const opening = waitForForm(page, context, page.url());
+    await firstVisible(page.locator(SELECTORS.applyNow)).click({ timeout: CLICK_TIMEOUT_MS });
+    popup = await opening;
+    const formPage = popup ?? page;
+    if (popup) await popup.waitForLoadState('domcontentloaded').catch(() => {});
+    const result = await runApplyForm(formPage, {
+      answer: options.answer,
+      job,
+      dryRun: options.dryRun,
+      profile: options.profile,
+      resume: options.resume,
+      domain: options.domain,
+      waitForEnter: options.waitForEnter,
+      checks: options.checks,
+      log: options.log,
+      captureDir: options.captureDir,
+      settleMs: options.settleMs,
+      afterContinueMs: options.afterContinueMs,
+    });
+    submitPressed = result.submitPressed;
+    const outcome = outcomeFromForm(result, job);
+    if (outcome.status === 'failed') {
+      // The page still shows how the application ended: it is saved before the tab is closed.
+      if (outcome.reason === 'no_outcome') await captureStep(formPage, await readFormStep(formPage), { ...options, job }, 0, 'end');
+      outcome.screenshot = await captureScreenshot(formPage, options.screenshotDir, shotName);
+    }
+    return outcome;
+  } catch (err) {
+    if (err instanceof SessionLostError || err instanceof FatalPortalError) {
+      keepPages = true;
+      throw err;
+    }
+    const screenshot = await captureScreenshot(popup ?? page, options.screenshotDir, shotName);
+    return {
+      status: 'failed',
+      reason: `error: ${describeFailure(err)}`,
+      qa: [],
+      screenshot,
+      job,
+      ...(submitPressed ? { submitAttempted: true } : {}),
+    };
+  } finally {
+    if (!keepPages) {
+      if (popup) await popup.close().catch(() => {});
+      await page.goto('about:blank').catch(() => {});
+    }
+  }
+}
