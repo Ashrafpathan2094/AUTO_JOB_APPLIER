@@ -149,7 +149,10 @@ function readAddress(query, current, initial) {
   if (!ADDRESS_KEYS.some((key) => query.has(key))) return current;
   const habits = initial ? current : { sort: 'appliedAt', dir: 'desc', pageSize: 50 };
   const list = (name) => listOfQuery(query, name);
-  const kinds = list('kind').filter((kind) => KINDS.includes(kind));
+  // A link saved before the rename says naukri_only for what is now site_only.
+  const kinds = list('kind')
+    .map((kind) => (kind === 'naukri_only' ? 'site_only' : kind))
+    .filter((kind) => KINDS.includes(kind));
   const named = SORT_KEYS.includes(query.get('sort'));
   const sort = named ? query.get('sort') : habits.sort;
   const dir = ['asc', 'desc'].includes(query.get('dir')) ? query.get('dir') : named ? DEFAULT_DIR[sort] : habits.dir;

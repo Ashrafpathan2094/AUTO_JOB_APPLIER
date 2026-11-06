@@ -237,6 +237,7 @@ const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
 
 const CSV_HEADER = [
   'id',
+  'site',
   'title',
   'company',
   'location',
@@ -262,6 +263,7 @@ function csvRow(row: Row): CsvCell[] {
   const sources = (['ai', 'rule', 'cache', 'human', 'guess'] as const).filter((source) => row.sources[source] > 0).map((source) => `${source} ${row.sources[source]}`);
   return [
     row.id,
+    row.portal,
     row.title,
     row.company,
     row.location,
