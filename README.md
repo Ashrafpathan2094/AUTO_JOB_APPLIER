@@ -173,7 +173,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | Every job is skipped, or every questionnaire fails | Naukri may have changed its pages. See When Naukri changes its pages. |
 | `Port 3000 is already in use.` | Stop the other program, or set `DASHBOARD_PORT` to another number, such as 3001. |
 | An application marked "Outcome unknown" | The tool clicked Apply but saw no confirmation. Check that job on Naukri. |
-| `Stopped: daily limit of 50 reached`, or `naukri refused 2 applications in a row` | Naukri takes 50 applications a day, the ones you make by hand included. Run again after midnight, India time. |
+| `Stopped: Naukri daily limit of 50 reached`, or `Naukri refused 2 applications in a row` | Naukri takes 50 applications a day, the ones you make by hand included. Run again after midnight, India time. |
 
 ## Setting this up with an AI assistant
 
@@ -251,14 +251,23 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `NAUKRI_REQUIRE_TITLE_KEYWORDS` | none | When set, skip jobs whose title has none of these words. |
 | `NAUKRI_EXCLUDE_COMPANIES` | none | Skip jobs at companies whose name has one of these words. |
 | `NAUKRI_EMAIL`, `NAUKRI_PASSWORD` | none | Optional. The login step tries Naukri's login form with them once before it asks you. |
-| `MAX_APPLICATIONS_PER_RUN` | 20 | A run stops after this many applications. |
-| `MAX_APPLICATIONS_PER_COMPANY` | 2 | At most this many applications go to one company, across all runs. |
-| `NAUKRI_MAX_APPLICATIONS_PER_DAY` | 50 | At most this many applications go out in one day, India time, across all runs. Naukri's own limit is 50. |
-| `DRY_RUN` | false | `true` applies to nothing. `.env.example` sets it to `true` for your first runs, so keep the line. |
+| `INDEED_DOMAIN` | `in.indeed.com` | The Indeed site of your account. The `INDEED_*` lines are read today and used when Indeed arrives. |
+| `INDEED_KEYWORDS`, `INDEED_LOCATIONS`, `INDEED_JOB_AGE_DAYS` | the `NAUKRI_*` lines | Indeed's own search. Each line left empty takes its `NAUKRI_*` twin. Indeed offers 1, 3, 7, and 14 days; other values round up to the next. |
+| `INDEED_MAX_PAGES` | 3 | Result pages read for each keyword and place on Indeed. |
+| `INDEED_EXCLUDE_TITLE_KEYWORDS`, `INDEED_REQUIRE_TITLE_KEYWORDS`, `INDEED_EXCLUDE_COMPANIES` | the `NAUKRI_*` lines | As on Naukri. Each line left empty takes its `NAUKRI_*` twin. |
+| `INDEED_LIST_COMPANY_SITE_JOBS` | true | Search without Indeed's Easily-apply filter, so jobs that apply on the company's own site are listed on the Skipped page. |
+| `INDEED_DRY_RUN` | true | Indeed stays in dry run until this is `false`, whatever `DRY_RUN` says. Indeed is dry when either line says so. |
+| `INDEED_MAX_APPLICATIONS_PER_RUN` | 10 | An Indeed run stops after this many applications. |
+| `INDEED_MAX_APPLICATIONS_PER_DAY` | 25 | At most this many Indeed applications go out in one day, India time. Indeed's own limit is unknown, so this starts low. |
+| `INDEED_MIN_DELAY_MS`, `INDEED_MAX_DELAY_MS` | 8000, 20000 | The random pause between two Indeed jobs, in milliseconds. |
+| `MAX_APPLICATIONS_PER_RUN` | 20 | A Naukri run stops after this many applications. |
+| `MAX_APPLICATIONS_PER_COMPANY` | 2 | At most this many applications go to one company, across all runs, counted for each site on its own. |
+| `NAUKRI_MAX_APPLICATIONS_PER_DAY` | 50 | At most this many Naukri applications go out in one day, India time, across all runs. Naukri's own limit is 50. |
+| `DRY_RUN` | false | `true` applies to nothing, on any site. `.env.example` sets it to `true` for your first runs, so keep the line. |
 | `HEADLESS` | false | Keep `false`. Naukri blocks a hidden browser. |
 | `GUESS_UNKNOWN_ANSWERS` | true | Guess a question that nothing else can answer, instead of asking you. |
 | `PAUSE_ON_UNKNOWN_QUESTION` | true | With guessing off, ask you at the terminal. With both off, the job is marked failed. |
-| `MIN_DELAY_MS`, `MAX_DELAY_MS` | 4000, 12000 | The random pause between two jobs, in milliseconds. |
+| `MIN_DELAY_MS`, `MAX_DELAY_MS` | 4000, 12000 | The random pause between two Naukri jobs, in milliseconds. |
 | `MAX_CONSECUTIVE_FAILURES` | 5 | A run stops after this many failed jobs in a row. |
 | `SYNC_AFTER_RUN` | true | A live run ends by syncing Naukri's statuses. |
 | `DATA_DIR` | `./data` | Where the tool keeps its records and the saved login. |
@@ -279,12 +288,17 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | Command | What it does |
 | --- | --- |
 | `npm run check-login` | Opens the browser so you can log in to Naukri once. The login is saved for later runs. No AI keys are needed. |
-| `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser -- indeed` opens Indeed's own saved profile the same way. No AI keys are needed. |
+| `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser:indeed` opens Indeed's own saved profile the same way. No AI keys are needed. |
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
-| `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. |
+| `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. The same as `npm run apply:naukri`. |
+| `npm run apply:naukri`, `npm run apply:indeed` | One run for one site. Indeed arrives in a later release: until then `apply:indeed` says `Indeed is not built yet.` A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. |
+| `npm run check-login:indeed` | The login check for Indeed's own saved profile, in a later release. Until then it says `Indeed is not built yet.` |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
+| `npm run spike:indeed` | Saves copies of Indeed's pages to `data/indeed/study/`, one step at a time (`-- login`, `-- search`, and so on), for the study of Indeed's pages. |
+
+Each run is for one site. Naukri and Indeed can run at the same time in two terminals, because each site has its own saved browser profile; the records, the saved answers, and the AI state are shared, so a question answered on one site is reused on the other.
 
 `npm run sync` uses the login that `npm run check-login` saved. If that login has expired, it asks you to log in in the browser window and then press Enter in the terminal. Keep `HEADLESS=false`, because Naukri refuses a hidden browser. Do not start a sync while `npm run apply` is running, because both use the same saved browser. A sync takes longer when there are many new or changed applications, because it reads the details of each one, about one second apart. At the end it prints how many applications Naukri knows about and which statuses changed since the last sync. The Dashboard section below describes the Sync button, which does the same thing.
 
@@ -461,7 +475,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `qa-log.jsonl`: each question, its answer, and where the answer came from.
   - `ai-state.json`: the state of each AI provider.
   - `runs.jsonl`: two lines for each run, one when it starts and one when it ends, with the filters and limits it used, its counts, and why it stopped.
-  - `run-state.json`: written every 30 seconds while a run is going, and removed when it ends. The dashboard uses it to show that a run is in progress.
+  - `run-state-naukri.json`, `run-state-indeed.json`: written every 30 seconds while a run of that site is going, and removed when it ends. The dashboard uses them to show that a run is in progress, and a second run of the same site refuses to start while one is there.
   - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.
   - `naukri-performance.jsonl`: one line for each sync, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
   - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, answers you flagged as wrong, and skipped jobs you marked as applied by hand.
@@ -469,4 +483,5 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `drawer-captures/`: copies the tool saves for checking: application forms with a checkbox, dropdown, or date question, and pages where it did not see how an application ended.
   - `browser-profile/`: the saved Naukri login.
   - `fixtures-raw/`: captures from `npm run spike:naukri`.
+  - `indeed/`: Indeed's own files: `browser-profile/`, its saved login, and `study/`, the captures from `npm run spike:indeed`.
 - `src/`: the code.

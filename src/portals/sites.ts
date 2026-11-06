@@ -26,7 +26,8 @@ export function siteInfo(id: PortalId): SiteInfo {
   return site;
 }
 
-const INDIA_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+/** India keeps no daylight time, so its clocks are always UTC+05:30. */
+const INDIA_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
 
 /**
  * The calendar day in India, as YYYY-MM-DD, that an ISO time falls on, whatever zone this machine is in. Naukri counts its
