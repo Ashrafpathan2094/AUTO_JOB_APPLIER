@@ -121,22 +121,26 @@ export interface QaRecord {
   rejected?: boolean;
 }
 
-/** One step in Naukri's own timeline for an application, such as 4, "Application Viewed". */
+/** One step in a site's own timeline for an application, such as Naukri's 4, "Application Viewed", or Indeed's "Interviewing". */
 export interface NaukriStatusEntry {
-  /** Naukri's status id (1 Applied, 2 Application Sent, 4 Application Viewed, 10 Resume Viewed so far), 0 when it sent none. */
+  /** Naukri's status id (1 Applied, 2 Application Sent, 4 Application Viewed, 10 Resume Viewed so far), 0 when the site sent none. */
   id: number;
-  /** The status as Naukri words it. A value not seen before is stored as it comes. */
+  /** The status as the site words it. A value not seen before is stored as it comes. */
   value: string;
-  /** When it happened, as Naukri gave it (text without a zone is Indian Standard Time). Empty when Naukri gave no date. */
+  /**
+   * When it happened, as the site gave it: Naukri's text without a zone is Indian Standard Time; an Indeed status is dated by
+   * the sync that first saw it, as ISO text. Empty when the site gave no date.
+   */
   at: string;
 }
 
 /**
- * A line of `naukri-status.jsonl`: what Naukri says about one application at one sync. A sync writes a line for an
- * application only when something changed since its newest line, so the file is a change log.
+ * A line of a site's status file (`naukri-status.jsonl`, `indeed-status.jsonl`): what the site says about one application
+ * at one sync. A sync writes a line for an application only when something changed since its newest line, so each file is a
+ * change log. The openness, match, activity, and applicant fields are Naukri's alone.
  */
-export interface NaukriStatusSnapshot {
-  portal: 'naukri';
+export interface StatusSnapshot {
+  portal: PortalId;
   jobId: string;
   /** When the sync that wrote the line ran, as ISO text. */
   syncedAt: string;
@@ -165,6 +169,9 @@ export interface NaukriStatusSnapshot {
     location?: boolean;
   };
 }
+
+/** Naukri's snapshots are status snapshots like any site's; the name stays for the code that handles Naukri's alone. */
+export type NaukriStatusSnapshot = StatusSnapshot;
 
 /**
  * A line of `naukri-performance.jsonl`, one per sync: how the profile is doing on Naukri. A part of Naukri's reply the sync

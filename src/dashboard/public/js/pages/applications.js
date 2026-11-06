@@ -58,18 +58,16 @@ const locationCell = (row) => (row.location ? el('span', { class: 'cell__text', 
 const appliedCell = (row) => el('span', { class: 'cell__text', title: exactTime(row.appliedAt), text: relativeTime(row.appliedAt) });
 
 function statusCell(row) {
-  if (row.naukri === null) {
+  if (row.status === null) {
     if (row.kind === 'unknown') return chip('Outcome unknown', { tone: 'warn', title: `Apply was clicked but no confirmation was seen, and ${siteName(row.portal)} has not been read for it.` });
     if (row.kind === 'skipped' || row.kind === 'failed') return muted(NO_VALUE);
-    // Only Naukri has statuses to read so far.
-    if (row.portal !== 'naukri') return muted(NO_VALUE, { title: `${siteName(row.portal)} statuses are not read yet.` });
-    return muted('not synced', { title: 'Naukri has not been read for this application yet. Use Sync.' });
+    return muted('not synced', { title: `${siteName(row.portal)} has not been read for this application yet. Use Sync.` });
   }
-  if (!row.naukri.status) return muted('no status yet');
-  const when = relativeTime(row.naukri.statusAt);
+  if (!row.status.text) return muted('no status yet');
+  const when = relativeTime(row.status.at);
   return el('span', { class: 'cell' }, [
-    statusChip(row.naukri.status),
-    when === NO_VALUE ? null : el('span', { class: 'cell__text muted', title: exactTime(row.naukri.statusAt), text: when }),
+    statusChip(row.status.text),
+    when === NO_VALUE ? null : el('span', { class: 'cell__text muted', title: exactTime(row.status.at), text: when }),
   ]);
 }
 
@@ -408,11 +406,11 @@ export function mount(root, ctx) {
     },
     {
       key: 'statuses',
-      label: 'Naukri status',
+      label: 'Site status',
       count: (filters) => filters.statuses.length,
       build: () => {
         const selected = state.get('applications').statuses;
-        return multiSelectContent({ label: 'Naukri status', selected, options: facetOptions(data.facets.statuses, selected), onChange: (statuses) => setFilters({ statuses }) });
+        return multiSelectContent({ label: 'Site status', selected, options: facetOptions(data.facets.statuses, selected), onChange: (statuses) => setFilters({ statuses }) });
       },
     },
     {
@@ -533,7 +531,7 @@ export function mount(root, ctx) {
     if (!sameKinds(filters.kinds)) add(`Kind: ${filters.kinds.map((kind) => KIND_LABELS[kind]).join(', ')}`, () => setFilters({ kinds: [...DEFAULT_KINDS] }));
     const each = (field, values, labelOf, prefix) => values.forEach((value) => add(`${prefix}: ${labelOf(value)}`, () => setFilters({ [field]: values.filter((other) => other !== value) })));
     each('stages', filters.stages, stageLabel, 'Stage');
-    each('statuses', filters.statuses, (value) => value, 'Naukri status');
+    each('statuses', filters.statuses, (value) => value, 'Site status');
     each('companies', filters.companies, (value) => value, 'Company');
     each('runs', filters.runs, (value) => value, 'Run');
     each('sources', filters.sources, (value) => SOURCES.find((source) => source.value === value)?.label ?? value, 'Answer source');

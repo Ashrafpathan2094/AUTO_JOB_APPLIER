@@ -137,7 +137,7 @@ function attentionBody(items, actions) {
   );
 }
 
-const ACTIVITY_ICONS = { application: ['check', 'ok'], naukri_status: ['visibility', 'info'], run: ['runs', null] };
+const ACTIVITY_ICONS = { application: ['check', 'ok'], site_status: ['visibility', 'info'], run: ['runs', null] };
 
 function activityBody(items) {
   if (items.length === 0) return el('div', { class: 'attention__none' }, el('span', { text: 'Nothing has happened yet.' }));

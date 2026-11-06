@@ -6,16 +6,16 @@ import {
   type Annotation,
   type ApplicationRecord,
   type ApplicationStatus,
-  type NaukriStatusSnapshot,
   type PerformanceSnapshot,
   type PortalId,
   type QaRecord,
   type RunEvent,
+  type StatusSnapshot,
 } from '../core/types';
 import { runStatePath } from '../runner/heartbeat';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
-import type { NaukriStatusStore } from '../storage/naukri-status-store';
+import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
@@ -79,10 +79,12 @@ function isStatusEntry(value: unknown): boolean {
   return isObject(value) && typeof value.value === 'string' && typeof value.at === 'string' && isOptional(value.id, isFiniteNumber);
 }
 
-// One line of the status change log. The stage rules read every status text, so each entry must carry one.
-export function isNaukriStatusSnapshot(value: unknown): value is NaukriStatusSnapshot {
+// One line of a site's status change log. The stage rules read every status text, so each entry must carry one. A line
+// with no site is read as Naukri's (see readStatuses).
+export function isStatusSnapshot(value: unknown): value is StatusSnapshot {
   return (
     isObject(value) &&
+    isOptional(value.portal, (portal) => typeof portal === 'string' && portal !== '') &&
     typeof value.jobId === 'string' &&
     value.jobId !== '' &&
     isDateString(value.syncedAt) &&
@@ -204,7 +206,7 @@ export function isRunState(value: unknown): value is RunState {
   return isObject(value) && typeof value.runId === 'string' && value.runId !== '' && isDateString(value.at);
 }
 
-type RecordKind = 'application' | 'qa' | 'naukri status' | 'performance' | 'run' | 'annotation';
+type RecordKind = 'application' | 'qa' | 'status' | 'performance' | 'run' | 'annotation';
 
 // Warns with the kind and the count only. The dropped records' own text must never reach the log.
 function reportSkipped(logger: Logger | undefined, kind: RecordKind, skipped: number): void {
@@ -232,8 +234,13 @@ export function readQa(store: Pick<QaStore, 'readAll'>, logger?: Logger): Promis
   return readGuarded(() => store.readAll(), isQaRecord, 'qa', logger);
 }
 
-export function readStatuses(store: Pick<NaukriStatusStore, 'readAll'>, logger?: Logger): Promise<NaukriStatusSnapshot[]> {
-  return readGuarded(() => store.readAll(), isNaukriStatusSnapshot, 'naukri status', logger);
+/** Every site's status lines. A line with no site comes from before the sites were named, when only Naukri's sync wrote any. */
+export async function readStatuses(store: Pick<StatusStore, 'readAll'>, logger?: Logger): Promise<StatusSnapshot[]> {
+  const snapshots = await readGuarded(() => store.readAll(), isStatusSnapshot, 'status', logger);
+  return snapshots.map((snapshot) => {
+    const site: unknown = snapshot.portal;
+    return typeof site === 'string' && site !== '' ? snapshot : { ...snapshot, portal: 'naukri' };
+  });
 }
 
 export function readPerformance(store: Pick<PerformanceStore, 'readAll'>, logger?: Logger): Promise<PerformanceSnapshot[]> {
@@ -272,6 +279,7 @@ export const DATA_FILES = [
   'applications.jsonl',
   'qa-log.jsonl',
   'naukri-status.jsonl',
+  'indeed-status.jsonl',
   'naukri-performance.jsonl',
   'runs.jsonl',
   'annotations.jsonl',

@@ -16,7 +16,7 @@ import { SyncRunner } from '../dashboard/sync-runner';
 import { browserProfileDir, SITES } from '../portals/sites';
 import { AnnotationStore } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
-import { NaukriStatusStore } from '../storage/naukri-status-store';
+import { StatusStore, statusFileName } from '../storage/naukri-status-store';
 import { PerformanceStore } from '../storage/performance-store';
 import { QaStore } from '../storage/qa-store';
 import { RunStore } from '../storage/run-store';
@@ -119,7 +119,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
   return {
     applications: new ApplicationStore(join(dataDir, 'applications.jsonl'), log),
     qaStore: new QaStore(join(dataDir, 'qa-log.jsonl'), log),
-    statuses: new NaukriStatusStore(join(dataDir, 'naukri-status.jsonl'), log),
+    statuses: siteStatusReader(dataDir, log),
     performance: new PerformanceStore(join(dataDir, 'naukri-performance.jsonl'), log),
     runs: new RunStore(join(dataDir, 'runs.jsonl'), log),
     annotations: new AnnotationStore(join(dataDir, 'annotations.jsonl'), log),
@@ -172,4 +172,10 @@ export async function run(_context: CommandContext): Promise<void> {
   await new Promise<void>((resolve) => {
     process.once('SIGINT', () => server.close(() => resolve()));
   });
+}
+
+/** Every site's status file read as one list, in the order of the site list. A file that is not there reads as empty. */
+function siteStatusReader(dataDir: string, log: Logger): Pick<StatusStore, 'readAll'> {
+  const stores = SITES.map((site) => new StatusStore(join(dataDir, statusFileName(site.id)), log));
+  return { readAll: async () => (await Promise.all(stores.map((store) => store.readAll()))).flat() };
 }

@@ -3,6 +3,7 @@
 
 import { el, icon } from '../dom.js';
 import { exactTime, formatDateTime, keywordForm, NO_VALUE, number, parseTime, percent, plural, relativeTime } from '../format.js';
+import { siteName } from '../sites.js';
 import { chip, matchBar, sourceChip, stageChip, statusChip } from './chip.js';
 
 const muted = (text) => el('span', { class: 'muted', text });
@@ -24,7 +25,7 @@ const MATCH_TONES = { COMPLETE: 'ok', HIGH: 'ok', MEDIUM: 'warn', LOW: 'danger' 
 function kindNote(row) {
   const reason = row.reason ? el('code', { text: row.reason }) : null;
   if (row.kind === 'unknown') {
-    return el('div', { class: 'callout' }, ['Apply was clicked but no confirmation was seen. Check the application on Naukri.', reason ? [' Reason: ', reason] : null]);
+    return el('div', { class: 'callout' }, [`Apply was clicked but no confirmation was seen. Check the application on ${siteName(row.portal)}.`, reason ? [' Reason: ', reason] : null]);
   }
   if (row.kind === 'failed') return el('div', { class: 'callout' }, ['The tool could not finish this application.', reason ? [' Reason: ', reason] : null]);
   if (row.kind === 'skipped') return el('p', { class: 'hint' }, ['Skipped by the tool.', reason ? [' Reason: ', reason] : null]);
@@ -34,25 +35,25 @@ function kindNote(row) {
 
 function factsList(detail) {
   const { row, naukri, job } = detail;
-  const status = row.naukri?.status
-    ? [statusChip(row.naukri.status), ' ', muted(relativeTime(row.naukri.statusAt))]
-    : muted(row.naukri ? 'No status yet' : 'Not synced');
+  const status = row.status?.text
+    ? [statusChip(row.status.text), ' ', muted(relativeTime(row.status.at))]
+    : muted(row.status ? 'No status yet' : 'Not synced');
   const hasScore = naukri?.arsScore !== null && naukri?.arsScore !== undefined;
   const rating = naukri?.matchScore ? chip(naukri.matchScore, { tone: MATCH_TONES[naukri.matchScore] ?? 'neutral', title: 'Naukri\u2019s rating of the match' }) : null;
   const count = (value) => (value === null || value === undefined ? muted(NO_VALUE) : number(value));
   const applicants = naukri?.totalApplicants;
   // A skipped or failed job was never applied to: its time is when the tool skipped it or tried.
   const whenLabel = row.kind === 'skipped' ? 'Skipped' : row.kind === 'failed' ? 'Tried' : 'Applied';
-  // Only Naukri has statuses, match scores, and applicant counts; another site's rows do not show the facts it cannot have.
+  // Every site with a sync has statuses; only Naukri has match scores and applicant counts, so other rows leave those out.
   const naukriFacts = row.portal === 'naukri'
     ? [
-        fact('Naukri status', status),
         fact('Match score', hasScore ? el('span', { class: 'cell' }, [matchBar(naukri.arsScore), rating]) : muted(NO_VALUE)),
         fact('Applicants', applicants === null || applicants === undefined ? muted(NO_VALUE) : plural(applicants, 'applicant')),
       ]
     : [];
   return el('dl', { class: 'facts' }, [
     fact(whenLabel, el('span', { title: exactTime(row.appliedAt) }, [formatDateTime(row.appliedAt), ' ', muted(`(${relativeTime(row.appliedAt)})`)])),
+    fact(`${siteName(row.portal)} status`, status),
     naukriFacts,
     fact('Stage', stageChip(row.stage, { manual: row.annotation?.stage != null })),
     fact('Run', row.runId ? el('span', { class: 'mono', text: row.runId }) : muted('Not from a run')),
@@ -156,12 +157,12 @@ export function qaSection(detail, { onFlag }) {
 }
 
 const FURTHEST = [
-  [/reject|not shortlisted|declined/i, 'close', 'danger'],
-  [/interview|shortlist|contact/i, 'star', 'ok'],
+  [/reject|not shortlisted|not selected|declined/i, 'close', 'danger'],
+  [/\boffer\b|\bhired\b|interview|shortlist|contact/i, 'star', 'ok'],
   [/viewed/i, 'visibility', 'info'],
 ];
 
-function naukriIcon(labels) {
+function siteIcon(labels) {
   for (const [pattern, name, tone] of FURTHEST) if (labels.some((label) => pattern.test(label))) return [name, tone];
   return ['check', null];
 }
@@ -177,14 +178,15 @@ export function groupTimeline(items) {
   for (const item of items) {
     const second = Math.floor(parseTime(item.at) / 1000);
     const last = groups[groups.length - 1];
-    if (item.kind === 'naukri' && last?.kind === 'naukri' && Number.isFinite(second) && last.second === second) last.labels.unshift(item.label);
+    if (item.kind === 'site' && last?.kind === 'site' && Number.isFinite(second) && last.second === second) last.labels.unshift(item.label);
     else groups.push({ kind: item.kind, at: item.at, second, labels: [item.label], detail: item.detail });
   }
   return groups;
 }
 
-/** The Timeline tab: what the tool did and what Naukri says happened, newest first. */
+/** The Timeline tab: what the tool did and what the site says happened, newest first. */
 export function timelineSection(detail) {
+  const site = siteName(detail.row.portal);
   const groups = groupTimeline(detail.timeline);
   if (groups.length === 0) return el('p', { class: 'muted', text: 'Nothing has been recorded for this application.' });
   return el(
@@ -193,11 +195,11 @@ export function timelineSection(detail) {
     groups.map((group) => {
       const label = group.labels.join(', ');
       const base = group.kind === 'bot' ? group.labels[0].replace(/ \(dry run\)$/, '') : null;
-      const [iconName, tone] = group.kind === 'bot' ? (BOT_ICONS[base] ?? ['info', null]) : naukriIcon(group.labels);
+      const [iconName, tone] = group.kind === 'bot' ? (BOT_ICONS[base] ?? ['info', null]) : siteIcon(group.labels);
       return el('li', { class: 'timeline__item' }, [
         el('span', { class: ['timeline__icon', tone && `timeline__icon--${tone}`] }, icon(iconName)),
         el('div', { style: { minWidth: 0 } }, [
-          el('div', { class: 'timeline__label' }, [label, ' ', chip(group.kind === 'naukri' ? 'Naukri' : 'Tool', { className: 'chip--plain' })]),
+          el('div', { class: 'timeline__label' }, [label, ' ', chip(group.kind === 'site' ? site : 'Tool', { className: 'chip--plain' })]),
           group.detail ? el('div', { class: 'timeline__detail', text: group.detail }) : null,
         ]),
         el('span', { class: 'timeline__time', title: exactTime(group.at), text: formatDateTime(group.at) || NO_VALUE }),

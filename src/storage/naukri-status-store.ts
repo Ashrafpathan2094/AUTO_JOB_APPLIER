@@ -1,6 +1,6 @@
 import { isRecord } from '../core/json-fields';
 import type { Logger } from '../core/logger';
-import type { NaukriStatusEntry, NaukriStatusSnapshot } from '../core/types';
+import type { NaukriStatusEntry, PortalId, StatusSnapshot as NaukriStatusSnapshot } from '../core/types';
 import { appendJsonl, readJsonl } from './jsonl';
 
 const statusesKey = (statuses: NaukriStatusEntry[]): string => JSON.stringify(statuses.map((s) => [s.id, s.value, s.at]));
@@ -52,8 +52,8 @@ function newestByJob(snapshots: NaukriStatusSnapshot[]): Map<string, NaukriStatu
   return newest;
 }
 
-/** What Naukri says about each application (`naukri-status.jsonl`), as a log of changes. */
-export class NaukriStatusStore {
+/** What a site says about each application (`naukri-status.jsonl`, `indeed-status.jsonl`), as a log of changes, one store per file. */
+export class StatusStore {
   constructor(
     private readonly path: string,
     private readonly log?: Logger,
@@ -89,4 +89,12 @@ export class NaukriStatusStore {
     if (report && valid.length < all.length) this.log?.warn(`skipping ${all.length - valid.length} unusable snapshots in ${this.path}`);
     return valid;
   }
+}
+
+/** The name the Naukri code has always used for the store of its own file. */
+export { StatusStore as NaukriStatusStore };
+
+/** The file a site's statuses are kept in, in the data folder: `naukri-status.jsonl`, `indeed-status.jsonl`. */
+export function statusFileName(site: PortalId): string {
+  return `${site}-status.jsonl`;
 }

@@ -6,7 +6,7 @@ import type { Logger } from '../core/logger';
 import type { PortalId } from '../core/types';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
-import type { NaukriStatusStore } from '../storage/naukri-status-store';
+import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
@@ -55,7 +55,8 @@ export interface DashboardSettings {
 export interface DashboardDeps {
   applications: Pick<ApplicationStore, 'readAll'>;
   qaStore: Pick<QaStore, 'readAll'>;
-  statuses: Pick<NaukriStatusStore, 'readAll'>;
+  /** Every site's status file, read as one list. */
+  statuses: Pick<StatusStore, 'readAll'>;
   performance: Pick<PerformanceStore, 'readAll'>;
   runs: Pick<RunStore, 'readAll'>;
   /** The owner's notes. The dashboard reads them and, on a POST, appends a line. */

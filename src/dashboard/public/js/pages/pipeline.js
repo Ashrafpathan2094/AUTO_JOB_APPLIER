@@ -168,8 +168,9 @@ export function mount(root, ctx) {
     });
 
     const naukri = row.naukri;
-    const since = naukri?.statusAt ? MIDDLE_DOT + relativeTime(naukri.statusAt) : '';
-    const status = naukri?.status ? naukri.status + since : naukri ? 'No status yet' : 'Not synced';
+    const site = row.status;
+    const since = site?.at ? MIDDLE_DOT + relativeTime(site.at) : '';
+    const status = site?.text ? site.text + since : site ? 'No status yet' : 'Not synced';
     const where = row.company ? ' at ' + row.company : '';
     return el(
       'li',
@@ -191,7 +192,7 @@ export function mount(root, ctx) {
           el('span', { title: exactTime(row.appliedAt), text: appliedText(row.appliedAt) }),
           naukri?.arsScore === null || naukri?.arsScore === undefined ? null : matchBar(naukri.arsScore),
         ]),
-        el('div', { class: 'kanban__status', title: naukri?.statusAt ? naukri.status + ', ' + exactTime(naukri.statusAt) : status, text: status }),
+        el('div', { class: 'kanban__status', title: site?.at ? site.text + ', ' + exactTime(site.at) : status, text: status }),
         row.stage === 'unknown'
           ? chip('Outcome unknown', { tone: 'warn', title: 'Apply was clicked but no confirmation was seen. Check the application on Naukri.' })
           : null,

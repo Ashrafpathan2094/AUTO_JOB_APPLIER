@@ -77,7 +77,7 @@ async function loadDataset(deps: DashboardDeps): Promise<{ dataset: Dataset; dat
 /** The query's filter, with the companies and Naukri statuses it asks for read against the names the rows have. */
 function filterOf(query: ApplicationsQuery, dataset: Dataset): RowFilter {
   const companies = new Set(dataset.rows.map((row) => row.company.trim().toLowerCase()));
-  const statuses = new Set(dataset.rows.flatMap((row) => (row.naukri?.status ? [row.naukri.status.trim().toLowerCase()] : [])));
+  const statuses = new Set(dataset.rows.flatMap((row) => (row.status?.text ? [row.status.text.trim().toLowerCase()] : [])));
   return {
     ...query.filter,
     companies: resolveNames(query.companyValues, companies),
@@ -245,8 +245,8 @@ const CSV_HEADER = [
   'applied_at',
   'kind',
   'stage',
-  'naukri_status',
-  'naukri_status_at',
+  'status',
+  'status_at',
   'match',
   'questions',
   'answer_sources',
@@ -271,8 +271,8 @@ function csvRow(row: Row): CsvCell[] {
     row.appliedAt,
     row.kind,
     row.stage,
-    row.naukri?.status,
-    row.naukri?.statusAt,
+    row.status?.text,
+    row.status?.at,
     row.naukri?.arsScore,
     row.questionsAsked,
     sources.join('; '),

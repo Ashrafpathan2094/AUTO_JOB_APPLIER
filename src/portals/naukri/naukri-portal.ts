@@ -4,7 +4,7 @@ import type { Config } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
 import { ApplicationStore } from '../../storage/application-store';
-import { NaukriStatusStore } from '../../storage/naukri-status-store';
+import { NaukriStatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { PerformanceStore } from '../../storage/performance-store';
 import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal, type SyncSummary } from '../portal';
 import { browserProfileDir } from '../sites';
@@ -41,7 +41,7 @@ export function naukriPaths(dataDir: string): { userDataDir: string; screenshotD
 /** The stores a status sync reads and writes, as files in the data folder. The portal and the sync command use the same ones. */
 export function naukriSyncStores(dataDir: string, log: Logger): Pick<SyncDeps, 'statuses' | 'performance' | 'applications'> {
   return {
-    statuses: new NaukriStatusStore(join(dataDir, 'naukri-status.jsonl'), log),
+    statuses: new NaukriStatusStore(join(dataDir, statusFileName('naukri')), log),
     performance: new PerformanceStore(join(dataDir, 'naukri-performance.jsonl'), log),
     applications: new ApplicationStore(join(dataDir, 'applications.jsonl'), log),
   };
