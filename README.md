@@ -166,6 +166,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | `Invalid profile:` and a list | Each line names a field in `profile/profile.yaml`. Fix it and run the command again. |
 | "Access Denied" | Naukri refused a hidden browser. Set `HEADLESS=false`. |
 | `Chromium distribution 'chrome' is not found` | Google Chrome is not installed. Install it from google.com/chrome, or run `npx playwright install chrome`. |
+| Google says `This browser or app may not be secure` | Google does not let you sign in to a Google account in a browser a program drives, and the tool does not hide that from it. The tool never needs a Google login: log in to Naukri with your email and password or a one-time code, not with "Continue with Google". |
 | `Log in to Naukri in the browser window.` during a run | The saved login ended. Log in in that window and press Enter in the terminal. |
 | `Naukri is showing a captcha. Solve it in the browser window.` | Solve it in the window, then press Enter in the terminal. |
 | Warnings about an AI rate limit | Normal on free plans. The tool rests that service and asks the next one in `AI_PROVIDERS`. A second service helps. |

@@ -7,6 +7,9 @@ import type { BrowserContextOptions, LaunchOptions } from 'playwright';
 export const BROWSER_LAUNCH_OPTIONS = {
   channel: 'chrome',
   args: ['--start-maximized'],
+  // Playwright turns Chrome's sandbox off unless told otherwise, and Chrome then draws a warning bar across the top of every
+  // window ("unsupported command-line flag: --no-sandbox"). With the sandbox on, the window looks like any other Chrome.
+  chromiumSandbox: true,
 } satisfies LaunchOptions;
 
 /**
