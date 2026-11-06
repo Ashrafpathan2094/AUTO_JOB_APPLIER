@@ -56,6 +56,8 @@ export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
   switch (result.end) {
     case 'submitted':
       return { status: 'applied', qa, job, submitAttempted: true };
+    case 'already_applied':
+      return { status: 'skipped', reason: 'already_applied', ...base };
     case 'dry_run':
       return { status: 'skipped', reason: DRY_RUN_REASON, ...base };
     case 'skip_job':
@@ -83,6 +85,29 @@ export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
     }
     case 'timeout':
       return { status: 'failed', reason: 'no_outcome', ...base };
+  }
+}
+
+/**
+ * The last word on an application whose end the form did not show, or that Indeed's message said was refused: the job page
+ * is loaded again and read. A job applied to reads "Applied" there (hypothesis 2026-11-06), so that state means the
+ * application went through. Any failure to load or read the page is a no.
+ */
+export async function confirmAppliedAfterReload(
+  page: Page,
+  job: JobRef,
+  options: Pick<ApplyOptions, 'domain' | 'log' | 'navigationTimeoutMs'>,
+): Promise<boolean> {
+  try {
+    await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS });
+    await page.locator(JOB_PAGE_MARKERS).filter({ visible: true }).first().waitFor({ timeout: MARKER_WAIT_MS }).catch(() => {});
+    const applied = (await detectJobPageState(page, options.domain)) === 'already_applied';
+    if (applied) options.log?.info(`indeed: job ${job.id} shows as applied after a reload`);
+    else options.log?.debug(`indeed: job ${job.id} does not show as applied after a reload`);
+    return applied;
+  } catch (err) {
+    options.log?.debug(`indeed: could not load job ${job.id} again to confirm the outcome (${describeFailure(err)})`);
+    return false;
   }
 }
 
@@ -147,12 +172,23 @@ export async function applyToJob(page: Page, context: BrowserContext, job: JobRe
       afterContinueMs: options.afterContinueMs,
     });
     submitPressed = result.submitPressed;
-    const outcome = outcomeFromForm(result, job);
-    if (outcome.status === 'failed') {
-      // The page still shows how the application ended: it is saved before the tab is closed.
-      if (outcome.reason === 'no_outcome') await captureStep(formPage, await readFormStep(formPage), { ...options, job }, 0, 'end');
-      outcome.screenshot = await captureScreenshot(formPage, options.screenshotDir, shotName);
+    let outcome = outcomeFromForm(result, job);
+    if (outcome.status !== 'failed') return outcome;
+
+    const refused = result.end === 'refused';
+    // A session can end after Submit, so it is checked again before a failure is recorded.
+    if (await isLoginPage(formPage)) throw new SessionLostError('login', { submitAttempted: submitPressed && !refused });
+    // The page still shows how the application ended: it is saved, and photographed, before the reload below replaces it.
+    const noOutcome = outcome.reason === 'no_outcome';
+    if (noOutcome) await captureStep(formPage, await readFormStep(formPage), { ...options, job }, 0, 'end');
+    const screenshot = await captureScreenshot(formPage, options.screenshotDir, shotName);
+    // Only a form that reached Submit can have sent anything, so only then is the job page asked. A refusal is checked too:
+    // another message on the page could read the same.
+    if ((noOutcome || refused) && submitPressed && (await confirmAppliedAfterReload(page, job, options))) {
+      outcome = { status: 'applied', qa: outcome.qa, submitAttempted: true, job };
+      return outcome;
     }
+    outcome.screenshot = screenshot;
     return outcome;
   } catch (err) {
     if (err instanceof SessionLostError || err instanceof FatalPortalError) {

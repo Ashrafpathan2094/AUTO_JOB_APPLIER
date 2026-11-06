@@ -10,12 +10,14 @@ import type { Answer, JobRef, Question, QuestionAnswerer } from '../../core/type
 import type { QaPair } from '../portal';
 import { fillField, pressContinue, pressSubmit, profileValueFor, stepSignature } from './form-fill';
 import { describeStep, questionOf, readFormStep, type FormField, type FormStep } from './form-read';
-import { isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
+import { isApplySuccessVisible, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
 import { passCheck, type CheckCounter } from './session';
 
 export type FormEnd =
   | 'submitted'
+  /** The form showed its confirmation before anything was submitted: the job was applied to already. */
+  | 'already_applied'
   | 'dry_run'
   | 'skip_job'
   | 'stop_run'
@@ -272,7 +274,15 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
     options.log?.info(`indeed: step ${n}, ${describeStep(step)}`);
     const signature = stepSignature(step);
 
-    if (step.kind === 'confirmation') return result('submitted');
+    // The confirmation is read from the step's kind, or from the page's title and headings too, so a confirmation at an
+    // address the rules do not know still counts. Before Submit it can only be an earlier application, and the page must
+    // then hold no field, so a question that mentions applying cannot end the job. Before Submit it is that earlier one.
+    const saysApplied = (submitPressed || step.fields.length === 0) && (await isApplySuccessVisible(page));
+    if (step.kind === 'confirmation' || saysApplied) {
+      if (submitPressed) return result('submitted');
+      options.log?.info(`indeed: the form of job ${options.job.id} says it was applied to already`);
+      return result('already_applied');
+    }
 
     if (signature === previousSignature) {
       // Continue, or Submit, did not move on.

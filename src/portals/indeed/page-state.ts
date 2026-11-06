@@ -82,6 +82,22 @@ export async function isCheckPage(page: Page): Promise<boolean> {
   return TEXT.checkTitle.test(await page.title().catch(() => ''));
 }
 
+/**
+ * True when the page says an application is in: its address path, its title, or a visible main heading (hypotheses
+ * 2026-11-06; the confirmation was not seen). A page that cannot be read counts as not saying so.
+ */
+export async function isApplySuccessVisible(page: Page): Promise<boolean> {
+  const path = parts(page.url())?.pathname ?? '';
+  if (TEXT.confirmationPath.test(path)) return true;
+  if (TEXT.submitted.test(await page.title().catch(() => ''))) return true;
+  const headings = await page
+    .locator('h1, h2')
+    .filter({ visible: true })
+    .allInnerTexts()
+    .catch(() => [] as string[]);
+  return headings.some((heading) => TEXT.submitted.test(heading));
+}
+
 /** The text of the first visible match, trimmed, or '' when there is none or it cannot be read in time. */
 async function labelOf(page: Page, selector: string): Promise<string> {
   return (await firstVisible(page.locator(selector)).innerText({ timeout: LABEL_TIMEOUT_MS }).catch(() => '')).trim();

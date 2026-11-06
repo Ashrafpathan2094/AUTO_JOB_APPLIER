@@ -97,8 +97,10 @@ export const TEXT = {
   loginTitle: /sign in \| indeed accounts/i,
   /** A sign-in page by its path (hypothesis). */
   loginPath: /\/account\/(login|signin)|\/auth\b/i,
-  /** The confirmation after Submit, on the title, a heading, or the path (hypothesis). */
+  /** The confirmation after Submit, on the title or a heading (hypothesis). */
   submitted: /application (has been |was )?(submitted|sent)|you('ve| have) applied|applied to this job/i,
+  /** The confirmation by its address path (hypothesis). */
+  confirmationPath: /post-?apply|confirmation|success/i,
   /** An alert after Submit that says the application was not taken (hypothesis). */
   refusal: /no longer (accepting|available)|already applied|cannot be submitted|could not submit|limit/i,
   /** A label that marks its field required, or optional, in words. */
@@ -117,7 +119,7 @@ export type StepKind = 'phone' | 'contact' | 'resume' | 'experience' | 'question
  */
 export const STEP_RULES: ReadonlyArray<{ kind: Exclude<StepKind, 'unknown'>; path?: RegExp; heading?: RegExp }> = [
   { kind: 'phone', path: /phone|verify/i, heading: /verify.*phone|phone (number )?verification|enter the code/i },
-  { kind: 'confirmation', path: /post-?apply|confirmation|success/i, heading: TEXT.submitted },
+  { kind: 'confirmation', path: TEXT.confirmationPath, heading: TEXT.submitted },
   { kind: 'review', path: /review/i, heading: /review your application/i },
   { kind: 'contact', path: /contact/i, heading: /contact information/i },
   { kind: 'resume', path: /resume/i, heading: /\bresume\b|\bcv\b/i },
