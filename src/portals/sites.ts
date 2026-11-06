@@ -1,0 +1,39 @@
+import type { PortalId } from '../core/types';
+
+/** One job site the tool knows: what to call it, the short label chips use, and the daily cap its settings start from. */
+export interface SiteInfo {
+  id: PortalId;
+  name: string;
+  short: string;
+  defaultDailyCap: number;
+}
+
+/** The sites, in the order the commands, settings, and dashboard list them. Wellfound joins the list when it is built. */
+export const SITES: readonly SiteInfo[] = [
+  { id: 'naukri', name: 'Naukri', short: 'N', defaultDailyCap: 50 },
+  { id: 'indeed', name: 'Indeed', short: 'In', defaultDailyCap: 25 },
+];
+
+/** True only for the ids in SITES, so a portal id the type allows but no site backs (wellfound) is not one. */
+export function isSiteId(value: string): value is PortalId {
+  return SITES.some((site) => site.id === value);
+}
+
+/** Throws for an id that is not in SITES: a programming error, not a configuration one. */
+export function siteInfo(id: PortalId): SiteInfo {
+  const site = SITES.find((candidate) => candidate.id === id);
+  if (!site) throw new Error(`Unknown site "${id}"`);
+  return site;
+}
+
+const INDIA_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/**
+ * The calendar day in India, as YYYY-MM-DD, that an ISO time falls on, whatever zone this machine is in. Naukri counts its
+ * daily limit by this day: its times are Indian Standard Time, and a rolling 24 hours would have counted the 13 applications
+ * of 2026-10-31 and refused those of 2026-11-01 well before the 50th, which it did not. Every site's daily cap counts by it.
+ */
+export function indiaDay(iso: string): string {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? iso.slice(0, 10) : new Date(ms + INDIA_OFFSET_MS).toISOString().slice(0, 10);
+}

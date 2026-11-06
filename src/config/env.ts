@@ -1,7 +1,7 @@
 import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
 import type { LogLevel } from '../core/logger';
-import type { SearchFilters } from '../core/types';
+import type { PortalId, SearchFilters } from '../core/types';
 
 export const KNOWN_PROVIDER_BASE_URLS: Readonly<Record<string, string>> = {
   groq: 'https://api.groq.com/openai/v1',
@@ -34,6 +34,22 @@ export interface Config {
     maxApplicationsPerDay: number;
     email?: string;
     password?: string;
+  };
+  /** Indeed's own lines (INDEED_*). Each search list left empty takes Naukri's, so Indeed can start with Naukri's search. */
+  indeed: {
+    domain: string;
+    filters: SearchFilters;
+    excludeTitleKeywords: string[];
+    requireTitleKeywords: string[];
+    excludeCompanies: string[];
+    /** Whether the search leaves Indeed's Easily-apply filter off, so company-site jobs are listed on the Skipped page. */
+    listCompanySiteJobs: boolean;
+    /** Indeed's own dry-run line (INDEED_DRY_RUN), on by default; the shared DRY_RUN still turns Indeed's dry run on as well. */
+    dryRun: boolean;
+    maxApplicationsPerRun: number;
+    maxApplicationsPerDay: number;
+    minDelayMs: number;
+    maxDelayMs: number;
   };
   run: {
     maxApplicationsPerRun: number;
@@ -119,13 +135,15 @@ export interface ConfigOptions {
    * lists are not read, and `ai.providers` comes back empty. Defaults to true.
    */
   requireAi?: boolean;
-  /** False for a command that does not search (check-login): NAUKRI_KEYWORDS may be missing. Defaults to true. */
+  /** False for a command that does not search (check-login): the site's keywords may be missing. Defaults to true. */
   requireKeywords?: boolean;
+  /** The site whose keywords `requireKeywords` checks. Defaults to Naukri. */
+  site?: PortalId;
 }
 
-function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean }) {
+function createEnvSchema(requirements: { aiProviders: boolean }) {
   return z.object({
-    NAUKRI_KEYWORDS: requirements.keywords ? csv.refine((v) => v.length > 0, 'must list at least one keyword') : csv,
+    NAUKRI_KEYWORDS: csv,
     NAUKRI_LOCATIONS: csv,
     NAUKRI_EXPERIENCE_YEARS: optionalInt(),
     NAUKRI_SALARY_MIN_LPA: optionalNumber(),
@@ -137,6 +155,20 @@ function createEnvSchema(requirements: { keywords: boolean; aiProviders: boolean
     NAUKRI_MAX_APPLICATIONS_PER_DAY: intOr(50),
     NAUKRI_EMAIL: optionalString(),
     NAUKRI_PASSWORD: optionalString(),
+    INDEED_DOMAIN: stringOr('in.indeed.com'),
+    INDEED_KEYWORDS: csv,
+    INDEED_LOCATIONS: csv,
+    INDEED_JOB_AGE_DAYS: optionalInt(),
+    INDEED_MAX_PAGES: intOr(3),
+    INDEED_EXCLUDE_TITLE_KEYWORDS: csv,
+    INDEED_REQUIRE_TITLE_KEYWORDS: csv,
+    INDEED_EXCLUDE_COMPANIES: csv,
+    INDEED_LIST_COMPANY_SITE_JOBS: boolOr(true),
+    INDEED_DRY_RUN: boolOr(true),
+    INDEED_MAX_APPLICATIONS_PER_RUN: intOr(10),
+    INDEED_MAX_APPLICATIONS_PER_DAY: intOr(25),
+    INDEED_MIN_DELAY_MS: intOr(8000),
+    INDEED_MAX_DELAY_MS: intOr(20000),
     MAX_APPLICATIONS_PER_RUN: intOr(20),
     MAX_APPLICATIONS_PER_COMPANY: intOr(2, 1),
     HEADLESS: boolOr(false),
@@ -204,11 +236,15 @@ export function listConfiguredProviders(env: NodeJS.ProcessEnv = process.env): A
   }));
 }
 
+/** An Indeed list left empty takes Naukri's. */
+const orNaukri = (indeed: string[], naukri: string[]): string[] => (indeed.length > 0 ? indeed : naukri);
+
 export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {}): Config {
   const requireAi = options.requireAi ?? true;
   const requireKeywords = options.requireKeywords ?? true;
+  const site = options.site ?? 'naukri';
   const problems: string[] = [];
-  const parsed = createEnvSchema({ keywords: requireKeywords, aiProviders: requireAi }).safeParse(env);
+  const parsed = createEnvSchema({ aiProviders: requireAi }).safeParse(env);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
       problems.push(`${issue.path.join('.') || '(root)'}: ${issue.message}`);
@@ -220,8 +256,18 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     ? expandProviders(env, requestedProviderNames(env.AI_PROVIDERS), problems)
     : { providers: [], missingKeyOrModel: false };
 
-  if (parsed.success && parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) {
-    problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
+  if (parsed.success) {
+    // A command that searches needs the keywords of the site it runs, after Indeed's fallback to Naukri's.
+    if (requireKeywords && site === 'naukri' && parsed.data.NAUKRI_KEYWORDS.length === 0) {
+      problems.push('NAUKRI_KEYWORDS: must list at least one keyword');
+    }
+    if (requireKeywords && site === 'indeed' && orNaukri(parsed.data.INDEED_KEYWORDS, parsed.data.NAUKRI_KEYWORDS).length === 0) {
+      problems.push('INDEED_KEYWORDS: must list at least one keyword (NAUKRI_KEYWORDS is used when it is empty)');
+    }
+    if (parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
+    if (parsed.data.INDEED_MIN_DELAY_MS > parsed.data.INDEED_MAX_DELAY_MS) {
+      problems.push('INDEED_MIN_DELAY_MS must not exceed INDEED_MAX_DELAY_MS');
+    }
   }
 
   if (!parsed.success || problems.length > 0) {
@@ -245,6 +291,25 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       maxApplicationsPerDay: e.NAUKRI_MAX_APPLICATIONS_PER_DAY,
       email: e.NAUKRI_EMAIL,
       password: e.NAUKRI_PASSWORD,
+    },
+    indeed: {
+      domain: e.INDEED_DOMAIN,
+      // Experience and salary stay unset: Indeed's search has no such filters.
+      filters: {
+        keywords: orNaukri(e.INDEED_KEYWORDS, e.NAUKRI_KEYWORDS),
+        locations: orNaukri(e.INDEED_LOCATIONS, e.NAUKRI_LOCATIONS),
+        jobAgeDays: e.INDEED_JOB_AGE_DAYS ?? e.NAUKRI_JOB_AGE_DAYS,
+        maxPages: e.INDEED_MAX_PAGES,
+      },
+      excludeTitleKeywords: orNaukri(e.INDEED_EXCLUDE_TITLE_KEYWORDS, e.NAUKRI_EXCLUDE_TITLE_KEYWORDS),
+      requireTitleKeywords: orNaukri(e.INDEED_REQUIRE_TITLE_KEYWORDS, e.NAUKRI_REQUIRE_TITLE_KEYWORDS),
+      excludeCompanies: orNaukri(e.INDEED_EXCLUDE_COMPANIES, e.NAUKRI_EXCLUDE_COMPANIES),
+      listCompanySiteJobs: e.INDEED_LIST_COMPANY_SITE_JOBS,
+      dryRun: e.INDEED_DRY_RUN,
+      maxApplicationsPerRun: e.INDEED_MAX_APPLICATIONS_PER_RUN,
+      maxApplicationsPerDay: e.INDEED_MAX_APPLICATIONS_PER_DAY,
+      minDelayMs: e.INDEED_MIN_DELAY_MS,
+      maxDelayMs: e.INDEED_MAX_DELAY_MS,
     },
     run: {
       maxApplicationsPerRun: e.MAX_APPLICATIONS_PER_RUN,
@@ -277,4 +342,53 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
 export function loadConfig(options: ConfigOptions = {}, env: NodeJS.ProcessEnv = process.env): Config {
   loadDotenv({ quiet: true });
   return parseConfig(env, options);
+}
+
+/** The settings one run reads: the site's search, its exclusions, and its own dry-run line, caps, and delays. */
+export interface SiteRunSettings {
+  site: PortalId;
+  filters: SearchFilters;
+  excludeTitleKeywords: string[];
+  requireTitleKeywords: string[];
+  excludeCompanies: string[];
+  dryRun: boolean;
+  maxApplicationsPerRun: number;
+  maxApplicationsPerDay: number;
+  minDelayMs: number;
+  maxDelayMs: number;
+}
+
+/** Naukri runs on the shared lines it always had; Indeed on its own, and dry whenever either DRY_RUN or INDEED_DRY_RUN says so. */
+export function siteRunSettings(config: Config, site: PortalId): SiteRunSettings {
+  if (site === 'naukri') {
+    const { naukri, run } = config;
+    return {
+      site,
+      filters: naukri.filters,
+      excludeTitleKeywords: naukri.excludeTitleKeywords,
+      requireTitleKeywords: naukri.requireTitleKeywords,
+      excludeCompanies: naukri.excludeCompanies,
+      dryRun: run.dryRun,
+      maxApplicationsPerRun: run.maxApplicationsPerRun,
+      maxApplicationsPerDay: naukri.maxApplicationsPerDay,
+      minDelayMs: run.minDelayMs,
+      maxDelayMs: run.maxDelayMs,
+    };
+  }
+  if (site === 'indeed') {
+    const { indeed } = config;
+    return {
+      site,
+      filters: indeed.filters,
+      excludeTitleKeywords: indeed.excludeTitleKeywords,
+      requireTitleKeywords: indeed.requireTitleKeywords,
+      excludeCompanies: indeed.excludeCompanies,
+      dryRun: config.run.dryRun || indeed.dryRun,
+      maxApplicationsPerRun: indeed.maxApplicationsPerRun,
+      maxApplicationsPerDay: indeed.maxApplicationsPerDay,
+      minDelayMs: indeed.minDelayMs,
+      maxDelayMs: indeed.maxDelayMs,
+    };
+  }
+  throw new Error(`${site} has no run settings yet`);
 }
