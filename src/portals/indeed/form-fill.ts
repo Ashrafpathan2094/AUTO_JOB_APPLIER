@@ -38,13 +38,49 @@ function numberText(text: string): string {
   return match[0];
 }
 
-/** A date input takes ISO text: an answer in DD/MM/YYYY (or DD-MM-YYYY) is reformatted, ISO text is kept, anything else is refused. */
-function isoDate(text: string): string {
+interface DateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
+const DATE_TOKENS = /YYYY|MM|DD/g;
+/** An answer that means "now" for a start date: it is filled as today's date. */
+const NOW_WORDS = /^(immediately|immediate|asap|as soon as possible|right away|now|today)\b/i;
+
+/** The date an answer gives, read in the field's own format first, then as ISO text, then day first (the Indian order). */
+function parseDate(text: string, format: string, now: Date): DateParts | undefined {
   const trimmed = text.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const parts = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (NOW_WORDS.test(trimmed)) return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
+  const order: string[] = format.toUpperCase().match(DATE_TOKENS) ?? [];
+  const ownPattern = new RegExp(`^${format.toUpperCase().replace(/[/.-]/g, '[/.-]').replace(/YYYY/, '(\\d{4})').replace(/MM|DD/g, '(\\d{1,2})')}$`);
+  const read = (values: string[], tokens: string[]): DateParts | undefined => {
+    const parts: Record<string, number> = {};
+    tokens.forEach((token, index) => {
+      parts[token] = Number(values[index]);
+    });
+    const { YYYY: year, MM: month, DD: day } = parts;
+    if (!year || !month || !day || month > 12 || day > 31) return undefined;
+    return { year, month, day };
+  };
+  const own = order.length === 3 ? trimmed.match(ownPattern) : null;
+  if (own) return read(own.slice(1), order);
+  const iso = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) return read(iso.slice(1), ['YYYY', 'MM', 'DD']);
+  const dayFirst = trimmed.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  if (dayFirst) return read(dayFirst.slice(1), ['DD', 'MM', 'YYYY']);
+  return undefined;
+}
+
+/**
+ * The text a date field takes: the answer's date written in the field's format (YYYY-MM-DD for a native date input, else its
+ * placeholder's, such as DD/MM/YYYY). An answer that is no date (and does not mean "now") is refused before anything is typed.
+ */
+export function dateText(text: string, format: string, now: Date = new Date()): string {
+  const parts = parseDate(text, format, now);
   if (!parts) throw new Error('the answer is not a date a date field takes');
-  return `${parts[3]}-${parts[2].padStart(2, '0')}-${parts[1].padStart(2, '0')}`;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return format.toUpperCase().replace(DATE_TOKENS, (token) => (token === 'YYYY' ? String(parts.year) : token === 'MM' ? pad(parts.month) : pad(parts.day)));
 }
 
 function cssAttr(value: string): string {
@@ -108,7 +144,7 @@ export async function fillField(page: Page, field: FormField, answer: Answer): P
       return;
     }
     case 'date': {
-      await control().fill(isoDate(textAnswer(field, answer)), { timeout: ACTION_TIMEOUT_MS });
+      await control().fill(dateText(textAnswer(field, answer), field.dateFormat ?? 'YYYY-MM-DD'), { timeout: ACTION_TIMEOUT_MS });
       return;
     }
     case 'file':

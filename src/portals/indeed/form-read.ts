@@ -28,7 +28,12 @@ export interface FormField {
   prefilled: boolean;
   options?: FormOption[];
   placeholder?: string;
+  /** For a date field, the format it takes: YYYY-MM-DD for a native date input, else its placeholder's, such as DD/MM/YYYY. */
+  dateFormat?: string;
 }
+
+/** A placeholder that shows a date format, such as DD/MM/YYYY or YYYY-MM-DD. */
+const DATE_PLACEHOLDER = /^(DD|MM|YYYY)[/.-](DD|MM|YYYY)[/.-](DD|MM|YYYY)$/i;
 
 export interface FormStep {
   url: string;
@@ -217,7 +222,9 @@ async function readRawStep(page: Page): Promise<RawStep> {
           prefilled: boolean;
           options?: Array<{ text: string; selector: string }>;
           placeholder?: string;
+          dateFormat?: string;
         }> = [];
+        const datePlaceholder = new RegExp(arg.datePlaceholder.source, arg.datePlaceholder.flags);
         for (const group of groups.values()) {
           const options = group.inputs.map((input) => {
             const label = labelFor(input);
@@ -255,12 +262,23 @@ async function readRawStep(page: Page): Promise<RawStep> {
             el.hasAttribute('min') ||
             el.hasAttribute('max') ||
             /^(numeric|decimal)$/i.test(el.getAttribute('inputmode') ?? '');
+          // Its date questions are text boxes too: an id starting date-question-input, a helper text named date-question, and
+          // the placeholder DD/MM/YYYY (seen 2026-11-06). Such a box takes the date in its placeholder's format.
+          const placeholderText = (el.getAttribute('placeholder') ?? '').trim();
+          const dateLike =
+            /^date-question/i.test(el.id) || /date-question/i.test(el.getAttribute('aria-describedby') ?? '') || datePlaceholder.test(placeholderText);
           let kind: string;
+          let dateFormat: string | undefined;
           if (tag === 'select') kind = 'select';
           else if (tag === 'textarea') kind = 'textarea';
-          else if (['text', 'search', 'url', ''].includes(type)) kind = numeric ? 'number' : 'text';
-          else if (['number', 'date', 'tel', 'email', 'file'].includes(type)) kind = type;
-          else kind = 'other';
+          else if (['text', 'search', 'url', ''].includes(type)) {
+            kind = numeric ? 'number' : dateLike ? 'date' : 'text';
+            if (kind === 'date') dateFormat = datePlaceholder.test(placeholderText) ? placeholderText.toUpperCase() : 'DD/MM/YYYY';
+          } else if (['number', 'date', 'tel', 'email', 'file'].includes(type)) {
+            kind = type;
+            // A native date input takes ISO text, whatever it shows.
+            if (type === 'date') dateFormat = 'YYYY-MM-DD';
+          } else kind = 'other';
           let empty: boolean;
           let options: Array<{ text: string; selector: string }> | undefined;
           if (el instanceof HTMLSelectElement) {
@@ -287,6 +305,7 @@ async function readRawStep(page: Page): Promise<RawStep> {
             prefilled: !empty,
             options,
             placeholder: el.getAttribute('placeholder') ?? undefined,
+            dateFormat,
           });
         }
         fields.sort((a, b) => a.position - b.position);
@@ -316,6 +335,7 @@ async function readRawStep(page: Page): Promise<RawStep> {
         requiredMark: { source: TEXT.requiredMark.source, flags: TEXT.requiredMark.flags },
         optionalMark: { source: TEXT.optionalMark.source, flags: TEXT.optionalMark.flags },
         selectPlaceholder: { source: NAUKRI_TEXT.selectPlaceholder.source, flags: NAUKRI_TEXT.selectPlaceholder.flags },
+        datePlaceholder: { source: DATE_PLACEHOLDER.source, flags: DATE_PLACEHOLDER.flags },
       },
     )
     .catch(() => undefined);
@@ -333,7 +353,7 @@ function clean(text: string): string {
  * same question's on Naukri, which carries no such mark. The mark was read before it was dropped.
  */
 function withoutRequiredMark(label: string): string {
-  return label.replace(/\s*(\*|\((required|optional)\))\s*$/i, '').trim();
+  return label.replace(/\s*(\*\s*required|\*|\((required|optional)\))\s*$/i, '').trim();
 }
 
 const FIELD_KINDS: ReadonlySet<string> = new Set<FieldKind>(['radio', 'checkbox', 'select', 'text', 'textarea', 'number', 'date', 'tel', 'email', 'file', 'other']);
@@ -374,6 +394,7 @@ export async function readFormStep(page: Page): Promise<FormStep> {
     prefilled: field.prefilled,
     ...(field.options ? { options: field.options.map((option) => ({ text: clean(option.text), selector: option.selector })) } : {}),
     ...(field.placeholder ? { placeholder: clean(field.placeholder) } : {}),
+    ...(field.dateFormat ? { dateFormat: field.dateFormat } : {}),
   }));
   return { url, path, headings, kind: classifyStep(path, headings, buttons), fields, buttons, alerts };
 }
@@ -406,7 +427,7 @@ export function questionOf(field: FormField): Question {
     type,
     options,
     required: field.required,
-    ...(type === 'date' ? { dateFormat: BEHAVIOUR.dateInputFormat } : {}),
+    ...(type === 'date' ? { dateFormat: field.dateFormat ?? BEHAVIOUR.dateInputFormat } : {}),
   };
 }
 

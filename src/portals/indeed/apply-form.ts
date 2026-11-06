@@ -289,7 +289,9 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
       reasked.add(field.selector);
       rejectPair(field.selector);
       options.log?.warn(`indeed: Indeed did not take the answer to "${shortText(field.label)}", answering it once more`);
-      const outcome = await answerField({ ...field, prefilled: false, empty: true });
+      // A field Indeed refuses is one it needs, whatever its marks said: seen 2026-11-06, a question labelled
+      // "... *required" with no required attribute was left empty as optional, and refused. So it is answered as required.
+      const outcome = await answerField({ ...field, prefilled: false, empty: true, required: true });
       if (outcome) return outcome;
     }
     return undefined;

@@ -120,7 +120,8 @@ export const TEXT = {
   /** An alert after Submit that says the application was not taken (hypothesis). */
   refusal: /no longer (accepting|available)|already applied|cannot be submitted|could not submit|limit/i,
   /** A label that marks its field required, or optional, in words. */
-  requiredMark: /\(required\)|\*\s*$/i,
+  /** A label marked required: "(required)", a trailing asterisk, or "*required" (seen 2026-11-06 in an employer's own question). */
+  requiredMark: /\(required\)|\*\s*required\s*$|\*\s*$/i,
   optionalMark: /\(optional\)/i,
   /** The status words of My jobs, from Indeed's help pages, plus the plain ones. */
   statusWords: /application viewed|not selected|interviewing|offer received|hired|applied|submitted|draft/i,
