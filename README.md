@@ -2,7 +2,7 @@
 
 Applies to matching jobs on Naukri for you. It searches with the settings in `.env`, opens each matching job, and answers the application questions from your own rules, from answers saved in earlier runs, and from a free AI service that reads your resume text. It writes everything to files on your computer. A dashboard in your browser shows your applications, what Naukri reports about each one, the jobs it skipped so you can apply to them yourself, and how often recruiters find your profile.
 
-Naukri is the only job site supported so far. Indeed and Wellfound are planned.
+It applies on Naukri and on Indeed (Indeed's "Easily apply" jobs, whose form is on Indeed itself). Each site runs on its own command, and the two can run at the same time. Wellfound is planned.
 
 ## What you need
 
@@ -149,6 +149,29 @@ npm run dashboard      # in a second terminal, to watch and review
 
 After a run, look at the dashboard's Answers page for questions the tool had to guess, and add rules for them to `profile/profile.yaml`. The Skipped page lists the jobs you can apply to yourself.
 
+## Applying on Indeed
+
+Indeed works like Naukri, with its own saved login, its own settings (the `INDEED_*` lines, which fall back to their `NAUKRI_*` twins), and its own limits. It applies only to "Easily apply" jobs, whose application form is on Indeed. It uses the resume on your Indeed profile and uploads nothing, so add a resume there first.
+
+1. Log in once. Run `npm run browser:indeed`: Chrome opens on Indeed's own saved profile, with nothing driving it, so any sign-in works, Google included. Sign in, then close the window. `npm run check-login:indeed` then says `Indeed session is valid.` (Logging in through plain `npm run browser` saves the login in Naukri's profile instead, where Indeed's runs do not see it.)
+2. Do a dry run. Indeed stays in dry run until `INDEED_DRY_RUN=false`, whatever `DRY_RUN` says. Run `npm run apply:indeed`. Unlike Naukri's dry run, Indeed's fills in each application form, step by step, and stops at the review step without submitting. The answers are recorded and shown on the Answers page, so later runs reuse the good ones. Check: jobs end with `(dry_run)`, and the log shows each step it read.
+3. Apply to one job for real. In `.env`, set `INDEED_DRY_RUN=false` (and `DRY_RUN=false`, which also turns Indeed's dry run on when it is `true`) and `INDEED_MAX_APPLICATIONS_PER_RUN=1`, then run `npm run apply:indeed`. Check the application on Indeed's My jobs page and on the dashboard. Then raise the limit to 5, and later to 10.
+
+What the tool does on each step of Indeed's form:
+
+| Step | What happens |
+| --- | --- |
+| Contact information | What Indeed filled in is kept. A required empty field (name, email, phone, city) is filled from `profile/profile.yaml`, never from the AI. |
+| Resume | The resume chosen on your Indeed profile is kept. With none chosen, the job is skipped as "No resume on Indeed". |
+| Relevant experience | What Indeed filled in is kept. A required empty field takes your current title and company from the resume text or the profile. |
+| Questions from the employer | Answered like Naukri's: your rules, saved answers, the AI, then a guess. A question marked optional is answered only from your rules and saved answers, and left empty otherwise. An answer Indeed marks as wrong is answered once more; a second refusal fails the job. |
+| Documents | An optional cover letter or file is left empty. A required one skips the job as "Needs a document". |
+| Phone verification | The run pauses once and asks you to verify in the window, then press Enter. |
+| Review | A dry run stops here. A live run presses Submit and waits for Indeed's confirmation. |
+| Anything else | A copy of the step is saved to `data/indeed/captures/`. If the step has nothing required, the tool presses Continue; otherwise the job fails as `unknown_step` with the step's heading. |
+
+If Indeed shows a check ("verify you are human"), the run pauses and asks you to pass it in the window, then press Enter. The tool never solves or hides from a check; a second check in the same run stops the run, so try again later.
+
 ## Updating
 
 ```
@@ -170,10 +193,16 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | `Log in to Naukri in the browser window.` during a run | The saved login ended. Log in in that window and press Enter in the terminal. |
 | `Naukri is showing a captcha. Solve it in the browser window.` | Solve it in the window, then press Enter in the terminal. |
 | Warnings about an AI rate limit | Normal on free plans. The tool rests that service and asks the next one in `AI_PROVIDERS`. A second service helps. |
-| Every job is skipped, or every questionnaire fails | Naukri may have changed its pages. See When Naukri changes its pages. |
+| Every job is skipped, or every questionnaire fails | The site may have changed its pages. See When a site changes its pages. |
 | `Port 3000 is already in use.` | Stop the other program, or set `DASHBOARD_PORT` to another number, such as 3001. |
 | An application marked "Outcome unknown" | The tool clicked Apply but saw no confirmation. Check that job on Naukri. |
 | `Stopped: Naukri daily limit of 50 reached`, or `Naukri refused 2 applications in a row` | Naukri takes 50 applications a day, the ones you make by hand included. Run again after midnight, India time. |
+| `Log in to Indeed in the browser window.` | Indeed's saved login ended, or was never made. Log in in that window and press Enter. With Google, close the run, log in with `npm run browser:indeed`, and run again. |
+| `Indeed is showing a check. Pass it in the browser window.` | Pass it in the window, then press Enter in the terminal. |
+| `Indeed showed a second check in this run.` | Indeed checks the browser too often for now. Wait a while, then run again. |
+| An Indeed job skipped as "No resume on Indeed" | Indeed had no resume chosen for the application. Add a resume to your Indeed profile. |
+| An Indeed job skipped as "Needs a document" | The employer asks for a file, such as a cover letter. The tool uploads nothing; apply by hand if you want the job. |
+| An Indeed job failed as `unknown_step: ...` | The form showed a step the tool does not know. A copy of it is in `data/indeed/captures/`. See When a site changes its pages. |
 
 ## Setting this up with an AI assistant
 
@@ -251,11 +280,11 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `NAUKRI_REQUIRE_TITLE_KEYWORDS` | none | When set, skip jobs whose title has none of these words. |
 | `NAUKRI_EXCLUDE_COMPANIES` | none | Skip jobs at companies whose name has one of these words. |
 | `NAUKRI_EMAIL`, `NAUKRI_PASSWORD` | none | Optional. The login step tries Naukri's login form with them once before it asks you. |
-| `INDEED_DOMAIN` | `in.indeed.com` | The Indeed site of your account. The `INDEED_*` lines are read today and used when Indeed arrives. |
+| `INDEED_DOMAIN` | `in.indeed.com` | The Indeed site of your account. |
 | `INDEED_KEYWORDS`, `INDEED_LOCATIONS`, `INDEED_JOB_AGE_DAYS` | the `NAUKRI_*` lines | Indeed's own search. Each line left empty takes its `NAUKRI_*` twin. Indeed offers 1, 3, 7, and 14 days; other values round up to the next. |
 | `INDEED_MAX_PAGES` | 3 | Result pages read for each keyword and place on Indeed. |
 | `INDEED_EXCLUDE_TITLE_KEYWORDS`, `INDEED_REQUIRE_TITLE_KEYWORDS`, `INDEED_EXCLUDE_COMPANIES` | the `NAUKRI_*` lines | As on Naukri. Each line left empty takes its `NAUKRI_*` twin. |
-| `INDEED_LIST_COMPANY_SITE_JOBS` | true | Search without Indeed's Easily-apply filter, so jobs that apply on the company's own site are listed on the Skipped page. |
+| `INDEED_LIST_COMPANY_SITE_JOBS` | true | `true` lists the Indeed jobs that apply on the company's own site on the Skipped page, once each, with their link; `false` leaves them out. Only "Easily apply" jobs are applied to either way. |
 | `INDEED_DRY_RUN` | true | Indeed stays in dry run until this is `false`, whatever `DRY_RUN` says. Indeed is dry when either line says so. |
 | `INDEED_MAX_APPLICATIONS_PER_RUN` | 10 | An Indeed run stops after this many applications. |
 | `INDEED_MAX_APPLICATIONS_PER_DAY` | 25 | At most this many Indeed applications go out in one day, India time. Indeed's own limit is unknown, so this starts low. |
@@ -291,8 +320,8 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser:indeed` opens Indeed's own saved profile the same way. No AI keys are needed. |
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. The same as `npm run apply:naukri`. |
-| `npm run apply:naukri`, `npm run apply:indeed` | One run for one site. Indeed arrives in a later release: until then `apply:indeed` says `Indeed is not built yet.` A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. |
-| `npm run check-login:indeed` | The login check for Indeed's own saved profile, in a later release. Until then it says `Indeed is not built yet.` |
+| `npm run apply:naukri`, `npm run apply:indeed` | One run for one site. A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. See Applying on Indeed. |
+| `npm run check-login:indeed` | Opens Indeed's own saved profile and checks its login, asking you to log in in the window when there is none. |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
@@ -460,9 +489,11 @@ In the Notes tab you can set the stage, a follow-up date, a star, tags, and a no
 
 If the tool gave a wrong answer, open the application, go to the Questions and answers tab, and press Wrong beside it. Press it again to take the flag off. The next time `npm run apply` starts, the tool will not reuse that answer, so it answers that question again some other way. Flagging does not change an application you already sent, and it does not change the rules in your profile. If a rule gave the wrong answer, edit the rule. When every answer to a question is flagged, the question appears on the Answers page under Needs a rule, with a suggested rule to paste into `profile/profile.yaml`.
 
-## When Naukri changes its pages
+## When a site changes its pages
 
 If runs start skipping every job or failing on the questionnaire, Naukri has probably changed its page layout. Run `npm run spike:naukri`: a browser window opens with the saved login. It shares that saved browser with the runs, so start it when no run or sync is going. Browse to the page in question and type `save <name>` to save its HTML to `data/fixtures-raw/` (or `save <name> <CSS selector>` for one part of it), `count <CSS selector>` to see how many elements match, `url` for the current address, and `quit` to finish. Compare what you saved with the selectors in `src/portals/naukri/selectors.ts` and update them. Saved pages can contain personal details, so they stay in the gitignored `data/` folder.
+
+On Indeed, every selector and text the tool looks for is in `src/portals/indeed/selectors.ts`, each marked as seen on Indeed's pages or as a guess still to be confirmed. When the form shows a step the tool cannot place, or does not move on, a copy of the step goes to `data/indeed/captures/`: an HTML file of the page and a JSON file of what the tool read from it, with email addresses and phone numbers masked. Compare them with the selectors and update those. `npm run spike:indeed` saves copies of Indeed's pages for study, one step at a time (`-- search`, `-- job <key>`, `-- form <key>`, `-- myjobs`); the `form` step walks a form only as far as it can without typing, and never submits.
 
 The sync does not read page layouts. It asks Naukri for the same information its own pages show, so it can stop working when Naukri changes how it answers. If a sync warns that it could not read a reply, set `LOG_LEVEL=debug` in `.env` and run `npm run sync` again. The log then shows the names and types of what each reply holds, never the values.
 
@@ -480,9 +511,9 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.
   - `naukri-performance.jsonl`: one line for each sync, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
   - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, answers you flagged as wrong, and skipped jobs you marked as applied by hand.
-  - `screenshots/`: screenshots of failed jobs.
+  - `screenshots/`: screenshots of failed jobs. Indeed's start with `indeed-`.
   - `drawer-captures/`: copies the tool saves for checking: application forms with a checkbox, dropdown, or date question, and pages where it did not see how an application ended.
   - `browser-profile/`: the saved Naukri login.
   - `fixtures-raw/`: captures from `npm run spike:naukri`.
-  - `indeed/`: Indeed's own files: `browser-profile/`, its saved login, and `study/`, the captures from `npm run spike:indeed`.
+  - `indeed/`: Indeed's own files: `browser-profile/`, its saved login; `captures/`, copies of form steps the tool could not place or get past; and `study/`, the captures from `npm run spike:indeed`.
 - `src/`: the code.

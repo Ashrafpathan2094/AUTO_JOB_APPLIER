@@ -1,6 +1,8 @@
 // Empty and error states. An empty state names what to do next; an error card says what failed and offers Retry.
 
 import { el, icon } from '../dom.js';
+import { sites } from '../sites.js';
+import { state } from '../state.js';
 
 /**
  * A centred message. `text` may be a string or a list of nodes and strings (so it can hold a <code> element); `actions` is a
@@ -15,12 +17,22 @@ export function emptyState({ icon: iconName = 'info', title, text, actions = [],
   ]);
 }
 
-/** The empty state for a database with nothing in it yet, shared by the overview and the applications page. */
+/**
+ * The empty state for a database with nothing in it yet, shared by the overview and the applications page. It names the run
+ * command of the site the switch shows, or of every site under All.
+ */
 export function noApplicationsYet() {
+  const chosen = state.get('site');
+  const known = sites();
+  const shown = chosen && chosen !== 'all' ? known.filter((site) => site.id === chosen) : known;
+  const commands = shown.flatMap((site, index) => [
+    index === 0 ? null : index === shown.length - 1 ? ' or ' : ', ',
+    el('code', { text: `npm run apply:${site.id}` }),
+  ]);
   return emptyState({
     icon: 'applications',
     title: 'No applications yet',
-    text: ['Run ', el('code', { text: 'npm run apply' }), ' from the project folder; this page fills in as the run goes.'],
+    text: ['Run ', ...(commands.length > 0 ? commands : [el('code', { text: 'npm run apply' })]), ' from the project folder; this page fills in as the run goes.'],
   });
 }
 
