@@ -8,7 +8,7 @@ import type { StatusStore } from '../../storage/naukri-status-store';
 import type { SyncSummary } from '../portal';
 import { readMyJobsPage, type MyJobsEntry } from './myjobs-parse';
 import { isLoginPage, SessionLostError } from './page-state';
-import { BEHAVIOUR, indeedUrls } from './selectors';
+import { BEHAVIOUR, INDEED_HOSTS, indeedUrls } from './selectors';
 import { passCheck, type CheckCounter } from './session';
 
 export interface IndeedSyncDeps {
@@ -70,6 +70,7 @@ async function captureMyJobs(page: Page, deps: IndeedSyncDeps): Promise<void> {
     const cleaned = html
       .replace(/<script[\s\S]*?<\/script>/gi, '')
       .replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '')
+      .replace(/<textarea\b[^>]*g-recaptcha-response[^>]*>[\s\S]*?<\/textarea>/gi, '')
       .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, 'candidate@example.com')
       .replace(/(?<!\d)(?:\+?91[-\s]?)?[6-9]\d{9}(?!\d)/g, '9999999999');
     await mkdir(deps.captureDir, { recursive: true });
@@ -98,6 +99,12 @@ export async function syncIndeed(page: Page, deps: IndeedSyncDeps, options: Inde
   await passCheck(page, { waitForEnter: options.waitForEnter, log: deps.log, checks: options.checks });
   if (await isLoginPage(page)) throw new SessionLostError('login');
 
+  // My jobs could send the browser elsewhere (a prompt, a new page of Indeed's): only the Applied tab itself is read.
+  if (new URL(page.url()).hostname !== INDEED_HOSTS.myJobs) {
+    deps.log.warn(`indeed: My jobs did not open (the browser is on ${new URL(page.url()).hostname}); no status was read`);
+    await captureMyJobs(page, deps);
+    return { applications: 0, recruiterActions: 0, changed: [], performance: false };
+  }
   const entries = await readAllEntries(page, settleMs, deps.log);
   if (entries.length === 0) {
     deps.log.warn('indeed: no application could be read from My jobs; if you have applied on Indeed, the page may have changed');

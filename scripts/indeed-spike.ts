@@ -37,11 +37,12 @@ function redact(text: string): string {
     .replace(/(?<!\d)(?:\+?91[-\s]?)?[6-9]\d{9}(?!\d)/g, '9999999999');
 }
 
-/** Drops script blocks and hidden inputs (which can carry tokens) from an HTML capture. */
+/** Drops script blocks, hidden inputs, and reCAPTCHA's token field (each can carry a token) from an HTML capture. */
 function stripHtml(html: string): string {
   return html
     .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '');
+    .replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '')
+    .replace(/<textarea\b[^>]*g-recaptcha-response[^>]*>[\s\S]*?<\/textarea>/gi, '');
 }
 
 function errorText(err: unknown): string {
