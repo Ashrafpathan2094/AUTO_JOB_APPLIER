@@ -1,19 +1,19 @@
 # Indeed's pages: what the study found
 
-Status: in progress. Date: 2026-11-06. Source: the captures of `npm run spike:indeed` under `data/indeed/study/` (login, search, and
-five job pages so far), read for their structure only, plus a direct read of the job data on a public results page. Each fact is
-marked **seen** (in a capture) or **not seen** (still to be studied, with the owner logged in). Nothing here is personal data.
+Status: search, the job page, and the form's resume, questions, and review steps seen; My jobs and the confirmation page still to
+be seen. Date: 2026-11-06. Source: the captures of `npm run spike:indeed` under `data/indeed/study/`, read for their structure
+only: a first round logged out (14:54 to 15:38), and a second round logged in (23:15 to 23:17), once the owner had logged in to
+Indeed's own profile. Each fact is marked **seen** (in a capture) or **not seen**. Nothing here is personal data.
 
-Domain: `in.indeed.com`. Profile: `data/indeed/browser-profile/`. The study window was logged out throughout (the owner's login had
-gone into the Naukri profile); the steps that need a login are listed at the end.
+Domain: `in.indeed.com`. Profile: `data/indeed/browser-profile/` in the main data folder.
 
 ## 1. The logged-in marker
 
 - **Seen (logged out):** the home page has a `Sign in` link in the header, the element `[data-gnav-element-name="SignIn"]`, and no
   account menu. The results page's embedded job model carries `loggedIn: false`.
-- **Not seen (logged in):** the account menu's element. Hypothesis for phase 3: `loggedIn: true` in the results model, the
-  `SignIn` gnav element gone, and an element with `data-gnav-element-name` of `AccountMenu` present. The results-model flag is
-  the one to trust, as the Naukri session check trusts its search reply.
+- **Seen (logged in):** the results model carries `loggedIn: true`; the header has no `SignIn` element and has `AccountMenu`, with
+  `Myjobs`, `Inbox`, and `Notifications` beside it. The session check trusts the results-model flag, and reads the header only
+  when the page holds no model.
 
 ## 2. The check page
 
@@ -50,6 +50,8 @@ gone into the Naukri profile); the steps that need a login are listed at the end
 - **Seen.** 15 results on page one; the next-page link is `a[data-testid="pagination-page-next"]` with `start=10`, so pages overlap
   by five and `pageNumber` counts them.
 - **Seen.** Opening page two while logged out redirected to `Sign In | Indeed Accounts`: paging needs the login. Page one is public.
+- **Seen (logged in).** Page two (`start=10`) opens, with `loggedIn: true` and 15 results (on the owner's first search, 14 of them
+  Easily-apply). Page one held 7 Easily-apply jobs and 8 company-site jobs on the same search.
 
 ## 5. The Easily-apply filter
 
@@ -68,21 +70,55 @@ gone into the Naukri profile); the steps that need a login are listed at the end
 
 ## 7. The application form (smartapply.indeed.com)
 
-- **Not seen:** every step kind, the address path and heading of each, how a question's label, type, options, and required mark
-  appear for radio, checkbox, select, text, textarea, number, and date inputs, the error marker after Continue, the review step,
-  and the confirmation page. These need the `form` and `record` steps with the owner logged in.
+- **Seen (logged out).** Apply now led to `/auth`, "Ready to take the next step?": Indeed's sign-in.
+- **Seen (logged in, three jobs).** Apply now opens the form in the same tab, at `https://smartapply.indeed.com/beta/indeedapply/form/...`.
+  Every step's first `h1` is the job's title (`#ia-JobHeader-title`), so the address says which step it is. Every step carries a
+  hidden `textarea[name="g-recaptcha-response"]`, reCAPTCHA's token, which the tool never reads or touches.
+  - `resume-selection-module/resume-selection`: the profile's resume as a radio, `input[name="resume-selection"]`, already
+    checked; an upload input for another file; Continue is `button[data-testid="continue-button"]`, with hidden twins
+    `hp-continue-button-0` to `2`.
+  - `questions-module/questions/1`: an `h1` with `data-testid="questions-heading"`, "Answer these questions from the employer".
+    Each "how many years" question is an `input type="text"` named `q_<hash>`, with the id `number-input-<React id>`, `min="0"`,
+    `max="99"`, `required`, `aria-invalid="false"`, and `aria-describedby` naming a `number-question-helper-text` and a
+    `number-question-error-text`; its label ends in an asterisk in its own element. Continue carries a hashed test id, so it is
+    found by its name. There is also Go back.
+  - `review-module`: Submit is `button[data-testid="submit-application-button"]` (`name="submit-application"`), disabled for a
+    moment after the step loads; an optional "Get email updates" checkbox; "Save and close" (Indeed keeps unfinished forms).
+  - Two of the three jobs opened straight on `review-module`: no employer questions, and the contact details and resume already
+    on file.
+  - Seen in the tool's own dry runs: Apply now first opens `/beta/indeedapply/applybyapplyablejobid`, a loading page with no
+    field and no button, which goes on to the first step by itself within a few seconds; read 1.5 seconds after the click it
+    looked like an unknown step (the first dry run failed both its jobs on it). After the answers, Indeed can show
+    `questions-module/intervention`, "It looks like you don't meet these employer requirements", with Go back, Return to job
+    search, and Apply anyway (a hashed test id): the owner's rule is to always apply anyway.
+- **Not seen:** the contact, experience, documents, and phone-verification steps; radio, checkbox, select, and date questions;
+  the error marker after a refused answer; the confirmation page after Submit.
 
 ## 8. My jobs
 
-- **Not seen:** `https://myjobs.indeed.com/applied`, its status texts, and whether an abandoned form shows as a draft.
+- **Not seen:** `https://myjobs.indeed.com/applied` and its status texts. The sync's reader is a hypothesis (a job is a link
+  carrying `jk=`, its card the block around it, the status words of Indeed's help pages); a page from which no application can
+  be read is saved, masked, to `data/indeed/captures/myjobs-<time>.html`, so the first sync shows whether it holds.
 
 ## 9. Go or no-go
 
-Pending. A visible browser opened Indeed's home, results, and job pages without a check; the form could not be opened without the
-login. The decision waits for the `form` step.
+**Go.** A visible, logged-in, tool-driven browser opened Indeed's home, two results pages, job pages, and the form up to the review
+step, with no check on any page load.
 
 ## 10. What is left to run
 
-With the owner logged in to `data/indeed/browser-profile/` (`npm run browser:indeed` opens it as a normal Chrome):
-`login` (saves the logged-in home page), `search` (page two), `form` for three Easily-apply jobs, `record` while the owner applies
-to one job by hand, then `myjobs`.
+Dry runs on five or more jobs (`npm run apply:indeed`, dry by default), whose captures under `data/indeed/captures/` show any step
+the tool cannot place; the first live run at `INDEED_MAX_APPLICATIONS_PER_RUN=1`, which shows the confirmation page; and the first
+`npm run sync:indeed`, which shows My jobs.
+
+## 11. Guesses still to confirm, and what confirms each
+
+| In `src/portals/indeed/selectors.ts` | Confirmed by |
+| --- | --- |
+| `appliedMarker` (a test id containing "applied" on a job page) | a job page after an application, in a live run's reload check |
+| `formAlert` and `aria-invalid` after a refused answer | a dry run that meets a question Indeed refuses (a capture tagged `stuck` or a retry in the log) |
+| `STEP_RULES` for contact, experience, documents, phone, confirmation | a dry run's log line `indeed: step N, <kind> at <path>`, or an `unknown` capture |
+| `TEXT.submitted`, `TEXT.confirmationPath` | the first live run (`applied`, or a capture tagged `end`) |
+| `TEXT.refusal` | a refused Submit (an `apply_refused` record) |
+| `TEXT.checkTitle`, `TEXT.checkPath` | a check page, should one ever appear |
+| The My jobs reader | the first `npm run sync:indeed` (statuses, or a `myjobs-<time>.html` capture) |

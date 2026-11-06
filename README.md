@@ -156,6 +156,7 @@ Indeed works like Naukri, with its own saved login, its own settings (the `INDEE
 1. Log in once. Run `npm run browser:indeed`: Chrome opens on Indeed's own saved profile, with nothing driving it, so any sign-in works, Google included. Sign in, then close the window. `npm run check-login:indeed` then says `Indeed session is valid.` (Logging in through plain `npm run browser` saves the login in Naukri's profile instead, where Indeed's runs do not see it.)
 2. Do a dry run. Indeed stays in dry run until `INDEED_DRY_RUN=false`, whatever `DRY_RUN` says. Run `npm run apply:indeed`. Unlike Naukri's dry run, Indeed's fills in each application form, step by step, and stops at the review step without submitting. The answers are recorded and shown on the Answers page, so later runs reuse the good ones. Check: jobs end with `(dry_run)`, and the log shows each step it read.
 3. Apply to one job for real. In `.env`, set `INDEED_DRY_RUN=false` (and `DRY_RUN=false`, which also turns Indeed's dry run on when it is `true`) and `INDEED_MAX_APPLICATIONS_PER_RUN=1`, then run `npm run apply:indeed`. Check the application on Indeed's My jobs page and on the dashboard. Then raise the limit to 5, and later to 10.
+4. Follow your applications. A live run ends with a sync of Indeed's My jobs page; `npm run sync:indeed`, or Sync, then Indeed, on the dashboard, does it at any time. The statuses show in the Site status column and move each application to its stage (see Stages).
 
 What the tool does on each step of Indeed's form:
 
@@ -165,6 +166,7 @@ What the tool does on each step of Indeed's form:
 | Resume | The resume chosen on your Indeed profile is kept. With none chosen, the job is skipped as "No resume on Indeed". |
 | Relevant experience | What Indeed filled in is kept. A required empty field takes your current title and company from the resume text or the profile. |
 | Questions from the employer | Answered like Naukri's: your rules, saved answers, the AI, then a guess. A question marked optional is answered only from your rules and saved answers, and left empty otherwise. An answer Indeed marks as wrong is answered once more; a second refusal fails the job. |
+| "It looks like you don't meet these employer requirements" | The tool presses Apply anyway, always (your choice). In a dry run that only moves on to the review step. |
 | Documents | An optional cover letter or file is left empty. A required one skips the job as "Needs a document". |
 | Phone verification | The run pauses once and asks you to verify in the window, then press Enter. |
 | Review | A dry run stops here. A live run presses Submit and waits for Indeed's confirmation. |
@@ -323,6 +325,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `npm run apply:naukri`, `npm run apply:indeed` | One run for one site. A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. See Applying on Indeed. |
 | `npm run check-login:indeed` | Opens Indeed's own saved profile and checks its login, asking you to log in in the window when there is none. |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
+| `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
 | `npm run spike:indeed` | Saves copies of Indeed's pages to `data/indeed/study/`, one step at a time (`-- login`, `-- search`, and so on), for the study of Indeed's pages. |
@@ -383,9 +386,9 @@ None of them works while you are typing in a box.
 
 ### Sync
 
-The Sync Naukri button in the top bar does what `npm run sync` does. The Visibility and Health pages have a Sync button too. A browser window opens for a few seconds and closes by itself. The top bar says when the last sync happened, for example "synced 12 min ago". When a sync finishes, a message says how many applications Naukri lists and which statuses changed. Only Naukri has statuses to pull so far.
+The Sync button in the top bar opens a small menu: Naukri, Indeed, or All sites. Naukri's sync does what `npm run sync` does; Indeed's does what `npm run sync:indeed` does. Each site's block on the Health page has its own Sync button, and the Visibility page has one for Naukri. A browser window opens for a few seconds for each site and closes by itself; two sites can sync at the same time, since each has its own saved browser. The top bar says when the last sync happened, for example "synced 12 min ago", and the Health page says it for each site. When a sync finishes, a message says how many applications the site lists and which statuses changed.
 
-The dashboard will not start a sync while a Naukri run is going, because both use the same saved browser; an Indeed run does not stop it. If your saved Naukri login has expired, a sync started from the dashboard stops at once and tells you to run `npm run check-login` in a terminal. Then sync again.
+The dashboard will not start a site's sync while a run of that site is going, because both would use its saved browser; a run of the other site does not stop it, and the menu marks the site that is busy. If a site's saved login has expired, or Indeed shows a check, a sync started from the dashboard stops at once and tells you which command to run in a terminal (`npm run check-login` or `npm run check-login:indeed`). Then sync again.
 
 ### Overview
 
@@ -457,7 +460,7 @@ How your profile does on Naukri, from the last sync. The four figures at the top
 
 ### Health
 
-Whether the tool can do its work. It lists the AI providers as ready, cooling down, or not in use, with their number of calls, successes, rate limits, and failures. A block per site shows that site's search, its limits, whether it is in dry run, whether its saved browser profile exists, and whether a run of it is going now. It also shows the last sync, the version and the data folder, each data file with its size and number of lines, and the shared settings in use. The settings are the ones the dashboard read when it started, so restart the dashboard after you change `.env`. Keys and logins are never shown. The Sync button is on this page too. The date range does not apply here.
+Whether the tool can do its work. It lists the AI providers as ready, cooling down, or not in use, with their number of calls, successes, rate limits, and failures. A block per site shows that site's search, its limits, whether it is in dry run, whether its saved browser profile exists, and whether a run of it is going now. Each site's block also says when that site last synced and has its own Sync button. The page also shows the last sync of any site, the version and the data folder, each data file with its size and number of lines, and the shared settings in use. The settings are the ones the dashboard read when it started, so restart the dashboard after you change `.env`. Keys and logins are never shown. The date range does not apply here.
 
 ### Stages
 
@@ -465,15 +468,15 @@ A stage says where an application stands.
 
 | Stage | What it means |
 | --- | --- |
-| Applied | The application went in. Naukri has reported nothing more yet. |
-| Viewed | Naukri says a recruiter viewed your application or resume. |
+| Applied | The application went in. The site has reported nothing more yet. |
+| Viewed | Naukri says a recruiter viewed your application or resume, or Indeed says "Application viewed". |
 | Shortlisted | Naukri says you were shortlisted or contacted. |
-| Interview | You have an interview. You set this stage yourself. |
-| Offer | You have an offer. You set this stage yourself. |
-| Rejected | Naukri says you were rejected or not shortlisted. You can also set it yourself. |
+| Interview | Indeed says "Interviewing", or you set this stage yourself. |
+| Offer | Indeed says "Offer received" or "Hired", or you set this stage yourself. |
+| Rejected | Naukri says you were rejected or not shortlisted, or Indeed says "Not selected by employer". You can also set it yourself. |
 | Withdrawn | You pulled out. You set this stage yourself. |
 
-Viewed, Shortlisted, and Rejected come from Naukri's statuses after a sync. You set Interview, Offer, and Withdrawn. You can set any stage by hand, in the table, on the Pipeline board, or in the Notes tab. A stage you set always wins. Choose Reset to automatic to go back to what the tool and Naukri say. The funnel on the Overview counts the furthest step each application reached, so an application that was viewed and then rejected still counts as viewed.
+Viewed, Shortlisted, Interview, Offer, and Rejected come from the sites' statuses after a sync (Naukri's words and Indeed's, as above). You set Withdrawn, and Interview and Offer for Naukri. You can set any stage by hand, in the table, on the Pipeline board, or in the Notes tab. A stage you set always wins. Choose Reset to automatic to go back to what the tool and Naukri say. The funnel on the Overview counts the furthest step each application reached, so an application that was viewed and then rejected still counts as viewed.
 
 ### Outside-the-tool and unknown-outcome rows
 
@@ -509,6 +512,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `runs.jsonl`: two lines for each run, one when it starts and one when it ends, with the filters and limits it used, its counts, and why it stopped.
   - `run-state-naukri.json`, `run-state-indeed.json`: written every 30 seconds while a run of that site is going, and removed when it ends. The dashboard uses them to show that a run is in progress, and a second run of the same site refuses to start while one is there.
   - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.
+  - `indeed-status.jsonl`: Indeed's status for each application, from `npm run sync:indeed`, the same way. `indeed-last-sync.json` says when that sync last finished.
   - `naukri-performance.jsonl`: one line for each sync, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
   - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, answers you flagged as wrong, and skipped jobs you marked as applied by hand.
   - `screenshots/`: screenshots of failed jobs. Indeed's start with `indeed-`.
