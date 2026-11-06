@@ -326,17 +326,18 @@ Run `npm run dashboard` and open the address it prints. It is `http://127.0.0.1:
 
 It reads the files in your data folder. It also reads the skills, the current job title, and the first sentence of the summary from `profile/resume.txt`, or from `profile/profile.yaml` when there is no filled resume text, so it can compare them with jobs and with the words recruiters search for. It writes only when you save something of your own, such as a note or a stage, and when you press Sync. On a new install the pages are empty, and each one says what to do next.
 
-Leave it open during a run. Every 10 seconds it checks for new results and updates the page by itself. While `npm run apply` is going, the top bar shows "Run in progress".
+Leave it open during a run. Every 10 seconds it checks for new results and updates the page by itself. While a run is going, the top bar shows it, for example "Naukri running, 3 applied", and a second one beside it when an Indeed run is going at the same time.
 
 ### Around the pages
 
 - The sidebar lists the nine pages: Overview, Applications, Skipped, Pipeline, Companies, Answers, Runs, Visibility, and Health. The number beside Applications is how many applications you have in all. The number beside Skipped is how many skipped jobs are left for you to apply to by hand. The number beside Overview is how many things need your attention. The button at the bottom of the sidebar collapses it to icons.
 - The search box in the top bar finds part of a job title, company, location, or question. From any page, it opens Applications with that search.
+- The Site switch in the top bar shows every site together (All) or one site alone, as a row of buttons with the number of applications on each: All, Naukri, Indeed. It applies to Overview, Applications, Skipped, Pipeline, Companies, and Runs, and the numbers in the sidebar follow it. Answers, Visibility, and Health do not split by site, and a line in its place says so. Each site has its own colour and short label (N for Naukri, In for Indeed), used the same way on every row, card, and chip, so two sites are told apart at a glance even under All.
 - The date range in the top bar offers 7d, 30d, 90d, All, and Custom, which takes two dates. It starts at the last 30 days. It applies to Overview, Applications, Skipped, Companies, and Runs, and each of those shows which range it is using. Pipeline, Answers, Visibility, and Health do not use it and say so.
-- The Sync button is next to the date range. See Sync below.
+- The Sync Naukri button is next to the date range. See Sync below.
 - The sun or moon button switches between the dark theme and the light theme. The first time, the dashboard follows your computer's setting.
-- The browser remembers your theme, your date range, and how you set up the Applications table: its filters, sort, columns, row height, and rows per page.
-- Every page keeps its view in the address: the filters, the sort, the page, the open application, and the date range. A bookmark or a copied link opens the same view on this computer, and Back and Forward step through the views you have seen.
+- The browser remembers your theme, your site, your date range, and how you set up the Applications table: its filters, sort, columns, row height, and rows per page.
+- Every page keeps its view in the address: the filters, the sort, the page, the open application, the date range, and the site (`site=indeed`; All is left out). A bookmark or a copied link opens the same view on this computer, and Back and Forward step through the views you have seen.
 
 ### Keyboard shortcuts
 
@@ -353,34 +354,34 @@ None of them works while you are typing in a box.
 
 ### Sync
 
-The Sync button in the top bar does what `npm run sync` does. The Visibility and Health pages have a Sync button too. A browser window opens for a few seconds and closes by itself. The top bar says when the last sync happened, for example "synced 12 min ago". When a sync finishes, a message says how many applications Naukri lists and which statuses changed.
+The Sync Naukri button in the top bar does what `npm run sync` does. The Visibility and Health pages have a Sync button too. A browser window opens for a few seconds and closes by itself. The top bar says when the last sync happened, for example "synced 12 min ago". When a sync finishes, a message says how many applications Naukri lists and which statuses changed. Only Naukri has statuses to pull so far.
 
-The dashboard will not start a sync while `npm run apply` is running, because both use the same saved browser. If your saved Naukri login has expired, a sync started from the dashboard stops at once and tells you to run `npm run check-login` in a terminal. Then sync again.
+The dashboard will not start a sync while a Naukri run is going, because both use the same saved browser; an Indeed run does not stop it. If your saved Naukri login has expired, a sync started from the dashboard stops at once and tells you to run `npm run check-login` in a terminal. Then sync again.
 
 ### Overview
 
 The six figures at the top cover the date range. They are Applications, Recruiter actions (applications a recruiter has acted on, for example by viewing them), Response rate, Shortlisted or further, Needs attention, and Follow-ups due. The first, second, and fourth show their change from the period before, except for All. Response rate is the share of applications that were viewed or went further, even if they were rejected later. Unknown outcomes are not counted in it. Needs attention and Follow-ups due count what is open now, whatever the date range is.
 
-Below the figures are a chart of applications and recruiter actions, the funnel from Applied to Offer, the stages of your applications, and the latest activity. The Needs attention list shows unknown outcomes, questions the tool stopped at, follow-ups that are due, an AI provider that is waiting out a rate limit, and a sync that is more than a day old or has never been run.
+Under the figures a short line says how many live applications went out today against each site's daily limit, India time, for example "Naukri 13 of 50, Indeed 0 of 25 today", whatever the date range or site shown. Below that are a chart of applications and recruiter actions, the funnel from Applied to Offer, the stages of your applications, and the latest activity. The Needs attention list shows unknown outcomes, questions the tool stopped at, follow-ups that are due, an AI provider that is waiting out a rate limit, and a sync that is more than a day old or has never been run.
 
 ### Applications
 
-One row for each application: the ones the tool made, and the ones Naukri lists that the tool did not make. The columns are the job and company, location, when you applied, Naukri's latest status, Naukri's match score from 0 to 100, how many questions were asked and who answered them, the stage, and the follow-up date. Naukri's status and match score appear after a sync has read the application. Search by title, company, location, or the text of a question. The filters are Kind, Stage, Naukri status, Company, Run, Answer source, Match score, Has questions, Starred, and Follow-up. Each filter you use shows as a label with an x to remove it. Clear all removes the filters and the search, and sets the date range to All time. Click a column heading to sort. The Density and Columns buttons change the row height and which columns show.
+One row for each application: the ones the tool made, and the ones a site lists that the tool did not make (the kind "Outside the tool"). The columns are the site, the job and company, location, when you applied, the site's latest status, Naukri's match score from 0 to 100 (a dash for other sites), how many questions were asked and who answered them, the stage, and the follow-up date. Naukri's status and match score appear after a sync has read the application. Search by title, company, location, or the text of a question. The filters are Kind, Stage, Naukri status, Company, Run, Answer source, Match score, Has questions, Starred, and Follow-up, and the Site switch in the top bar. Each filter you use shows as a label with an x to remove it. Clear all removes the filters and the search, and sets the date range to All time. Click a column heading to sort. The Density and Columns buttons change the row height and which columns show.
 
-The table starts with the last 30 days, and the label "Applied: Last 30 days" says so. Remove it, or choose All in the top bar, to see older applications. Export downloads every row that matches the current filters, search, and date range, not only the page you see, as `applications.csv`, a file that opens in a spreadsheet. It includes your notes and tags. Click a row, or press Enter on it, to open its details.
+The table starts with the last 30 days, and the label "Applied: Last 30 days" says so. Remove it, or choose All in the top bar, to see older applications. Export downloads every row that matches the current filters, search, date range, and site, not only the page you see, as `applications.csv`, a file that opens in a spreadsheet. It includes your notes and tags. Click a row, or press Enter on it, to open its details.
 
 ### Application details
 
-The details panel opens at the right of the table. It also opens from the Pipeline and Answers pages. Its header has a star and a link that opens the job on Naukri. Press Esc to close it. It has four tabs:
+The details panel opens at the right of the table. It also opens from the Pipeline and Answers pages. Its header has the site's label, a star, and a link that opens the job on its site ("Open on Naukri", "Open on Indeed"). Press Esc to close it. It has four tabs:
 
-- Overview: when you applied, the Naukri status, the match score and Naukri's rating of it, how many people applied, the stage, the run, the salary, experience, and work mode, the skills the job asks for (the ones in your profile are highlighted), the parts of your profile that matched, and the job description. A failed application also has a link to its screenshot.
+- Overview: when you applied, the stage, the run, the salary, experience, and work mode, the skills the job asks for (the ones in your profile are highlighted), and the job description. A Naukri application also shows the Naukri status, the match score and Naukri's rating of it, how many people applied, and the parts of your profile that matched. A failed application also has a link to its screenshot.
 - Questions and answers: each question, the answer given, who gave it, and a Wrong button. See Flagging a wrong answer below.
 - Timeline: what the tool did and what Naukri reported, newest first.
 - Notes: your own entries. See Notes, tags, and follow-ups below.
 
 ### Skipped
 
-Every job the tool skipped, so you can apply to it yourself. Each row shows the job and company, the location, experience, salary, when it was posted, why it was skipped, when it was skipped, and an Open link to the job on Naukri. For a job that applies on the company's site, Open takes you to its Naukri page, where the button for the company's site is. Click the title, or press Enter on a row, to see the job's details.
+Every job the tool skipped, so you can apply to it yourself. Each row shows the site, the job and company, the location, experience, salary, when it was posted, why it was skipped, when it was skipped, and an Open link to the job on its site. For a job that applies on the company's site, Open takes you to its page on the job site, where the button for the company's site is. Click the title, or press Enter on a row, to see the job's details. The Site switch in the top bar limits the list to one site.
 
 The page has two tabs:
 
@@ -392,9 +393,9 @@ The buttons under the tabs filter by reason, each with its count. The search box
 | Reason | What it means |
 | --- | --- |
 | Company site | The job is applied to on the company's own site, which the tool does not do. |
-| Title word excluded | The title has a word in `NAUKRI_EXCLUDE_TITLE_KEYWORDS`. |
-| Title lacks your words | `NAUKRI_REQUIRE_TITLE_KEYWORDS` is set and the title has none of those words. |
-| Company excluded | The company matches `NAUKRI_EXCLUDE_COMPANIES`. |
+| Title word excluded | The title has a word in `NAUKRI_EXCLUDE_TITLE_KEYWORDS` (or its `INDEED_*` twin for an Indeed job). |
+| Title lacks your words | `NAUKRI_REQUIRE_TITLE_KEYWORDS` (or its `INDEED_*` twin) is set and the title has none of those words. |
+| Company excluded | The company matches `NAUKRI_EXCLUDE_COMPANIES` (or its `INDEED_*` twin). |
 | Company limit | The tool already applied to `MAX_APPLICATIONS_PER_COMPANY` jobs at that company. |
 | No Apply button | The job page showed no Apply button, for example a walk-in, a closed posting, or a page that did not load fully. |
 | Already applied | The job page said it was applied to already. Mark it applied if that is right. |
@@ -405,29 +406,29 @@ Jobs the tool applied to in an earlier run, or left with an unknown outcome, are
 
 ### Pipeline
 
-A board with seven columns, in this order: Applied, Viewed, Shortlisted, Interview, Offer, Rejected, and Withdrawn. Rejected and Withdrawn start collapsed, and a button on each opens it. Each application is a card with its title, company, when you applied, a match bar, and Naukri's latest status. Click the star on a card to turn it on or off. The three dots on a card open a menu that moves it to another stage. Reset to automatic, which shows only when you set the stage yourself, goes back to what the tool and Naukri say. An application whose outcome the tool could not confirm waits in Applied with an "Outcome unknown" label. Click a card, or press Enter on it, to open its details. The date range does not apply here.
+A board with seven columns, in this order: Applied, Viewed, Shortlisted, Interview, Offer, Rejected, and Withdrawn. Rejected and Withdrawn start collapsed, and a button on each opens it. Each application is a card with its title, company, the site's label, when you applied, a match bar, and Naukri's latest status. The Site switch in the top bar limits the board to one site. Click the star on a card to turn it on or off. The three dots on a card open a menu that moves it to another stage. Reset to automatic, which shows only when you set the stage yourself, goes back to what the tool and Naukri say. An application whose outcome the tool could not confirm waits in Applied with an "Outcome unknown" label. Click a card, or press Enter on it, to open its details. The date range does not apply here.
 
 ### Companies
 
-One row for each company you applied to. It shows the number of applications, how many outcomes are unknown, the newest Naukri status, the stages of the applications, the average match score, whether the limit for one company (`MAX_APPLICATIONS_PER_COMPANY`) is reached, and a trend for the last 30 days. Click a company to open Applications filtered to it. The search box finds a company by name. The date range changes which applications are counted. The limit and the trend do not follow it.
+One row for each company you applied to, across both sites. It shows the number of applications, how they split by site (for example "Naukri 2, Indeed 1"), how many outcomes are unknown, the newest Naukri status, the stages of the applications, the average match score, on which site the limit for one company (`MAX_APPLICATIONS_PER_COMPANY`, counted for each site on its own) is reached, and a trend for the last 30 days. Click a company to open Applications filtered to it. The search box finds a company by name. The date range changes which applications are counted. The limit and the trend do not follow it.
 
 ### Answers
 
-Every question the tool was asked, grouped by its wording. Each group shows how often the question was asked, the answers given and how often, and who answered: your rules, answers saved from earlier runs, an AI provider, a guess, or you at the terminal. Each group also has a suggested rule with a Copy button. Paste the rule under `defaultAnswers` in `profile/profile.yaml`, after the rules already there and lined up with them. Rules are checked in order, and the first match wins. The suggested answer is the one given most often that you have not flagged and that was not a guess, so read it before you paste it.
+Every question the tool was asked, grouped by its wording, whichever site asked it: answers are shared by all sites, and each group carries the labels of the sites it was asked on. Each group shows how often the question was asked, the answers given and how often, and who answered: your rules, answers saved from earlier runs, an AI provider, a guess, or you at the terminal. Each group also has a suggested rule with a Copy button. Paste the rule under `defaultAnswers` in `profile/profile.yaml`, after the rules already there and lined up with them. Rules are checked in order, and the first match wins. The suggested answer is the one given most often that you have not flagged and that was not a guess, so read it before you paste it.
 
 If no answer can be pasted as it is, the box gives only the `match:` line and leaves `answer:` for you to write. That happens, for example, when none was given, when every answer is flagged, or when the answer holds an email address or a phone number. Questions that need a rule come first, under Needs a rule. They are questions the tool had to guess, questions that stopped an application, and questions whose every answer you flagged, as long as nothing has answered them since. Email addresses and phone numbers in answers show as `[email]` and `[phone]`. The date range does not apply here.
 
 ### Runs
 
-One row for each run of `npm run apply`, newest first. It shows when the run started, how long it took, whether it was live or a dry run, how many applications it made, skipped, and failed, how many jobs it left out, and why it stopped. Left out means jobs that apply on the company's own site and jobs whose link could not be trusted. The arrow at the left of a row opens the search filters and limits that run used. A run from before runs were logged says "not recorded". The run id opens Applications with every attempt of that run, skipped and failed ones included. A run in progress is always on top. The date range changes which runs are listed.
+One row for each run, newest first, with the site's label beside the run id. It shows when the run started, how long it took, whether it was live or a dry run, how many applications it made, skipped, and failed, how many jobs it left out, and why it stopped. Left out means jobs that apply on the company's own site and jobs whose link could not be trusted. The arrow at the left of a row opens the search filters and limits that run used. A run from before runs were logged says "not recorded". The run id opens Applications with every attempt of that run, skipped and failed ones included. A run in progress is always on top. The date range changes which runs are listed.
 
 ### Visibility
 
-How your profile does on Naukri, from the last sync. The four figures at the top are search appearances over 7 days and over 90 days, recruiter actions on your profile over 90 days (views, downloads, and the like), and the match of your applications: the share that Naukri rates a high or complete match for the job. The first three show their change since the previous sync, for example "+12 vs the previous sync". The first sync has nothing earlier to compare with, so it says "no earlier figure". Charts show search appearances by day and by month, how Naukri rated the applications, and which parts of your profile matched. A list shows the words recruiters searched for, each marked as in your profile or not. Add a missing word to your profile only if it is true of you. The Sync button is on this page too. The date range does not apply here.
+How your profile does on Naukri, from the last sync. The four figures at the top are search appearances over 7 days and over 90 days, recruiter actions on your profile over 90 days (views, downloads, and the like), and the match of your applications: the share that Naukri rates a high or complete match for the job. The first three show their change since the previous sync, for example "+12 vs the previous sync". The first sync has nothing earlier to compare with, so it says "no earlier figure". Charts show search appearances by day and by month, how Naukri rated the applications, and which parts of your profile matched. A list shows the words recruiters searched for, each marked as in your profile or not. Add a missing word to your profile only if it is true of you. The Sync button is on this page too. The date range does not apply here, and neither does the Site switch: this page is Naukri's, and Indeed has no profile performance data.
 
 ### Health
 
-Whether the tool can do its work. It lists the AI providers as ready, cooling down, or not in use, with their number of calls, successes, rate limits, and failures. It also shows the last sync, the version and the data folder, each data file with its size and number of lines, and the settings in use. The settings are the ones the dashboard read when it started, so restart the dashboard after you change `.env`. Keys and logins are never shown. The Sync button is on this page too. The date range does not apply here.
+Whether the tool can do its work. It lists the AI providers as ready, cooling down, or not in use, with their number of calls, successes, rate limits, and failures. A block per site shows that site's search, its limits, whether it is in dry run, whether its saved browser profile exists, and whether a run of it is going now. It also shows the last sync, the version and the data folder, each data file with its size and number of lines, and the shared settings in use. The settings are the ones the dashboard read when it started, so restart the dashboard after you change `.env`. Keys and logins are never shown. The Sync button is on this page too. The date range does not apply here.
 
 ### Stages
 
@@ -445,11 +446,11 @@ A stage says where an application stands.
 
 Viewed, Shortlisted, and Rejected come from Naukri's statuses after a sync. You set Interview, Offer, and Withdrawn. You can set any stage by hand, in the table, on the Pipeline board, or in the Notes tab. A stage you set always wins. Choose Reset to automatic to go back to what the tool and Naukri say. The funnel on the Overview counts the furthest step each application reached, so an application that was viewed and then rejected still counts as viewed.
 
-### Naukri-only and unknown-outcome rows
+### Outside-the-tool and unknown-outcome rows
 
-- **Naukri only.** An application that Naukri lists but this tool did not make, for example one you made by hand, or before you used the tool. It has a "Naukri only" label, and no questions were recorded for it.
+- **Outside the tool.** An application that a site lists but this tool did not make, for example one you made by hand, or before you used the tool. It has an "Outside the tool" label, and no questions were recorded for it. Only Naukri lists such applications so far. Links that still say `kind=naukri_only` keep working.
 - **Unknown outcome.** The tool clicked Apply but did not see Naukri confirm it, so the application may or may not have gone through. Check it on Naukri. It stays under Needs attention on the Overview until Naukri lists it (its row then shows Naukri's status) or you set its stage. On the Pipeline board it waits in Applied with an "Outcome unknown" label.
-- **Skipped and failed.** Jobs the tool did not apply to. Skipped jobs have their own page, Skipped, described above. In the Applications table both are hidden by default. Choose them under Kind in the filters, and a Reason column shows why. The figures, charts, Pipeline, and Companies count only real applications: those the tool made, unknown outcomes, and Naukri-only ones.
+- **Skipped and failed.** Jobs the tool did not apply to. Skipped jobs have their own page, Skipped, described above. In the Applications table both are hidden by default. Choose them under Kind in the filters, and a Reason column shows why. The figures, charts, Pipeline, and Companies count only real applications: those the tool made, unknown outcomes, and ones made outside the tool.
 
 ### Notes, tags, and follow-ups
 
