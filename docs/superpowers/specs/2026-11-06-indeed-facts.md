@@ -98,8 +98,8 @@ Domain: `in.indeed.com`. Profile: `data/indeed/browser-profile/` in the main dat
     "... *required", with no `required` attribute; Indeed refused the field left empty.
   - Indeed keeps an unfinished application as a draft: a job whose form a dry run had filled opened on the review step the next
     time, with the earlier answers in place.
-- **Not seen:** the contact, experience, documents, and phone-verification steps; radio, checkbox, select, and date questions;
-  the error marker after a refused answer; the confirmation page after Submit.
+- **Not seen:** the contact, experience, documents, and phone-verification steps; checkbox and select questions; the markup
+  of an error after a refused answer (the field was seen marked, not the message); the confirmation page after Submit.
 
 ## 8. My jobs
 

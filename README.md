@@ -162,17 +162,19 @@ What the tool does on each step of Indeed's form:
 
 | Step | What happens |
 | --- | --- |
-| Contact information | What Indeed filled in is kept. A required empty field (name, email, phone, city) is filled from `profile/profile.yaml`, never from the AI. |
+| Contact information | What Indeed filled in is kept. A required empty field (name, email, phone, city) is filled from `profile/profile.yaml`, never from the AI, and so is a field Indeed refuses. |
 | Resume | The resume chosen on your Indeed profile is kept. With none chosen, the job is skipped as "No resume on Indeed". |
 | Relevant experience | What Indeed filled in is kept. A required empty field takes your current title and company from the resume text or the profile. |
-| Questions from the employer | Answered like Naukri's: your rules, saved answers, the AI, then a guess. A question marked optional is answered only from your rules and saved answers, and left empty otherwise. An answer Indeed marks as wrong is answered once more; a second refusal fails the job. |
-| "It looks like you don't meet these employer requirements" | The tool presses Apply anyway, always (your choice). In a dry run that only moves on to the review step. |
-| Documents | An optional cover letter or file is left empty. A required one skips the job as "Needs a document". |
+| Questions from the employer | Answered like Naukri's: your rules, saved answers, the AI, then a guess, including the ones Indeed filled in from an earlier application or a draft, so what is sent follows your rules as they are now (a question the rules and saved answers have nothing for keeps Indeed's value). A question that asks only for your name, email, or phone is filled from the profile. A question marked optional is answered only from your rules and saved answers, and left empty otherwise. An answer Indeed refuses is answered once more, with a different answer than the refused one; a second refusal fails the job. |
+| "It looks like you don't meet these employer requirements" | A live run presses Apply anyway, always (your choice). A dry run stops here, since where Apply anyway leads has not been seen yet. |
+| Documents | An optional cover letter or file is left empty. A required one, a file or a cover letter written in a box, skips the job as "Needs a document". |
 | Phone verification | The run pauses once and asks you to verify in the window, then press Enter. |
-| Review | A dry run stops here. A live run presses Submit and waits for Indeed's confirmation. |
+| Review | A dry run stops here. A live run presses Submit, and from then on presses nothing: it only watches for Indeed's confirmation. With none in 30 seconds, or if the page goes elsewhere, closes, or loses the login, the job is recorded as an unknown outcome: counted toward the limits and never tried again. Check it on Indeed's My jobs. |
 | Anything else | A copy of the step is saved to `data/indeed/captures/`. If the step has nothing required, the tool presses Continue; otherwise the job fails as `unknown_step` with the step's heading. |
 
 If Indeed shows a check ("verify you are human"), the run pauses and asks you to pass it in the window, then press Enter. The tool never solves or hides from a check; a second check in the same run stops the run, so try again later.
+
+Indeed keeps a form you leave unfinished as a draft, so a job a dry run went through can open on its review step next time, with the dry run's answers. A live run then sends it as it stands. If you changed a rule or flagged an answer on the dashboard since, open that job on Indeed and check its answers first.
 
 ## Updating
 
@@ -197,7 +199,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | Warnings about an AI rate limit | Normal on free plans. The tool rests that service and asks the next one in `AI_PROVIDERS`. A second service helps. |
 | Every job is skipped, or every questionnaire fails | The site may have changed its pages. See When a site changes its pages. |
 | `Port 3000 is already in use.` | Stop the other program, or set `DASHBOARD_PORT` to another number, such as 3001. |
-| An application marked "Outcome unknown" | The tool clicked Apply but saw no confirmation. Check that job on Naukri. |
+| An application marked "Outcome unknown" | The tool clicked Apply (or Submit, on Indeed) but saw no confirmation. Check that job on its site. It is counted toward the limits and never tried again. |
 | `Stopped: Naukri daily limit of 50 reached`, or `Naukri refused 2 applications in a row` | Naukri takes 50 applications a day, the ones you make by hand included. Run again after midnight, India time. |
 | `Log in to Indeed in the browser window.` | Indeed's saved login ended, or was never made. Log in in that window and press Enter. With Google, close the run, log in with `npm run browser:indeed`, and run again. |
 | `Indeed is showing a check. Pass it in the browser window.` | Pass it in the window, then press Enter in the terminal. |
@@ -398,7 +400,7 @@ Under the figures a short line says how many live applications went out today ag
 
 ### Applications
 
-One row for each application: the ones the tool made, and the ones a site lists that the tool did not make (the kind "Outside the tool"). The columns are the site, the job and company, location, when you applied, the site's latest status, Naukri's match score from 0 to 100 (a dash for other sites), how many questions were asked and who answered them, the stage, and the follow-up date. Naukri's status and match score appear after a sync has read the application. Search by title, company, location, or the text of a question. The filters are Kind, Stage, Naukri status, Company, Run, Answer source, Match score, Has questions, Starred, and Follow-up, and the Site switch in the top bar. Each filter you use shows as a label with an x to remove it. Clear all removes the filters and the search, and sets the date range to All time. Click a column heading to sort. The Density and Columns buttons change the row height and which columns show.
+One row for each application: the ones the tool made, and the ones a site lists that the tool did not make (the kind "Outside the tool"). The columns are the site, the job and company, location, when you applied, the site's latest status, Naukri's match score from 0 to 100 (a dash for other sites), how many questions were asked and who answered them, the stage, and the follow-up date. Naukri's status and match score appear after a sync has read the application. Search by title, company, location, or the text of a question. The filters are Kind, Stage, Site status, Company, Run, Answer source, Match score, Has questions, Starred, and Follow-up, and the Site switch in the top bar. Each filter you use shows as a label with an x to remove it. Clear all removes the filters and the search, and sets the date range to All time. Click a column heading to sort. The Density and Columns buttons change the row height and which columns show.
 
 The table starts with the last 30 days, and the label "Applied: Last 30 days" says so. Remove it, or choose All in the top bar, to see older applications. Export downloads every row that matches the current filters, search, date range, and site, not only the page you see, as `applications.csv`, a file that opens in a spreadsheet. It includes a site column, and your notes and tags. Click a row, or press Enter on it, to open its details.
 
