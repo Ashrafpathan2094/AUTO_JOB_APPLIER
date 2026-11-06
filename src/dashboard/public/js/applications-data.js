@@ -3,7 +3,7 @@
 
 import { api } from './api.js';
 
-export const TRACKED_KINDS = ['application', 'unknown', 'naukri_only'];
+export const TRACKED_KINDS = ['application', 'unknown', 'site_only'];
 
 const PAGE_SIZE = 200;
 const MAX_PAGES = 25;

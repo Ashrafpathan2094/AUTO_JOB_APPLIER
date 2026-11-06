@@ -4,7 +4,7 @@
 
 import { api, createLoader } from '../api.js';
 import { bindAddress, listOfQuery, rangePhrase } from '../address.js';
-import { chip } from '../components/chip.js';
+import { chip, siteChip } from '../components/chip.js';
 import { button, iconButton } from '../components/controls.js';
 import { emptyState, errorCard } from '../components/empty.js';
 import { skeleton } from '../components/skeleton.js';
@@ -12,11 +12,11 @@ import { DataTable } from '../components/table.js';
 import { el } from '../dom.js';
 import { dayKey, duration, exactTime, formatDateTime, humanize, NO_VALUE, number, parseTime, plural, relativeTime } from '../format.js';
 import { hrefFor } from '../router.js';
-import { rangeLabel, rangeParams, state } from '../state.js';
+import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 
 const SKELETON_ROWS = 6;
 const NOT_RECORDED = 'not recorded';
-const KINDS_OF_ATTEMPT = 'application,unknown,naukri_only,skipped,failed';
+const KINDS_OF_ATTEMPT = 'application,unknown,site_only,skipped,failed';
 const LEGACY_NOTE = 'This run is from before runs were logged, so its filters and limits were not recorded.';
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -47,8 +47,8 @@ function expanderCell(run, { isOpen, toggle }) {
 }
 
 function runCell(run) {
-  const href = hrefFor('/applications', { run: run.runId, range: 'all', kind: KINDS_OF_ATTEMPT });
-  return el('a', { class: 'run-id mono', href, title: 'Show the applications and attempts of this run', text: run.runId });
+  const href = hrefFor('/applications', { run: run.runId, range: 'all', kind: KINDS_OF_ATTEMPT, site: run.portal });
+  return el('span', { class: 'cell' }, [siteChip(run.portal), el('a', { class: 'run-id mono', href, title: 'Show the applications and attempts of this run', text: run.runId })]);
 }
 
 function startedCell(run) {
@@ -133,6 +133,7 @@ export function mount(root, ctx) {
 
   const address = bindAddress(ctx, {
     range: true,
+    site: true,
     read: (query) => ({ expand: listOfQuery(query, 'expand').slice(0, 50) }),
     write: (view) => ({ expand: view.expand }),
     onView: (view) => syncDetails(view.expand),
@@ -146,7 +147,7 @@ export function mount(root, ctx) {
 
   const columns = [
     { key: 'expand', label: '', srLabel: 'Filters and limits', width: 40, className: 'col-center', render: (run) => expanderCell(run, { isOpen, toggle }), skeleton: () => skeleton({ width: 16, height: 16 }) },
-    { key: 'run', label: 'Run', width: 132, render: runCell },
+    { key: 'run', label: 'Run', width: 176, render: runCell },
     { key: 'started', label: 'Started', width: 140, render: startedCell },
     { key: 'duration', label: 'Duration', width: 84, optional: true, priority: 50, render: durationCell },
     { key: 'mode', label: 'Mode', width: 84, optional: true, priority: 60, render: modeCell },
@@ -208,7 +209,7 @@ export function mount(root, ctx) {
       : 'All runs. A run in progress is always on top.';
     if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
     try {
-      const result = await loader.run((s) => api.get('/api/runs', rangeParams(), { signal: s }));
+      const result = await loader.run((s) => api.get('/api/runs', { ...rangeParams(), ...siteParams() }, { signal: s }));
       if (result === null) return;
       runs = result.value;
       loaded = true;
@@ -222,6 +223,7 @@ export function mount(root, ctx) {
   }
 
   state.subscribe('range', () => load(), { signal });
+  state.subscribe('site', () => load(), { signal });
   ctx.onDataChanged(() => load({ quiet: true }));
   void load();
 

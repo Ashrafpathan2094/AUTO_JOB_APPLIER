@@ -14,7 +14,8 @@ import { skeletonCard } from '../components/skeleton.js';
 import { el, icon, keepFocus } from '../dom.js';
 import { daysBetween, deltaOf, exactTime, formatDay, NO_VALUE, number, percent, plural, relativeTime } from '../format.js';
 import { detailHref, hrefFor } from '../router.js';
-import { rangeLabel, rangeParams, state } from '../state.js';
+import { siteName } from '../sites.js';
+import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 
 const AREA_HEIGHT = 260;
 const BUCKET_WEEK_FROM = 100;
@@ -171,9 +172,16 @@ function skeletonView() {
   ]);
 }
 
+/** "Naukri 50 of 50 today, Indeed 3 of 25": today's live applications against each site's daily limit, whatever the range or site shown. */
+function todayLine(today) {
+  if (!Array.isArray(today) || today.length === 0) return null;
+  const text = today.map((entry) => `${siteName(entry.site)} ${number(entry.made)} of ${number(entry.cap)}`).join(', ') + ' today';
+  return el('p', { class: 'page-note today-line', title: "Live applications made today against each site's daily limit, India time. Not limited by the date range or the site switch.", text });
+}
+
 export function mount(root, ctx) {
-  // The overview's whole view is the date range: an address that names one sets it, and the address always names the one in use.
-  const address = bindAddress(ctx, { range: true, read: () => ({}), write: () => ({}) });
+  // The overview's whole view is the date range and the site: an address that names them sets them, and the address always names the ones in use.
+  const address = bindAddress(ctx, { range: true, site: true, read: () => ({}), write: () => ({}) });
   const loader = createLoader(ctx.signal);
   const charts = [];
   let loaded = false;
@@ -211,7 +219,7 @@ export function mount(root, ctx) {
 
     root.replaceChildren(
       el('div', { class: 'stack' }, [
-        el('section', {}, [el('h2', { class: 'sr-only', text: 'Key figures' }), el('div', { class: 'kpi-strip' }, buildKpis(overview, { onAttention: toAttention }))]),
+        el('section', {}, [el('h2', { class: 'sr-only', text: 'Key figures' }), el('div', { class: 'kpi-strip' }, buildKpis(overview, { onAttention: toAttention })), todayLine(overview.today)]),
         el('div', { class: 'dash-grid' }, [
           card('Applications and recruiter actions', {
             aside: [el('span', { text: `Per ${grain} \u00b7 ${range}` }), legend(legendItems)],
@@ -237,19 +245,19 @@ export function mount(root, ctx) {
     charts.push(area, funnel, donut);
   }
 
-  // Everything counts as "no applications at all" only when there is none in all time, not just none in this range.
+  // Everything counts as "no applications at all" only when there is none in all time (on the site shown), not just none in this range.
   async function totalEver(overview, signal) {
     if (Object.keys(rangeParams()).length === 0) return overview.kpis.applications.value;
     const summary = ctx.shell.sync.summary();
     if (summary) return summary.applications;
-    return (await api.get('/api/overview', undefined, { signal })).kpis.applications.value;
+    return (await api.get('/api/overview', siteParams(), { signal })).kpis.applications.value;
   }
 
   async function load({ quiet = false } = {}) {
     if (!quiet || !loaded) root.replaceChildren(skeletonView());
     try {
       const result = await loader.run(async (signal) => {
-        const overview = await api.get('/api/overview', rangeParams(), { signal });
+        const overview = await api.get('/api/overview', { ...rangeParams(), ...siteParams() }, { signal });
         return { overview, total: await totalEver(overview, signal) };
       });
       if (result !== null) keepFocus(root, () => render(result.value));
@@ -262,6 +270,7 @@ export function mount(root, ctx) {
   }
 
   state.subscribe('range', () => load(), { signal: ctx.signal });
+  state.subscribe('site', () => load(), { signal: ctx.signal });
   ctx.onDataChanged(() => load({ quiet: true }));
   void load();
   return {

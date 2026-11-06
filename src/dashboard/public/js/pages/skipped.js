@@ -5,7 +5,7 @@
 
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, rangePhrase } from '../address.js';
-import { chip, monogram } from '../components/chip.js';
+import { chip, monogram, siteChip } from '../components/chip.js';
 import { button, selectControl } from '../components/controls.js';
 import { emptyState, errorCard } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
@@ -15,7 +15,8 @@ import { toast } from '../components/toast.js';
 import { el, icon, keepFocus } from '../dom.js';
 import { exactTime, NO_VALUE, number, plural, relativeTime } from '../format.js';
 import { detailHref } from '../router.js';
-import { rangeLabel, rangeParams, state } from '../state.js';
+import { siteName } from '../sites.js';
+import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 
 const STATES = ['pending', 'applied'];
 const SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt'];
@@ -85,7 +86,7 @@ function skippedCell(row) {
 function linkCell(row) {
   if (!row.url) return muted(NO_VALUE, { title: 'No link was recorded for this job.' });
   const where = row.reasonKey === 'external_apply' ? ", then use its button for the company's site" : '';
-  return el('a', { class: 'btn btn--sm', href: row.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open the job on Naukri in a new tab' + where }, [
+  return el('a', { class: 'btn btn--sm', href: row.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open the job on ' + siteName(row.portal) + ' in a new tab' + where }, [
     icon('external'),
     el('span', { text: 'Open' }),
   ]);
@@ -104,6 +105,7 @@ export function mount(root, ctx) {
 
   const address = bindAddress(ctx, {
     range: true,
+    site: true,
     read: (query) => {
       const sort = SORT_KEYS.includes(query.get('sort')) ? query.get('sort') : DEFAULT_SORT;
       const page = Number(query.get('page'));
@@ -211,6 +213,7 @@ export function mount(root, ctx) {
   }
 
   const columns = [
+    { key: 'site', label: 'Site', width: 52, render: (row) => siteChip(row.portal), skeleton: () => skeleton({ width: 28, height: 20, shape: 'pill' }) },
     { key: 'job', label: 'Job', min: 220, sort: 'title', render: jobCell, skeleton: jobSkeleton },
     { key: 'location', label: 'Location', width: 150, optional: true, priority: 50, render: (row) => textCell(row.location) },
     { key: 'experience', label: 'Experience', width: 104, optional: true, priority: 40, render: (row) => textCell(row.experience) },
@@ -405,6 +408,7 @@ export function mount(root, ctx) {
     try {
       const params = {
         ...rangeParams(),
+        ...siteParams(),
         state: view.status,
         reason: view.reason ?? undefined,
         search: view.q || undefined,
@@ -440,6 +444,7 @@ export function mount(root, ctx) {
   }
 
   state.subscribe('range', () => (address.view.page > 1 ? address.set({ page: 1 }, { replace: true }) : load()), { signal });
+  state.subscribe('site', () => (address.view.page > 1 ? address.set({ page: 1 }, { replace: true }) : load()), { signal });
   ctx.onDataChanged(() => load({ quiet: true }));
   renderStates();
   void load();

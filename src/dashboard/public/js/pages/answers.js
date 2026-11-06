@@ -5,7 +5,7 @@
 import { api, createLoader } from '../api.js';
 import { bindAddress } from '../address.js';
 import { barList } from '../components/bar-list.js';
-import { chip, sourceChip } from '../components/chip.js';
+import { chip, siteChip, sourceChip } from '../components/chip.js';
 import { button, selectControl } from '../components/controls.js';
 import { emptyState, errorCard } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
@@ -215,6 +215,7 @@ function applicationsBlock(group, { expandedApps, rerender, openApplication }) {
 function groupCard(group, deps) {
   const needs = group.needsRule;
   const aside = [
+    ...(group.sites ?? []).map((site) => siteChip(site)),
     chip(TYPE_LABELS[group.type] ?? humanize(group.type), { className: 'chip--plain', title: 'Question type' }),
     needs ? chip('Needs a rule', { tone: 'warn', iconName: 'warning', title: whyItNeedsARule(group) }) : null,
   ];
@@ -280,7 +281,7 @@ export function mount(root, ctx) {
   const summary = el('span', { class: 'page-note', 'aria-live': 'polite' });
   const listHost = el('div', { class: 'answers' });
   root.replaceChildren(
-    el('div', { class: 'page-head' }, [el('p', { class: 'page-note', text: 'Every question the tool has met, grouped by its wording. The date range does not apply here.' }), summary]),
+    el('div', { class: 'page-head' }, [el('p', { class: 'page-note', text: 'Every question the tool has met, grouped by its wording. Answers are shared by all sites. The date range does not apply here.' }), summary]),
     el('div', { class: 'toolbar' }, [filterRow, el('div', { class: 'toolbar__actions' }, [el('span', { class: 'page-note', text: 'Sort' }), sortControl])]),
     listHost,
   );

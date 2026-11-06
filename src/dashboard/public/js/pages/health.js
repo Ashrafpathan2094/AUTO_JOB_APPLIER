@@ -3,7 +3,7 @@
 // contact detail, and the page shows only what it is sent.
 
 import { api, createLoader } from '../api.js';
-import { chip } from '../components/chip.js';
+import { chip, siteChip } from '../components/chip.js';
 import { emptyState, errorCard } from '../components/empty.js';
 import { simpleTable } from '../components/simple-table.js';
 import { skeletonCard } from '../components/skeleton.js';
@@ -117,8 +117,29 @@ function settingsCard(config) {
   return card('Settings in use', { id: 'health-settings', aside: 'Keys and logins are never shown', body });
 }
 
+/** One block per site: its own search, caps, dry-run setting, whether its saved browser profile exists, and whether a run is going. */
+function sitesCard(sites, running) {
+  const blocks = (sites ?? []).map((site) => {
+    const going = running?.[site.id] === true;
+    return el('section', { class: 'site-block', 'aria-label': site.name }, [
+      el('h3', { class: 'section__title' }, [siteChip(site.id), ' ', el('span', { text: site.name }), ' ', going ? chip('running', { tone: 'ok', title: 'A run of this site is going now.' }) : null]),
+      el('dl', { class: 'facts' }, [
+        fact('Search keywords', words(site.keywords, 'none set')),
+        fact('Locations', words(site.locations, 'any')),
+        fact('Applications per run', number(site.maxApplicationsPerRun)),
+        fact('Applications per day', number(site.maxApplicationsPerDay)),
+        fact('Dry run', site.dryRun ? 'Yes: nothing is submitted' : 'No'),
+        fact('Saved browser profile', site.profileExists ? 'Present' : muted('Not yet: log in once')),
+        fact('Run in progress', going ? 'Yes' : 'No'),
+      ]),
+    ]);
+  });
+  return card('Sites', { id: 'health-sites', aside: plural(blocks.length, 'site'), body: el('div', { class: 'site-blocks' }, blocks) });
+}
+
 const COMMANDS = [
-  ['npm run apply', 'Applies to jobs and records the run.'],
+  ['npm run apply', 'Applies to jobs on Naukri and records the run (the same as npm run apply:naukri).'],
+  ['npm run apply:indeed', 'Applies to jobs on Indeed, once Indeed arrives.'],
   ['npm run sync', 'Reads the status of each application and your profile figures from Naukri.'],
   ['npm run dashboard', 'Opens this dashboard.'],
 ];
@@ -153,6 +174,7 @@ export function mount(root, ctx) {
     const nodes = [
       note,
       card('Providers', { id: 'health-providers', flush: true, aside: plural(health.providers.length, 'provider'), body: providers }),
+      sitesCard(health.config?.sites, health.running),
       el('div', { class: 'card-grid' }, [lastSyncCard(health.lastSync, ctx), aboutCard(health)]),
       el('div', { class: 'card-grid' }, [filesCard(health.files), settingsCard(health.config)]),
     ];

@@ -5,7 +5,7 @@
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, listOfQuery } from '../address.js';
 import { loadTrackedApplications } from '../applications-data.js';
-import { chip, matchBar, stageLabel, STAGE_LABELS } from '../components/chip.js';
+import { chip, matchBar, siteChip, stageLabel, STAGE_LABELS } from '../components/chip.js';
 import { iconButton } from '../components/controls.js';
 import { emptyState, errorCard } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
@@ -15,6 +15,7 @@ import { toast } from '../components/toast.js';
 import { el, icon, isTypingTarget } from '../dom.js';
 import { exactTime, NO_VALUE, plural, relativeTime } from '../format.js';
 import { detailHref } from '../router.js';
+import { siteParams, state } from '../state.js';
 
 const STAGES = ['applied', 'viewed', 'shortlisted', 'interview', 'offer', 'rejected', 'withdrawn'];
 const MUTED = ['rejected', 'withdrawn'];
@@ -40,6 +41,7 @@ export function mount(root, ctx) {
   let renderedExpand = null;
 
   const address = bindAddress(ctx, {
+    site: true,
     read: (query) => ({
       expand: MUTED.filter((stage) => listOfQuery(query, 'expand').includes(stage)),
       open: query.get('open') || null,
@@ -184,7 +186,7 @@ export function mount(root, ctx) {
       },
       [
         el('div', { class: 'kanban__top' }, [link, menu]),
-        el('div', { class: 'kanban__sub' }, [el('span', { class: 'kanban__company', title: row.company, text: row.company || NO_VALUE }), star]),
+        el('div', { class: 'kanban__sub' }, [el('span', { class: 'kanban__company', title: row.company, text: row.company || NO_VALUE }), siteChip(row.portal), star]),
         el('div', { class: 'kanban__meta' }, [
           el('span', { title: exactTime(row.appliedAt), text: appliedText(row.appliedAt) }),
           naukri?.arsScore === null || naukri?.arsScore === undefined ? null : matchBar(naukri.arsScore),
@@ -377,7 +379,7 @@ export function mount(root, ctx) {
       count.textContent = '';
     }
     try {
-      const result = await loader.run((s) => loadTrackedApplications({ signal: s }));
+      const result = await loader.run((s) => loadTrackedApplications({ params: siteParams(), signal: s }));
       if (result === null) return;
       rows = result.value.rows;
       loaded = true;
@@ -418,6 +420,7 @@ export function mount(root, ctx) {
   }
   signal.addEventListener('abort', () => window.clearTimeout(refreshTimer), { once: true });
   ctx.onDataChanged(refreshWhenFree);
+  state.subscribe('site', () => load(), { signal });
   void load();
 
   return {

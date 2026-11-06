@@ -4,7 +4,7 @@
 import { api, createLoader, queryOf, saveAnnotation } from '../api.js';
 import { bindAddress, listOfQuery } from '../address.js';
 import { openApplicationPanel } from '../components/application-detail.js';
-import { chip, matchBar, monogram, sourceDots, stageLabel, stageTone, statusChip } from '../components/chip.js';
+import { chip, matchBar, monogram, siteChip, sourceDots, stageLabel, stageTone, statusChip } from '../components/chip.js';
 import { button, iconButton, optionRow, selectControl } from '../components/controls.js';
 import { emptyState, errorCard, noApplicationsYet } from '../components/empty.js';
 import { appliedBar, filterChip, multiSelectContent, singleSelectContent } from '../components/filters.js';
@@ -15,10 +15,11 @@ import { toast } from '../components/toast.js';
 import { clear, el, icon, isTypingTarget, keepFocus, srOnly } from '../dom.js';
 import { dayKey, daysBetween, exactTime, formatDay, NO_VALUE, number, plural, relativeDay, relativeTime } from '../format.js';
 import { detailHref } from '../router.js';
-import { DEFAULT_KINDS, defaultApplications, KINDS, OPTIONAL_COLUMNS, PAGE_SIZES, rangeLabel, rangeParams, SORT_KEYS, state } from '../state.js';
+import { siteName } from '../sites.js';
+import { DEFAULT_KINDS, defaultApplications, KINDS, OPTIONAL_COLUMNS, PAGE_SIZES, rangeLabel, rangeParams, siteParams, SORT_KEYS, state } from '../state.js';
 
 const STAGES = ['applied', 'viewed', 'shortlisted', 'interview', 'offer', 'rejected', 'withdrawn'];
-const KIND_LABELS = { application: 'Applied by the tool', unknown: 'Unknown outcome', naukri_only: 'Naukri only', skipped: 'Skipped', failed: 'Failed' };
+const KIND_LABELS = { application: 'Applied by the tool', unknown: 'Unknown outcome', site_only: 'Outside the tool', skipped: 'Skipped', failed: 'Failed' };
 const SOURCES = [
   { value: 'ai', label: 'AI' },
   { value: 'rule', label: 'Rule' },
@@ -26,7 +27,7 @@ const SOURCES = [
   { value: 'human', label: 'You' },
   { value: 'guess', label: 'Guess' },
 ];
-const COLUMN_LABELS = { location: 'Location', applied: 'Applied', status: 'Naukri status', match: 'Match', questions: 'Questions', stage: 'Stage', followUp: 'Follow-up' };
+const COLUMN_LABELS = { location: 'Location', applied: 'Applied', status: 'Site status', match: 'Match', questions: 'Questions', stage: 'Stage', followUp: 'Follow-up' };
 const SKELETON_ROWS = 12;
 const SEARCH_DEBOUNCE_MS = 250;
 const AUTO = '__auto';
@@ -58,8 +59,10 @@ const appliedCell = (row) => el('span', { class: 'cell__text', title: exactTime(
 
 function statusCell(row) {
   if (row.naukri === null) {
-    if (row.kind === 'unknown') return chip('Outcome unknown', { tone: 'warn', title: 'Apply was clicked but no confirmation was seen, and Naukri has not been read for it.' });
+    if (row.kind === 'unknown') return chip('Outcome unknown', { tone: 'warn', title: `Apply was clicked but no confirmation was seen, and ${siteName(row.portal)} has not been read for it.` });
     if (row.kind === 'skipped' || row.kind === 'failed') return muted(NO_VALUE);
+    // Only Naukri has statuses to read so far.
+    if (row.portal !== 'naukri') return muted(NO_VALUE, { title: `${siteName(row.portal)} statuses are not read yet.` });
     return muted('not synced', { title: 'Naukri has not been read for this application yet. Use Sync.' });
   }
   if (!row.naukri.status) return muted('no status yet');
@@ -73,7 +76,7 @@ function statusCell(row) {
 const matchCell = (row) => (row.naukri?.arsScore === null || row.naukri?.arsScore === undefined ? muted(NO_VALUE) : matchBar(row.naukri.arsScore));
 
 function questionsCell(row) {
-  if (row.kind === 'naukri_only') return chip('Naukri only', { className: 'chip--plain', title: 'Applied outside the tool, so no answers were recorded.' });
+  if (row.kind === 'site_only') return chip('Outside the tool', { className: 'chip--plain', title: 'Applied outside the tool, so no answers were recorded.' });
   if (row.questionsAsked === 0) return muted(NO_VALUE, { title: 'No questions were asked.' });
   const by = Object.entries(row.sources)
     .filter(([, count]) => count > 0)
@@ -113,6 +116,7 @@ function tableParams() {
     starred: filters.starred ?? undefined,
     followUp: filters.followUp ?? undefined,
     ...rangeParams(),
+    ...siteParams(),
     sort: filters.sort,
     dir: filters.dir,
     page: state.get('page'),
@@ -226,6 +230,7 @@ export function mount(root, ctx) {
   // The table's view is in the address: what the person chooses is written to it, and Back, Forward, and a link read from it.
   const address = bindAddress(ctx, {
     range: true,
+    site: true,
     active: () => !ctx.route.params.id,
     read: (query, initial) => readAddress(query, viewOfState(), initial),
     write: writeAddress,
@@ -320,10 +325,11 @@ export function mount(root, ctx) {
 
   const columns = [
     { key: 'star', label: '', srLabel: 'Starred', width: 36, className: 'col-center', render: starCell, skeleton: () => skeleton({ width: 16, height: 16 }) },
+    { key: 'site', label: 'Site', width: 52, render: (row) => siteChip(row.portal), skeleton: () => skeleton({ width: 28, height: 20, shape: 'pill' }) },
     { key: 'job', sorts: [{ key: 'title', label: 'Job' }, { key: 'company', label: 'Company' }], min: 200, render: jobCell, skeleton: jobSkeleton },
     { key: 'location', label: 'Location', width: 100, optional: true, priority: 40, sort: 'location', render: locationCell },
     { key: 'applied', label: 'Applied', width: 76, optional: true, priority: 90, sort: 'appliedAt', render: appliedCell },
-    { key: 'status', label: 'Naukri status', width: 176, optional: true, priority: 70, sort: 'statusAt', render: statusCell },
+    { key: 'status', label: 'Site status', width: 176, optional: true, priority: 70, sort: 'statusAt', render: statusCell },
     { key: 'match', label: 'Match', width: 80, optional: true, priority: 50, sort: 'match', render: matchCell },
     { key: 'questions', label: 'Questions', width: 80, optional: true, priority: 30, sort: 'questions', render: questionsCell },
     { key: 'stage', label: 'Stage', width: 116, optional: true, priority: 80, sort: 'stage', render: stageCell, skeleton: () => skeleton({ width: 84, height: 22, shape: 'pill' }) },
@@ -517,6 +523,8 @@ export function mount(root, ctx) {
     const search = state.get('search');
     const list = [];
     const add = (label, remove) => list.push({ label, remove });
+    const site = state.get('site');
+    if (site !== 'all') add(`Site: ${siteName(site)}`, () => state.set('site', 'all'));
     if (range.preset !== 'all') add(`Applied: ${rangeLabel(range)}`, () => state.set('range', { preset: 'all', from: null, to: null }));
     if (search !== '') add(`Search: \u201c${search}\u201d`, () => state.set('search', ''));
     if (!sameKinds(filters.kinds)) add(`Kind: ${filters.kinds.map((kind) => KIND_LABELS[kind]).join(', ')}`, () => setFilters({ kinds: [...DEFAULT_KINDS] }));
@@ -596,7 +604,7 @@ export function mount(root, ctx) {
     emptySerial += 1;
     const mine = emptySerial;
     const known = ctx.shell.sync.summary()?.applications;
-    const everything = known ?? (await api.get('/api/applications', { pageSize: 1 }).then((result) => result.total).catch(() => 1));
+    const everything = known ?? (await api.get('/api/applications', { pageSize: 1, ...siteParams() }).then((result) => result.total).catch(() => 1));
     if (mine !== emptySerial) return null;
     if (everything === 0) return noApplicationsYet();
     const range = state.get('range');
@@ -672,6 +680,10 @@ export function mount(root, ctx) {
     scheduleLoad();
   }, { signal });
   state.subscribe('range', () => {
+    renderApplied();
+    scheduleLoad();
+  }, { signal });
+  state.subscribe('site', () => {
     renderApplied();
     scheduleLoad();
   }, { signal });

@@ -14,7 +14,8 @@ import { DataTable } from '../components/table.js';
 import { el, icon } from '../dom.js';
 import { exactTime, NO_VALUE, number, parseTime, plural, relativeTime } from '../format.js';
 import { hrefFor } from '../router.js';
-import { rangeLabel, rangeParams, state } from '../state.js';
+import { siteName } from '../sites.js';
+import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 
 const SORT_KEYS = ['company', 'applications', 'unknown', 'newest', 'match', 'cap'];
 const DEFAULT_SORT = 'applications';
@@ -49,8 +50,10 @@ export function companiesOf(rows, all) {
     let newest = null;
     const stages = new Map();
     const scores = [];
+    const bySite = {};
     for (const row of group) {
       stages.set(row.stage, (stages.get(row.stage) ?? 0) + 1);
+      bySite[row.portal] = (bySite[row.portal] ?? 0) + 1;
       if (typeof row.naukri?.arsScore === 'number') scores.push(row.naukri.arsScore);
       const time = parseTime(row.naukri?.statusAt);
       if (row.naukri?.status && !Number.isNaN(time) && (newest === null || time > newest.time)) newest = { value: row.naukri.status, at: row.naukri.statusAt, time };
@@ -65,6 +68,8 @@ export function companiesOf(rows, all) {
       stages: STAGE_ORDER.filter((stage) => stages.has(stage)).map((stage) => ({ stage, count: stages.get(stage) })),
       avgMatch: scores.length > 0 ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 10) / 10 : null,
       capReached: server?.capReached ?? false,
+      bySite,
+      capReachedBySite: server?.capReachedBySite ?? {},
       spark: server?.spark ?? [],
     });
   }
@@ -130,9 +135,19 @@ function matchCell(row) {
   return bar;
 }
 
+/** "Naukri 2, Indeed 1": the applications by site. */
+function bySiteCell(row) {
+  const parts = Object.entries(row.bySite ?? {}).filter(([, count]) => count > 0);
+  if (parts.length === 0) return muted(NO_VALUE);
+  const text = parts.map(([site, count]) => siteName(site) + ' ' + count).join(', ');
+  return el('span', { class: 'cell__text', title: text, text });
+}
+
+/** The sites on which the limit is reached: it counts each site on its own. */
 function capCell(row) {
-  if (!row.capReached) return muted(NO_VALUE);
-  return chip('cap reached', { className: 'chip--plain', title: 'The tool has applied to as many jobs here as its limit for one company allows, so it skips this company now.' });
+  const reached = Object.entries(row.capReachedBySite ?? {}).filter(([, value]) => value === true).map(([site]) => siteName(site));
+  if (reached.length === 0) return muted(NO_VALUE);
+  return chip(reached.join(', ') + ': cap reached', { className: 'chip--plain', title: 'The tool has applied to as many jobs here as its limit for one company allows on ' + reached.join(' and ') + ', so it skips this company there now. The limit counts each site on its own.' });
 }
 
 function trendCell(row) {
@@ -152,6 +167,7 @@ export function mount(root, ctx) {
 
   const address = bindAddress(ctx, {
     range: true,
+    site: true,
     read: (query) => {
       const sort = SORT_KEYS.includes(query.get('sort')) ? query.get('sort') : DEFAULT_SORT;
       const dir = ['asc', 'desc'].includes(query.get('dir')) ? query.get('dir') : DEFAULT_DIR[sort];
@@ -172,6 +188,7 @@ export function mount(root, ctx) {
   const columns = [
     { key: 'company', label: 'Company', min: 170, sort: 'company', render: companyCell, skeleton: companySkeleton },
     { key: 'applications', label: 'Applications', width: 100, sort: 'applications', render: applicationsCell },
+    { key: 'bySite', label: 'By site', width: 150, optional: true, priority: 65, render: bySiteCell },
     { key: 'unknown', label: 'Unknown outcomes', width: 136, optional: true, priority: 60, sort: 'unknown', render: unknownCell },
     { key: 'newest', label: 'Newest Naukri status', width: 188, optional: true, priority: 70, sort: 'newest', render: newestCell },
     { key: 'stages', label: 'Stages', width: 104, optional: true, priority: 40, render: stagesCell },
@@ -282,9 +299,9 @@ export function mount(root, ctx) {
     if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
     try {
       const result = await loader.run(async (s) => {
-        const params = rangeParams();
+        const params = { ...rangeParams(), ...siteParams() };
         // The API lists every company for all time; with a range the companies are worked out from the applications in it.
-        const [all, ranged] = await Promise.all([api.get('/api/companies', params, { signal: s }), limited ? loadTrackedApplications({ params, signal: s }) : null]);
+        const [all, ranged] = await Promise.all([api.get('/api/companies', siteParams(), { signal: s }), limited ? loadTrackedApplications({ params, signal: s }) : null]);
         return { list: limited ? companiesOf(ranged.rows, all) : all, every: all.length };
       });
       if (result === null) return;
@@ -301,6 +318,7 @@ export function mount(root, ctx) {
   }
 
   state.subscribe('range', () => load(), { signal });
+  state.subscribe('site', () => load(), { signal });
   ctx.onDataChanged(() => load({ quiet: true }));
   void load();
 

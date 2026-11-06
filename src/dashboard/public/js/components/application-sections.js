@@ -28,7 +28,7 @@ function kindNote(row) {
   }
   if (row.kind === 'failed') return el('div', { class: 'callout' }, ['The tool could not finish this application.', reason ? [' Reason: ', reason] : null]);
   if (row.kind === 'skipped') return el('p', { class: 'hint' }, ['Skipped by the tool.', reason ? [' Reason: ', reason] : null]);
-  if (row.kind === 'naukri_only') return el('p', { class: 'hint', text: 'Applied outside the tool. Naukri lists it, so it is tracked here.' });
+  if (row.kind === 'site_only') return el('p', { class: 'hint', text: 'Applied outside the tool. The site lists it, so it is tracked here.' });
   return null;
 }
 
@@ -43,11 +43,17 @@ function factsList(detail) {
   const applicants = naukri?.totalApplicants;
   // A skipped or failed job was never applied to: its time is when the tool skipped it or tried.
   const whenLabel = row.kind === 'skipped' ? 'Skipped' : row.kind === 'failed' ? 'Tried' : 'Applied';
+  // Only Naukri has statuses, match scores, and applicant counts; another site's rows do not show the facts it cannot have.
+  const naukriFacts = row.portal === 'naukri'
+    ? [
+        fact('Naukri status', status),
+        fact('Match score', hasScore ? el('span', { class: 'cell' }, [matchBar(naukri.arsScore), rating]) : muted(NO_VALUE)),
+        fact('Applicants', applicants === null || applicants === undefined ? muted(NO_VALUE) : plural(applicants, 'applicant')),
+      ]
+    : [];
   return el('dl', { class: 'facts' }, [
     fact(whenLabel, el('span', { title: exactTime(row.appliedAt) }, [formatDateTime(row.appliedAt), ' ', muted(`(${relativeTime(row.appliedAt)})`)])),
-    fact('Naukri status', status),
-    fact('Match score', hasScore ? el('span', { class: 'cell' }, [matchBar(naukri.arsScore), rating]) : muted(NO_VALUE)),
-    fact('Applicants', applicants === null || applicants === undefined ? muted(NO_VALUE) : plural(applicants, 'applicant')),
+    naukriFacts,
     fact('Stage', stageChip(row.stage, { manual: row.annotation?.stage != null })),
     fact('Run', row.runId ? el('span', { class: 'mono', text: row.runId }) : muted('Not from a run')),
     fact('Mode', row.dryRun === null ? muted(NO_VALUE) : row.dryRun ? 'Dry run' : 'Live'),

@@ -4,8 +4,10 @@
 
 import { api, createLoader, flagAnswer, isAbort, saveAnnotation } from '../api.js';
 import { el, externalLink, fill, icon, isHttps } from '../dom.js';
+import { siteName } from '../sites.js';
 import { notesSection } from './application-notes.js';
 import { overviewSection, qaSection, timelineSection } from './application-sections.js';
+import { siteChip } from './chip.js';
 import { iconButton } from './controls.js';
 import { emptyState, errorCard } from './empty.js';
 import { createTabs, openPanel } from './panel.js';
@@ -103,15 +105,16 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
   function buildHeader() {
     const { row } = detail;
     const star = iconButton({ iconName: 'star', label: 'Star this application', pressed: false, className: 'icon-btn--star', onClick: toggleStar });
+    const site = siteName(row.portal);
     const link = isHttps(row.url)
-      ? externalLink(row.url, icon('external'), { class: 'icon-btn', 'aria-label': 'Open the job on Naukri (opens in a new tab)', title: 'Open the job on Naukri' })
+      ? externalLink(row.url, icon('external'), { class: 'icon-btn', 'aria-label': `Open on ${site} (opens in a new tab)`, title: `Open on ${site}` })
       : null;
     const title = el('h2', { class: 'panel__title' });
     const subtitle = el('p', { class: 'panel__subtitle' });
     headerParts = { star, title, subtitle };
     panel.header.replaceChildren(
       el('div', { class: 'panel__heading' }, [
-        el('div', { class: 'panel__titles' }, [title, subtitle]),
+        el('div', { class: 'panel__titles' }, [el('div', { class: 'panel__site' }, siteChip(row.portal)), title, subtitle]),
         el('div', { class: 'panel__actions' }, [star, link, closeButton()]),
       ]),
       tabs.list,
