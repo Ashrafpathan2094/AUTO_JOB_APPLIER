@@ -1,12 +1,16 @@
-// The Sync button, the "synced 12 min ago" caption, and the run indicator, and the polling behind them. Every 10 seconds the page
-// reads the overview (with no date range) for the totals the sidebar shows, the last sync, and whether a run is in progress.
-// A sync that was started polls the sync status every 2 seconds until it ends.
+// The Sync button, the "synced 12 min ago" caption, the run indicators (one per running site), and the polling behind them. Every
+// 10 seconds the page reads the overview (with no date range, for the site the switch shows) for the totals the sidebar shows,
+// the last sync, and which sites have a run in progress. A sync that was started polls the sync status every 2 seconds until
+// it ends. The sync is Naukri's: only Naukri has statuses to pull, so the button says so and waits only for a Naukri run.
 
 import { api } from '../api.js';
 import { el, icon } from '../dom.js';
 import { exactTime, plural, relativeTime } from '../format.js';
-import { emit } from '../state.js';
+import { siteName } from '../sites.js';
+import { emit, siteParams, state } from '../state.js';
 import { toast } from './toast.js';
+
+const SYNC_SITE = 'naukri';
 
 const SUMMARY_MS = 10_000;
 const STATUS_MS = 2_000;
@@ -17,14 +21,14 @@ const ARROW = '\u2192';
 export function createSyncControls() {
   const caption = el('span', { class: 'sync__caption', text: 'checking\u2026' });
   const syncIcon = icon('sync');
-  const label = el('span', { text: 'Sync' });
+  const label = el('span', { text: 'Sync Naukri' });
   const button = el(
     'button',
     { type: 'button', class: 'btn', title: 'Pull the latest statuses and profile performance from Naukri. A browser window opens for a few seconds.' },
     [syncIcon, label],
   );
   const root = el('div', { class: 'sync' }, [caption, button]);
-  const indicator = el('div', { class: 'run-indicator', 'aria-live': 'polite', 'aria-atomic': 'true', 'data-active': 'false' });
+  const indicator = el('div', { class: 'run-indicators', 'aria-live': 'polite', 'aria-atomic': 'true' });
 
   let summary = null;
   let unreachable = 0;
@@ -32,6 +36,10 @@ export function createSyncControls() {
   const watchers = new Set();
   let statusTimer = 0;
   let notice = null;
+
+  /** The runs in progress, one per site at most. An older server names only Naukri's. */
+  const runsOf = (overview) => overview.runsInProgress ?? (overview.runInProgress ? [{ ...overview.runInProgress, site: SYNC_SITE }] : []);
+  const syncSiteRunning = () => (summary?.runsInProgress ?? []).some((run) => run.site === SYNC_SITE);
 
   function renderCaption() {
     if (unreachable >= 2) {
@@ -47,28 +55,33 @@ export function createSyncControls() {
   }
 
   function renderIndicator() {
-    const run = summary?.runInProgress ?? null;
-    indicator.replaceChildren();
-    if (run === null) {
-      indicator.dataset.active = 'false';
-      return;
-    }
-    indicator.dataset.active = 'true';
-    indicator.append(el('span', { class: 'pulse-dot' }), el('span', { text: `Run in progress \u00b7 ${run.applied} applied` }));
+    const runs = summary?.runsInProgress ?? [];
+    indicator.replaceChildren(
+      ...runs.map((run) =>
+        el('span', { class: `run-indicator run-indicator--${run.site}`, 'data-active': 'true', title: `Run ${run.runId}, last seen ${relativeTime(run.lastHeartbeat)}` }, [
+          el('span', { class: 'pulse-dot' }),
+          el('span', { text: `${siteName(run.site)} running, ${run.applied} applied` }),
+        ]),
+      ),
+    );
+    // The Sync button waits only for a Naukri run: both would use Naukri's saved browser.
+    button.disabled = syncing || syncSiteRunning();
   }
 
   function changeSignature(next) {
-    return `${next.applications}|${next.skippedPending}|${next.lastSync?.at ?? ''}|${next.runInProgress?.applied ?? ''}|${next.runInProgress ? 'run' : ''}`;
+    const runs = (next.runsInProgress ?? []).map((run) => `${run.site}:${run.applied}`).join(',');
+    return `${next.applications}|${next.skippedPending}|${next.lastSync?.at ?? ''}|${runs}`;
   }
 
   async function refresh() {
     try {
-      const overview = await api.get('/api/overview');
+      const overview = await api.get('/api/overview', siteParams());
       const next = {
         applications: overview.kpis.applications.value,
         attention: overview.kpis.attention.value,
         skippedPending: overview.skippedPending ?? 0,
         runInProgress: overview.runInProgress,
+        runsInProgress: runsOf(overview),
         lastSync: overview.lastSync,
       };
       const changed = summary !== null && changeSignature(summary) !== changeSignature(next);
@@ -90,8 +103,8 @@ export function createSyncControls() {
     if (on && document.activeElement === button) regainFocus = true;
     syncing = on;
     for (const watcher of [...watchers]) watcher(on);
-    button.disabled = on;
-    label.textContent = on ? 'Syncing\u2026' : 'Sync';
+    button.disabled = on || syncSiteRunning();
+    label.textContent = on ? 'Syncing\u2026' : 'Sync Naukri';
     syncIcon.classList.toggle('icon--spin', on);
     if (!on && regainFocus) {
       regainFocus = false;
@@ -138,8 +151,8 @@ export function createSyncControls() {
   async function start() {
     if (syncing) return;
     // The server refuses it too; saying so here saves a request that is certain to fail.
-    if (summary?.runInProgress) {
-      toast.warn('A run is in progress. Sync after it finishes: both would use the same browser profile.');
+    if (syncSiteRunning()) {
+      toast.warn('A Naukri run is in progress. Sync after it finishes: both would use the same browser profile.');
       return;
     }
     setSyncing(true);
@@ -150,7 +163,7 @@ export function createSyncControls() {
       if (!alreadyRunning) {
         setSyncing(false);
         if (error.status === 409) {
-          toast.warn('A run is in progress. Sync after it finishes: both would use the same browser profile.');
+          toast.warn('A Naukri run is in progress. Sync after it finishes: both would use the same browser profile.');
         } else {
           toast.error(error.message);
         }
@@ -176,6 +189,8 @@ export function createSyncControls() {
   const summaryTimer = window.setInterval(() => {
     if (!document.hidden) void refresh();
   }, SUMMARY_MS);
+  // The sidebar's counts follow the site switch.
+  state.subscribe('site', () => void refresh());
   const captionTimer = window.setInterval(renderCaption, CAPTION_MS);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void refresh();

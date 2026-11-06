@@ -1,14 +1,18 @@
-// The app shell: the sidebar, the top bar (title, search, date range, sync, run indicator, theme), and the content region that
-// pages render into. The shell stays put while pages come and go.
+// The app shell: the sidebar, the top bar (title, search, site switch, date range, sync, run indicators, theme), and the content
+// region that pages render into. The shell stays put while pages come and go.
 
 import { clear, el, icon, isTypingTarget } from '../dom.js';
 import { number } from '../format.js';
 import { hrefFor } from '../router.js';
+import { loadSites } from '../sites.js';
 import { on, state } from '../state.js';
 import { iconButton } from './controls.js';
 import { createRangeControl } from './range.js';
+import { createSiteSwitch } from './site-switch.js';
 import { createSyncControls } from './sync.js';
 import { currentTheme, toggleTheme } from './theme.js';
+
+const SITE_NOTE = 'All sites: this page does not split by site.';
 
 const SEARCH_DEBOUNCE_MS = 250;
 const NARROW = window.matchMedia('(max-width: 1100px)');
@@ -76,7 +80,7 @@ function buildSearch(onSubmit) {
   return { root, input };
 }
 
-function buildTopbar({ router, range, sync }) {
+function buildTopbar({ router, range, sync, siteSwitch, siteNote }) {
   const heading = el('h1', { class: 'topbar__heading', text: 'Job Applier' });
   const crumbText = el('span');
   const crumb = el('span', { class: 'topbar__crumb', hidden: true }, [icon('chevron'), crumbText]);
@@ -103,7 +107,7 @@ function buildTopbar({ router, range, sync }) {
 
   const root = el('header', { class: 'topbar' }, [
     el('div', { class: 'topbar__title' }, [heading, crumb]),
-    el('div', { class: 'topbar__controls' }, [search.root, range.root, sync.root, sync.indicator, themeButton]),
+    el('div', { class: 'topbar__controls' }, [search.root, siteSwitch.root, siteNote, range.root, sync.root, sync.indicator, themeButton]),
   ]);
   return { root, heading, crumb, crumbText, search };
 }
@@ -112,7 +116,12 @@ export function createShell({ routes, router }) {
   const sidebar = buildSidebar(routes);
   const range = createRangeControl();
   const sync = createSyncControls();
-  const topbar = buildTopbar({ router, range, sync });
+  const siteSwitch = createSiteSwitch();
+  // On a page that does not split by site, the switch's place says so.
+  const siteNote = el('span', { class: 'site-note', title: SITE_NOTE, text: SITE_NOTE, hidden: true });
+  const topbar = buildTopbar({ router, range, sync, siteSwitch, siteNote });
+  // The counts on the switch follow the data: a sync or a run that added applications reads the site list again.
+  on('data-changed', () => void loadSites());
   const page = el('div', { class: 'page' });
   const main = el('main', { class: 'content', id: 'main', tabindex: '-1' }, page);
   const skip = el('button', { type: 'button', class: 'skip-link', on: { click: () => main.focus() } }, 'Skip to content');
@@ -180,12 +189,15 @@ export function createShell({ routes, router }) {
     page,
     sync,
     range,
+    siteSwitch,
     shortcutsButton: sidebar.shortcuts,
-    /** Sets the title in the top bar and the tab, the route marked current in the sidebar, and whether the date range shows. */
-    setPage({ title, routeName, showRange }) {
+    /** Sets the title in the top bar and the tab, the route marked current in the sidebar, and whether the date range and the site switch show. */
+    setPage({ title, routeName, showRange, showSite }) {
       topbar.heading.textContent = title;
       document.title = `${title} \u00b7 Job Applier`;
       range.setVisible(showRange === true);
+      siteSwitch.setVisible(showSite === true);
+      siteNote.hidden = showSite === true;
       for (const [name, { link }] of sidebar.items) {
         if (name === routeName) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');

@@ -7,7 +7,8 @@
 .shell {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
-  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
+  /* The top bar grows when its controls wrap onto a second line (a narrow window, or a run pill per site); the content keeps the rest */
+  grid-template-rows: minmax(var(--topbar-h), auto) minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   transition: grid-template-columns var(--motion);
@@ -172,14 +173,15 @@
   align-items: center;
   gap: var(--space-4);
   min-width: 0;
-  padding: 0 var(--page-pad);
+  min-height: var(--topbar-h);
+  padding: var(--space-2) var(--page-pad);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
 
 .topbar__title {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -209,11 +211,14 @@
   white-space: nowrap;
 }
 
+/* Right-aligned, and wrapping onto a second line rather than pushing past the window when they do not fit */
 .topbar__controls {
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
   min-width: 0;
 }
 

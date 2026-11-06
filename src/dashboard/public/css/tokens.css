@@ -48,6 +48,17 @@
   --selected: color-mix(in srgb, var(--accent) 12%, transparent);
   --scrim: rgba(5, 8, 14, 0.55);
 
+  /* Site colours: one per job site, used the same way on chips, rows, cards, and run indicators, so two sites are told apart at
+     a glance. The -text values are measured at 4.5:1 or more on the surfaces. */
+  --site-naukri: #2bb3a3;
+  --site-naukri-text: #3fc1b0;
+  --site-naukri-fill: color-mix(in srgb, var(--site-naukri) 16%, transparent);
+  --site-naukri-line: color-mix(in srgb, var(--site-naukri) 40%, transparent);
+  --site-indeed: #e8903a;
+  --site-indeed-text: #f0a04b;
+  --site-indeed-fill: color-mix(in srgb, var(--site-indeed) 16%, transparent);
+  --site-indeed-line: color-mix(in srgb, var(--site-indeed) 40%, transparent);
+
   /* Stage colours (donut, dots): the status colours, and two mixes of them */
   --stage-applied: var(--accent);
   --stage-viewed: var(--info);
@@ -144,6 +155,11 @@
   --warn-text: #835506;
   --danger-text: #a73333;
   --info-text: #1c609a;
+
+  --site-naukri: #1a8a7c;
+  --site-naukri-text: #0f6f63;
+  --site-indeed: #c2741a;
+  --site-indeed-text: #8a4b05;
 
   --scrim: rgba(20, 26, 36, 0.4);
 }

@@ -8,9 +8,12 @@ import { installShortcuts } from './components/shortcuts.js';
 import { initTheme } from './components/theme.js';
 import { clear, el } from './dom.js';
 import { createRouter, hrefFor, ROUTES } from './router.js';
+import { loadSites } from './sites.js';
 import { on } from './state.js';
 
 initTheme();
+// The site list arrives while the shell is built; the switch draws itself again when it does.
+void loadSites();
 
 const router = createRouter({ routes: ROUTES });
 const shell = createShell({ routes: ROUTES, router });
@@ -37,7 +40,7 @@ function unmount() {
 }
 
 function showNotFound(route) {
-  shell.setPage({ title: 'Not found', routeName: null, showRange: false });
+  shell.setPage({ title: 'Not found', routeName: null, showRange: false, showSite: false });
   shell.page.replaceChildren(
     el('div', { class: 'card' }, emptyState({
       icon: 'search',
@@ -91,7 +94,7 @@ async function show(current) {
     onDataChanged: (handler) => on('data-changed', handler, { signal: controller.signal }),
   };
   mounted = { name: route.name, controller, ctx, instance: null };
-  shell.setPage({ title: route.title, routeName: route.name, showRange: route.range });
+  shell.setPage({ title: route.title, routeName: route.name, showRange: route.range, showSite: route.site === true });
   shell.main.scrollTop = 0;
   try {
     const module = await route.load();

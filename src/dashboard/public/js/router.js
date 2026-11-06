@@ -1,16 +1,17 @@
 // Hash routes: #/overview, #/applications, #/applications/<id>, and so on, with an optional query after a question mark
 // (#/applications?search=acme). The route table is here because the sidebar is built from it too.
 
+// `range`: the page takes the date range. `site`: the page splits by site, so the site switch shows on it.
 export const ROUTES = [
-  { name: 'overview', path: '/overview', title: 'Overview', icon: 'overview', range: true, load: () => import('./pages/overview.js') },
-  { name: 'applications', path: '/applications/:id?', title: 'Applications', icon: 'applications', range: true, load: () => import('./pages/applications.js') },
-  { name: 'skipped', path: '/skipped', title: 'Skipped', icon: 'skipped', range: true, load: () => import('./pages/skipped.js') },
-  { name: 'pipeline', path: '/pipeline', title: 'Pipeline', icon: 'pipeline', range: false, load: () => import('./pages/pipeline.js') },
-  { name: 'companies', path: '/companies', title: 'Companies', icon: 'companies', range: true, load: () => import('./pages/companies.js') },
-  { name: 'answers', path: '/answers', title: 'Answers', icon: 'answers', range: false, load: () => import('./pages/answers.js') },
-  { name: 'runs', path: '/runs', title: 'Runs', icon: 'runs', range: true, load: () => import('./pages/runs.js') },
-  { name: 'visibility', path: '/visibility', title: 'Visibility', icon: 'visibility', range: false, load: () => import('./pages/visibility.js') },
-  { name: 'health', path: '/health', title: 'Health', icon: 'health', range: false, load: () => import('./pages/health.js') },
+  { name: 'overview', path: '/overview', title: 'Overview', icon: 'overview', range: true, site: true, load: () => import('./pages/overview.js') },
+  { name: 'applications', path: '/applications/:id?', title: 'Applications', icon: 'applications', range: true, site: true, load: () => import('./pages/applications.js') },
+  { name: 'skipped', path: '/skipped', title: 'Skipped', icon: 'skipped', range: true, site: true, load: () => import('./pages/skipped.js') },
+  { name: 'pipeline', path: '/pipeline', title: 'Pipeline', icon: 'pipeline', range: false, site: true, load: () => import('./pages/pipeline.js') },
+  { name: 'companies', path: '/companies', title: 'Companies', icon: 'companies', range: true, site: true, load: () => import('./pages/companies.js') },
+  { name: 'answers', path: '/answers', title: 'Answers', icon: 'answers', range: false, site: false, load: () => import('./pages/answers.js') },
+  { name: 'runs', path: '/runs', title: 'Runs', icon: 'runs', range: true, site: true, load: () => import('./pages/runs.js') },
+  { name: 'visibility', path: '/visibility', title: 'Visibility', icon: 'visibility', range: false, site: false, load: () => import('./pages/visibility.js') },
+  { name: 'health', path: '/health', title: 'Health', icon: 'health', range: false, site: false, load: () => import('./pages/health.js') },
 ];
 
 const DEFAULT_PATH = '/overview';

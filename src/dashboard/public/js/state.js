@@ -1,13 +1,25 @@
-// What the person chose, kept in one object and saved under one localStorage key: theme, sidebar, density, date range, and the
-// applications table's filters, sort, page size, and columns. The search text and the page number are not saved. Values are
-// checked when they are read back, so a stale or edited entry falls back to a default instead of breaking the page.
+// What the person chose, kept in one object and saved under one localStorage key: theme, sidebar, density, date range, the site
+// (all, or one site), and the applications table's filters, sort, page size, and columns. The search text and the page number
+// are not saved. Values are checked when they are read back, so a stale or edited entry falls back to a default instead of
+// breaking the page.
 
 import { addDays, dayKey, formatDay, parseDay } from './format.js';
 
 export const STORAGE_KEY = 'jobApplier.dashboard.v1';
 
-export const KINDS = ['application', 'unknown', 'naukri_only', 'skipped', 'failed'];
-export const DEFAULT_KINDS = ['application', 'unknown', 'naukri_only'];
+export const KINDS = ['application', 'unknown', 'site_only', 'skipped', 'failed'];
+export const DEFAULT_KINDS = ['application', 'unknown', 'site_only'];
+/** The old name of the site_only kind, still read from saved states and old links. */
+const LEGACY_KIND = 'naukri_only';
+
+// The site ids the switch accepts: set by sites.js once the list is read; until then the two the tool ships with.
+let knownSiteIds = new Set(['naukri', 'indeed']);
+
+export function setKnownSites(ids) {
+  knownSiteIds = new Set(ids);
+}
+
+export const isKnownSite = (value) => typeof value === 'string' && knownSiteIds.has(value);
 export const SORT_KEYS = ['appliedAt', 'title', 'company', 'location', 'stage', 'match', 'questions', 'followUp', 'statusAt'];
 export const PAGE_SIZES = [25, 50, 100];
 export const RANGE_PRESETS = ['7d', '30d', '90d', 'all', 'custom'];
@@ -40,6 +52,7 @@ const DEFAULTS = {
   sidebarCollapsed: false,
   density: 'comfortable',
   range: { preset: '30d', from: null, to: null },
+  site: 'all',
   applications: defaultApplications(),
   // Not saved
   search: '',
@@ -74,7 +87,8 @@ function cleanRange(value) {
 function cleanApplications(value) {
   const input = isObject(value) ? value : {};
   const base = defaultApplications();
-  const kinds = textList(input.kinds, KINDS);
+  // A state saved before the kind was renamed still names the old kind.
+  const kinds = textList(Array.isArray(input.kinds) ? input.kinds.map((kind) => (kind === LEGACY_KIND ? 'site_only' : kind)) : input.kinds, KINDS);
   const columns = isObject(input.columns) ? input.columns : {};
   const match = Number(input.matchMin);
   return {
@@ -100,6 +114,7 @@ const CLEANERS = {
   sidebarCollapsed: (value) => value === true,
   density: (value) => oneOf(value, ['comfortable', 'compact'], 'comfortable'),
   range: cleanRange,
+  site: (value) => (value === 'all' || isKnownSite(value) ? value : 'all'),
   applications: cleanApplications,
   search: (value) => (typeof value === 'string' ? value.slice(0, MAX_TEXT) : ''),
   page: (value) => (Number.isInteger(value) && value >= 1 ? value : 1),
@@ -179,6 +194,11 @@ export function rangeParams(range = values.range) {
   if (range.preset === '90d') return { from: addDays(today, -89), to: today };
   if (range.preset === 'custom' && range.from !== null && range.to !== null) return { from: range.from, to: range.to };
   return {};
+}
+
+/** The `site` key for a request, as the site switch has it. An empty object means every site. */
+export function siteParams(site = values.site) {
+  return site === 'all' ? {} : { site };
 }
 
 /** The range in words: "Last 30 days", "All time", "12 Oct to 30 Oct". */

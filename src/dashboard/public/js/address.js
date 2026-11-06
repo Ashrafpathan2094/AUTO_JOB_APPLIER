@@ -5,7 +5,7 @@
 
 import { daysBetween, formatDay, parseDay } from './format.js';
 import { hrefFor } from './router.js';
-import { rangeLabel, state } from './state.js';
+import { isKnownSite, rangeLabel, siteParams, state } from './state.js';
 
 const PRESETS = ['7d', '30d', '90d', 'all'];
 const MAX_RANGE_DAYS = 3660;
@@ -44,30 +44,39 @@ export function listOfQuery(query, name) {
  * not there; `initial` is true when the page is opening, false when Back, Forward, or an edit changed the address of a page that
  * is open); `write(view)` returns the keys that differ from the default, as an object for `hrefFor`. `onView(view, source)` is
  * called after the view changed, with source `user` (by `set`) or `address` (Back, Forward, or an edited address). With `range`,
- * the page takes the date range: an address that names one sets it, and the range is written with the view. `active()`, when
- * given, says whether the address belongs to the view now; while it does not, nothing is written.
+ * the page takes the date range: an address that names one sets it, and the range is written with the view. With `site`, the
+ * page splits by site: an address that names one (`site=indeed`) sets it, one that names none means every site once the page
+ * is open (so Back goes to All), and the site is written with the view, left out for All. `active()`, when given, says whether
+ * the address belongs to the view now; while it does not, nothing is written.
  *
  * Returns `{ view, set(patch, { replace }), adopt(patch), sync(route), refresh() }`. `set` changes the view, writes the address
  * (a new history entry unless `replace`), and calls `onView`; `adopt` changes the view and nothing else; `sync(route)` is for the
  * page's `update(route)`; `refresh()` writes the address as it should be (the range changed, or the page just opened).
  */
-export function bindAddress(ctx, { read, write, onView, range = false, active }) {
+export function bindAddress(ctx, { read, write, onView, range = false, site = false, active }) {
   const { router, signal } = ctx;
   const segments = () => ctx.route.segments;
-  const queryOf = (view) => (range ? { ...write(view), ...rangeQuery() } : write(view));
-  // Setting the range from an address must not make the page write its old view over that address, so the change is not heard here.
+  const queryOf = (view) => ({ ...write(view), ...(range ? rangeQuery() : {}), ...(site ? siteParams() : {}) });
+  // Setting the range or the site from an address must not make the page write its old view over that address, so the change
+  // is not heard here.
   let reading = false;
+  const quietly = (key, value) => {
+    reading = true;
+    try {
+      state.set(key, value);
+    } finally {
+      reading = false;
+    }
+  };
   const readView = (query, initial) => {
     if (range) {
       const named = rangeOfQuery(query);
-      if (named !== null) {
-        reading = true;
-        try {
-          state.set('range', named);
-        } finally {
-          reading = false;
-        }
-      }
+      if (named !== null) quietly('range', named);
+    }
+    if (site) {
+      const named = query.get('site');
+      if (named === 'all' || isKnownSite(named)) quietly('site', named);
+      else if (!initial) quietly('site', 'all');
     }
     return read(query, initial);
   };
@@ -116,6 +125,7 @@ export function bindAddress(ctx, { read, write, onView, range = false, active })
   };
 
   if (range) state.subscribe('range', () => reading || address.refresh(), { signal });
+  if (site) state.subscribe('site', () => reading || address.refresh(), { signal });
   commit(true);
   return address;
 }

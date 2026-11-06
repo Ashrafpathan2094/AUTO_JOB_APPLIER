@@ -3,6 +3,7 @@
 
 import { el, icon } from '../dom.js';
 import { initials } from '../format.js';
+import { siteName, siteShort } from '../sites.js';
 
 /** A small pill. `tone` is neutral (default), accent, ok, warn, danger, or info. */
 export function chip(text, { tone = 'neutral', iconName, title, className } = {}) {
@@ -98,4 +99,9 @@ export function sourceDots(sources) {
 /** A chip for a Naukri status text, toned by how far it says the application got. */
 export function statusChip(text) {
   return chip(text, { tone: statusTone(text), title: text });
+}
+
+/** The site's short label in the site's own colour, with the full name as its title, so rows of two sites are told apart at a glance. */
+export function siteChip(id) {
+  return chip(siteShort(id), { className: `site-chip site-chip--${id}`, title: siteName(id) });
 }

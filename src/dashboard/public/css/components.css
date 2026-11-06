@@ -287,6 +287,15 @@ input[type="radio"] {
   line-height: var(--lh-xs);
   white-space: nowrap;
 }
+/* The "synced 12 min ago" caption gives way in a narrow window, and while a run pill takes its room; Health shows the last sync too */
+.topbar__controls:has(.run-indicator[data-active="true"]) .sync__caption {
+  display: none;
+}
+@media (max-width: 1200px) {
+  .topbar .sync__caption {
+    display: none;
+  }
+}
 
 .icon--spin {
   animation: spin 1s linear infinite;
@@ -321,6 +330,23 @@ input[type="radio"] {
   border: 1px solid var(--ok-line);
   background: var(--ok-fill);
   opacity: 1;
+}
+/* One indicator per running site, in the site's colour */
+.run-indicators {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.run-indicators:empty {
+  display: none;
+}
+.run-indicator--naukri[data-active="true"] {
+  border-color: var(--site-naukri-line);
+  background: var(--site-naukri-fill);
+}
+.run-indicator--indeed[data-active="true"] {
+  border-color: var(--site-indeed-line);
+  background: var(--site-indeed-fill);
 }
 
 .pulse-dot {
@@ -413,6 +439,40 @@ input[type="radio"] {
 
 .chip--plain {
   background: transparent;
+}
+/* Site chips: the site's own colour, the same on every page */
+.site-chip--naukri {
+  border-color: var(--site-naukri-line);
+  background: var(--site-naukri-fill);
+  color: var(--site-naukri-text);
+}
+.site-chip--indeed {
+  border-color: var(--site-indeed-line);
+  background: var(--site-indeed-fill);
+  color: var(--site-indeed-text);
+}
+/* The line that stands where the site switch would be, on a page that does not split by site */
+.site-note {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+/* The Health page's one block per site, and the detail panel's site chip above the title */
+.site-blocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-5);
+}
+.site-block .section__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.panel__site {
+  margin-bottom: var(--space-1);
+}
+.today-line {
+  margin-top: var(--space-3);
 }
 
 .badge {
