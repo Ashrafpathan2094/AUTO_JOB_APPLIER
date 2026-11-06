@@ -1,60 +1,52 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { resolve } from 'node:path';
 import { loadConfig, type Config } from '../config/env';
-import { describeFailure } from '../core/failure-text';
-import { createLogger, type Logger } from '../core/logger';
+import { findChrome } from '../core/browser';
 import { naukriPaths } from '../portals/naukri/naukri-portal';
 import { NAUKRI_URLS } from '../portals/naukri/selectors';
-import { launchNaukri } from '../portals/naukri/session';
-import { createTerminalPrompt, type PromptFn } from '../runner/pause';
+
+/** A Chrome that ends sooner than this handed its page to a Chrome already open on the profile and went away. */
+const HANDED_OFF_MS = 3000;
 
 export interface BrowserDeps {
   config: Config;
-  log: Logger;
-  prompt: PromptFn;
   out: (line: string) => void;
-  /** Opens the browser. Defaults to launchNaukri. */
-  launch?: typeof launchNaukri;
 }
 
 /**
- * Resolves when Enter is pressed, or Ctrl+C at the prompt. Never resolves when there is no terminal input to read, so
- * the window alone decides then.
+ * Opens the saved browser profile in Chrome itself, as a normal browser that nothing drives, on Naukri's home page, and
+ * waits until the window is closed. Playwright is kept out on purpose: a browser it drives says so to every page, and
+ * Google, for one, refuses to sign in to such a browser. Whatever is logged in to here is kept for the runs, which open
+ * the same profile.
  */
-async function waitForEnter(prompt: PromptFn): Promise<void> {
-  try {
-    await prompt('Press Enter to finish... ');
-  } catch (error) {
-    if (error instanceof Error && error.message === 'input closed') return new Promise<never>(() => {});
-    if (error instanceof Error && error.message === 'interrupted') return;
-    throw error;
+export async function openBrowser(deps: BrowserDeps): Promise<number> {
+  const chrome = findChrome();
+  if (!chrome) {
+    deps.out('Google Chrome was not found. Install it from google.com/chrome and run this again.');
+    return 1;
   }
+  const userDataDir = resolve(naukriPaths(deps.config.run.dataDir).userDataDir);
+  const child = spawn(
+    chrome,
+    [`--user-data-dir=${userDataDir}`, '--start-maximized', '--no-first-run', '--no-default-browser-check', NAUKRI_URLS.home],
+    { stdio: 'ignore' },
+  );
+  await once(child, 'spawn');
+  const started = Date.now();
+  deps.out('Chrome is open on the saved profile, as a normal browser. Whatever you log in to there is kept for the runs. Close the window to finish.');
+  const [code] = (await once(child, 'exit')) as [number | null, NodeJS.Signals | null];
+  if (Date.now() - started < HANDED_OFF_MS) {
+    deps.out(
+      'Chrome closed at once. When the saved browser is already open, from a run, a sync, or another window, it takes the page instead. Close that one first and run this again.',
+    );
+    return 1;
+  }
+  return code ?? 0;
 }
 
-/**
- * Opens the saved browser profile on Naukri's home page, for use by hand, and keeps it open until the window is closed or
- * Enter is pressed in the terminal. The window is always visible, whatever HEADLESS says: a hidden one is of no use here.
- */
-export async function openBrowser(deps: BrowserDeps): Promise<void> {
-  const { config, log, out } = deps;
-  const launch = deps.launch ?? launchNaukri;
-  const { context, page } = await launch({ userDataDir: naukriPaths(config.run.dataDir).userDataDir, headless: false });
-  const windowClosed = new Promise<void>((resolve) => context.once('close', () => resolve()));
-  try {
-    try {
-      await page.goto(NAUKRI_URLS.home, { waitUntil: 'domcontentloaded' });
-    } catch (error) {
-      if (page.isClosed()) return;
-      log.warn(`naukri: could not open the home page (${describeFailure(error)}); the window is open all the same`);
-    }
-    out('Chrome is open with your saved Naukri login. Close the window, or press Enter here, to finish.');
-    await Promise.race([windowClosed, waitForEnter(deps.prompt)]);
-  } finally {
-    await context.close().catch(() => undefined);
-  }
-}
-
-export async function run(): Promise<void> {
+export async function run(): Promise<number> {
   // Only the path settings are needed: no search keywords and no AI keys.
   const config = loadConfig({ requireAi: false, requireKeywords: false });
-  const log = createLogger(config.run.logLevel);
-  await openBrowser({ config, log, prompt: createTerminalPrompt(), out: (line) => console.log(line) });
+  return openBrowser({ config, out: (line) => console.log(line) });
 }

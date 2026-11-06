@@ -98,7 +98,7 @@ Check: `npm run test-ai` prints the service that answered and a line such as `Pa
 npm run check-login
 ```
 
-A browser window opens at Naukri. When you are not logged in, the terminal says `Log in to Naukri in the browser window.` and `Press Enter to continue...`. Log in in that window, including any one-time code or "prove you are not a robot" check, then press Enter in the terminal.
+A browser window opens at Naukri. When you are not logged in, the terminal says `Log in to Naukri in the browser window.` and `Press Enter to continue...`. Log in in that window, including any one-time code or "prove you are not a robot" check, then press Enter in the terminal. If you log in to Naukri through Google, do it with `npm run browser` instead, because Google refuses to sign in inside the window that `check-login` opens; close that window when you are logged in, then run `npm run check-login` to confirm.
 
 Check: it prints `Logged in. The session is saved in the browser profile for future runs.`, and on later runs `Naukri session is valid.` The login is kept in `data/browser-profile/`, so you log in again only when Naukri ends the session.
 
@@ -166,7 +166,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | `Invalid profile:` and a list | Each line names a field in `profile/profile.yaml`. Fix it and run the command again. |
 | "Access Denied" | Naukri refused a hidden browser. Set `HEADLESS=false`. |
 | `Chromium distribution 'chrome' is not found` | Google Chrome is not installed. Install it from google.com/chrome, or run `npx playwright install chrome`. |
-| Google says `This browser or app may not be secure` | Google does not let you sign in to a Google account in a browser a program drives, and the tool does not hide that from it. The tool never needs a Google login: log in to Naukri with your email and password or a one-time code, not with "Continue with Google". |
+| Google says `This browser or app may not be secure` | Google does not let you sign in to a Google account in a browser a program drives, and the tool does not hide that from it. The tool never needs a Google login: log in to Naukri with your email and password or a one-time code, not with "Continue with Google". To sign in to Google in the saved browser all the same, run `npm run browser`, which opens Chrome with nothing driving it, and sign in there. |
 | `Log in to Naukri in the browser window.` during a run | The saved login ended. Log in in that window and press Enter in the terminal. |
 | `Naukri is showing a captcha. Solve it in the browser window.` | Solve it in the window, then press Enter in the terminal. |
 | Warnings about an AI rate limit | Normal on free plans. The tool rests that service and asks the next one in `AI_PROVIDERS`. A second service helps. |
@@ -279,7 +279,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | Command | What it does |
 | --- | --- |
 | `npm run check-login` | Opens the browser so you can log in to Naukri once. The login is saved for later runs. No AI keys are needed. |
-| `npm run browser` | Opens Chrome with your saved Naukri login so you can use it yourself: look at a job, your profile, or anything else. Close the window, or press Enter in the terminal, to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. No AI keys are needed. |
+| `npm run browser` | Opens Chrome on the tool's saved profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. No AI keys are needed. |
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
