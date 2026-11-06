@@ -863,6 +863,8 @@ function jobView(entry: JobEntry): JobView {
 const MATCHING_FIELDS = ['industry', 'experience', 'functionalArea', 'keySkills', 'earlyApplicant', 'location'] as const;
 
 function naukriView(entry: JobEntry): NaukriView | null {
+  // Naukri's own figures; another site's snapshots carry none of them.
+  if (entry.row.portal !== 'naukri') return null;
   const snapshot = entry.snapshots.at(-1);
   if (snapshot === undefined) return null;
   const matching = snapshot.matching;
@@ -1216,10 +1218,13 @@ export function lastSyncBySite(
 export function lastSyncOf(
   snapshots: readonly StatusSnapshot[],
   performance: readonly PerformanceSnapshot[],
+  extra: Partial<Record<PortalId, string>> = {},
 ): LastSync | null {
   let latest: string | undefined;
   let latestTime = Number.NEGATIVE_INFINITY;
-  for (const { syncedAt } of [...snapshots, ...performance]) {
+  // A site whose status lines are written only on a change names its last sync in a file of its own (`extra`).
+  const extraTimes = Object.values(extra).filter((at): at is string => typeof at === 'string').map((syncedAt) => ({ syncedAt }));
+  for (const { syncedAt } of [...snapshots, ...performance, ...extraTimes]) {
     const time = timeOf(syncedAt);
     if (!Number.isNaN(time) && time > latestTime) {
       latest = syncedAt;

@@ -61,6 +61,14 @@ const nowOf = (deps: DashboardDeps): Date => deps.now?.() ?? new Date();
 const readRunStates = (deps: DashboardDeps) =>
   Promise.all(SITES.map(async (site) => ({ site: site.id, heartbeat: await readRunState(deps.dataDir, site.id) })));
 
+/** When each site that keeps a file of its own (Indeed's `indeed-last-sync.json`) last synced: its status lines are written only on a change. */
+async function lastSyncFiles(deps: DashboardDeps): Promise<Partial<Record<PortalId, string>>> {
+  const read = await Promise.all(SITES.map(async (site) => [site.id, await readLastSyncFile(deps.dataDir, site.id)] as const));
+  const files: Partial<Record<PortalId, string>> = {};
+  for (const [site, at] of read) if (at !== null) files[site] = at;
+  return files;
+}
+
 /** Each site's daily cap, from the settings. */
 const dailyCaps = (deps: DashboardDeps) => deps.settings.sites.map((site) => ({ site: site.id, cap: site.maxApplicationsPerDay }));
 
@@ -114,7 +122,7 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
       runs,
       providers,
       heartbeat: states.find((state) => state.site === 'naukri')?.heartbeat ?? null,
-      lastSync: lastSyncOf(data.snapshots, performance),
+      lastSync: lastSyncOf(data.snapshots, performance, await lastSyncFiles(deps)),
       // Over every site's records, whatever site is shown: the runs going and today's counts are facts about the tool.
       runsInProgress: runsInProgressOf(runs, states, dataset.records, now),
       today: todayBySite(dataset.records, dailyCaps(deps), now),
@@ -222,13 +230,10 @@ async function health({ deps, json }: RouteContext): Promise<void> {
   // Which sites have a run going now, from their run-in-progress files.
   const running: Partial<Record<PortalId, boolean>> = Object.fromEntries(SITES.map((site) => [site.id, false]));
   for (const run of runsInProgressOf(lines, states, [], nowOf(deps))) running[run.site] = true;
-  // A site whose status lines are written only on a change names its last sync in a file of its own.
-  const ownFiles = await Promise.all(SITES.map(async (site) => [site.id, await readLastSyncFile(deps.dataDir, site.id)] as const));
-  const extra: Partial<Record<PortalId, string>> = {};
-  for (const [site, at] of ownFiles) if (at !== null) extra[site] = at;
+  const extra = await lastSyncFiles(deps);
   json(200, {
     providers: buildProviders(state, providers),
-    lastSync: lastSyncOf(snapshots, performance),
+    lastSync: lastSyncOf(snapshots, performance, extra),
     lastSyncBySite: lastSyncBySite(snapshots, performance, extra),
     files,
     // The names only: no key, no login, and nothing of the profile is ever in the settings.

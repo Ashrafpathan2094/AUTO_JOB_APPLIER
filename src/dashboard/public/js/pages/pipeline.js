@@ -14,6 +14,7 @@ import { skeleton } from '../components/skeleton.js';
 import { toast } from '../components/toast.js';
 import { el, icon, isTypingTarget } from '../dom.js';
 import { exactTime, NO_VALUE, plural, relativeTime } from '../format.js';
+import { siteName } from '../sites.js';
 import { detailHref } from '../router.js';
 import { siteParams, state } from '../state.js';
 
@@ -103,7 +104,7 @@ export function mount(root, ctx) {
 
   function menuContent(row) {
     // The stage the card has now cannot be chosen again. An outcome that could not be confirmed has none of the seven, so the person
-    // who has checked on Naukri can choose Applied to say so.
+    // who has checked on the site can choose Applied to say so.
     const here = row.stage;
     const manual = row.annotation?.stage != null;
     const choose = (stage) => {
@@ -194,7 +195,7 @@ export function mount(root, ctx) {
         ]),
         el('div', { class: 'kanban__status', title: site?.at ? site.text + ', ' + exactTime(site.at) : status, text: status }),
         row.stage === 'unknown'
-          ? chip('Outcome unknown', { tone: 'warn', title: 'Apply was clicked but no confirmation was seen. Check the application on Naukri.' })
+          ? chip('Outcome unknown', { tone: 'warn', title: `Apply was clicked but no confirmation was seen. Check the application on ${siteName(row.portal)}.` })
           : null,
       ],
     );
@@ -370,7 +371,7 @@ export function mount(root, ctx) {
     return el('div', { class: 'kanban kanban--board', 'aria-busy': 'true', 'aria-hidden': 'true' }, columns);
   }
 
-  const NOTE = 'Every application the tool made or Naukri lists, by stage. The date range does not apply here.';
+  const NOTE = 'Every application the tool made or a site lists, by stage. The date range does not apply here.';
 
   async function load({ quiet = false } = {}) {
     if (signal.aborted) return;

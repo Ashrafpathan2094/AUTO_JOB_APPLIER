@@ -146,19 +146,29 @@ export function createSyncControls() {
     if (syncing.size === 0) void refresh().then(() => emit('data-changed', { reason: 'sync' }));
   }
 
+  // One loop polls every site that is syncing: a second start while a round is going waits for that round, so a site's
+  // end is seen once (two loops could each finish it and show its message twice).
+  let polling = false;
   async function pollStatus() {
+    if (polling) return;
+    polling = true;
     window.clearTimeout(statusTimer);
-    for (const site of [...syncing]) {
-      try {
-        const status = await api.get('/api/sync/status', { site });
-        if (!status.running) {
-          finish(site, status);
-          continue;
+    try {
+      for (const site of [...syncing]) {
+        try {
+          const status = await api.get('/api/sync/status', { site });
+          if (!syncing.has(site)) continue;
+          if (!status.running) {
+            finish(site, status);
+            continue;
+          }
+          if (!notices.has(site) && status.message) notices.set(site, toast({ tone: 'info', title: `Syncing with ${siteName(site)}`, message: status.message, sticky: true }));
+        } catch {
+          // A missed answer is tried again; a server that is really gone shows in the caption.
         }
-        if (!notices.has(site) && status.message) notices.set(site, toast({ tone: 'info', title: `Syncing with ${siteName(site)}`, message: status.message, sticky: true }));
-      } catch {
-        // A missed answer is tried again; a server that is really gone shows in the caption.
       }
+    } finally {
+      polling = false;
     }
     if (syncing.size > 0) statusTimer = window.setTimeout(pollStatus, STATUS_MS);
   }

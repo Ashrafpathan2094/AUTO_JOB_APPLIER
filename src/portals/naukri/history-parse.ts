@@ -201,7 +201,7 @@ export function newestStatus(statuses: NaukriStatusEntry[]): NaukriStatusEntry |
 }
 
 /** The statuses that only say the application went in. Any other status is a recruiter doing something with it. */
-const NO_RECRUITER_ACTION = new Set(['applied', 'application sent']);
+const NO_RECRUITER_ACTION = new Set(['applied', 'application sent', 'application submitted', 'submitted']);
 
 /** True when an application has a status beyond going in, such as viewed or shortlisted. */
 export function hasRecruiterAction(statuses: NaukriStatusEntry[]): boolean {
