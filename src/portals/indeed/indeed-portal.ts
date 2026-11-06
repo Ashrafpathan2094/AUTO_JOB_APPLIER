@@ -6,12 +6,14 @@ import type { ResumeText } from '../../config/resume';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
-import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal } from '../portal';
+import { StatusStore, statusFileName } from '../../storage/naukri-status-store';
+import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal, type SyncSummary } from '../portal';
 import { browserProfileDir } from '../sites';
 import { applyToJob, type ApplyOptions } from './apply';
 import { isIndeedUrl, SessionLostError } from './page-state';
 import { searchJobs } from './search';
 import { ensureLoggedIn, launchIndeed, passCheck, type CheckCounter } from './session';
+import { syncIndeed, type IndeedSyncDeps } from './status-sync';
 
 export interface IndeedPortalDeps {
   config: Config;
@@ -152,6 +154,29 @@ export class IndeedPortal implements Portal {
       this.deps.log.warn(`indeed: lost the session again on job ${job.id} (${err.kind}), giving up on it`);
       return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: [] }, pressedEarlier || err.submitAttempted);
     }
+  }
+
+  /**
+   * Pulls what Indeed's My jobs says about the applications, in the page that is open, into `indeed-status.jsonl`. A lost
+   * session or a check is handed to the person once and the sync is tried again, as `apply` does; a second loss, or a fatal
+   * error such as a second check in the run, reaches the caller.
+   */
+  async syncStatuses(): Promise<SyncSummary> {
+    const page = this.requirePage();
+    const deps: IndeedSyncDeps = {
+      statuses: new StatusStore(join(this.deps.config.run.dataDir, statusFileName('indeed')), this.deps.log),
+      log: this.deps.log,
+      captureDir: this.paths.captureDir,
+    };
+    const options = { domain: this.domain, checks: this.checks, waitForEnter: this.deps.waitForEnter };
+    try {
+      return await syncIndeed(page, deps, options);
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      this.deps.log.warn(`indeed: lost the session during the sync (${err.kind}), asking you to deal with it`);
+      await this.restoreSession(err);
+    }
+    return syncIndeed(page, deps, options);
   }
 
   /** Closes every tab but the portal's own. */

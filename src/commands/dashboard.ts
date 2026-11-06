@@ -132,7 +132,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
       async () => {
         // Loaded when a sync is asked for, so the dashboard does not load the browser library just to show its pages.
         const { runSync, syncSummaryLines } = await import('./sync');
-        const summary = await runSync(config, log, { waitForEnter: refuseLoginPrompt });
+        const summary = await runSync(config, log, 'naukri', { waitForEnter: refuseLoginPrompt });
         return { summary, lines: syncSummaryLines(summary) };
       },
       { log },

@@ -163,11 +163,13 @@ export async function run(context: CommandContext): Promise<number | void> {
     // interrupt means the person asked to stop, so neither syncs. A failure is a warning and never changes the outcome.
     afterRun: async (finishing) => {
       if (!config.run.syncAfterRun || site.dryRun || interrupted || !finishing.syncStatuses) return;
-      log.info('syncing what Naukri says about your applications (SYNC_AFTER_RUN=false turns this off)');
+      const siteName = siteInfo(context.portal).name;
+      log.info(`syncing what ${siteName} says about your applications (SYNC_AFTER_RUN=false turns this off)`);
       try {
-        for (const line of syncSummaryLines(await finishing.syncStatuses())) log.info(line);
+        for (const line of syncSummaryLines(await finishing.syncStatuses(), context.portal)) log.info(line);
       } catch (err) {
-        log.warn(`naukri: the status sync failed (${describeFailure(err)}), npm run sync tries it again`);
+        const again = context.portal === 'naukri' ? 'npm run sync' : `npm run sync:${context.portal}`;
+        log.warn(`${context.portal}: the status sync failed (${describeFailure(err)}), ${again} tries it again`);
       }
     },
   });
