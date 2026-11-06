@@ -71,8 +71,8 @@ export interface DashboardDeps {
    * title and headline (which only decide which searched keywords it covers). Nothing else of the profile leaves the loader.
    */
   profile: () => ProfileTerms;
-  /** Runs the Naukri sync in this process, one at a time. */
-  sync: Pick<SyncRunner, 'start' | 'status'>;
+  /** Runs each site's sync in this process, one at a time per site. A site with no sync has no runner. */
+  sync: Partial<Record<PortalId, Pick<SyncRunner, 'start' | 'status'>>>;
   version: string;
   logger?: Logger;
   // Undefined means the machine's local zone.

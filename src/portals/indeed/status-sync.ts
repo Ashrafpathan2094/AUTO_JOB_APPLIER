@@ -17,6 +17,11 @@ export interface IndeedSyncDeps {
   now?: () => Date;
   /** Folder for a copy of My jobs when no application can be read from it. Optional. */
   captureDir?: string;
+  /**
+   * The file that says when the last sync finished (`indeed-last-sync.json`): the status lines are written only when something
+   * changed, so they cannot say it. Nothing is written without it.
+   */
+  lastSyncFile?: string;
 }
 
 export interface IndeedSyncOptions {
@@ -112,10 +117,18 @@ export async function syncIndeed(page: Page, deps: IndeedSyncDeps, options: Inde
     if (await deps.statuses.append(snapshot)) written += 1;
   }
   deps.log.debug(`indeed: My jobs listed ${entries.length} applications, ${written} lines written`);
-  return {
+  const summary: SyncSummary = {
     applications: entries.length,
     recruiterActions: entries.filter((entry) => !NO_EMPLOYER_ACTION.test(entry.status)).length,
     changed,
     performance: false,
   };
+  if (deps.lastSyncFile) {
+    // Bookkeeping: a failure to write it is logged and never fails the sync.
+    const line = { syncedAt, applications: summary.applications, recruiterActions: summary.recruiterActions };
+    await writeFile(deps.lastSyncFile, `${JSON.stringify(line)}\n`, 'utf8').catch((err: unknown) =>
+      deps.log.debug(`indeed: could not write ${deps.lastSyncFile} (${describeFailure(err)})`),
+    );
+  }
+  return summary;
 }

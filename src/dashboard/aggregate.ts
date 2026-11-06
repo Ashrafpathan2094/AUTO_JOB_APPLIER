@@ -650,11 +650,12 @@ export function narrowDataset(dataset: Dataset, portals: ReadonlySet<PortalId> |
 }
 
 /** The sites with their application counts for all time (the tracked rows), for the site switch. */
-export function siteCounts(dataset: Dataset): Array<{ id: PortalId; name: string; short: string; applications: number }> {
+export function siteCounts(dataset: Dataset): Array<{ id: PortalId; name: string; short: string; syncs: boolean; applications: number }> {
   return SITES.map((site) => ({
     id: site.id,
     name: site.name,
     short: site.short,
+    syncs: site.syncs,
     applications: dataset.rows.filter((row) => row.portal === site.id && TRACKED.has(row.kind)).length,
   }));
 }
@@ -1187,6 +1188,29 @@ function firstRecruiterActionDays(dataset: Dataset): string[] {
 
 const SYNC_OVERDUE_HOURS = 24;
 const HOUR_MS = 3_600_000;
+
+/**
+ * When each site last synced. Naukri's sync writes a performance line every time; a status line is written only when
+ * something changed, so a site without performance figures also names its last sync in a file of its own (`extra`, such as
+ * Indeed's `indeed-last-sync.json`). The newest time of each wins; a site that never synced is left out.
+ */
+export function lastSyncBySite(
+  snapshots: readonly StatusSnapshot[],
+  performance: readonly PerformanceSnapshot[],
+  extra: Partial<Record<PortalId, string>> = {},
+): Partial<Record<PortalId, string>> {
+  const newest = new Map<PortalId, { at: string; time: number }>();
+  const note = (site: PortalId, at: string): void => {
+    const time = timeOf(at);
+    if (Number.isNaN(time)) return;
+    const current = newest.get(site);
+    if (current === undefined || time > current.time) newest.set(site, { at, time });
+  };
+  for (const snapshot of snapshots) note(snapshot.portal, snapshot.syncedAt);
+  for (const line of performance) note('naukri', line.syncedAt);
+  for (const [site, at] of Object.entries(extra) as Array<[PortalId, string | undefined]>) if (at !== undefined) note(site, at);
+  return Object.fromEntries([...newest].map(([site, { at }]) => [site, at]));
+}
 
 /** The newest sync recorded: a performance snapshot is written on every sync, a status line only when something changed. */
 export function lastSyncOf(

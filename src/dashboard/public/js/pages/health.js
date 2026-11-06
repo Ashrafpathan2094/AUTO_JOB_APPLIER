@@ -8,6 +8,7 @@ import { emptyState, errorCard } from '../components/empty.js';
 import { simpleTable } from '../components/simple-table.js';
 import { skeletonCard } from '../components/skeleton.js';
 import { syncButton } from '../components/sync-button.js';
+import { syncSites } from '../components/sync.js';
 import { el, keepFocus } from '../dom.js';
 import { exactTime, formatDateTime, NO_VALUE, number, parseTime, plural, relativeTime } from '../format.js';
 
@@ -80,10 +81,10 @@ function lastSyncCard(lastSync, ctx) {
   const body = lastSync
     ? el('dl', { class: 'facts' }, [
         fact('When', el('span', { title: exactTime(lastSync.at) }, [formatDateTime(lastSync.at), ' ', muted('(' + relativeTime(lastSync.at) + ')')])),
-        fact('Applications on Naukri', number(lastSync.applications)),
+        fact('Applications the sites list', number(lastSync.applications)),
         fact('Applications with recruiter activity', number(lastSync.recruiterActions)),
       ])
-    : el('p', { class: 'page-note', text: 'No sync has been recorded yet. A sync reads the status of every application and your profile figures from Naukri.' });
+    : el('p', { class: 'page-note', text: 'No sync has been recorded yet. A sync reads the status of every application from each site, and your profile figures from Naukri.' });
   return card('Last sync', { id: 'health-sync', aside: syncButton(ctx, { variant: lastSync ? undefined : 'primary' }), body });
 }
 
@@ -117,10 +118,15 @@ function settingsCard(config) {
   return card('Settings in use', { id: 'health-settings', aside: 'Keys and logins are never shown', body });
 }
 
-/** One block per site: its own search, caps, dry-run setting, whether its saved browser profile exists, and whether a run is going. */
-function sitesCard(sites, running) {
+/**
+ * One block per site: its own search, caps, dry-run setting, whether its saved browser profile exists, whether a run is going,
+ * when it last synced, and a Sync button for a site that has a sync.
+ */
+function sitesCard(sites, running, lastSyncBySite, ctx) {
   const blocks = (sites ?? []).map((site) => {
     const going = running?.[site.id] === true;
+    const synced = lastSyncBySite?.[site.id];
+    const canSync = syncSites().includes(site.id);
     return el('section', { class: 'site-block', 'aria-label': site.name }, [
       el('h3', { class: 'section__title' }, [siteChip(site.id), ' ', el('span', { text: site.name }), ' ', going ? chip('running', { tone: 'ok', title: 'A run of this site is going now.' }) : null]),
       el('dl', { class: 'facts' }, [
@@ -131,7 +137,11 @@ function sitesCard(sites, running) {
         fact('Dry run', site.dryRun ? 'Yes: nothing is submitted' : 'No'),
         fact('Saved browser profile', site.profileExists ? 'Present' : muted('Not yet: log in once')),
         fact('Run in progress', going ? 'Yes' : 'No'),
+        canSync
+          ? fact('Last sync', synced ? el('span', { title: exactTime(synced) }, [formatDateTime(synced), ' ', muted('(' + relativeTime(synced) + ')')]) : muted('Never'))
+          : null,
       ]),
+      canSync ? el('div', { class: 'site-block__actions' }, syncButton(ctx, { site: site.id })) : null,
     ]);
   });
   return card('Sites', { id: 'health-sites', aside: plural(blocks.length, 'site'), body: el('div', { class: 'site-blocks' }, blocks) });
@@ -139,8 +149,9 @@ function sitesCard(sites, running) {
 
 const COMMANDS = [
   ['npm run apply', 'Applies to jobs on Naukri and records the run (the same as npm run apply:naukri).'],
-  ['npm run apply:indeed', 'Applies to jobs on Indeed, once Indeed arrives.'],
+  ['npm run apply:indeed', 'Applies to Easily-apply jobs on Indeed, in a dry run until INDEED_DRY_RUN=false.'],
   ['npm run sync', 'Reads the status of each application and your profile figures from Naukri.'],
+  ['npm run sync:indeed', 'Reads the status of each Indeed application from Indeed\u2019s My jobs page.'],
   ['npm run dashboard', 'Opens this dashboard.'],
 ];
 
@@ -174,7 +185,7 @@ export function mount(root, ctx) {
     const nodes = [
       note,
       card('Providers', { id: 'health-providers', flush: true, aside: plural(health.providers.length, 'provider'), body: providers }),
-      sitesCard(health.config?.sites, health.running),
+      sitesCard(health.config?.sites, health.running, health.lastSyncBySite, ctx),
       el('div', { class: 'card-grid' }, [lastSyncCard(health.lastSync, ctx), aboutCard(health)]),
       el('div', { class: 'card-grid' }, [filesCard(health.files), settingsCard(health.config)]),
     ];

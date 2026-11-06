@@ -58,6 +58,8 @@ function factsList(detail) {
     fact('Stage', stageChip(row.stage, { manual: row.annotation?.stage != null })),
     fact('Run', row.runId ? el('span', { class: 'mono', text: row.runId }) : muted('Not from a run')),
     fact('Mode', row.dryRun === null ? muted(NO_VALUE) : row.dryRun ? 'Dry run' : 'Live'),
+    // Where the application happens, as the search said: on the site itself (Indeed's "Easily apply") or on the company's site.
+    fact('Applies', job.applyType === 'portal' ? `On ${siteName(row.portal)}` : job.applyType === 'company_site' ? 'On the company site' : muted('Not known')),
     fact('Salary', orMuted(job.salaryText ?? job.salary)),
     fact('Experience', orMuted(job.experienceText ?? job.experience)),
     fact('Work mode', orMuted(job.workMode)),
@@ -112,7 +114,7 @@ function qaItem(item, onFlag) {
     el('div', { class: 'qa__meta' }, [
       sourceChip(item.source),
       item.provider
-        ? el('span', { class: 'muted', title: item.model ? `Answered by ${item.provider} with the model ${item.model}` : `Answered by ${item.provider}`, text: `via ${item.provider}${item.model ? ` · ${item.model}` : ''}` })
+        ? el('span', { class: 'muted', title: item.model ? `Answered by ${item.provider} with the model ${item.model}` : `Answered by ${item.provider}`, text: `via ${item.provider}${item.model ? ` \u00b7 ${item.model}` : ''}` })
         : null,
       item.confidence === null ? null : el('span', { title: 'How sure the AI was', text: `Confidence ${percent(item.confidence)}` }),
       el('span', { title: exactTime(item.at), text: relativeTime(item.at) }),

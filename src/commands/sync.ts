@@ -1,10 +1,9 @@
-import { join } from 'node:path';
 import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
 import { createLogger, type Logger } from '../core/logger';
 import { stripTerminalControls } from '../core/terminal-text';
 import type { PortalId } from '../core/types';
-import { indeedPaths } from '../portals/indeed/indeed-portal';
+import { indeedPaths, indeedSyncDeps } from '../portals/indeed/indeed-portal';
 import { ensureLoggedIn as ensureIndeedLogin, type CheckCounter } from '../portals/indeed/session';
 import { syncIndeed } from '../portals/indeed/status-sync';
 import { syncNaukri } from '../portals/naukri/history';
@@ -13,7 +12,6 @@ import { ensureLoggedIn, launchNaukri } from '../portals/naukri/session';
 import type { SyncSummary } from '../portals/portal';
 import { siteInfo } from '../portals/sites';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
-import { StatusStore, statusFileName } from '../storage/naukri-status-store';
 import { warnIfHeadless } from './headless-warning';
 
 export interface RunSyncOptions {
@@ -46,7 +44,7 @@ export async function runSync(config: Config, log: Logger, site: PortalId = 'nau
     if (site === 'indeed') {
       const checks: CheckCounter = { seen: 0 };
       await ensureIndeedLogin(page, { domain: config.indeed.domain, waitForEnter: ask, log, checks });
-      const deps = { statuses: new StatusStore(join(dataDir, statusFileName('indeed')), log), log, captureDir: indeedPaths(dataDir).captureDir };
+      const deps = indeedSyncDeps(dataDir, log);
       return await syncIndeed(page, deps, { domain: config.indeed.domain, checks, waitForEnter: ask });
     }
     await ensureLoggedIn(page, { email: config.naukri.email, password: config.naukri.password, waitForEnter: ask, log });

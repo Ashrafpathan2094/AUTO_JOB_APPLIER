@@ -47,6 +47,16 @@ export function indeedPaths(dataDir: string): { userDataDir: string; screenshotD
   };
 }
 
+/** What an Indeed status sync writes, in the data folder. The portal and the sync command use the same files. */
+export function indeedSyncDeps(dataDir: string, log: Logger): IndeedSyncDeps {
+  return {
+    statuses: new StatusStore(join(dataDir, statusFileName('indeed')), log),
+    log,
+    captureDir: indeedPaths(dataDir).captureDir,
+    lastSyncFile: join(dataDir, 'indeed-last-sync.json'),
+  };
+}
+
 export class IndeedPortal implements Portal {
   readonly id = 'indeed' as const;
   readonly paths: ReturnType<typeof indeedPaths>;
@@ -163,11 +173,7 @@ export class IndeedPortal implements Portal {
    */
   async syncStatuses(): Promise<SyncSummary> {
     const page = this.requirePage();
-    const deps: IndeedSyncDeps = {
-      statuses: new StatusStore(join(this.deps.config.run.dataDir, statusFileName('indeed')), this.deps.log),
-      log: this.deps.log,
-      captureDir: this.paths.captureDir,
-    };
+    const deps = indeedSyncDeps(this.deps.config.run.dataDir, this.deps.log);
     const options = { domain: this.domain, checks: this.checks, waitForEnter: this.deps.waitForEnter };
     try {
       return await syncIndeed(page, deps, options);

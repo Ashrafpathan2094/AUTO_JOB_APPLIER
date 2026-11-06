@@ -280,6 +280,7 @@ export const DATA_FILES = [
   'qa-log.jsonl',
   'naukri-status.jsonl',
   'indeed-status.jsonl',
+  'indeed-last-sync.json',
   'naukri-performance.jsonl',
   'runs.jsonl',
   'annotations.jsonl',
@@ -310,4 +311,17 @@ export async function readDataFiles(dataDir: string): Promise<DataFileInfo[]> {
       }
     }),
   );
+}
+
+/**
+ * When a site's sync last finished, from its own `<site>-last-sync.json` (Indeed's sync writes one, since its status lines are
+ * written only when something changed). Null when the file is not there or holds no usable time.
+ */
+export async function readLastSyncFile(dataDir: string, site: PortalId): Promise<string | null> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(dataDir, `${site}-last-sync.json`), 'utf8'));
+    return isObject(parsed) && typeof parsed.syncedAt === 'string' && isDateString(parsed.syncedAt) ? parsed.syncedAt : null;
+  } catch {
+    return null;
+  }
 }

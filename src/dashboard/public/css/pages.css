@@ -82,6 +82,14 @@
   flex: none;
 }
 
+/* A short note at the end of a menu item, such as why it cannot be chosen now */
+.menu-item__note {
+  margin-left: auto;
+  padding-left: var(--space-3);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
 /* ---------------------------------------------------------------- Pipeline board (on the .kanban styles in components.css) */
 .kanban--board {
   display: flex;
