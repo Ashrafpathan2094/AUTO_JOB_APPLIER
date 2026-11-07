@@ -163,6 +163,8 @@ export interface SearchOptions {
   listWaitMs?: number;
   scrollWaitMs?: number;
   settleMs?: number;
+  /** How long "0 results" must hold before the list counts as empty; checks shorten it. */
+  emptyHoldMs?: number;
 }
 
 /** The results count over the list ("126 results"), or undefined while none shows. */
@@ -175,7 +177,11 @@ async function resultsCount(page: Page): Promise<number | undefined> {
   return undefined;
 }
 
-/** Opens the jobs list and waits for its first startups. Says whether it lists any, shows none, or never showed. */
+/**
+ * Opens the jobs list and waits for its first startups. Says whether it lists any, shows none, or never showed. The list reads
+ * "0 results" while its first jobs are still loading (seen 2026-11-07), so only a "0 results" that holds for `emptyHoldMs`
+ * counts as empty.
+ */
 async function openJobsList(page: Page, options: SearchOptions): Promise<'listed' | 'empty' | 'not_shown'> {
   await page.goto(WELLFOUND_URLS.jobs, { waitUntil: 'domcontentloaded' });
   if (options.isCheck && options.onCheck && (await options.isCheck(page))) {
@@ -183,10 +189,14 @@ async function openJobsList(page: Page, options: SearchOptions): Promise<'listed
     await page.goto(WELLFOUND_URLS.jobs, { waitUntil: 'domcontentloaded' });
   }
   const deadline = Date.now() + (options.listWaitMs ?? BEHAVIOUR.listWaitMs);
+  const hold = options.emptyHoldMs ?? BEHAVIOUR.emptyHoldMs;
+  let zeroSince: number | undefined;
   for (;;) {
     if ((await page.locator(SELECTORS.startupCard).count().catch(() => 0)) > 0) break;
-    if ((await resultsCount(page)) === 0) return 'empty';
-    if (Date.now() >= deadline || page.isClosed()) return 'not_shown';
+    const zero = (await resultsCount(page)) === 0;
+    zeroSince = zero ? (zeroSince ?? Date.now()) : undefined;
+    if (zeroSince !== undefined && Date.now() - zeroSince >= hold) return 'empty';
+    if (Date.now() >= deadline || page.isClosed()) return zero ? 'empty' : 'not_shown';
     await page.waitForTimeout(250);
   }
   await page.waitForTimeout(options.settleMs ?? BEHAVIOUR.settleMs);

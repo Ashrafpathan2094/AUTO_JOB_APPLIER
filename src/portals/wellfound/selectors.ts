@@ -96,4 +96,6 @@ export const BEHAVIOUR = {
   scrollWaitMs: 10000,
   /** How long the list gets to show its first startups after the page loads. */
   listWaitMs: 30000,
+  /** How long "0 results" must hold before the list counts as empty: it reads so while its first jobs load (seen 2026-11-07). */
+  emptyHoldMs: 10000,
 } as const;
