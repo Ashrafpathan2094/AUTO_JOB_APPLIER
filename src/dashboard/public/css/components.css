@@ -1365,6 +1365,10 @@ input[type="radio"] {
   background: var(--danger);
 }
 
+.dot--note {
+  background: var(--ok);
+}
+
 .due--overdue {
   color: var(--danger-text);
 }

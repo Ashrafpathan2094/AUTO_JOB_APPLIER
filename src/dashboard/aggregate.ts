@@ -421,7 +421,7 @@ function rowJob(job: Partial<ApplicationRecord['job']> | undefined, fallbackLogo
 }
 
 function countSources(answers: readonly QaRecord[]): Record<AnswerSource, number> {
-  const sources: Record<AnswerSource, number> = { ai: 0, rule: 0, cache: 0, human: 0, guess: 0 };
+  const sources: Record<AnswerSource, number> = { ai: 0, rule: 0, cache: 0, human: 0, guess: 0, note: 0 };
   for (const { answer } of answers) if (Object.hasOwn(sources, answer.source)) sources[answer.source] += 1;
   return sources;
 }
@@ -1979,7 +1979,7 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
       blocked: 0,
       flagged: 0,
       labels: new Map(),
-      sources: { ai: 0, rule: 0, cache: 0, human: 0, guess: 0 },
+      sources: { ai: 0, rule: 0, cache: 0, human: 0, guess: 0, note: 0 },
       confidences: [],
       lastAnswered: Number.NEGATIVE_INFINITY,
       lastBlocked: Number.NEGATIVE_INFINITY,
@@ -2019,7 +2019,8 @@ export function buildAnswers(dataset: Dataset): AnswerGroup[] {
     const labelKey = normalizeText(raw);
     const entry = group.labels.get(labelKey) ?? { label: answerLabel(raw), ruleText: ruleAnswer(record, raw), count: 0, flagged: 0, answered: 0 };
     entry.count += 1;
-    if (!guessed) entry.answered += 1;
+    // A guess is no answer, and a note is written for one job: neither is ever offered as a rule.
+    if (!guessed && record.answer.source !== 'note') entry.answered += 1;
     if (flagged) entry.flagged += 1;
     group.labels.set(labelKey, entry);
     group.applications.set(record.applicationId, Math.max(group.applications.get(record.applicationId) ?? Number.NEGATIVE_INFINITY, when));

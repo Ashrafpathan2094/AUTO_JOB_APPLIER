@@ -14,7 +14,7 @@ import { toast } from '../components/toast.js';
 import { el, icon, keepFocus } from '../dom.js';
 import { exactTime, humanize, parseTime, percent, plural, relativeTime } from '../format.js';
 
-const SOURCES = ['ai', 'rule', 'cache', 'human', 'guess'];
+const SOURCES = ['ai', 'note', 'rule', 'cache', 'human', 'guess'];
 const TYPE_LABELS = { single: 'Single choice', multi: 'Multiple choice', select: 'Dropdown', text: 'Text', number: 'Number', date: 'Date' };
 const SHOWN_ANSWERS = 6;
 const SHOWN_APPLICATIONS = 6;
