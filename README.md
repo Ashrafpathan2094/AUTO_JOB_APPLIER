@@ -201,6 +201,10 @@ What the tool does in the panel:
 
 The tool waits a few seconds before Apply and before Send (`WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS`). Wellfound has no status sync yet: follow your applications on Wellfound's applications page.
 
+## Running every site at once
+
+`npm run apply:all` starts each site's run at the same time, each in a console window of its own titled with the site's name (on Windows; elsewhere it prints the three commands to run in three terminals). Each window is a full run with its own settings, limits, and prompts: a login or a check on one site is dealt with in that window while the others go on, and closing a window, or Ctrl+C in it, stops that site only. The windows take the settings of the terminal you started from, so `DRY_RUN=true npm run apply:all` makes all three dry. Each window stays open when its run ends, so you can read its summary. A site that is already running refuses in its own window. Watch them all on the dashboard.
+
 ## Updating
 
 ```
@@ -365,6 +369,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. The same as `npm run apply:naukri`. |
 | `npm run apply:naukri`, `npm run apply:indeed`, `npm run apply:wellfound` | One run for one site. A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. See Applying on Indeed and Applying on Wellfound. |
+| `npm run apply:all` | Starts every site's run at once, each in a window of its own. See Running every site at once. |
 | `npm run check-login:indeed`, `npm run check-login:wellfound` | Opens the site's own saved profile and checks its login, asking you to log in in the window when there is none. |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
 | `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |

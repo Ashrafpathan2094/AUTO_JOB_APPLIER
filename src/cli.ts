@@ -12,6 +12,7 @@ type CommandModule = { run(context: CommandContext): Promise<number | void> };
 
 const COMMANDS: Record<string, () => Promise<CommandModule>> = {
   apply: () => import('./commands/apply'),
+  'apply-all': () => import('./commands/apply-all'),
   browser: () => import('./commands/browser'),
   'check-login': () => import('./commands/check-login'),
   dashboard: () => import('./commands/dashboard'),
