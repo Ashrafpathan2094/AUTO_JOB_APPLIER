@@ -12,7 +12,7 @@ import {
   type RunEvent,
   type StatusSnapshot,
 } from '../core/types';
-import { SITES } from '../portals/sites';
+import { isSiteId, SITES } from '../portals/sites';
 import { runStatePath } from '../runner/heartbeat';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
@@ -159,12 +159,14 @@ function isRunCounts(value: unknown): boolean {
   );
 }
 
-// One start or end line of a run. The settings a run lists are what the runs page shows as they are.
+// One start or end line of a run. The settings a run lists are what the runs page shows as they are. The site picks the run's
+// label and which site's list it is in, so it must be one of the sites; a line written before the sites names none (Naukri's).
 export function isRunEvent(value: unknown): value is RunEvent {
   return (
     isObject(value) &&
     typeof value.runId === 'string' &&
     value.runId !== '' &&
+    isOptional(value.portal, (portal) => typeof portal === 'string' && isSiteId(portal)) &&
     (value.event === 'started' || value.event === 'finished') &&
     isDateString(value.at) &&
     typeof value.dryRun === 'boolean' &&
