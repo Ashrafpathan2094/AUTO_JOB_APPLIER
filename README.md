@@ -513,7 +513,7 @@ If no answer can be pasted as it is, the box gives only the `match:` line and le
 
 ### Runs
 
-One row for each run, newest first, with the site's label beside the run id. It shows when the run started, how long it took, whether it was live or a dry run, how many applications it made, skipped, and failed, how many jobs it left out, and why it stopped. Left out means jobs that apply on the company's own site and jobs whose link could not be trusted. The arrow at the left of a row opens the search filters and limits that run used. A run from before runs were logged says "not recorded". The run id opens Applications with every attempt of that run, skipped and failed ones included. A run in progress is always on top. The date range changes which runs are listed.
+One row for each run, newest first, with the site's label beside the run id. It shows when the run started, how long it took, whether it was live or a dry run, how many applications it made, skipped, and failed, how many jobs it left out, and why it stopped. Left out means jobs that apply on the company's own site and jobs whose link could not be trusted. The arrow at the left of a row opens the search filters and limits that run used. A run from before runs were logged says "not recorded". The run id opens Applications with every attempt of that run, skipped and failed ones included, over All time; the Site switch stays as it is. A run in progress is always on top. The date range changes which runs are listed.
 
 ### Visibility
 
