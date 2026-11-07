@@ -1,6 +1,6 @@
-// The skipped page: every job the tool skipped, with what it is, why it was skipped, and a link to its page on Naukri, so the owner
-// can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. Only that
-// mark counts, never what Naukri says, since the owner may apply elsewhere. Dry runs are not listed: a live run applies to those
+// The skipped page: every job the tool skipped, with what it is, why it was skipped, and a link to its page on its site, so the
+// owner can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. Only
+// that mark counts, never what a site says, since the owner may apply elsewhere. Dry runs are not listed: a live run applies to those
 // jobs itself. The date range limits which skips are shown.
 
 import { api, createLoader, saveAnnotation } from '../api.js';
@@ -31,12 +31,15 @@ const LEFT_QUOTE = '“';
 const RIGHT_QUOTE = '”';
 const quoted = (text) => LEFT_QUOTE + text + RIGHT_QUOTE;
 
-/** Why a job was skipped, in plain words: a short label for the chip and a sentence for its tooltip. */
+/** A site's own settings line, as .env names it (NAUKRI_EXCLUDE_COMPANIES, INDEED_..., WELLFOUND_...): each site filters by its own. */
+const siteSetting = (site, name) => `${String(site).toUpperCase()}_${name}`;
+
+/** Why a job was skipped, in plain words: a short label for the chip and a sentence for its tooltip, given the detail and the job's site. */
 const REASONS = {
   external_apply: { label: 'Company site', text: () => "The job is applied to on the company's own site, which the tool does not do." },
-  excluded_title: { label: 'Title word excluded', text: (detail) => `The title has ${quoted(detail ?? '')}, a word in NAUKRI_EXCLUDE_TITLE_KEYWORDS.` },
-  excluded_title_missing: { label: 'Title lacks your words', text: () => 'The title has none of the words in NAUKRI_REQUIRE_TITLE_KEYWORDS.' },
-  excluded_company: { label: 'Company excluded', text: (detail) => `The company matches ${quoted(detail ?? '')} in NAUKRI_EXCLUDE_COMPANIES.` },
+  excluded_title: { label: 'Title word excluded', text: (detail, site) => `The title has ${quoted(detail ?? '')}, a word in ${siteSetting(site, 'EXCLUDE_TITLE_KEYWORDS')}.` },
+  excluded_title_missing: { label: 'Title lacks your words', text: (detail, site) => `The title has none of the words in ${siteSetting(site, 'REQUIRE_TITLE_KEYWORDS')}.` },
+  excluded_company: { label: 'Company excluded', text: (detail, site) => `The company matches ${quoted(detail ?? '')} in ${siteSetting(site, 'EXCLUDE_COMPANIES')}.` },
   company_cap: {
     label: 'Company limit',
     text: (detail) => `The tool had already applied to ${detail ?? 'the limit of'} jobs at this company (MAX_APPLICATIONS_PER_COMPANY).`,
@@ -53,7 +56,7 @@ const REASONS = {
   stopped_by_user: { label: 'You stopped the run', text: () => 'You typed q at the terminal, which ended the run at this job.' },
 };
 const reasonLabel = (key) => REASONS[key]?.label ?? key.replace(/_/g, ' ');
-const reasonText = (row) => REASONS[row.reasonKey]?.text(row.reasonDetail) ?? 'Recorded as ' + quoted(row.reason) + '.';
+const reasonText = (row) => REASONS[row.reasonKey]?.text(row.reasonDetail, row.portal) ?? 'Recorded as ' + quoted(row.reason) + '.';
 
 const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
 const plainClick = (event) => event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
