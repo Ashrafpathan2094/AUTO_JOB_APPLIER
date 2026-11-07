@@ -6,6 +6,7 @@ import type { ResumeText } from '../../config/resume';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
+import { randomDelayMs, sleep } from '../../runner/delays';
 import { StatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal, type SyncSummary } from '../portal';
 import { browserProfileDir } from '../sites';
@@ -136,6 +137,8 @@ export class IndeedPortal implements Portal {
       waitForEnter: this.deps.waitForEnter,
       checks: this.checks,
       log: this.deps.log,
+      // A few seconds before each button press, so a job's form is not raced through (INDEED_STEP_DELAY_*).
+      pace: () => sleep(randomDelayMs(this.deps.config.indeed.stepDelayMinMs, this.deps.config.indeed.stepDelayMaxMs)),
     };
 
     let pressedEarlier = false;

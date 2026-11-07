@@ -8,8 +8,8 @@ import { SELECTORS, TEXT } from './selectors';
 
 /** Longest a click or a fill may wait for its control. Playwright's default is 30 seconds, far past a form step. */
 const ACTION_TIMEOUT_MS = 5000;
-/** Submit is disabled for a moment after the review step loads (seen 2026-11-06), so its click may wait this long. */
-const SUBMIT_TIMEOUT_MS = 20000;
+/** How long the review step's Submit gets to show: it came 5 to 20 seconds after the step (seen 2026-11-07). */
+const SUBMIT_TIMEOUT_MS = 30000;
 /** How long a hidden radio or checkbox gets before its label is clicked instead. */
 const CHECK_TIMEOUT_MS = 1500;
 const PROBE_TIMEOUT_MS = 1000;
@@ -175,16 +175,44 @@ export async function pressContinue(page: Page): Promise<boolean> {
   return pressButton(page, SELECTORS.continueButton, [TEXT.continueButton, TEXT.reviewButton]);
 }
 
-/** Presses the Submit button of the review step, waiting for it to be enabled. False when none is visible. */
+/**
+ * Where the review step's Submit stands: `enabled`; `box` when it stays disabled under reCAPTCHA's "I'm not a robot" box;
+ * `disabled` when it stays disabled with no box; `missing` when it never shows. Reads only: nothing is clicked, and the box
+ * is only looked for, never touched.
+ */
+export type SubmitState = 'enabled' | 'box' | 'disabled' | 'missing';
+
+const SUBMIT_POLL_MS = 500;
+
+/** The visible Submit button, by its test id or else by its name, once one shows within SUBMIT_TIMEOUT_MS; undefined if none does. */
+async function visibleSubmit(page: Page): Promise<Locator | undefined> {
+  const bySelector = page.locator(SELECTORS.submitButton).filter({ visible: true }).first();
+  const byName = page.getByRole('button', { name: TEXT.submitButton }).filter({ visible: true }).first();
+  // The review step can show well before its Submit button does (seen 2026-11-06 and 2026-11-07), so the button gets time to appear.
+  const shown = await bySelector.or(byName).first().waitFor({ state: 'visible', timeout: SUBMIT_TIMEOUT_MS }).then(
+    () => true,
+    () => false,
+  );
+  if (!shown) return undefined;
+  return (await bySelector.isVisible().catch(() => false)) ? bySelector : byName;
+}
+
+/** Reads where Submit stands (see SubmitState), giving it `enableMs` after it shows to turn enabled by itself. */
+export async function readSubmitState(page: Page, enableMs: number): Promise<SubmitState> {
+  const button = await visibleSubmit(page);
+  if (button === undefined) return 'missing';
+  const deadline = Date.now() + enableMs;
+  for (;;) {
+    if (await button.isEnabled({ timeout: PROBE_TIMEOUT_MS }).catch(() => false)) return 'enabled';
+    if (Date.now() >= deadline) break;
+    await page.waitForTimeout(SUBMIT_POLL_MS);
+  }
+  return (await page.locator(SELECTORS.recaptchaBox).filter({ visible: true }).count().catch(() => 0)) > 0 ? 'box' : 'disabled';
+}
+
+/** Presses the review step's Submit, once readSubmitState has said it is enabled. False when none is visible. */
 export async function pressSubmit(page: Page): Promise<boolean> {
-  // The review step can show a moment before its Submit button does (seen 2026-11-06), so the button gets time to appear.
-  await page
-    .locator(SELECTORS.submitButton)
-    .filter({ visible: true })
-    .first()
-    .waitFor({ state: 'visible', timeout: SUBMIT_TIMEOUT_MS })
-    .catch(() => {});
-  return pressButton(page, SELECTORS.submitButton, [TEXT.submitButton], SUBMIT_TIMEOUT_MS);
+  return pressButton(page, SELECTORS.submitButton, [TEXT.submitButton]);
 }
 
 /**

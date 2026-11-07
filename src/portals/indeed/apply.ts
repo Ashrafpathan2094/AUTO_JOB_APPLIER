@@ -31,7 +31,15 @@ export interface ApplyOptions {
   settleMs?: number;
   afterContinueMs?: number;
   afterSubmitMs?: number;
+  submitEnableMs?: number;
+  /** The pause before each button press, Apply now included (INDEED_STEP_DELAY_*). No pause when left out. */
+  pace?: () => Promise<void>;
 }
+
+/** The reason recorded when reCAPTCHA's "I'm not a robot" box held Submit back: nothing was sent, and a later run tries again. */
+export const CAPTCHA_BOX_REASON = 'captcha_box';
+/** Why the run stops when the box is the run's second check. */
+export const CAPTCHA_BOX_STOP = 'Indeed asked for "I\'m not a robot" a second time in this run. Run again in a few hours.';
 
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
 /** How long Apply now gets to open the form, in a new tab or in the same one. */
@@ -84,6 +92,15 @@ export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
       const refusal = result.refusal ?? 'an error message';
       return { status: 'failed', reason: `apply_refused: ${refusal}`, refusal, qa, job };
     }
+    case 'captcha_box':
+      return {
+        status: 'skipped',
+        reason: CAPTCHA_BOX_REASON,
+        ...base,
+        ...(result.repeatedCheck ? { stopRequested: true, stopReason: CAPTCHA_BOX_STOP } : {}),
+      };
+    case 'submit_disabled':
+      return { status: 'failed', reason: 'submit_disabled', ...base };
     case 'timeout':
       return { status: 'failed', reason: 'no_outcome', ...base };
   }
@@ -154,6 +171,7 @@ export async function applyToJob(page: Page, context: BrowserContext, job: JobRe
     const state = await detectJobPageState(page, options.domain);
     if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job };
 
+    await options.pace?.();
     const opening = waitForForm(page, context, page.url());
     await firstVisible(page.locator(SELECTORS.applyNow)).click({ timeout: CLICK_TIMEOUT_MS });
     popup = await opening;
@@ -173,6 +191,8 @@ export async function applyToJob(page: Page, context: BrowserContext, job: JobRe
       settleMs: options.settleMs,
       afterContinueMs: options.afterContinueMs,
       afterSubmitMs: options.afterSubmitMs,
+      submitEnableMs: options.submitEnableMs,
+      pace: options.pace,
       progress,
     });
     const submitPressed = result.submitPressed;

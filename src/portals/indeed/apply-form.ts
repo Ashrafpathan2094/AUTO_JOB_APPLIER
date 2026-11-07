@@ -8,7 +8,7 @@ import type { Logger } from '../../core/logger';
 import { normalizeText } from '../../core/question-key';
 import type { Answer, JobRef, Question, QuestionAnswerer } from '../../core/types';
 import type { QaPair } from '../portal';
-import { fillField, pressApplyAnyway, pressContinue, pressSubmit, profileValueFor, stepSignature } from './form-fill';
+import { fillField, pressApplyAnyway, pressContinue, pressSubmit, profileValueFor, readSubmitState, stepSignature } from './form-fill';
 import { describeStep, questionOf, readFormStep, type FormField, type FormStep } from './form-read';
 import { isApplySuccessVisible, isCheckPage, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
@@ -28,6 +28,10 @@ export type FormEnd =
   | 'unknown_step'
   | 'external'
   | 'refused'
+  /** Submit stayed disabled under reCAPTCHA's "I'm not a robot" box, which the tool never ticks: nothing was sent. */
+  | 'captcha_box'
+  /** Submit stayed disabled with no box in sight: nothing was sent. */
+  | 'submit_disabled'
   | 'timeout';
 
 export interface FormResult {
@@ -41,6 +45,8 @@ export interface FormResult {
   step?: string;
   /** True once Submit was pressed: from then on the application may have gone in, whatever the end says. */
   submitPressed: boolean;
+  /** With the `captcha_box` end: true when the box was the run's second check, so the run stops. */
+  repeatedCheck?: boolean;
 }
 
 /**
@@ -77,6 +83,13 @@ export interface FormOptions {
   afterSubmitMs?: number;
   /** Where the walk keeps what it has done; the caller reads it after an error. A fresh one is made when left out. */
   progress?: FormProgress;
+  /**
+   * A pause taken before each button press (Continue, Apply anyway, Submit), so the walk moves at a steady pace
+   * (INDEED_STEP_DELAY_MIN_MS and INDEED_STEP_DELAY_MAX_MS). No pause when left out.
+   */
+  pace?: () => Promise<void>;
+  /** How long Submit gets, once it shows, to turn enabled by itself. Defaults to BEHAVIOUR.submitEnableMs; checks shorten it. */
+  submitEnableMs?: number;
 }
 
 const PHONE_MESSAGE = 'Indeed asks you to verify your phone number. Do it in the browser window.';
@@ -453,6 +466,7 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
         }
         continueRetried = true;
       }
+      await options.pace?.();
       if (!(await pressContinue(page))) {
         await captureStep(page, step, options, n, 'no-continue');
         return result('timeout');
@@ -489,8 +503,26 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
           // Indeed opened the form straight on review: a job with no questions, or a draft an earlier walk left, sent as it is.
           options.log?.info(`indeed: job ${options.job.id} opened on its review step (no questions, or a saved draft); submitting it as it is`);
         }
+        await options.pace?.();
+        const submit = await readSubmitState(page, options.submitEnableMs ?? BEHAVIOUR.submitEnableMs);
+        if (submit === 'box') {
+          // A check, counted with the page checks: the tool leaves the box alone, so the job goes unsent and a later run tries
+          // it again. A second check in one run stops the run (spec section 7.1).
+          options.checks.seen += 1;
+          const repeated = options.checks.seen > 1;
+          options.log?.warn(
+            `indeed: Indeed showed its "I'm not a robot" box above Submit on job ${options.job.id}; the tool does not tick it, so nothing was sent` +
+              (repeated ? ', and as it is the second check in this run, the run stops' : ', and a later run tries the job again'),
+          );
+          return result('captcha_box', { repeatedCheck: repeated });
+        }
+        if (submit === 'disabled') {
+          options.log?.warn(`indeed: Submit stayed disabled on job ${options.job.id}, so nothing was sent`);
+          await captureStep(page, step, options, n, 'submit-disabled');
+          return result('submit_disabled');
+        }
         const alertsBefore = step.alerts;
-        if (!(await pressSubmit(page))) {
+        if (submit === 'missing' || !(await pressSubmit(page))) {
           await captureStep(page, step, options, n, 'review');
           return result('timeout');
         }
@@ -534,6 +566,7 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
           return result('dry_run');
         }
         options.log?.info(`indeed: Indeed says the answers may not meet the employer's requirements; applying anyway, as you chose`);
+        await options.pace?.();
         if (!(await pressApplyAnyway(page))) {
           await captureStep(page, step, options, n, 'requirements');
           return result('timeout');
@@ -552,6 +585,7 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
       }
     }
 
+    await options.pace?.();
     if (!(await pressContinue(page))) {
       await captureStep(page, step, options, n, 'no-continue');
       return result('timeout');

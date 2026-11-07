@@ -45,6 +45,7 @@ const REASONS = {
   already_applied: { label: 'Already applied', text: () => 'The job page said the job was already applied to. Mark it applied if that is right.' },
   no_resume: { label: 'No resume on Indeed', text: () => 'Indeed had no resume chosen for the application. Add a resume to your Indeed profile, then run again.' },
   needs_document: { label: 'Needs a document', text: () => 'The application asks for a file (a cover letter or another document). The tool uploads nothing; apply by hand if you want this job.' },
+  captcha_box: { label: 'Indeed asked "I\'m not a robot"', text: () => 'Indeed showed its "I\'m not a robot" box before Submit. The tool never ticks it, so nothing was sent. A later run tries the job again, or apply by hand.' },
   redirected_off_site: { label: 'Left the site', text: () => 'The job link led away from the job site, so the tool did not touch the page.' },
   untrusted_job_url: { label: 'Link not on the site', text: () => 'The job link was not an address on the job site, so the tool did not open it.' },
   skipped_by_user: { label: 'You skipped it', text: () => 'You typed s at the terminal when the tool asked you a question.' },

@@ -84,6 +84,12 @@ Domain: `in.indeed.com`. Profile: `data/indeed/browser-profile/` in the main dat
     found by its name. There is also Go back.
   - `review-module`: Submit is `button[data-testid="submit-application-button"]` (`name="submit-application"`), disabled for a
     moment after the step loads; an optional "Get email updates" checkbox; "Save and close" (Indeed keeps unfinished forms).
+  - Seen 2026-11-07, on the first live run (a draft that opened on review): Submit showed 5 to 20 seconds after the step and
+    stayed disabled for over two minutes, with `pointer-events: none`, under a visible reCAPTCHA Enterprise "I'm not a robot"
+    box (an `anchor` frame with `size=normal`, 304 by 78, just above Submit). Every step also loads reCAPTCHA Enterprise in its
+    invisible form (`enterprise.js?render=<key>`, an `anchor` frame with `size=invisible`, its badge hidden by Indeed's CSS); the
+    box is reCAPTCHA's fallback when that invisible check scores a session low. The owner's own Chrome showed no box. The tool
+    never ticks the box: the job is left unsent, and a second box in a run stops the run.
   - Two of the three jobs opened straight on `review-module`: no employer questions, and the contact details and resume already
     on file.
   - Seen in the tool's own dry runs: Apply now first opens `/beta/indeedapply/applybyapplyablejobid`, a loading page with no

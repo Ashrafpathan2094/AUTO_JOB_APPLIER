@@ -96,6 +96,12 @@ export const SELECTORS = {
   jobTitleHeading: '#ia-JobHeader-title, #ia-JobInfoCard-header-title',
   /** reCAPTCHA's token field and its box, on every step (seen 2026-11-06): never read, filled, or saved. */
   recaptcha: 'textarea[name="g-recaptcha-response"], [data-testid="captcha"]',
+  /**
+   * reCAPTCHA's "I'm not a robot" box (seen 2026-11-07 on the review step, just above Submit, which stays disabled until a
+   * person ticks it). Indeed checks every visitor invisibly (that frame carries size=invisible and is hidden) and adds this
+   * box when the check scores the session low. The tool never ticks it, reads it, or works around it.
+   */
+  recaptchaBox: 'iframe[src*="/recaptcha/"][src*="/anchor"][src*="size=normal"], iframe[src*="/recaptcha/"][src*="/anchor"][src*="size=compact"]',
 } as const;
 
 export const TEXT = {
@@ -183,6 +189,11 @@ export const BEHAVIOUR = {
   maxStepsPerJob: 15,
   /** How long to wait, after Continue, for the step to change or an error to show. */
   afterContinueMs: 8000,
+  /**
+   * How long Submit gets, once it shows, to turn enabled by itself: it is disabled for a moment after the review step loads
+   * (seen 2026-11-06), and for good while reCAPTCHA's box waits for a person (seen 2026-11-07).
+   */
+  submitEnableMs: 10000,
   /** What a date input takes from fill(): Playwright fills a date input in ISO form. */
   dateInputFormat: 'YYYY-MM-DD',
   /** The most times My jobs is scrolled for more applications. */

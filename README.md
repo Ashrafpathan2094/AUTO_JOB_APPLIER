@@ -169,10 +169,12 @@ What the tool does on each step of Indeed's form:
 | "It looks like you don't meet these employer requirements" | A live run presses Apply anyway, always (your choice). A dry run stops here, since where Apply anyway leads has not been seen yet. |
 | Documents | An optional cover letter or file is left empty. A required one, a file or a cover letter written in a box, skips the job as "Needs a document". |
 | Phone verification | The run pauses once and asks you to verify in the window, then press Enter. |
-| Review | A dry run stops here. A live run presses Submit, and from then on presses nothing: it only watches for Indeed's confirmation. With none in 30 seconds, or if the page goes elsewhere, closes, or loses the login, the job is recorded as an unknown outcome: counted toward the limits and never tried again. Check it on Indeed's My jobs. |
+| Review | A dry run stops here. A live run presses Submit, and from then on presses nothing: it only watches for Indeed's confirmation. With none in 30 seconds, or if the page goes elsewhere, closes, or loses the login, the job is recorded as an unknown outcome: counted toward the limits and never tried again. Check it on Indeed's My jobs. If Indeed shows its "I'm not a robot" box above Submit, the tool does not tick it: nothing is sent, the job goes on the Skipped page as "Indeed asked "I'm not a robot"", and a later run tries it again. |
 | Anything else | A copy of the step is saved to `data/indeed/captures/`. If the step has nothing required, the tool presses Continue; otherwise the job fails as `unknown_step` with the step's heading. |
 
-If Indeed shows a check ("verify you are human"), the run pauses and asks you to pass it in the window, then press Enter. The tool never solves or hides from a check; a second check in the same run stops the run, so try again later.
+If Indeed shows a check ("verify you are human"), the run pauses and asks you to pass it in the window, then press Enter. The tool never solves or hides from a check; a second check in the same run stops the run, so try again later. The "I'm not a robot" box on the review step counts as a check too, but the run does not wait for you: it leaves that job and goes on.
+
+The tool waits a few seconds before each button press in Indeed's form (`INDEED_STEP_DELAY_MIN_MS`, `INDEED_STEP_DELAY_MAX_MS`), so a form is not raced through.
 
 Indeed keeps a form you leave unfinished as a draft, so a job a dry run went through can open on its review step next time, with the dry run's answers. A live run then sends it as it stands. If you changed a rule or flagged an answer on the dashboard since, open that job on Indeed and check its answers first.
 
@@ -203,6 +205,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | `Stopped: Naukri daily limit of 50 reached`, or `Naukri refused 2 applications in a row` | Naukri takes 50 applications a day, the ones you make by hand included. Run again after midnight, India time. |
 | `Log in to Indeed in the browser window.` | Indeed's saved login ended, or was never made. Log in in that window and press Enter. With Google, close the run, log in with `npm run browser:indeed`, and run again. |
 | `Indeed is showing a check. Pass it in the browser window.` | Pass it in the window, then press Enter in the terminal. |
+| Indeed jobs skipped as "Indeed asked "I'm not a robot"", or `Indeed asked for "I'm not a robot" a second time in this run` | Indeed checks every visitor without showing anything, and adds the box when that check scores the session low. The tool's Chrome tells sites that a program drives it, which the tool does not hide, and many applications or dry runs in a short time lower the score further. The tool never ticks the box. Run less often, with fewer applications a run (`INDEED_MAX_APPLICATIONS_PER_RUN`) and longer pauses (`INDEED_MIN_DELAY_MS`, `INDEED_STEP_DELAY_MIN_MS`), leave a few hours between runs, and apply by hand to the jobs you want most. |
 | `Indeed showed a second check in this run.` | Indeed checks the browser too often for now. Wait a while, then run again. |
 | An Indeed job skipped as "No resume on Indeed" | Indeed had no resume chosen for the application. Add a resume to your Indeed profile. |
 | An Indeed job skipped as "Needs a document" | The employer asks for a file, such as a cover letter. The tool uploads nothing; apply by hand if you want the job. |
@@ -293,6 +296,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `INDEED_MAX_APPLICATIONS_PER_RUN` | 10 | An Indeed run stops after this many applications. |
 | `INDEED_MAX_APPLICATIONS_PER_DAY` | 25 | At most this many Indeed applications go out in one day, India time. Indeed's own limit is unknown, so this starts low. |
 | `INDEED_MIN_DELAY_MS`, `INDEED_MAX_DELAY_MS` | 8000, 20000 | The random pause between two Indeed jobs, in milliseconds. |
+| `INDEED_STEP_DELAY_MIN_MS`, `INDEED_STEP_DELAY_MAX_MS` | 3000, 8000 | The random pause before each button press in Indeed's form (Apply now, Continue, Apply anyway, Submit), in milliseconds. |
 | `MAX_APPLICATIONS_PER_RUN` | 20 | A Naukri run stops after this many applications. |
 | `MAX_APPLICATIONS_PER_COMPANY` | 2 | At most this many applications go to one company, across all runs, counted for each site on its own. |
 | `NAUKRI_MAX_APPLICATIONS_PER_DAY` | 50 | At most this many Naukri applications go out in one day, India time, across all runs. Naukri's own limit is 50. |
