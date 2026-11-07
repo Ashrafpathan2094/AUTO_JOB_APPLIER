@@ -12,8 +12,9 @@ export const DEFAULT_KINDS = ['application', 'unknown', 'site_only'];
 /** The old name of the site_only kind, still read from saved states and old links. */
 const LEGACY_KIND = 'naukri_only';
 
-// The site ids the switch accepts: set by sites.js once the list is read; until then the two the tool ships with.
-let knownSiteIds = new Set(['naukri', 'indeed']);
+// The site ids the switch accepts: set by sites.js once the list is read; until then the ones the tool ships with (those of
+// FALLBACK in sites.js). The saved choice is read against these before the list arrives, so a site missing here is lost.
+let knownSiteIds = new Set(['naukri', 'indeed', 'wellfound']);
 
 export function setKnownSites(ids) {
   knownSiteIds = new Set(ids);
