@@ -102,6 +102,32 @@ export async function isApplySuccessVisible(page: Page): Promise<boolean> {
   return headings.some((heading) => TEXT.submitted.test(heading));
 }
 
+/** The most of a description's markup that is kept for its links and addresses. */
+const MAX_DESCRIPTION_CHARS = 200000;
+
+/**
+ * The job's description markup: what follows its "Job description" heading (seen 2026-11-07: an h4 with the test id
+ * `vj-job-description-heading`, an empty marker div, then the description, inside `[data-testid="viewjob-job-content"]`; on
+ * 2026-11-06 the same names were ids). The older `#jobDescriptionText` is read when no heading shows. Undefined when the page
+ * shows none or cannot be read.
+ */
+export async function readDescriptionHtml(page: Page): Promise<string | undefined> {
+  // Runs in the browser: no named functions here (tsx rewrites them with a helper the page lacks).
+  const html = await page
+    .evaluate((max) => {
+      const heading = document.querySelector('[data-testid="vj-job-description-heading"], #vj-job-description-heading');
+      if (heading) {
+        let after = '';
+        for (let el = heading.nextElementSibling; el && after.length < max; el = el.nextElementSibling) after += el.outerHTML;
+        if (after.trim() !== '') return after.slice(0, max);
+        if (heading.parentElement) return heading.parentElement.innerHTML.slice(0, max);
+      }
+      return (document.querySelector('#jobDescriptionText')?.innerHTML ?? '').slice(0, max);
+    }, MAX_DESCRIPTION_CHARS)
+    .catch(() => '');
+  return html.trim() === '' ? undefined : html;
+}
+
 /** The text of the first visible match, trimmed, or '' when there is none or it cannot be read in time. */
 async function labelOf(page: Page, selector: string): Promise<string> {
   return (await firstVisible(page.locator(selector)).innerText({ timeout: LABEL_TIMEOUT_MS }).catch(() => '')).trim();

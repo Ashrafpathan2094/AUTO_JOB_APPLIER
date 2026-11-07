@@ -64,9 +64,18 @@ function panelIsForJob(panel: PanelRead, job: JobRef): boolean {
 
 /**
  * Applies to one Wellfound job (spec section 6): its page, its apply panel, a note for each open question and the answer
- * pipeline for the rest, then Cancel in a dry run or Send in a live one. Every outcome carries the answers given.
+ * pipeline for the rest, then Cancel in a dry run or Send in a live one. Every outcome carries the answers given, and the
+ * job's description (the search's text, and the job page's markup once it was read) for its links and addresses.
  */
 export async function applyToWellfoundJob(page: Page, job: JobRef, options: WellfoundApplyOptions): Promise<ApplyOutcome> {
+  const read: { html?: string } = {};
+  const outcome = await applyOnPage(page, job, options, read);
+  const text = options.description.trim() === '' ? undefined : options.description;
+  if (text === undefined && read.html === undefined) return outcome;
+  return { ...outcome, description: { ...(text === undefined ? {} : { text }), ...(read.html === undefined ? {} : { html: read.html }) } };
+}
+
+async function applyOnPage(page: Page, job: JobRef, options: WellfoundApplyOptions, read: { html?: string }): Promise<ApplyOutcome> {
   if (!isWellfoundUrl(job.url)) {
     options.log?.warn(`wellfound: skipping job ${job.id}, its link is not an https Wellfound address`);
     return { status: 'skipped', reason: 'untrusted_job_url', qa: [], job };
@@ -86,7 +95,8 @@ export async function applyToWellfoundJob(page: Page, job: JobRef, options: Well
   if (!isWellfoundUrl(page.url())) return { status: 'skipped', reason: 'redirected_off_site', qa: [], job };
   if (/^\/(login|users\/sign_in)/.test(new URL(page.url()).pathname)) throw new SessionLostError('login', { site: 'wellfound' });
 
-  const { state } = await readJobPage(page, job.id);
+  const { state, descriptionHtml } = await readJobPage(page, job.id);
+  read.html = descriptionHtml;
   if (state === 'external_apply') return { status: 'skipped', reason: EXTERNAL_APPLY_REASON, qa: [], job };
   if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job };
 

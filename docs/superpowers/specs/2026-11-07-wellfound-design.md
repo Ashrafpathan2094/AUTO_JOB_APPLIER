@@ -137,8 +137,8 @@ command itself ends at once.
 ## 9. Part D: links and email addresses in job descriptions
 
 - **Where the descriptions come from:** Naukri's job details reply (its full `description` HTML, read where the 600-character
-  excerpt is made); Indeed's job page, read before Apply now (the description section under `#vj-job-description-heading` inside
-  `#viewjob-job-content`, seen 2026-11-06); Wellfound's `description` (markdown) from the search's own data, and the job page's
+  excerpt is made); Indeed's job page, read before Apply now (what follows the "Job description" heading,
+  `[data-testid="vj-job-description-heading"]`, seen 2026-11-07); Wellfound's `description` (markdown) from the search's own data, and the job page's
   `descriptionHtml` when the page is opened. Every job the tool takes up counts, whatever its outcome (an applied job, a
   company-site job, an already applied one).
 - **Links:** every http or https address in the description's links and in its text (and `www.` text, read as https), with

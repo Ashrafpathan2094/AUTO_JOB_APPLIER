@@ -110,6 +110,18 @@ function skillsOf(keySkills: unknown): JobRef['skills'] {
  * description. A field the reply does not hold keeps the job's own value, and a body that is not a details reply for this
  * job (malformed, or about another job) leaves the job as it is. The input is never changed.
  */
+/**
+ * The full description markup of a details reply about this job, for the links and email addresses it holds (the excerpt
+ * keeps only its start). Undefined for a reply about another job, or with no description.
+ */
+export function descriptionHtmlOf(body: unknown, jobId: string): string | undefined {
+  const details = isRecord(body) ? body.jobDetails : undefined;
+  if (!isRecord(details)) return undefined;
+  const reportedId = idOf(details.jobId);
+  if (reportedId !== undefined && reportedId !== jobId) return undefined;
+  return typeof details.description === 'string' && details.description.trim() !== '' ? details.description : undefined;
+}
+
 export function enrichJobFromApi(job: JobRef, body: unknown): JobRef {
   const details = isRecord(body) ? body.jobDetails : undefined;
   if (!isRecord(details)) return job;
