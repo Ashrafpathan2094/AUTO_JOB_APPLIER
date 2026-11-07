@@ -30,33 +30,60 @@ function decodeEntities(text: string): string {
 
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
-/** The link as kept, or undefined when it is not an http or https address worth listing. */
-function linkValue(raw: string): string | undefined {
-  const trimmed = raw.trim().replace(TRAILING, '');
+/** An address as a browser reads it: ASCII tabs and line breaks taken out wherever they are, and the ends trimmed. */
+const asBrowserReads = (raw: string): string => raw.replace(/[\t\n\r]/g, '').trim();
+
+/**
+ * A link as it is kept and compared: the address a browser makes of it (its parsed href), or undefined when that is not an
+ * http or https address. `ht<tab>tps://x.in` is `https://x.in/`, so the dashboard can open it, and one address written two
+ * ways is one link.
+ */
+export function normalizeLink(raw: string): string | undefined {
   let url: URL;
   try {
-    url = new URL(trimmed.toLowerCase().startsWith('www.') ? `https://${trimmed}` : trimmed);
+    url = new URL(asBrowserReads(raw));
   } catch {
     return undefined;
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+  return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : undefined;
+}
+
+/** The link as kept (its parsed href), or undefined when it is not an http or https address worth listing. */
+function linkValue(raw: string): string | undefined {
+  const written = asBrowserReads(raw).replace(TRAILING, '');
+  const href = normalizeLink(written.toLowerCase().startsWith('www.') ? `https://${written}` : written);
+  if (href === undefined) return undefined;
+  const url = new URL(href);
   const host = url.hostname.toLowerCase();
   if (SITE_HOSTS.some((site) => host === site || host.endsWith(`.${site}`))) return undefined;
   if (ASSET_PATH.test(url.pathname)) return undefined;
-  // The address as written, less a slash the parser adds to a bare host.
-  return trimmed.toLowerCase().startsWith('www.') ? `https://${trimmed}` : trimmed;
+  return href;
 }
 
-/** The address as kept, in lower case, or undefined for a placeholder. */
+/** An address's domain ends in a top-level label of two or more letters: `react@18.2.0` is a version, not an address. */
+const TOP_LEVEL_LABEL = /\.[a-z]{2,}$/;
+
+/** The address as kept, in lower case, or undefined for a placeholder or a domain that is no address's. */
 function emailValue(raw: string): string | undefined {
   const value = raw.trim().replace(TRAILING, '').toLowerCase();
   const at = value.lastIndexOf('@');
   if (at <= 0 || at === value.length - 1) return undefined;
-  if (PLACEHOLDER_NAMES.has(value.slice(0, at)) || PLACEHOLDER_DOMAINS.has(value.slice(at + 1))) return undefined;
+  const domain = value.slice(at + 1);
+  if (!TOP_LEVEL_LABEL.test(domain)) return undefined;
+  if (PLACEHOLDER_NAMES.has(value.slice(0, at)) || PLACEHOLDER_DOMAINS.has(domain)) return undefined;
   return value;
 }
 
-/** A link's own text, when it says something other than the address. */
+/** A mailto's address part with its % escapes decoded, or undefined when one is malformed. */
+function mailtoAddress(href: string): string | undefined {
+  try {
+    return decodeURIComponent(href.slice('mailto:'.length).split('?')[0] ?? '');
+  } catch {
+    return undefined;
+  }
+}
+
+/** A link's own text, when it says something other than the address (the trailing slash a parsed bare host gets aside). */
 function linkText(text: string | undefined, value: string): string | undefined {
   if (text === undefined) return undefined;
   const clean = squash(text);
@@ -83,8 +110,9 @@ const TOKENS = new RegExp(
 /**
  * Every link and email address a job description holds, in the order it shows them (spec section 9): the description's own
  * links (`href`s and `mailto:`s) and the addresses written in its text, markdown links included. Only http and https links
- * are kept, without the job sites' own and the page's own files; addresses are kept in lower case, without placeholders. Each
- * kind and value comes once, with the first text seen for it.
+ * are kept, as the addresses a browser makes of them (normalizeLink), without the job sites' own and the page's own files;
+ * addresses are kept in lower case, without placeholders and version strings. A `mailto:` that cannot be decoded is passed
+ * over alone. Each kind and value comes once, with the first text seen for it.
  */
 export function extractContacts(input: { html?: string; text?: string }): FoundContact[] {
   const anchors: Array<{ href: string; text: string }> = [];
@@ -118,8 +146,9 @@ export function extractContacts(input: { html?: string; text?: string }): FoundC
       const anchor = anchors[Number(anchorIndex)];
       if (anchor === undefined) continue;
       if (/^mailto:/i.test(anchor.href)) {
-        const address = decodeURIComponent(anchor.href.slice('mailto:'.length).split('?')[0] ?? '');
-        for (const part of address.split(',')) add('email', emailValue(part));
+        // A mailto with a bad % escape cannot be read: it is passed over, and the description's other contacts are kept.
+        const address = mailtoAddress(anchor.href);
+        for (const part of address?.split(',') ?? []) add('email', emailValue(part));
       } else {
         add('link', linkValue(anchor.href), anchor.text);
       }

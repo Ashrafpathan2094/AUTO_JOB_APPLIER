@@ -94,15 +94,19 @@ export function createSyncControls() {
     for (const watcher of [...watchers]) watcher();
   }
 
-  function changeSignature(next) {
-    const runs = (next.runsInProgress ?? []).map((run) => `${run.site}:${run.applied}`).join(',');
-    return `${next.applications}|${next.skippedPending}|${next.lastSync?.at ?? ''}|${runs}`;
-  }
+  // What a poll says that is the same whatever site it was read for (the last sync, the runs going), and what is the site's own
+  // (its counts). The counts of two polls are compared only when both are of the same site, so a site switch is not a change.
+  const sharedFacts = (next) => `${next.lastSync?.at ?? ''}|${(next.runsInProgress ?? []).map((run) => `${run.site}:${run.applied}`).join(',')}`;
+  const siteFacts = (next) => `${next.applications}|${next.skippedPending}`;
 
   async function refresh() {
+    const site = state.get('site');
     try {
-      const overview = await api.get('/api/overview', siteParams());
+      const overview = await api.get('/api/overview', siteParams(site));
+      // The switch moved while this was asked: the poll it started is for the site shown now, and this answer is dropped.
+      if (site !== state.get('site')) return;
       const next = {
+        site,
         applications: overview.kpis.applications.value,
         attention: overview.kpis.attention.value,
         skippedPending: overview.skippedPending ?? 0,
@@ -110,7 +114,8 @@ export function createSyncControls() {
         runsInProgress: runsOf(overview),
         lastSync: overview.lastSync,
       };
-      const changed = summary !== null && changeSignature(summary) !== changeSignature(next);
+      const changed =
+        summary !== null && (sharedFacts(summary) !== sharedFacts(next) || (summary.site === next.site && siteFacts(summary) !== siteFacts(next)));
       summary = next;
       unreachable = 0;
       renderCaption();
@@ -268,6 +273,7 @@ export function createSyncControls() {
     indicator,
     start,
     refresh,
+    /** The newest poll, with the site it was read for (`site`): its counts are that site's, or every site's under 'all'. */
     summary: () => summary,
     /** Whether a sync is running now: the given site's, or any site's. */
     syncing: (site) => (site === undefined ? syncing.size > 0 : syncing.has(site)),

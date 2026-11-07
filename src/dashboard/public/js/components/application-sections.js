@@ -52,7 +52,9 @@ function factsList(detail) {
       ]
     : [];
   return el('dl', { class: 'facts' }, [
-    fact(whenLabel, el('span', { title: exactTime(row.appliedAt) }, [formatDateTime(row.appliedAt), ' ', muted(`(${relativeTime(row.appliedAt)})`)])),
+    row.appliedDateKnown === false
+      ? fact(whenLabel, el('span', { title: `${siteName(row.portal)} gives no date for this application.` }, ['Not known', ' ', muted(`(a sync first listed it ${relativeTime(row.appliedAt)})`)]))
+      : fact(whenLabel, el('span', { title: exactTime(row.appliedAt) }, [formatDateTime(row.appliedAt), ' ', muted(`(${relativeTime(row.appliedAt)})`)])),
     fact(`${siteName(row.portal)} status`, status),
     naukriFacts,
     fact('Stage', stageChip(row.stage, { manual: row.annotation?.stage != null })),

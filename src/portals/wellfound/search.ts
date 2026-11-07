@@ -1,133 +1,129 @@
-import type { Page, Response } from 'playwright';
+import type { Page } from 'playwright';
 import type { Config } from '../../config/env';
-import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef } from '../../core/types';
-import { excerptOf } from '../naukri/job-details';
-import { FatalPortalError } from '../portal';
 import { entriesOf, readApollo, refId, type ApolloData } from './apollo';
-import { BEHAVIOUR, WELLFOUND_URLS } from './selectors';
+import { BEHAVIOUR, SELECTORS, TEXT, WELLFOUND_URLS } from './selectors';
 
-/** One job as a role page's data lists it (facts section 2). */
+/** One job as the jobs list shows it: its card's row, with what the page's data says about it (facts section 2). */
 export interface WellfoundListing {
   id: string;
   slug: string;
   title: string;
   company: string;
-  /** The job's full description, in markdown. */
-  description: string;
   locationNames: string[];
   remote: boolean;
   acceptedRemoteLocationNames: string[];
   jobType?: string;
-  yearsExperienceMin?: number;
   /** When the job went live, in Unix seconds. */
   liveStartAt?: number;
   compensation?: string;
+  /** Wellfound's own word that the account applied to the job (`currentUserApplied`). */
+  applied: boolean;
 }
 
-/** Why the search leaves a job out before its page is opened. */
-export type LeaveOut = 'too_old' | 'too_senior' | 'job_type' | 'remote_place';
+/** A job row of a startup card, as the page lists it. */
+export interface ListedJob {
+  id: string;
+  slug: string;
+  title: string;
+  company: string;
+}
+
+/**
+ * Why the search leaves a job out before its popup is opened. The years a job asks are not in the list's data, so they are
+ * read in the popup (apply.ts).
+ */
+export type LeaveOut = 'too_old' | 'job_type' | 'remote_place';
 
 export interface LeaveOutRules {
   jobAgeDays?: number;
-  maxYearsRequired?: number;
   jobTypes: string[];
   remotePlaces: string[];
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** A role or place name as Wellfound's addresses write it: lower case, words joined by hyphens ("Node.js Developer" is node-js-developer). */
-export function roleSlug(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-/**
- * The role pages to read, in order: for each role, its page in each place, then its remote page, each from page 1 to
- * `maxPages` (`?page=N`, seen 2026-11-07). `group` is the address without the page: a page that does not exist, or lists
- * nothing, ends its group.
- */
-export function rolePageUrls(settings: Pick<Config['wellfound'], 'roles' | 'places' | 'remote' | 'maxPages'>): Array<{ url: string; group: string }> {
-  const unique = (names: string[]) => [...new Set(names.map(roleSlug).filter((slug) => slug !== ''))];
-  const pages: Array<{ url: string; group: string }> = [];
-  const add = (group: string) => {
-    for (let n = 1; n <= settings.maxPages; n += 1) pages.push({ url: n === 1 ? group : `${group}?page=${n}`, group });
-  };
-  // "remote" is no place: Wellfound sends /role/l/<role>/remote to /role/<role>, every place (seen 2026-11-07); remote jobs
-  // come from the remote pages (WELLFOUND_REMOTE).
-  const places = unique(settings.places).filter((place) => place !== 'remote');
-  for (const role of unique(settings.roles)) {
-    for (const place of places) add(`${WELLFOUND_URLS.origin}/role/l/${role}/${place}`);
-    if (settings.remote) add(`${WELLFOUND_URLS.origin}/role/r/${role}`);
-  }
-  return pages;
-}
-
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined);
 const number = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.trim() !== '') : []);
 
 /**
- * The jobs a role page's data lists: every `JobListingSearchResult`, with its company from the `StartupResult` (or `Startup`)
- * whose `highlightedJobListings` names it, or that the job's own `startup` points at. A job with no id, slug, or title is left out.
+ * The job rows of the startup cards now on the page, in the page's order (seen 2026-11-07): each `/jobs/<id>-<slug>` link in
+ * a `StartupResult`, its text the job's title, the card's h2 its company.
  */
-export function parseRolePage(data: ApolloData): WellfoundListing[] {
-  const companyOfJob = new Map<string, string>();
-  const companyById = new Map<string, string>();
-  for (const startup of [...entriesOf(data, 'StartupResult'), ...entriesOf(data, 'Startup')]) {
-    const name = text(startup.name);
-    if (name === undefined) continue;
-    if (startup.id !== undefined) companyById.set(String(startup.id), name);
-    if (Array.isArray(startup.highlightedJobListings)) {
-      for (const ref of startup.highlightedJobListings) {
-        const id = refId(ref);
-        if (id !== undefined) companyOfJob.set(id, name);
+export async function readListedJobs(page: Page): Promise<ListedJob[]> {
+  // Runs in the browser: no named functions here (tsx rewrites them with a helper the page lacks).
+  return page
+    .evaluate((card) => {
+      const out: Array<{ id: string; slug: string; title: string; company: string }> = [];
+      for (const startup of Array.from(document.querySelectorAll(card))) {
+        const company = (startup.querySelector('h2')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+        for (const link of Array.from(startup.querySelectorAll('a[href]'))) {
+          let path = '';
+          try {
+            path = new URL(link.getAttribute('href') ?? '', location.origin).pathname;
+          } catch {
+            continue;
+          }
+          const match = /^\/jobs\/(\d+)-([^/?#]+)$/.exec(path);
+          if (!match) continue;
+          out.push({ id: match[1], slug: match[2], title: (link.textContent ?? '').replace(/\s+/g, ' ').trim(), company });
+        }
       }
+      return out;
+    }, SELECTORS.startupCard)
+    .catch(() => [] as ListedJob[]);
+}
+
+/**
+ * The listed jobs with the page's data over them (seen 2026-11-07): each job's `JobListingSearchResult` (type, places, when it
+ * went live, pay, `currentUserApplied`), and its company from the `StartupSearchResult` whose `highlightedJobListings` names
+ * it. A row with no data entry keeps what its card says.
+ */
+export function mergeListings(listed: readonly ListedJob[], data: ApolloData): WellfoundListing[] {
+  const companyOfJob = new Map<string, string>();
+  for (const startup of [...entriesOf(data, 'StartupSearchResult'), ...entriesOf(data, 'StartupResult')]) {
+    const name = text(startup.name);
+    if (name === undefined || !Array.isArray(startup.highlightedJobListings)) continue;
+    for (const ref of startup.highlightedJobListings) {
+      const id = refId(ref);
+      if (id !== undefined) companyOfJob.set(id, name);
     }
   }
-  const listings: WellfoundListing[] = [];
+  const entries = new Map<string, Record<string, unknown>>();
   for (const entry of entriesOf(data, 'JobListingSearchResult')) {
-    const id = entry.id === undefined ? undefined : String(entry.id);
-    const slug = text(entry.slug);
-    const title = text(entry.title);
-    if (id === undefined || slug === undefined || title === undefined) continue;
-    const startupId = refId(entry.startup);
-    listings.push({
-      id,
-      slug,
-      title,
-      company: companyOfJob.get(id) ?? (startupId === undefined ? undefined : companyById.get(startupId)) ?? '',
-      description: typeof entry.description === 'string' ? entry.description : '',
+    if (entry.id !== undefined) entries.set(String(entry.id), entry);
+  }
+  return listed.map((row) => {
+    const entry = entries.get(row.id) ?? {};
+    return {
+      id: row.id,
+      slug: text(entry.slug) ?? row.slug,
+      title: text(entry.title) ?? row.title,
+      company: companyOfJob.get(row.id) ?? row.company,
       locationNames: texts(entry.locationNames),
       remote: entry.remote === true,
       acceptedRemoteLocationNames: texts(entry.acceptedRemoteLocationNames),
       jobType: text(entry.jobType),
-      yearsExperienceMin: number(entry.yearsExperienceMin),
       liveStartAt: number(entry.liveStartAt),
       compensation: text(entry.compensation),
-    });
-  }
-  return listings;
+      applied: entry.currentUserApplied === true,
+    };
+  });
 }
 
-/** Wellfound writes `full-time` on role pages and `full_time` on job pages (facts sections 2 and 3). */
+/** Wellfound writes `full-time` in the list's data and `full_time` on job pages (facts sections 2 and 3). */
 const jobTypeKey = (value: string): string => value.toLowerCase().replace(/_/g, '-').trim();
 
 /**
- * Why a job is left out before its page is opened, or undefined to keep it (spec section 6): posted longer ago than the job
- * age, asking more years than the owner has, of a job type not kept, or, only when WELLFOUND_REMOTE_PLACES names places,
- * remote but closed to them. With no places named (the default), every remote job is kept wherever it hires.
+ * Why a job is left out before its popup is opened, or undefined to keep it (spec section 6): posted longer ago than the job
+ * age, of a job type not kept, or, only when WELLFOUND_REMOTE_PLACES names places, remote but closed to them. With no places
+ * named (the default), every remote job is kept wherever it hires.
  */
 export function leaveOutReason(listing: WellfoundListing, rules: LeaveOutRules, now: Date): LeaveOut | undefined {
   if (rules.jobAgeDays !== undefined && listing.liveStartAt !== undefined && now.getTime() - listing.liveStartAt * 1000 > rules.jobAgeDays * DAY_MS) {
     return 'too_old';
-  }
-  if (rules.maxYearsRequired !== undefined && listing.yearsExperienceMin !== undefined && listing.yearsExperienceMin > rules.maxYearsRequired) {
-    return 'too_senior';
   }
   if (listing.jobType !== undefined && !rules.jobTypes.map(jobTypeKey).includes(jobTypeKey(listing.jobType))) return 'job_type';
   if (listing.remote && rules.remotePlaces.length > 0 && listing.acceptedRemoteLocationNames.length > 0) {
@@ -152,121 +148,149 @@ export function toJobRef(listing: WellfoundListing): JobRef {
     ...(listing.compensation === undefined ? {} : { salaryText: listing.compensation }),
     ...(listing.jobType === undefined ? {} : { employmentType: listing.jobType }),
     applyType: 'portal',
-    ...(excerptOf(listing.description) === undefined ? {} : { descriptionExcerpt: excerptOf(listing.description) }),
   };
 }
 
 export interface SearchOptions {
   /** Jobs the account has applied to already (the applications page): left out. */
   applied: ReadonlySet<string>;
-  /** The owner's years, when WELLFOUND_MAX_YEARS_REQUIRED is unset. */
-  years?: number;
   log: Logger;
-  /** Called with each job's listing as it is handed over, so its full description can be kept. */
-  onListing?: (listing: WellfoundListing) => void;
-  /** Called when a role page shows a check; it pauses for the owner or throws. The page is then loaded once more. */
+  /** Called when the jobs list shows a check; it pauses for the owner or throws. The list is then loaded once more. */
   onCheck?: () => Promise<void>;
   /** Whether the page now shows a check. */
   isCheck?: (page: Page) => Promise<boolean>;
+  /** How long the list gets to show its first startups, and to add more after a scroll; checks shorten them. */
+  listWaitMs?: number;
+  scrollWaitMs?: number;
+  settleMs?: number;
+  /** How long "0 results" must hold before the list counts as empty; checks shorten it. */
+  emptyHoldMs?: number;
 }
 
-const NOT_FOUND_TITLE = /^404\b|page not found/i;
-
-/** Loads a page, once more when its load was cut short by another navigation (an error page or a redirect still landing). */
-async function loadPage(page: Page, url: string): Promise<Response | null> {
-  try {
-    return await page.goto(url, { waitUntil: 'domcontentloaded' });
-  } catch (err) {
-    if (page.isClosed() || !/interrupted by another navigation/i.test(String((err as Error)?.message ?? ''))) throw err;
-    await page.waitForTimeout(BEHAVIOUR.settleMs);
-    return page.goto(url, { waitUntil: 'domcontentloaded' });
+/** The results count over the list ("126 results"), or undefined while none shows. */
+async function resultsCount(page: Page): Promise<number | undefined> {
+  const headings = await page.locator(`${SELECTORS.jobSearchResults} h4`).allInnerTexts().catch(() => [] as string[]);
+  for (const heading of headings) {
+    const match = TEXT.results.exec(heading.trim());
+    if (match) return Number(match[1].replace(/,/g, ''));
   }
-}
-
-/** An address's path, lower case and without a trailing slash, for telling whether a page landed where it was asked to. */
-function pathOf(url: string): string {
-  try {
-    return new URL(url).pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  } catch {
-    return url;
-  }
+  return undefined;
 }
 
 /**
- * Wellfound's jobs, from its role pages (spec section 6): each job once, the applied ones and the ones the rules leave out
- * skipped. A page that does not exist, or lists nothing, ends its group with one log line for a missing page. The counts of
- * jobs left out are logged once the pages run out.
+ * Opens the jobs list and waits for its first startups. Says whether it lists any, shows none, or never showed. The list reads
+ * "0 results" while its first jobs are still loading (seen 2026-11-07), so only a "0 results" that holds for `emptyHoldMs`
+ * counts as empty.
  */
-export async function* searchWellfound(page: Page, settings: Config['wellfound'], options: SearchOptions): AsyncGenerator<JobRef> {
-  const rules: LeaveOutRules = {
-    jobAgeDays: settings.jobAgeDays,
-    maxYearsRequired: settings.maxYearsRequired ?? options.years,
-    jobTypes: settings.jobTypes,
-    remotePlaces: settings.remotePlaces,
-  };
-  const seen = new Set<string>();
-  const ended = new Set<string>();
-  const leftOut = new Map<LeaveOut, number>();
-  for (const { url, group } of rolePageUrls(settings)) {
-    if (ended.has(group)) continue;
-    let response: Response | null;
-    try {
-      response = await loadPage(page, url);
-      if (options.isCheck && options.onCheck && (await options.isCheck(page))) {
-        await options.onCheck();
-        response = await loadPage(page, url);
-      }
-    } catch (err) {
-      // One page that will not load ends its own group, not the run; a closed browser and a second check still end it.
-      if (page.isClosed() || err instanceof FatalPortalError) throw err;
-      ended.add(group);
-      options.log.warn(`wellfound: ${new URL(url).pathname} could not be loaded (${describeFailure(err)}), so the rest of its pages are passed over`);
-      // The browser's own error page would cut the next page's load short; a blank tab starts it clean.
-      await page.goto('about:blank').catch(() => {});
-      continue;
-    }
-    const status = response?.status() ?? 0;
-    const title = await page.title().catch(() => '');
-    if (status === 404 || NOT_FOUND_TITLE.test(title)) {
-      ended.add(group);
-      options.log.info(`wellfound: there is no page at ${new URL(group).pathname} (404), so that role and place are passed over`);
-      continue;
-    }
-    if (status >= 400) {
-      ended.add(group);
-      options.log.warn(`wellfound: ${new URL(url).pathname} answered ${status}, so the rest of its pages are passed over`);
-      continue;
-    }
-    await page.waitForTimeout(BEHAVIOUR.settleMs);
-    // A page that lands elsewhere (a place Wellfound sends to the role's page for every place) is not the place asked for.
-    const landed = pathOf(page.url());
-    if (landed !== pathOf(url)) {
-      ended.add(group);
-      options.log.info(`wellfound: ${pathOf(url)} led to ${landed}, so that role and place are passed over`);
-      continue;
-    }
-    const listings = parseRolePage(await readApollo(page));
-    if (listings.length === 0) {
-      ended.add(group);
-      continue;
-    }
-    const now = new Date();
-    for (const listing of listings) {
-      if (seen.has(listing.id)) continue;
-      seen.add(listing.id);
-      if (options.applied.has(listing.id)) continue;
-      const reason = leaveOutReason(listing, rules, now);
-      if (reason !== undefined) {
-        leftOut.set(reason, (leftOut.get(reason) ?? 0) + 1);
-        continue;
-      }
-      options.onListing?.(listing);
-      yield toJobRef(listing);
+async function openJobsList(page: Page, options: SearchOptions): Promise<'listed' | 'empty' | 'not_shown'> {
+  await page.goto(WELLFOUND_URLS.jobs, { waitUntil: 'domcontentloaded' });
+  if (options.isCheck && options.onCheck && (await options.isCheck(page))) {
+    await options.onCheck();
+    await page.goto(WELLFOUND_URLS.jobs, { waitUntil: 'domcontentloaded' });
+  }
+  const deadline = Date.now() + (options.listWaitMs ?? BEHAVIOUR.listWaitMs);
+  const hold = options.emptyHoldMs ?? BEHAVIOUR.emptyHoldMs;
+  let zeroSince: number | undefined;
+  for (;;) {
+    if ((await page.locator(SELECTORS.startupCard).count().catch(() => 0)) > 0) break;
+    const zero = (await resultsCount(page)) === 0;
+    zeroSince = zero ? (zeroSince ?? Date.now()) : undefined;
+    if (zeroSince !== undefined && Date.now() - zeroSince >= hold) return 'empty';
+    if (Date.now() >= deadline || page.isClosed()) return zero ? 'empty' : 'not_shown';
+    await page.waitForTimeout(250);
+  }
+  await page.waitForTimeout(options.settleMs ?? BEHAVIOUR.settleMs);
+  return 'listed';
+}
+
+const cardCount = (page: Page): Promise<number> => page.locator(SELECTORS.startupCard).count().catch(() => 0);
+
+/** Scrolls to the list's foot and waits for more startups. False when none came. */
+async function loadMore(page: Page, waitMs: number): Promise<boolean> {
+  const before = await cardCount(page);
+  await page.evaluate('window.scrollTo(0, document.body.scrollHeight)').catch(() => {});
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline && !page.isClosed()) {
+    await page.waitForTimeout(250);
+    if ((await cardCount(page)) > before) {
+      // The new cards' data lands with them; a moment more lets the last of them draw.
+      await page.waitForTimeout(500);
+      return true;
     }
   }
-  const total = [...leftOut.values()].reduce((sum, count) => sum + count, 0);
-  if (total > 0) {
-    const parts = [...leftOut.entries()].map(([reason, count]) => `${reason} ${count}`).join(', ');
-    options.log.info(`wellfound: left out ${total} job${total === 1 ? '' : 's'} (${parts})`);
+  return false;
+}
+
+/**
+ * Scrolls a list that was loaded again (a popup opened by its address, a new login, a popup that would not close) back to the
+ * depth it had reached, so those loads do not count against `WELLFOUND_MAX_PAGES` (the jobs on them were seen already).
+ * True when it had to.
+ */
+async function restoreDepth(page: Page, reached: number, waitMs: number): Promise<boolean> {
+  if ((await cardCount(page)) >= reached) return false;
+  for (let tries = 0; tries < 100 && (await cardCount(page)) < reached; tries += 1) {
+    if (!(await loadMore(page, waitMs))) break;
+  }
+  return true;
+}
+
+/**
+ * Wellfound's jobs, from its jobs list (spec section 6): the account's saved search as wellfound.com/jobs shows it, each job
+ * once, in the list's order. Jobs applied to already, by Wellfound's word or the applications page, are passed over, and the
+ * rules leave some out. When the jobs on the page run out it scrolls for more, `maxPages` loads in all (each about 14
+ * startups). How many jobs were read and left out is logged once, however the search ends: the list running out, the run
+ * stopping at its cap, or an error.
+ */
+export async function* searchWellfound(
+  page: Page,
+  settings: Pick<Config['wellfound'], 'maxPages' | 'jobAgeDays' | 'jobTypes' | 'remotePlaces'>,
+  options: SearchOptions,
+): AsyncGenerator<JobRef> {
+  const rules: LeaveOutRules = { jobAgeDays: settings.jobAgeDays, jobTypes: settings.jobTypes, remotePlaces: settings.remotePlaces };
+  const seen = new Set<string>();
+  const leftOut = new Map<LeaveOut, number>();
+  let appliedAlready = 0;
+  let shown: 'listed' | 'empty' | 'not_shown' | undefined;
+  /** The most startup cards the list has held in this search. */
+  let reached = 0;
+  try {
+    shown = await openJobsList(page, options);
+    if (shown !== 'listed') return;
+    const waitMs = options.scrollWaitMs ?? BEHAVIOUR.scrollWaitMs;
+    for (let load = 1; ; load += 1) {
+      reached = Math.max(reached, await cardCount(page));
+      const listings = mergeListings(await readListedJobs(page), await readApollo(page));
+      const now = new Date();
+      for (const listing of listings) {
+        if (seen.has(listing.id)) continue;
+        seen.add(listing.id);
+        if (listing.applied || options.applied.has(listing.id)) {
+          appliedAlready += 1;
+          continue;
+        }
+        const reason = leaveOutReason(listing, rules, now);
+        if (reason !== undefined) {
+          leftOut.set(reason, (leftOut.get(reason) ?? 0) + 1);
+          continue;
+        }
+        yield toJobRef(listing);
+      }
+      if (load >= settings.maxPages) break;
+      // An apply that loaded the list again left only its first startups: back to where it was, without counting those loads.
+      if (await restoreDepth(page, reached, waitMs)) options.log.info('wellfound: the jobs list was loaded again, so it was scrolled back to where it was');
+      if (!(await loadMore(page, waitMs))) break;
+    }
+  } finally {
+    if (shown === 'empty') {
+      options.log.info('wellfound: the jobs list shows no jobs for your search; set the search on wellfound.com/jobs');
+    } else if (shown === 'not_shown') {
+      options.log.warn(`wellfound: the jobs list showed no jobs within its wait (the page is at ${page.isClosed() ? 'a closed tab' : new URL(page.url()).pathname})`);
+    } else if (shown === 'listed') {
+      const total = [...leftOut.values()].reduce((sum, count) => sum + count, 0);
+      const parts = total === 0 ? '' : ` (${[...leftOut.entries()].map(([reason, count]) => `${reason} ${count}`).join(', ')})`;
+      options.log.info(
+        `wellfound: read ${seen.size} job${seen.size === 1 ? '' : 's'} on the jobs list, ${appliedAlready} applied to already; left out ${total} job${total === 1 ? '' : 's'}${parts}`,
+      );
+    }
   }
 }

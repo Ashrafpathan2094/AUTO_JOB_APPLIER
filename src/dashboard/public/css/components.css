@@ -353,6 +353,10 @@ input[type="radio"] {
   border-color: var(--site-indeed-line);
   background: var(--site-indeed-fill);
 }
+.run-indicator--wellfound[data-active="true"] {
+  border-color: var(--site-wellfound-line);
+  background: var(--site-wellfound-fill);
+}
 
 .pulse-dot {
   position: relative;
@@ -455,6 +459,11 @@ input[type="radio"] {
   border-color: var(--site-indeed-line);
   background: var(--site-indeed-fill);
   color: var(--site-indeed-text);
+}
+.site-chip--wellfound {
+  border-color: var(--site-wellfound-line);
+  background: var(--site-wellfound-fill);
+  color: var(--site-wellfound-text);
 }
 /* The line that stands where the site switch would be, on a page that does not split by site */
 .site-note {

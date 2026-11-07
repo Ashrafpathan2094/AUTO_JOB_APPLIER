@@ -114,8 +114,9 @@ same time.
 
 ## 6. Settings
 
-New lines in `.env`. Each `INDEED_*` search line falls back to its `NAUKRI_*` twin when left empty, so the owner can start with
-Naukri's search as it is.
+New lines in `.env`. The first build had each `INDEED_*` search line fall back to its `NAUKRI_*` twin when left empty; on
+2026-11-07 the owner decided that each site's search and filters are its own, so an `INDEED_*` line left empty now stays empty
+(`INDEED_KEYWORDS` is required for an Indeed run) and the defaults below that name a `NAUKRI_*` line are gone.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -315,7 +316,8 @@ The owner approved this plan on 2026-11-01 and decided items 3, 4, 5, and 8. The
 any of them.
 
 1. Indeed India, `in.indeed.com`, changeable with `INDEED_DOMAIN`.
-2. Indeed's search lines fall back to Naukri's when left empty.
+2. Indeed's search lines fall back to Naukri's when left empty. Replaced by the owner on 2026-11-07: each site's search and
+   filters are its own.
 3. Each run is for one site (`npm run apply:naukri`, `npm run apply:indeed`), and both can run at once in two terminals. A second
    run of a site that is already running refuses to start. Owner's decision.
 4. The company limit counts each site on its own. Owner's decision.

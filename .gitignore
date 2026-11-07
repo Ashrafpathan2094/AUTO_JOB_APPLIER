@@ -7,5 +7,6 @@ profile/*
 !profile/resume.template.txt
 *.log
 
-# Personal documents kept in the project folder (never committed)
+# Personal documents kept in the project folder (never committed): resumes, and pages saved from a logged-in browser
 /*.pdf
+/*.html

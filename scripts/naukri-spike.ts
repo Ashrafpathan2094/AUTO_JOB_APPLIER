@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { config as loadDotenv } from 'dotenv';
+import { redact, stripHtml } from '../src/core/captures';
 import { stripTerminalControls } from '../src/core/terminal-text';
 import { naukriPaths } from '../src/portals/naukri/naukri-portal';
 import { NAUKRI_URLS } from '../src/portals/naukri/selectors';
@@ -13,20 +14,6 @@ const dataDir = process.env.DATA_DIR?.trim() || './data';
 const RAW_DIR = join(dataDir, 'fixtures-raw');
 const FIXTURE_NAME = /^[A-Za-z0-9_-]+$/;
 await mkdir(RAW_DIR, { recursive: true });
-
-/** Masks email addresses and Indian mobile numbers. Applied to every capture before it is written. */
-function redact(text: string): string {
-  return text
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, 'candidate@example.com')
-    .replace(/(?<!\d)(?:\+?91[-\s]?)?[6-9]\d{9}(?!\d)/g, '9999999999');
-}
-
-/** Drops script blocks and hidden inputs (which can carry tokens) from an HTML capture. */
-function stripHtml(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '');
-}
 
 /**
  * An error's message without terminal controls. Page text, URLs, and error messages can carry escape sequences, so every

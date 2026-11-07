@@ -95,7 +95,7 @@ function headerCard(latest, ctx) {
       el('h2', { class: 'card__title', id: 'vis-header', text: 'Naukri profile performance' }),
       el('div', { class: 'card__aside' }, [el('span', { title: 'Synced ' + exactTime(latest.syncedAt), text: 'Synced ' + relativeTime(latest.syncedAt) }), syncButton(ctx, { site: 'naukri' })]),
     ]),
-    el('div', { class: 'card__body' }, el('p', { class: 'page-note', text: "Naukri's own figures from the last sync, over its own 7 and 90 day windows. The date range does not apply here. Indeed has no profile performance data." })),
+    el('div', { class: 'card__body' }, el('p', { class: 'page-note', text: "Naukri's own figures from the last sync, over its own 7 and 90 day windows. The date range does not apply here. Indeed and Wellfound have no profile performance data." })),
   ]);
 }
 
@@ -214,7 +214,7 @@ export function mount(root, ctx) {
     destroyCharts();
     const { latest, previous } = data;
     if (latest === null) {
-      const text = "Naukri's own figures: how often recruiters find your profile, what they search for, and how your applications match their jobs. A browser window opens for a few seconds. Indeed has no profile performance data.";
+      const text = "Naukri's own figures: how often recruiters find your profile, what they search for, and how your applications match their jobs. A browser window opens for a few seconds. Indeed and Wellfound have no profile performance data.";
       const actions = [syncButton(ctx, { variant: 'primary', site: 'naukri' })];
       root.replaceChildren(el('div', { class: 'card' }, emptyState({ icon: 'visibility', title: 'Run a sync to see how your profile performs on Naukri', text, actions })));
       return;

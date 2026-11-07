@@ -93,7 +93,11 @@ Domain: `in.indeed.com`. Profile: `data/indeed/browser-profile/` in the main dat
     box (an `anchor` frame with `size=normal`, 304 by 78, just above Submit). Every step also loads reCAPTCHA Enterprise in its
     invisible form (`enterprise.js?render=<key>`, an `anchor` frame with `size=invisible`, its badge hidden by Indeed's CSS); the
     box is reCAPTCHA's fallback when that invisible check scores a session low. The owner's own Chrome showed no box. The tool
-    never ticks the box: the job is left unsent, and a second box in a run stops the run.
+    never ticks the box. Since the owner's decision of 2026-11-07 (evening), the run waits `INDEED_CAPTCHA_WAIT_SECONDS` (300)
+    for the owner to tick it in the window, then presses Submit once Indeed enables it; a Submit the owner presses counts only
+    once Indeed's confirmation shows; unticked in time, the job is left unsent and the next box in the run stops it. Before that, the job was left unsent at once, and a second box in a
+    run stopped the run. With the 3 to 8 second pause before each press, the one live run that reached review twice got the
+    box both times, and the Indeed profile already had a Google account signed in.
   - Two of the three jobs opened straight on `review-module`: no employer questions, and the contact details and resume already
     on file.
   - Seen in the tool's own dry runs: Apply now first opens `/beta/indeedapply/applybyapplyablejobid`, a loading page with no
@@ -134,7 +138,7 @@ the tool cannot place; the first live run at `INDEED_MAX_APPLICATIONS_PER_RUN=1`
 
 | In `src/portals/indeed/selectors.ts` | Confirmed by |
 | --- | --- |
-| `appliedMarker` (a test id containing "applied" on a job page) | a job page after an application, in a live run's reload check |
+| `appliedMarker` (the test id `viewjob-applied` on a job page; narrowed 2026-11-07 from any test id containing "applied", which could match a header count or a filter and mark a job applied after a reload) | a job page after an application, in a live run's reload check |
 | `formAlert` and `aria-invalid` after a refused answer | a dry run that meets a question Indeed refuses (a capture tagged `stuck` or a retry in the log) |
 | `STEP_RULES` for contact, experience, documents, phone, confirmation | a dry run's log line `indeed: step N, <kind> at <path>`, or an `unknown` capture |
 | `TEXT.submitted`, `TEXT.confirmationPath` | the first live run (`applied`, or a capture tagged `end`) |

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
+import { redact, stripHtml } from '../../core/captures';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { NaukriStatusEntry, StatusSnapshot } from '../../core/types';
@@ -67,12 +68,7 @@ async function captureMyJobs(page: Page, deps: IndeedSyncDeps): Promise<void> {
   if (!deps.captureDir) return;
   try {
     const html = await page.evaluate(() => document.body?.outerHTML ?? '');
-    const cleaned = html
-      .replace(/<script[\s\S]*?<\/script>/gi, '')
-      .replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '')
-      .replace(/<textarea\b[^>]*g-recaptcha-response[^>]*>[\s\S]*?<\/textarea>/gi, '')
-      .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, 'candidate@example.com')
-      .replace(/(?<!\d)(?:\+?91[-\s]?)?[6-9]\d{9}(?!\d)/g, '9999999999');
+    const cleaned = redact(stripHtml(html));
     await mkdir(deps.captureDir, { recursive: true });
     const file = join(deps.captureDir, `myjobs-${(deps.now?.() ?? new Date()).toISOString().replace(/[:.]/g, '-')}.html`);
     await writeFile(file, `<!-- ${page.url()} -->\n${cleaned}`, 'utf8');

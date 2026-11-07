@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import type { BrowserContext, Page } from 'playwright';
 import { loadConfig } from '../src/config/env';
+import { redact, stripHtml } from '../src/core/captures';
 import { describeShape } from '../src/core/json-fields';
 import { stripTerminalControls } from '../src/core/terminal-text';
 import { launchNaukri } from '../src/portals/naukri/session';
@@ -29,21 +30,6 @@ const SETTLE_MS = 3000;
 const MAX_FORM_STEPS = 12;
 /** The status words Indeed's help pages list for My jobs, plus the plain ones. */
 const STATUS_WORDS = /application viewed|not selected|interviewing|offer received|hired|applied|submitted|draft/i;
-
-/** Masks email addresses and Indian mobile numbers. Applied to every capture before it is written. */
-function redact(text: string): string {
-  return text
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, 'candidate@example.com')
-    .replace(/(?<!\d)(?:\+?91[-\s]?)?[6-9]\d{9}(?!\d)/g, '9999999999');
-}
-
-/** Drops script blocks, hidden inputs, and reCAPTCHA's token field (each can carry a token) from an HTML capture. */
-function stripHtml(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '')
-    .replace(/<textarea\b[^>]*g-recaptcha-response[^>]*>[\s\S]*?<\/textarea>/gi, '');
-}
 
 function errorText(err: unknown): string {
   return stripTerminalControls(err instanceof Error ? err.message : String(err));
@@ -450,9 +436,9 @@ context.setDefaultTimeout(30000);
 try {
   if (step === 'login') await login(context, page);
   else if (step === 'search') {
-    // Without arguments, the first of the owner's Indeed keywords and places (which fall back to Naukri's).
+    // Without arguments, the first of the owner's Indeed keywords and places (Indeed's own lines).
     const keyword = first ?? config.indeed.filters.keywords[0];
-    if (!keyword) throw new Error('give a keyword, or set INDEED_KEYWORDS or NAUKRI_KEYWORDS');
+    if (!keyword) throw new Error('give a keyword, or set INDEED_KEYWORDS');
     await search(page, keyword, rest.join(' ') || config.indeed.filters.locations[0] || '');
   } else if (step === 'job') await job(page, first);
   else if (step === 'form') await form(context, page, first);

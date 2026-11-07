@@ -123,7 +123,6 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
       range,
       runs,
       providers,
-      heartbeat: states.find((state) => state.site === 'naukri')?.heartbeat ?? null,
       lastSync: lastSyncOf(data.snapshots, performance, await lastSyncFiles(deps)),
       // Over every site's records, whatever site is shown: the runs going and today's counts are facts about the tool.
       runsInProgress: runsInProgressOf(runs, states, dataset.records, now),
@@ -282,7 +281,8 @@ function csvRow(row: Row): CsvCell[] {
     row.company,
     row.location,
     row.url,
-    row.appliedAt,
+    // Left empty when nothing says when the application was made (see Row.appliedDateKnown).
+    row.appliedDateKnown ? row.appliedAt : null,
     row.kind,
     row.stage,
     row.status?.text,

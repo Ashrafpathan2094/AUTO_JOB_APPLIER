@@ -65,6 +65,8 @@ export interface ApplyOutcome {
 
 export interface ApplyRunContext {
   runId: string;
+  /** Whether the run has been asked to stop (Ctrl+C), for a portal that waits on the owner within a job. */
+  shouldStop?: () => boolean;
 }
 
 /** What a status sync found, for the line its caller prints. */

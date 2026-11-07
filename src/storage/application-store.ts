@@ -56,21 +56,27 @@ export class ApplicationStore {
     return counts;
   }
 
-  /**
-   * How many jobs have been applied to, or left unknown after their Apply click, on each day: `dayOf` turns a record's finish
-   * time into its day, by the site's own calendar. The newest record of each job counts, so a job is counted once, and a dry
-   * run submits nothing, so its records do not count.
-   */
+  /** The daily counts a run starts its daily limit from (see `countAppliedByDay`), over every record in the file. */
   async appliedCountsByDay(portal: PortalId, dayOf: (iso: string) => string): Promise<Map<string, number>> {
-    const latest = new Map<string, ApplicationRecord>();
-    for (const record of await this.readAll()) if (record.portal === portal) latest.set(record.job.id, record);
-    const counts = new Map<string, number>();
-    for (const record of latest.values()) {
-      const unknownAfterApply = record.status === 'failed' && record.submitAttempted === true;
-      if (record.dryRun || (record.status !== 'applied' && !unknownAfterApply)) continue;
-      const day = dayOf(record.finishedAt);
-      counts.set(day, (counts.get(day) ?? 0) + 1);
-    }
-    return counts;
+    return countAppliedByDay(await this.readAll(), portal, dayOf);
   }
+}
+
+/**
+ * How many jobs of a site have been applied to, or left unknown after their Apply click, on each day: `dayOf` turns a record's
+ * finish time into its day, by the site's own calendar. The newest record of each job (the last in the file) counts, so a job
+ * is counted once, and a dry run submits nothing, so its records do not count. A run seeds its daily limit from this, and the
+ * dashboard's "today" count is this, so the two always agree.
+ */
+export function countAppliedByDay(records: readonly ApplicationRecord[], portal: PortalId, dayOf: (iso: string) => string): Map<string, number> {
+  const latest = new Map<string, ApplicationRecord>();
+  for (const record of records) if (record.portal === portal) latest.set(record.job.id, record);
+  const counts = new Map<string, number>();
+  for (const record of latest.values()) {
+    const unknownAfterApply = record.status === 'failed' && record.submitAttempted === true;
+    if (record.dryRun || (record.status !== 'applied' && !unknownAfterApply)) continue;
+    const day = dayOf(record.finishedAt);
+    counts.set(day, (counts.get(day) ?? 0) + 1);
+  }
+  return counts;
 }

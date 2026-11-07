@@ -1,6 +1,7 @@
 import type { BrowserContext, Page } from 'playwright';
 import type { Profile } from '../../config/profile';
 import type { ResumeText } from '../../config/resume';
+import { safeFilePart } from '../../core/captures';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
@@ -34,12 +35,21 @@ export interface ApplyOptions {
   submitEnableMs?: number;
   /** The pause before each button press, Apply now included (INDEED_STEP_DELAY_*). No pause when left out. */
   pace?: () => Promise<void>;
+  /** How long to wait for the owner to tick the "I'm not a robot" box, the run's away mark, and the call that brings the window up (see FormOptions). */
+  boxWaitMs?: number;
+  boxAway?: { away: boolean };
+  onBox?: (page: Page) => Promise<void>;
+  /** Whether the run has been asked to stop (Ctrl+C), so a wait for the box ends at once. */
+  shouldStop?: () => boolean;
 }
 
-/** The reason recorded when reCAPTCHA's "I'm not a robot" box held Submit back: nothing was sent, and a later run tries again. */
+/**
+ * The reason recorded when reCAPTCHA's "I'm not a robot" box held Submit back and nobody ticked it in time: nothing was sent,
+ * and a later run tries again.
+ */
 export const CAPTCHA_BOX_REASON = 'captcha_box';
-/** Why the run stops when the box is the run's second check. */
-export const CAPTCHA_BOX_STOP = 'Indeed asked for "I\'m not a robot" a second time in this run. Run again in a few hours.';
+/** Why the run stops when the box comes back after one went unticked: nobody is at the window to tick it. */
+export const CAPTCHA_AWAY_STOP = 'Indeed asked for "I\'m not a robot" again after an earlier box went unticked. Run again when you are at the window to tick it.';
 
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
 /** How long Apply now gets to open the form, in a new tab or in the same one. */
@@ -49,11 +59,6 @@ const CLICK_TIMEOUT_MS = 10000;
 /** The three job-page markers. Whichever one is visible first settles the page state, so none of them is waited for alone. */
 const JOB_PAGE_MARKERS = [SELECTORS.applyNow, SELECTORS.companySiteApply, SELECTORS.appliedMarker].join(', ');
 const MARKER_WAIT_MS = 10000;
-
-/** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a job key cannot add a path segment. */
-function safeFilePart(value: string): string {
-  return value.replace(/[^A-Za-z0-9_-]/g, '_');
-}
 
 /**
  * The outcome of a job from how its form ended (spec sections 7.4 and 7.6). Every outcome after a Submit press says the
@@ -93,12 +98,7 @@ export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
       return { status: 'failed', reason: `apply_refused: ${refusal}`, refusal, qa, job };
     }
     case 'captcha_box':
-      return {
-        status: 'skipped',
-        reason: CAPTCHA_BOX_REASON,
-        ...base,
-        ...(result.repeatedCheck ? { stopRequested: true, stopReason: CAPTCHA_BOX_STOP } : {}),
-      };
+      return { status: 'skipped', reason: CAPTCHA_BOX_REASON, ...base, ...(result.stopRun ? { stopRequested: true, stopReason: CAPTCHA_AWAY_STOP } : {}) };
     case 'submit_disabled':
       return { status: 'failed', reason: 'submit_disabled', ...base };
     case 'timeout':
@@ -201,6 +201,10 @@ async function applyOnPage(page: Page, context: BrowserContext, job: JobRef, opt
       afterSubmitMs: options.afterSubmitMs,
       submitEnableMs: options.submitEnableMs,
       pace: options.pace,
+      boxWaitMs: options.boxWaitMs,
+      boxAway: options.boxAway,
+      onBox: options.onBox,
+      shouldStop: options.shouldStop,
       progress,
     });
     const submitPressed = result.submitPressed;
