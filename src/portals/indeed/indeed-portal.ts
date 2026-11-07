@@ -142,9 +142,10 @@ export class IndeedPortal implements Portal {
       // A few seconds before each button press, so a job's form is not raced through (INDEED_STEP_DELAY_*).
       pace: () => sleep(randomDelayMs(this.deps.config.indeed.stepDelayMinMs, this.deps.config.indeed.stepDelayMaxMs)),
       // An "I'm not a robot" box waits for the owner to tick it (INDEED_CAPTCHA_WAIT_SECONDS): the window comes to the front
-      // and the terminal rings, so they notice.
-      boxWaitMs: this.deps.config.indeed.captchaWaitSeconds * 1000,
+      // and the terminal rings, so they notice. A headless browser has no window to tick it in, so it does not wait.
+      boxWaitMs: this.deps.config.run.headless ? 0 : this.deps.config.indeed.captchaWaitSeconds * 1000,
       boxAway: this.boxAway,
+      shouldStop: run.shouldStop,
       onBox: async (formPage) => {
         await formPage.bringToFront().catch(() => {});
         process.stdout.write('\u0007');

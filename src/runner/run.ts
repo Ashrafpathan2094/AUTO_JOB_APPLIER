@@ -264,7 +264,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       } else {
         log.info(`applying: ${job.title} at ${job.company} (${job.id})`);
         try {
-          outcome = await portal.apply(job, deps.answer, { runId });
+          outcome = await portal.apply(job, deps.answer, { runId, ...(deps.shouldStop ? { shouldStop: deps.shouldStop } : {}) });
         } catch (err) {
           // No login or retry can fix a fatal error, and a failed record would only hide it. The run ends with it, and the
           // finally below closes the portal.

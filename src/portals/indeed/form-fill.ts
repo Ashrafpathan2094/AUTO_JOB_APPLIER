@@ -211,33 +211,30 @@ export async function readSubmitState(page: Page, enableMs: number): Promise<Sub
 }
 
 /** How the wait for the owner to tick the "I'm not a robot" box ended. */
-export type BoxWait = 'ticked' | 'left' | 'timeout';
-
-/** How long Submit may be out of sight before the review step counts as left (a re-render can hide it for a moment). */
-const SUBMIT_GONE_MS = 2000;
+export type BoxWait = 'ticked' | 'confirmed' | 'stopped' | 'closed' | 'timeout';
 
 /**
  * Waits, pressing nothing, while the owner deals with reCAPTCHA's "I'm not a robot" box in the window (the owner's decision,
- * 2026-11-07): `ticked` once Submit turns enabled, which Indeed does when the box is passed; `left` once the review step's
- * Submit is gone for good (the owner pressed it, or the page moved on); `timeout` when `ms` runs out first. Only Submit is
- * read: the box and its token are never touched.
+ * 2026-11-07). `ticked` once Submit turns enabled, which Indeed does when the box is passed; `confirmed` once Indeed's own
+ * confirmation shows (the owner pressed Submit themselves); `stopped` when the run is asked to stop (Ctrl+C); `closed` when
+ * the form's tab closes; `timeout` when `ms` runs out. Submit out of sight with no confirmation (a reload, an earlier step the
+ * owner went back to) proves nothing, so the wait goes on. Only Submit is read: the box and its token are never touched.
  */
-export async function waitForBoxTicked(page: Page, ms: number): Promise<BoxWait> {
+export async function waitForBoxTicked(
+  page: Page,
+  ms: number,
+  watch: { confirmed: () => Promise<boolean>; shouldStop?: () => boolean },
+): Promise<BoxWait> {
   const bySelector = page.locator(SELECTORS.submitButton).filter({ visible: true }).first();
   const byName = page.getByRole('button', { name: TEXT.submitButton }).filter({ visible: true }).first();
   const deadline = Date.now() + ms;
-  let goneSince: number | undefined;
   for (;;) {
-    if (page.isClosed()) return 'left';
+    if (page.isClosed()) return 'closed';
+    if (watch.shouldStop?.()) return 'stopped';
     const button = (await bySelector.isVisible().catch(() => false)) ? bySelector : (await byName.isVisible().catch(() => false)) ? byName : undefined;
-    if (button === undefined) {
-      goneSince ??= Date.now();
-      if (Date.now() - goneSince >= SUBMIT_GONE_MS) return 'left';
-    } else {
-      goneSince = undefined;
-      if (await button.isEnabled({ timeout: PROBE_TIMEOUT_MS }).catch(() => false)) return 'ticked';
-    }
-    if (Date.now() >= deadline) return 'timeout';
+    if (button !== undefined && (await button.isEnabled({ timeout: PROBE_TIMEOUT_MS }).catch(() => false))) return 'ticked';
+    if (button === undefined && (await watch.confirmed().catch(() => false))) return 'confirmed';
+    if (Date.now() >= deadline) return page.isClosed() ? 'closed' : 'timeout';
     await page.waitForTimeout(SUBMIT_POLL_MS).catch(() => {});
   }
 }

@@ -39,6 +39,8 @@ export interface ApplyOptions {
   boxWaitMs?: number;
   boxAway?: { away: boolean };
   onBox?: (page: Page) => Promise<void>;
+  /** Whether the run has been asked to stop (Ctrl+C), so a wait for the box ends at once. */
+  shouldStop?: () => boolean;
 }
 
 /**
@@ -46,6 +48,8 @@ export interface ApplyOptions {
  * and a later run tries again.
  */
 export const CAPTCHA_BOX_REASON = 'captcha_box';
+/** Why the run stops when the box comes back after one went unticked: nobody is at the window to tick it. */
+export const CAPTCHA_AWAY_STOP = 'Indeed asked for "I\'m not a robot" again after an earlier box went unticked. Run again when you are at the window to tick it.';
 
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
 /** How long Apply now gets to open the form, in a new tab or in the same one. */
@@ -94,7 +98,7 @@ export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
       return { status: 'failed', reason: `apply_refused: ${refusal}`, refusal, qa, job };
     }
     case 'captcha_box':
-      return { status: 'skipped', reason: CAPTCHA_BOX_REASON, ...base };
+      return { status: 'skipped', reason: CAPTCHA_BOX_REASON, ...base, ...(result.stopRun ? { stopRequested: true, stopReason: CAPTCHA_AWAY_STOP } : {}) };
     case 'submit_disabled':
       return { status: 'failed', reason: 'submit_disabled', ...base };
     case 'timeout':
@@ -200,6 +204,7 @@ async function applyOnPage(page: Page, context: BrowserContext, job: JobRef, opt
       boxWaitMs: options.boxWaitMs,
       boxAway: options.boxAway,
       onBox: options.onBox,
+      shouldStop: options.shouldStop,
       progress,
     });
     const submitPressed = result.submitPressed;
