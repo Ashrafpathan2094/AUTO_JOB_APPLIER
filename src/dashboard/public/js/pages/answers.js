@@ -7,7 +7,7 @@ import { bindAddress } from '../address.js';
 import { barList } from '../components/bar-list.js';
 import { chip, siteChip, sourceChip } from '../components/chip.js';
 import { button, selectControl } from '../components/controls.js';
-import { emptyState, errorCard } from '../components/empty.js';
+import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
 import { skeletonCard } from '../components/skeleton.js';
 import { toast } from '../components/toast.js';
@@ -291,7 +291,7 @@ export function mount(root, ctx) {
 
   function sections(visible) {
     if (groups.length === 0) {
-      return [el('div', { class: 'card' }, emptyState({ icon: 'answers', title: 'No questions yet', text: ['Questions that come up while applying are collected here. Run ', el('code', { text: 'npm run apply' }), ' from the project folder.'] }))];
+      return [el('div', { class: 'card' }, emptyState({ icon: 'answers', title: 'No questions yet', text: ['Questions that come up while applying are collected here. Run ', ...runCommands({ site: 'all' }), ' from the project folder.'] }))];
     }
     if (visible.length === 0) {
       const showAll = button({ text: 'Show all questions', variant: 'primary', onClick: () => address.set({ filter: 'all' }) });

@@ -7,7 +7,7 @@ import { bindAddress, rangePhrase, rangeQuery } from '../address.js';
 import { loadTrackedApplications } from '../applications-data.js';
 import { chip, matchBar, monogram, stageLabel, statusChip } from '../components/chip.js';
 import { button } from '../components/controls.js';
-import { emptyState, errorCard } from '../components/empty.js';
+import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { skeleton } from '../components/skeleton.js';
 import { sparkline } from '../components/sparkline.js';
 import { DataTable } from '../components/table.js';
@@ -51,9 +51,11 @@ export function companiesOf(rows, all) {
     const stages = new Map();
     const scores = [];
     const bySite = {};
+    const unknownBySite = {};
     for (const row of group) {
       stages.set(row.stage, (stages.get(row.stage) ?? 0) + 1);
       bySite[row.portal] = (bySite[row.portal] ?? 0) + 1;
+      if (row.kind === 'unknown') unknownBySite[row.portal] = (unknownBySite[row.portal] ?? 0) + 1;
       if (typeof row.naukri?.arsScore === 'number') scores.push(row.naukri.arsScore);
       const time = parseTime(row.status?.at);
       if (row.status?.text && !Number.isNaN(time) && (newest === null || time > newest.time)) newest = { value: row.status.text, at: row.status.at, time };
@@ -70,6 +72,7 @@ export function companiesOf(rows, all) {
       capReached: server?.capReached ?? false,
       bySite,
       capReachedBySite: server?.capReachedBySite ?? {},
+      unknownBySite,
       spark: server?.spark ?? [],
     });
   }
@@ -108,9 +111,18 @@ const companySkeleton = () =>
 
 const applicationsCell = (row) => el('span', { class: 'num', text: number(row.applications) });
 
+/** Where the unknown outcomes are, to check each on its site: "Naukri", or "Naukri (2) and Wellfound (1)". */
+function unknownSites(row) {
+  const parts = Object.entries(row.unknownBySite ?? {}).filter(([, count]) => count > 0);
+  if (parts.length === 0) return 'their site';
+  if (parts.length === 1) return siteName(parts[0][0]);
+  const words = parts.map(([site, count]) => siteName(site) + ' (' + count + ')');
+  return words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
+}
+
 function unknownCell(row) {
   if (row.unknown === 0) return muted('0');
-  return chip(String(row.unknown), { tone: 'warn', title: plural(row.unknown, 'outcome') + ' to check on Naukri: Apply was clicked and no confirmation was seen.' });
+  return chip(String(row.unknown), { tone: 'warn', title: plural(row.unknown, 'outcome') + ' to check on ' + unknownSites(row) + ': Apply was clicked and no confirmation was seen.' });
 }
 
 function newestCell(row) {
@@ -257,7 +269,7 @@ export function mount(root, ctx) {
       return emptyState({
         icon: 'companies',
         title: 'No companies yet',
-        text: ['Run ', el('code', { text: 'npm run apply' }), ' from the project folder; each company appears here once the tool has applied to it.'],
+        text: ['Run ', ...runCommands(), ' from the project folder; each company appears here once the tool has applied to it.'],
       });
     }
     return emptyState({

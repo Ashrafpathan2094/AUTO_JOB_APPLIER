@@ -542,7 +542,7 @@ Viewed, Shortlisted, Interview, Offer, and Rejected come from the sites' statuse
 ### Outside-the-tool and unknown-outcome rows
 
 - **Outside the tool.** An application that a site lists but this tool did not make, for example one you made by hand, or before you used the tool. It has an "Outside the tool" label, and no questions were recorded for it. Only Naukri lists such applications so far. Links that still say `kind=naukri_only` keep working.
-- **Unknown outcome.** The tool clicked Apply but did not see Naukri confirm it, so the application may or may not have gone through. Check it on Naukri. It stays under Needs attention on the Overview until Naukri lists it (its row then shows Naukri's status) or you set its stage. On the Pipeline board it waits in Applied with an "Outcome unknown" label.
+- **Unknown outcome.** The tool clicked Apply but did not see the site confirm it, so the application may or may not have gone through. Check it on its own site: each line, and the Companies page, says which. It stays under Needs attention on the Overview until the site's sync lists it (its row then shows the site's status) or you set its stage; Wellfound has no sync yet, so set the stage yourself once you have checked. On the Pipeline board it waits in Applied with an "Outcome unknown" label.
 - **Skipped and failed.** Jobs the tool did not apply to. Skipped jobs have their own page, Skipped, described above. In the Applications table both are hidden by default. Choose them under Kind in the filters, and a Reason column shows why. The figures, charts, Pipeline, and Companies count only real applications: those the tool made, unknown outcomes, and ones made outside the tool.
 
 ### Notes, tags, and follow-ups

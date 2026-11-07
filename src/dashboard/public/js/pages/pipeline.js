@@ -7,7 +7,7 @@ import { bindAddress, listOfQuery } from '../address.js';
 import { loadTrackedApplications } from '../applications-data.js';
 import { chip, matchBar, siteChip, stageLabel, STAGE_LABELS } from '../components/chip.js';
 import { iconButton } from '../components/controls.js';
-import { emptyState, errorCard } from '../components/empty.js';
+import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
 import { closePopover, togglePopover } from '../components/popover.js';
 import { skeleton } from '../components/skeleton.js';
@@ -394,7 +394,7 @@ export function mount(root, ctx) {
             emptyState({
               icon: 'pipeline',
               title: 'Nothing in the pipeline yet',
-              text: ['Run ', el('code', { text: 'npm run apply' }), ' from the project folder; each application appears here as it is made.'],
+              text: ['Run ', ...runCommands(), ' from the project folder; each application appears here as it is made.'],
             }),
           ),
         );

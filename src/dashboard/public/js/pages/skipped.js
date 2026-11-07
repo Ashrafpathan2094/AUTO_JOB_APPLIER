@@ -7,7 +7,7 @@ import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, rangePhrase } from '../address.js';
 import { chip, monogram, siteChip } from '../components/chip.js';
 import { button, selectControl } from '../components/controls.js';
-import { emptyState, errorCard } from '../components/empty.js';
+import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
 import { skeleton } from '../components/skeleton.js';
 import { DataTable } from '../components/table.js';
@@ -400,7 +400,7 @@ export function mount(root, ctx) {
       title: everything === 0 ? 'Nothing skipped yet' : 'Every skipped job is applied to',
       text:
         everything === 0
-          ? ['Jobs the tool skips show here with their link, so you can apply to them yourself. Run ', el('code', { text: 'npm run apply' }), ' from the project folder.']
+          ? ['Jobs the tool skips show here with their link, so you can apply to them yourself. Run ', ...runCommands(), ' from the project folder.']
           : 'Nothing is left to apply to by hand in this period.',
     });
   }

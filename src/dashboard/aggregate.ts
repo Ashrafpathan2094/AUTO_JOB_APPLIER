@@ -1033,6 +1033,8 @@ export type AttentionKind = 'question' | 'unknown_outcome' | 'follow_up' | 'prov
 export interface AttentionItem {
   kind: AttentionKind;
   applicationId: string | null;
+  /** The site of the application the item is about; null for an item about no application (a provider, the sync). */
+  site: PortalId | null;
   title: string;
   company: string | null;
   detail: string;
@@ -1327,6 +1329,7 @@ export function attentionItems(
         questions.push({
           kind: 'question',
           applicationId: row.id,
+          site: row.portal,
           title: row.title,
           company: row.company,
           detail: text
@@ -1335,7 +1338,7 @@ export function attentionItems(
           at: record.finishedAt,
         });
       } else if (row.kind === 'unknown') {
-        unknown.push({ kind: 'unknown_outcome', applicationId: row.id, title: row.title, company: row.company, detail: unknownOutcomeDetail(row.portal), at: record.finishedAt });
+        unknown.push({ kind: 'unknown_outcome', applicationId: row.id, site: row.portal, title: row.title, company: row.company, detail: unknownOutcomeDetail(row.portal), at: record.finishedAt });
       }
     }
     const due = row.annotation?.followUpAt;
@@ -1344,6 +1347,7 @@ export function attentionItems(
       followUps.push({
         kind: 'follow_up',
         applicationId: row.id,
+        site: row.portal,
         title: row.title,
         company: row.company,
         detail: late === 0 ? 'Follow-up due today' : `Follow-up overdue by ${late} day${late === 1 ? '' : 's'}`,
@@ -1360,18 +1364,18 @@ export function attentionItems(
   for (const [name, entry] of Object.entries(context.providers.providers)) {
     const until = typeof entry?.cooldownUntil === 'string' ? entry.cooldownUntil : null;
     if (until !== null && timeOf(until) > dataset.now.getTime()) {
-      cooling.push({ kind: 'provider_cooling', applicationId: null, title: name, company: null, detail: `Cooling down until ${until}`, at: until });
+      cooling.push({ kind: 'provider_cooling', applicationId: null, site: null, title: name, company: null, detail: `Cooling down until ${until}`, at: until });
     }
   }
 
   const overdue: AttentionItem[] = [];
   const sync = context.lastSync;
   if (sync === null) {
-    overdue.push({ kind: 'sync_overdue', applicationId: null, title: 'Naukri sync', company: null, detail: 'Never synced. Run npm run sync or use the Sync button.', at: null });
+    overdue.push({ kind: 'sync_overdue', applicationId: null, site: null, title: 'Naukri sync', company: null, detail: 'Never synced. Run npm run sync or use the Sync button.', at: null });
   } else {
     const hours = Math.floor((dataset.now.getTime() - timeOf(sync.at)) / HOUR_MS);
     if (hours >= SYNC_OVERDUE_HOURS) {
-      overdue.push({ kind: 'sync_overdue', applicationId: null, title: 'Naukri sync', company: null, detail: `Last synced ${hours} hours ago`, at: sync.at });
+      overdue.push({ kind: 'sync_overdue', applicationId: null, site: null, title: 'Naukri sync', company: null, detail: `Last synced ${hours} hours ago`, at: sync.at });
     }
   }
   return [...questions, ...unknown, ...followUps, ...cooling, ...overdue];
@@ -1700,6 +1704,8 @@ export interface CompanyRow {
   /** The applications by site, and on which sites the limit is reached: it counts each site on its own. */
   bySite: Partial<Record<PortalId, number>>;
   capReachedBySite: Partial<Record<PortalId, boolean>>;
+  /** The unknown outcomes by site, so the page can say where to check each. */
+  unknownBySite: Partial<Record<PortalId, number>>;
   /** Applications per day over the last 30 days, oldest first. */
   spark: number[];
 }
@@ -1739,9 +1745,11 @@ export function buildCompanies(dataset: Dataset, perCompanyLimit: number): Compa
     // The limit counts each site on its own (the owner's decision): a company that is full on Naukri is still open on Indeed.
     const bySite: Partial<Record<PortalId, number>> = {};
     const botMadeBySite: Partial<Record<PortalId, number>> = {};
+    const unknownBySite: Partial<Record<PortalId, number>> = {};
     for (const row of group.rows) {
       bySite[row.portal] = (bySite[row.portal] ?? 0) + 1;
       if (row.kind === 'application' || row.kind === 'unknown') botMadeBySite[row.portal] = (botMadeBySite[row.portal] ?? 0) + 1;
+      if (row.kind === 'unknown') unknownBySite[row.portal] = (unknownBySite[row.portal] ?? 0) + 1;
     }
     const capReachedBySite: Partial<Record<PortalId, boolean>> = {};
     for (const site of SITES) capReachedBySite[site.id] = perCompanyLimit > 0 && (botMadeBySite[site.id] ?? 0) >= perCompanyLimit;
@@ -1757,6 +1765,7 @@ export function buildCompanies(dataset: Dataset, perCompanyLimit: number): Compa
       capReached: Object.values(capReachedBySite).some(Boolean),
       bySite,
       capReachedBySite,
+      unknownBySite,
       spark: sparkDays.map((day) => perDay.get(day) ?? 0),
     });
   }

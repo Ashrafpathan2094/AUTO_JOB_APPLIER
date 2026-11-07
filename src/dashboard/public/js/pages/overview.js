@@ -14,7 +14,7 @@ import { skeletonCard } from '../components/skeleton.js';
 import { el, icon, keepFocus } from '../dom.js';
 import { daysBetween, deltaOf, exactTime, formatDay, NO_VALUE, number, percent, plural, relativeTime } from '../format.js';
 import { detailHref, hrefFor } from '../router.js';
-import { siteName } from '../sites.js';
+import { siteName, sites } from '../sites.js';
 import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 
 const AREA_HEIGHT = 260;
@@ -96,8 +96,18 @@ function card(title, { aside, flush = false, id, body }) {
   ]);
 }
 
+/** The sites of a group's items in words, in the site list's order: "Naukri", "Naukri or Wellfound". An item from an older server names no site. */
+function sitesOf(items) {
+  const order = sites().map((site) => site.id);
+  const ids = [...new Set(items.map((item) => item.site).filter(Boolean))].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const names = ids.map(siteName);
+  if (names.length === 0) return 'its site';
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+}
+
+// A hint is the heading's tooltip: a sentence, or one made from the group's items.
 const ATTENTION_GROUPS = [
-  { kind: 'unknown_outcome', title: 'Unknown outcome', icon: 'warning', hint: 'Apply was clicked but Naukri showed no confirmation. Check each on Naukri.' },
+  { kind: 'unknown_outcome', title: 'Unknown outcome', icon: 'warning', hint: (items) => `Apply was clicked but no confirmation was seen. Check each on ${sitesOf(items)}.` },
   { kind: 'question', title: 'Question needs you', icon: 'answers', hint: 'The tool stopped at a question it could not answer.' },
   { kind: 'follow_up', title: 'Follow-up due', icon: 'calendar', hint: 'Follow-up dates that are today or earlier.' },
   { kind: 'provider_cooling', title: 'Provider cooling down', icon: 'health', hint: 'An AI provider is waiting out a rate limit.' },
@@ -130,7 +140,7 @@ function attentionBody(items, actions) {
       const mine = items.filter((item) => item.kind === group.kind);
       if (mine.length === 0) return [];
       return el('div', { class: 'attention__group' }, [
-        el('h3', { class: 'attention__heading', title: group.hint }, [icon(group.icon), el('span', { text: group.title }), el('span', { class: 'badge', text: String(mine.length) })]),
+        el('h3', { class: 'attention__heading', title: typeof group.hint === 'function' ? group.hint(mine) : group.hint }, [icon(group.icon), el('span', { text: group.title }), el('span', { class: 'badge', text: String(mine.length) })]),
         el('ul', {}, mine.map((item) => attentionLine(item, actions))),
       ]);
     }),
