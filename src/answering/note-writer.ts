@@ -117,10 +117,12 @@ function cleanNote(reply: string): string {
 /**
  * Writes the note for each open question a Wellfound box asks (spec section 7). One request; a note that fails its checks is
  * asked for once more from the same provider, with the reason; a second failure, or no provider answering, gives nothing. A
- * note it gives is remembered, so no later job gets the same text.
+ * note it gives is remembered, so no later job gets the same text. When no provider answered at all, `unavailable` says why
+ * (runNotes stops the run on it).
  */
 export class NoteWriter {
   private readonly earlier: Set<string>;
+  private noProvider?: string;
 
   constructor(
     private readonly chain: ChainLike,
@@ -131,6 +133,11 @@ export class NoteWriter {
     this.earlier = new Set([...earlier].map(normalizeNote));
   }
 
+  /** Why no AI provider could take the last note asked for (each failing, cooling down, or disabled); undefined once one did. */
+  get unavailable(): string | undefined {
+    return this.noProvider;
+  }
+
   readonly write: WriteNote = async (request) => {
     const messages = noteMessages(this.candidate, request);
     let result: ChatResult;
@@ -138,11 +145,14 @@ export class NoteWriter {
       result = await this.chain.complete(messages);
     } catch (err) {
       if (err instanceof AllProvidersExhausted) {
-        this.log?.warn(`note: no AI provider could write the note for ${request.job.title} at ${request.job.company} (${err.message})`);
+        // Said once, by the run that stops on it (runNotes); here only for the debug log.
+        this.noProvider = err.message;
+        this.log?.debug(`note: no AI provider could write the note for ${request.job.title} at ${request.job.company} (${err.message})`);
         return undefined;
       }
       throw err;
     }
+    this.noProvider = undefined;
     let text = cleanNote(result.text);
     let problem = noteProblem(text, request.maxLength, this.earlier);
     if (problem !== undefined) {
@@ -166,5 +176,38 @@ export class NoteWriter {
     }
     this.earlier.add(normalizeNote(text));
     return { text, provider: result.provider, model: result.model };
+  };
+}
+
+/** What a run hands the portal to write Wellfound's notes, and why the run stops when no AI provider can write one. */
+export interface RunNotes {
+  writeNote: WriteNote;
+  /**
+   * Set once a note was asked for and no AI provider could write it: none is set up (AI_PROVIDERS=none), or every one failed or
+   * is cooling down. Every later job would ask for one too, so the run stops. A note that only failed its checks sets nothing:
+   * that one job is skipped and the run goes on.
+   */
+  stopReason: () => string | undefined;
+}
+
+/**
+ * The note writing of one run. `writer` gives the run's NoteWriter once the AI is set up, and undefined with no AI provider:
+ * the portal is built before the AI is.
+ */
+export function runNotes(writer: () => NoteWriter | undefined): RunNotes {
+  let why: string | undefined;
+  return {
+    writeNote: async (request) => {
+      const current = writer();
+      if (current === undefined) {
+        why ??= 'AI_PROVIDERS is none';
+        return undefined;
+      }
+      const note = await current.write(request);
+      // The providers' own words, on one clean line: they are printed when the run ends.
+      if (note === undefined && current.unavailable !== undefined) why ??= describeFailure(current.unavailable.replace(/^no provider could answer:\s*/i, ''));
+      return note;
+    },
+    stopReason: () => (why === undefined ? undefined : `no AI provider can write Wellfound's notes (${why}), so the jobs that ask for one are left for a later run`),
   };
 }

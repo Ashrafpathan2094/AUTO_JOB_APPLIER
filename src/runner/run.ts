@@ -29,6 +29,12 @@ export interface RunDeps {
   now?: () => Date;
   shouldStop?: () => boolean;
   /**
+   * Asked where shouldStop is, before and after each job: a reason to end the run there, or undefined to go on. The apply
+   * command gives one once no AI provider can write Wellfound's notes, which every later job would need too. The run logs the
+   * reason once and records it as why it stopped.
+   */
+  stopReason?: () => string | undefined;
+  /**
    * Called with each question whose answer the portal rejected, after its record is written. The apply command uses it
    * to drop that answer from the in-run answer cache, so the question is asked again instead of replayed.
    */
@@ -172,6 +178,14 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     'the next run can apply after midnight';
   // Skipped jobs by reason, for the run's closing line in runs.jsonl.
   const skippedByReason = new Map<string, number>();
+  /** True, with the reason recorded and logged once, when the caller asks the run to stop (see RunDeps.stopReason). */
+  const stoppedByCaller = (): boolean => {
+    const reason = deps.stopReason?.();
+    if (reason === undefined) return false;
+    summary.stoppedBecause = reason;
+    log.warn(`run ${runId}: ${reason}`);
+    return true;
+  };
 
   await recordRunEvent(deps, runEvent(config, portal.id, runId, 'started', now()));
   const heartbeat = startHeartbeat({ path: deps.runStatePath, runId, now, log });
@@ -233,6 +247,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         summary.stoppedBecause = 'interrupted';
         break;
       }
+      if (stoppedByCaller()) break;
       if (applied.has(job.id)) {
         log.debug(`skip ${job.id}: applied, or left with an unknown outcome, in an earlier run`);
         continue;
@@ -375,6 +390,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         summary.stoppedBecause = 'interrupted';
         break;
       }
+      if (stoppedByCaller()) break;
       if (!excluded) await wait(randomDelayMs(site.minDelayMs, site.maxDelayMs));
     }
     await recordLeftOut();
