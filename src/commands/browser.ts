@@ -16,6 +16,7 @@ const SITES = {
   naukri: { label: 'Naukri', profile: (dataDir: string) => browserProfileDir(dataDir, 'naukri'), home: NAUKRI_URLS.home },
   // Indeed's own profile, so that a Naukri run and an Indeed run can be open at the same time.
   indeed: { label: 'Indeed', profile: (dataDir: string) => browserProfileDir(dataDir, 'indeed'), home: 'https://in.indeed.com/' },
+  wellfound: { label: 'Wellfound', profile: (dataDir: string) => browserProfileDir(dataDir, 'wellfound'), home: 'https://wellfound.com/jobs' },
 } as const;
 export type BrowserSite = keyof typeof SITES;
 
@@ -59,7 +60,7 @@ export async function openBrowser(deps: BrowserDeps): Promise<number> {
   return code ?? 0;
 }
 
-/** `npm run browser` opens Naukri's profile; `npm run browser:indeed`, or `-- --portal indeed`, opens Indeed's. */
+/** `npm run browser` opens Naukri's profile; `npm run browser:indeed` and `browser:wellfound` (or `-- --portal <site>`) open theirs. */
 export async function run(context: CommandContext): Promise<number> {
   if (!Object.hasOwn(SITES, context.portal)) {
     console.error(`${stripTerminalControls(context.portal)} has no saved browser profile yet. Sites: ${Object.keys(SITES).join(', ')}.`);

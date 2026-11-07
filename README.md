@@ -297,6 +297,19 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `INDEED_MAX_APPLICATIONS_PER_DAY` | 25 | At most this many Indeed applications go out in one day, India time. Indeed's own limit is unknown, so this starts low. |
 | `INDEED_MIN_DELAY_MS`, `INDEED_MAX_DELAY_MS` | 8000, 20000 | The random pause between two Indeed jobs, in milliseconds. |
 | `INDEED_STEP_DELAY_MIN_MS`, `INDEED_STEP_DELAY_MAX_MS` | 3000, 8000 | The random pause before each button press in Indeed's form (Apply now, Continue, Apply anyway, Submit), in milliseconds. |
+| `WELLFOUND_ROLES`, `WELLFOUND_LOCATIONS` | the `NAUKRI_*` lines | Wellfound's role names and places, searched as its role pages (`wellfound.com/role/l/<role>/<place>`). Each line left empty takes its `NAUKRI_*` twin (`NAUKRI_KEYWORDS`, `NAUKRI_LOCATIONS`), and with no place anywhere the place is India. A name Wellfound has no role page for is passed over with a line in the log. |
+| `WELLFOUND_REMOTE` | true | `true` searches each role's remote page as well. |
+| `WELLFOUND_MAX_PAGES` | 3 | Pages read for each role and place on Wellfound. |
+| `WELLFOUND_JOB_AGE_DAYS` | `NAUKRI_JOB_AGE_DAYS` | Wellfound jobs posted longer ago than this are left out. |
+| `WELLFOUND_MAX_YEARS_REQUIRED` | your years | Wellfound jobs asking more years of experience than this are left out. Empty uses your own years, from the resume text or the profile. |
+| `WELLFOUND_JOB_TYPES` | `full-time,contract` | The Wellfound job types kept. Internships (`internship`) and co-founder posts (`cofounder`) are left out unless listed. |
+| `WELLFOUND_REMOTE_PLACES` | India and your places | A remote Wellfound job is kept when one of the places it accepts names one of these, or it names none. |
+| `WELLFOUND_EXCLUDE_TITLE_KEYWORDS`, `WELLFOUND_REQUIRE_TITLE_KEYWORDS`, `WELLFOUND_EXCLUDE_COMPANIES` | the `NAUKRI_*` lines | As on Naukri. Each line left empty takes its `NAUKRI_*` twin. |
+| `WELLFOUND_DRY_RUN` | true | Wellfound stays in dry run until this is `false`, whatever `DRY_RUN` says. Wellfound is dry when either line says so. |
+| `WELLFOUND_MAX_APPLICATIONS_PER_RUN` | 10 | A Wellfound run stops after this many applications. |
+| `WELLFOUND_MAX_APPLICATIONS_PER_DAY` | 20 | At most this many Wellfound applications go out in one day, India time. Wellfound's own limit is unknown, so this starts low. |
+| `WELLFOUND_MIN_DELAY_MS`, `WELLFOUND_MAX_DELAY_MS` | 10000, 25000 | The random pause between two Wellfound jobs, in milliseconds. |
+| `WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS` | 3000, 8000 | The random pause before each button press on Wellfound (Apply, Send application), in milliseconds. |
 | `MAX_APPLICATIONS_PER_RUN` | 20 | A Naukri run stops after this many applications. |
 | `MAX_APPLICATIONS_PER_COMPANY` | 2 | At most this many applications go to one company, across all runs, counted for each site on its own. |
 | `NAUKRI_MAX_APPLICATIONS_PER_DAY` | 50 | At most this many Naukri applications go out in one day, India time, across all runs. Naukri's own limit is 50. |
