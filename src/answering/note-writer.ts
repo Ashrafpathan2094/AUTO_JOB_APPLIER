@@ -8,7 +8,7 @@ import type { ChainLike } from './ai-answerer';
 
 /** What a note is written for: the box's question, the job, and its description. */
 export interface NoteRequest {
-  /** The box's label: the startup's question. */
+  /** The box's label: the startup's question. Contact details are taken out before it is sent anywhere. */
   question: string;
   job: Pick<JobRef, 'title' | 'company'>;
   /** The job's description, as the site gave it. Contact details are taken out before it is sent anywhere. */
@@ -41,19 +41,21 @@ export function isOpenQuestion(label: string): boolean {
 const MAX_DESCRIPTION_CHARS = 4000;
 const MIN_WORDS = 40;
 const MAX_WORDS = 200;
-/** In a box with its own limit, the word floor comes down to one word for every ten characters it takes. */
+/** In a box with its own limit, the word floor comes down to one word for every ten characters it takes, never below one word. */
 const CHARS_PER_WORD = 10;
 
 const normalizeNote = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
 
 /**
- * Why a note cannot be used, or undefined when it can (spec section 7): too short or too long, over the box's limit, holding
- * template brackets, a contact detail, or a link, or the same as an earlier note.
+ * Why a note cannot be used, or undefined when it can (spec section 7): empty, too short or too long, over the box's limit,
+ * holding template brackets, a contact detail, or a link, or the same as an earlier note.
  */
 export function noteProblem(text: string, maxLength: number | undefined, earlier: ReadonlySet<string>): string | undefined {
   const trimmed = text.trim();
-  const words = trimmed === '' ? 0 : trimmed.split(/\s+/).length;
-  const floor = maxLength === undefined ? MIN_WORDS : Math.min(MIN_WORDS, Math.floor(maxLength / CHARS_PER_WORD));
+  // However small the box, an empty note is never one.
+  if (trimmed === '') return 'is empty';
+  const words = trimmed.split(/\s+/).length;
+  const floor = maxLength === undefined ? MIN_WORDS : Math.max(1, Math.min(MIN_WORDS, Math.floor(maxLength / CHARS_PER_WORD)));
   if (words < floor) return `has ${words} words, fewer than ${floor}`;
   if (words > MAX_WORDS) return `has ${words} words, more than ${MAX_WORDS}`;
   if (maxLength !== undefined && trimmed.length > maxLength) return `is ${trimmed.length} characters long, over the box's ${maxLength}`;
@@ -89,7 +91,8 @@ function noteMessages(candidate: CandidateProfile, request: NoteRequest): ChatMe
     'Job description:',
     redactContacts(request.description).slice(0, MAX_DESCRIPTION_CHARS).trim() || '(none given)',
     '',
-    `Question in the box: ${request.question.trim() || 'A note to the hiring team'}`,
+    // The label is the startup's own text, which can hold a contact detail, so it is redacted as the description is.
+    `Question in the box: ${redactContacts(request.question).trim() || 'A note to the hiring team'}`,
     '',
     length,
   ].join('\n');
