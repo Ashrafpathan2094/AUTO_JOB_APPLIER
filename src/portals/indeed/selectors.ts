@@ -58,12 +58,6 @@ export const SELECTORS = {
   /** The account menu of a logged-in header (seen 2026-11-06, with Myjobs, Inbox, and Notifications beside it). */
   accountMenu: '[data-gnav-element-name="AccountMenu"], [aria-label*="account" i][aria-haspopup]',
 
-  // Search results
-  /** A result card carries the job key in data-jk (seen 2026-11-06: 16 elements on page one, one per job and one more). */
-  jobCard: '[data-jk]',
-  /** The next-page link (seen 2026-11-06, with start=10). */
-  paginationNext: 'a[data-testid="pagination-page-next"]',
-
   // Job page
   /** The Apply now control of an Easily-apply job: a link to the application form (seen 2026-11-06 on three of three). */
   applyNow: 'a[data-testid="viewjob-indeed-apply"], button[data-testid="viewjob-indeed-apply"]',
@@ -88,7 +82,6 @@ export const SELECTORS = {
    * 2026-11-06); the other alternatives are hypotheses.
    */
   resumeChoice: 'input[name="resume-selection"], [data-testid*="ResumeCard" i], [data-testid*="resume" i] input[type="radio"], input[name*="resume" i]',
-  fileInput: 'input[type="file"]',
   /**
    * The headings that carry the job's title on every step of the form (seen 2026-11-06): they say nothing about the step, so
    * the reader leaves them out, and a job called "Phone Verification Executive" cannot pass for a phone step.
@@ -142,8 +135,6 @@ export const TEXT = {
   requiredMark: /\(required\)|\*\s*required\s*$|\*\s*$/i,
   /** A label marked optional in words. */
   optionalMark: /\(optional\)/i,
-  /** The status words of My jobs, from Indeed's help pages, plus the plain ones. */
-  statusWords: /application viewed|not selected|interviewing|offer received|hired|applied|submitted|draft/i,
 } as const;
 
 /**
