@@ -93,7 +93,11 @@ Domain: `in.indeed.com`. Profile: `data/indeed/browser-profile/` in the main dat
     box (an `anchor` frame with `size=normal`, 304 by 78, just above Submit). Every step also loads reCAPTCHA Enterprise in its
     invisible form (`enterprise.js?render=<key>`, an `anchor` frame with `size=invisible`, its badge hidden by Indeed's CSS); the
     box is reCAPTCHA's fallback when that invisible check scores a session low. The owner's own Chrome showed no box. The tool
-    never ticks the box: the job is left unsent, and a second box in a run stops the run.
+    never ticks the box. Since the owner's decision of 2026-11-07 (evening), the run waits `INDEED_CAPTCHA_WAIT_SECONDS` (300)
+    for the owner to tick it in the window, then presses Submit once Indeed enables it; unticked in time, the job is left
+    unsent and later boxes in the run are skipped at once. Before that, the job was left unsent at once, and a second box in a
+    run stopped the run. With the 3 to 8 second pause before each press, the one live run that reached review twice got the
+    box both times, and the Indeed profile already had a Google account signed in.
   - Two of the three jobs opened straight on `review-module`: no employer questions, and the contact details and resume already
     on file.
   - Seen in the tool's own dry runs: Apply now first opens `/beta/indeedapply/applybyapplyablejobid`, a loading page with no
