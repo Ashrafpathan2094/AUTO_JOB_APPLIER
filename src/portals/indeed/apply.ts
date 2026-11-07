@@ -35,12 +35,17 @@ export interface ApplyOptions {
   submitEnableMs?: number;
   /** The pause before each button press, Apply now included (INDEED_STEP_DELAY_*). No pause when left out. */
   pace?: () => Promise<void>;
+  /** How long to wait for the owner to tick the "I'm not a robot" box, the run's away mark, and the call that brings the window up (see FormOptions). */
+  boxWaitMs?: number;
+  boxAway?: { away: boolean };
+  onBox?: (page: Page) => Promise<void>;
 }
 
-/** The reason recorded when reCAPTCHA's "I'm not a robot" box held Submit back: nothing was sent, and a later run tries again. */
+/**
+ * The reason recorded when reCAPTCHA's "I'm not a robot" box held Submit back and nobody ticked it in time: nothing was sent,
+ * and a later run tries again.
+ */
 export const CAPTCHA_BOX_REASON = 'captcha_box';
-/** Why the run stops when the box is the run's second check. */
-export const CAPTCHA_BOX_STOP = 'Indeed asked for "I\'m not a robot" a second time in this run. Run again in a few hours.';
 
 const DEFAULT_NAVIGATION_TIMEOUT_MS = 30000;
 /** How long Apply now gets to open the form, in a new tab or in the same one. */
@@ -89,12 +94,7 @@ export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
       return { status: 'failed', reason: `apply_refused: ${refusal}`, refusal, qa, job };
     }
     case 'captcha_box':
-      return {
-        status: 'skipped',
-        reason: CAPTCHA_BOX_REASON,
-        ...base,
-        ...(result.repeatedCheck ? { stopRequested: true, stopReason: CAPTCHA_BOX_STOP } : {}),
-      };
+      return { status: 'skipped', reason: CAPTCHA_BOX_REASON, ...base };
     case 'submit_disabled':
       return { status: 'failed', reason: 'submit_disabled', ...base };
     case 'timeout':
@@ -197,6 +197,9 @@ async function applyOnPage(page: Page, context: BrowserContext, job: JobRef, opt
       afterSubmitMs: options.afterSubmitMs,
       submitEnableMs: options.submitEnableMs,
       pace: options.pace,
+      boxWaitMs: options.boxWaitMs,
+      boxAway: options.boxAway,
+      onBox: options.onBox,
       progress,
     });
     const submitPressed = result.submitPressed;

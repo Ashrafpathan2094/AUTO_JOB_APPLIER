@@ -56,6 +56,11 @@ export interface Config {
     /** The random pause before each button press in Indeed's form, Apply now included (INDEED_STEP_DELAY_MIN_MS, _MAX_MS). */
     stepDelayMinMs: number;
     stepDelayMaxMs: number;
+    /**
+     * How long a run waits for the owner to tick an "I'm not a robot" box above Submit before it leaves the job unsent
+     * (INDEED_CAPTCHA_WAIT_SECONDS; the owner's decision, 2026-11-07). 0 leaves such a job at once.
+     */
+    captchaWaitSeconds: number;
   };
   /**
    * Wellfound's own lines (WELLFOUND_*), taking nothing from the other sites'. The search itself is the account's saved search
@@ -207,6 +212,7 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     INDEED_MAX_DELAY_MS: intOr(20000),
     INDEED_STEP_DELAY_MIN_MS: intOr(3000),
     INDEED_STEP_DELAY_MAX_MS: intOr(8000),
+    INDEED_CAPTCHA_WAIT_SECONDS: intOr(300),
     WELLFOUND_MAX_PAGES: intOr(10, 1),
     WELLFOUND_JOB_AGE_DAYS: optionalInt(),
     WELLFOUND_MAX_YEARS_REQUIRED: optionalInt(),
@@ -399,6 +405,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       maxDelayMs: e.INDEED_MAX_DELAY_MS,
       stepDelayMinMs: e.INDEED_STEP_DELAY_MIN_MS,
       stepDelayMaxMs: e.INDEED_STEP_DELAY_MAX_MS,
+      captchaWaitSeconds: e.INDEED_CAPTCHA_WAIT_SECONDS,
     },
     wellfound: wellfoundSettings(e),
     run: {

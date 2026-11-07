@@ -9,7 +9,7 @@ import type { Logger } from '../../core/logger';
 import { normalizeText } from '../../core/question-key';
 import type { Answer, JobRef, Question, QuestionAnswerer } from '../../core/types';
 import type { QaPair } from '../portal';
-import { fillField, pressApplyAnyway, pressContinue, pressSubmit, profileValueFor, readSubmitState, stepSignature } from './form-fill';
+import { fillField, pressApplyAnyway, pressContinue, pressSubmit, profileValueFor, readSubmitState, stepSignature, waitForBoxTicked } from './form-fill';
 import { describeStep, questionOf, readFormStep, type FormField, type FormStep } from './form-read';
 import { isApplySuccessVisible, isCheckPage, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
@@ -29,7 +29,10 @@ export type FormEnd =
   | 'unknown_step'
   | 'external'
   | 'refused'
-  /** Submit stayed disabled under reCAPTCHA's "I'm not a robot" box, which the tool never ticks: nothing was sent. */
+  /**
+   * Submit stayed disabled under reCAPTCHA's "I'm not a robot" box, which the tool never ticks, and nobody ticked it in the
+   * window in time (or the run does not wait for it): nothing was sent.
+   */
   | 'captcha_box'
   /** Submit stayed disabled with no box in sight: nothing was sent. */
   | 'submit_disabled'
@@ -46,8 +49,6 @@ export interface FormResult {
   step?: string;
   /** True once Submit was pressed: from then on the application may have gone in, whatever the end says. */
   submitPressed: boolean;
-  /** With the `captcha_box` end: true when the box was the run's second check, so the run stops. */
-  repeatedCheck?: boolean;
 }
 
 /**
@@ -91,6 +92,15 @@ export interface FormOptions {
   pace?: () => Promise<void>;
   /** How long Submit gets, once it shows, to turn enabled by itself. Defaults to BEHAVIOUR.submitEnableMs; checks shorten it. */
   submitEnableMs?: number;
+  /**
+   * How long the run waits, pressing nothing, for the owner to tick reCAPTCHA's "I'm not a robot" box in the window when it
+   * holds Submit back (INDEED_CAPTCHA_WAIT_SECONDS; the owner's decision, 2026-11-07). 0, or left out, skips such a job at once.
+   */
+  boxWaitMs?: number;
+  /** Set once a box went unticked in this run: later boxes are skipped at once, since nobody is at the window. */
+  boxAway?: { away: boolean };
+  /** Called with the form's page when the run starts waiting on a box: it brings the window up and rings the terminal bell. */
+  onBox?: (page: Page) => Promise<void>;
 }
 
 const PHONE_MESSAGE = 'Indeed asks you to verify your phone number. Do it in the browser window.';
@@ -482,25 +492,56 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
           options.log?.info(`indeed: job ${options.job.id} opened on its review step (no questions, or a saved draft); submitting it as it is`);
         }
         await options.pace?.();
-        const submit = await readSubmitState(page, options.submitEnableMs ?? BEHAVIOUR.submitEnableMs);
+        let submit = await readSubmitState(page, options.submitEnableMs ?? BEHAVIOUR.submitEnableMs);
+        const alertsBefore = step.alerts;
+        let boxTicked = false;
         if (submit === 'box') {
-          // A check, counted with the page checks: the tool leaves the box alone, so the job goes unsent and a later run tries
-          // it again. A second check in one run stops the run (spec section 7.1).
-          options.checks.seen += 1;
-          const repeated = options.checks.seen > 1;
+          // The tool never ticks the box. The owner ticks it in the window, if they are there, and the tool then presses
+          // Submit (the owner's decision, 2026-11-07); unticked in time, the job goes unsent and a later run tries it again.
+          const waitMs = options.boxWaitMs ?? 0;
+          const away = options.boxAway?.away === true;
+          if (waitMs <= 0 || away) {
+            options.log?.warn(
+              `indeed: Indeed showed its "I'm not a robot" box above Submit on job ${options.job.id}; nothing was sent, and a later run tries the job again` +
+                (away ? ' (an earlier box in this run went unticked, so the run no longer waits for one)' : ''),
+            );
+            return result('captcha_box');
+          }
+          const minutes = Math.round((waitMs / 60000) * 10) / 10;
           options.log?.warn(
-            `indeed: Indeed showed its "I'm not a robot" box above Submit on job ${options.job.id}; the tool does not tick it, so nothing was sent` +
-              (repeated ? ', and as it is the second check in this run, the run stops' : ', and a later run tries the job again'),
+            `indeed: Indeed shows its "I'm not a robot" box above Submit on job ${options.job.id}. Tick it in the browser window (and any picture puzzle it shows); the tool presses Submit as soon as Indeed enables it. Waiting up to ${minutes} minute${minutes === 1 ? '' : 's'}.`,
           );
-          return result('captcha_box', { repeatedCheck: repeated });
+          await options.onBox?.(page).catch(() => {});
+          const waited = await waitForBoxTicked(page, waitMs);
+          if (waited === 'timeout') {
+            if (options.boxAway) options.boxAway.away = true;
+            options.log?.warn(`indeed: the box on job ${options.job.id} was not ticked in time, so nothing was sent; later boxes in this run are skipped at once`);
+            return result('captcha_box');
+          }
+          if (waited === 'left') {
+            // The review step moved on while the box showed: most likely the owner pressed Submit. The application may have gone
+            // in, so from here it is treated as pressed, and only Indeed's answer is watched for.
+            options.log?.info(`indeed: the review step of job ${options.job.id} moved on while the box showed (you may have pressed Submit); watching for Indeed's answer`);
+            progress.submitPressed = true;
+            progress.pressed = true;
+            return awaitSubmitOutcome(page, options, alertsBefore, result, n);
+          }
+          options.log?.info(`indeed: the box on job ${options.job.id} is ticked; pressing Submit`);
+          boxTicked = true;
+          submit = 'enabled';
         }
         if (submit === 'disabled') {
           options.log?.warn(`indeed: Submit stayed disabled on job ${options.job.id}, so nothing was sent`);
           await captureStep(page, step, options, n, 'submit-disabled');
           return result('submit_disabled');
         }
-        const alertsBefore = step.alerts;
         if (submit === 'missing' || !(await pressSubmit(page))) {
+          if (boxTicked) {
+            // Submit went between the tick and the press: the owner pressed it right after ticking. Treated as pressed.
+            progress.submitPressed = true;
+            progress.pressed = true;
+            return awaitSubmitOutcome(page, options, alertsBefore, result, n);
+          }
           await captureStep(page, step, options, n, 'review');
           return result('timeout');
         }
