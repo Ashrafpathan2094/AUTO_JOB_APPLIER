@@ -91,7 +91,8 @@ Live runs from a worktree pass the main data folder (`DATA_DIR`); every test app
   the list's address with `?job_listing_slug=<id>-<slug>`, which opens the same popup). The popup must be for the job (its h1 is
   the job's title), else the job fails as `unknown_step` with a copy and nothing touched. Its record (`JobListing:<id>`, which
   arrives with the popup) gives the description (`description`, `descriptionHtml`) and decides, before anything is filled:
-  `currentUserApplied` or `currentUserHeldApplication`: `already_applied`; an `offsiteListingUrl`: `external_apply`; a
+  `currentUserApplied` or `currentUserHeldApplication`: `already_applied`; `live: false`, a closed posting the list still showed
+  (its popup has no description and no form): `no_apply_button`; an `offsiteListingUrl`: `external_apply`; a
   `yearsExperienceMin` above `WELLFOUND_MAX_YEARS_REQUIRED` (empty: the resume text's years, else the profile's): `too_senior`;
   `aiAssessmentRequired`: `ai_assessment`. Each closes the popup with nothing sent.
 - **The application:** the popup's form. A box whose label asks an open question (why this company, tell us about yourself,

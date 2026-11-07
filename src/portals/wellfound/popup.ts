@@ -112,6 +112,11 @@ export interface JobRecord {
   offsiteUrl?: string;
   /** Wellfound asks for its own AI assessment first (`aiAssessmentRequired`). */
   aiAssessmentRequired: boolean;
+  /**
+   * The posting is closed (`live: false`, seen 2026-11-07: its popup then shows neither the description nor a form, only Share
+   * and Save). A job still listed can be closed already.
+   */
+  closed: boolean;
 }
 
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() !== '' ? value : undefined);
@@ -134,6 +139,7 @@ export async function readJobRecord(page: Page, jobId: string, waitMs = RECORD_W
         held: entry.currentUserHeldApplication === true,
         offsiteUrl: text(entry.offsiteListingUrl),
         aiAssessmentRequired: entry.aiAssessmentRequired === true,
+        closed: entry.live === false,
       };
     }
     await page.waitForTimeout(POLL_MS);

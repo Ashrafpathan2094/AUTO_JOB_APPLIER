@@ -175,6 +175,10 @@ async function applyInPopup(page: Page, job: JobRef, options: WellfoundApplyOpti
     return outcome;
   }
   if (record?.applied || record?.held) return leave({ status: 'skipped', reason: 'already_applied', qa, job });
+  if (record?.closed) {
+    options.log?.info(`wellfound: job ${job.id} is closed (no longer live), so it is skipped`);
+    return leave({ status: 'skipped', reason: 'no_apply_button', qa, job });
+  }
   if (record?.offsiteUrl !== undefined) return leave({ status: 'skipped', reason: EXTERNAL_APPLY_REASON, qa, job });
   const maxYears = options.maxYearsRequired;
   if (maxYears !== undefined && record?.yearsExperienceMin !== undefined && record.yearsExperienceMin > maxYears) {

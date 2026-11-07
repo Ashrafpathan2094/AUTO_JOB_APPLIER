@@ -119,5 +119,9 @@ tool's launcher, in which only Learn more and Escape were pressed.
   `yearsExperienceMin` and `Max`, `currentUserApplied`, `currentUserHeldApplication`, `offsiteListingUrl`, `aiAssessmentRequired`,
   `candidateNoteRequired`, `questions`, `applicationQuestionSets`, `skills`, and the company and place fields. Only the opened
   job's record has `descriptionHtml`.
+- A job the list still showed can be closed: its record says `live: false`, and its popup shows only the title, the company's
+  part, and Share and Save, with no "About the job" and no form (seen on the first dry run over the list, 25 seconds waited).
+- The first dry run over the list (cap 3) read 14 jobs from the first load and left out 9 (4 older than the job age, 5 of other
+  job types); the popups took about 2.7 seconds to show.
 - Not seen yet: what follows the form's Apply (the tool reads the record's `currentUserHeldApplication`, an Undo button, or a
   status message as sent, from what the job page showed in section 6).
