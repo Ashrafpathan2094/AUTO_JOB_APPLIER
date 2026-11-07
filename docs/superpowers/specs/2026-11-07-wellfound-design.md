@@ -57,56 +57,59 @@ Live runs from a worktree pass the main data folder (`DATA_DIR`); every test app
   `src/portals/sites.ts`. The dashboard's switch, chips, filters, and per-site counts take it from the list. Its browser profile
   is `data/wellfound/browser-profile` (`browserProfileDir`), where the owner is logged in.
 - **Commands:** `apply:wellfound`, `check-login:wellfound`, `browser:wellfound`, through the existing `--portal` switch.
-- **Settings (`WELLFOUND_*`):** `WELLFOUND_ROLES` and `WELLFOUND_LOCATIONS` (Wellfound's own role and place names; empty means
-  Naukri's keywords and locations, turned into Wellfound's slugs: lower case, words joined by hyphens), `WELLFOUND_REMOTE`
-  (also search the remote page of each role; default true), the three exclusion lists falling back to their `NAUKRI_*` twins,
-  `WELLFOUND_MAX_PAGES` (3), `WELLFOUND_DRY_RUN` (true), `WELLFOUND_MAX_APPLICATIONS_PER_RUN` (10),
+- **The owner's change (2026-11-07, evening):** the search and the application follow the owner's own way of using Wellfound:
+  the jobs list at wellfound.com/jobs, with the search set on that page, and each job's Learn more popup, where the application
+  form is (facts section 8). This replaced the first build's role pages (`/role/l/<role>/<place>`, `/role/r/<role>`) and job
+  pages with their apply panel. The owner also decided that each site's search and filters are its own, with no line taken from
+  another site's.
+- **Settings (`WELLFOUND_*`):** no role, place, or remote lines: the search is the account's saved search on wellfound.com/jobs.
+  `WELLFOUND_MAX_PAGES` (10) is how many loads of the list are read, the first and one per scroll for more. The job age, years,
+  job types, remote places, and the three exclusion lists are Wellfound's own (empty stays empty; nothing comes from the
+  `NAUKRI_*` lines). `WELLFOUND_DRY_RUN` (true), `WELLFOUND_MAX_APPLICATIONS_PER_RUN` (10),
   `WELLFOUND_MAX_APPLICATIONS_PER_DAY` (20; Wellfound's own limit is unknown), `WELLFOUND_MIN_DELAY_MS` and
-  `WELLFOUND_MAX_DELAY_MS` (10000, 25000), `WELLFOUND_STEP_DELAY_MIN_MS` and `_MAX_MS` (3000, 8000, the pause before each
-  button press, as on Indeed).
-- **Search:** for each role, the role page in each place (`/role/l/<role>/<place>`) and, with `WELLFOUND_REMOTE`, the remote
-  page (`/role/r/<role>`), pages 1 to `WELLFOUND_MAX_PAGES` (`?page=N`). Jobs are read from the page's `__NEXT_DATA__` Apollo
-  data (`JobListingSearchResult`, each with its full `description`; the company from the `StartupResult` whose
-  `highlightedJobListings` names the job), never from the cards' markup (facts section 2). A role or place page that answers 404,
-  or lists nothing, is logged once and passed over, so a keyword that is not one of Wellfound's role names costs one page load.
-  A job seen on two pages is handed over once. The title filters and company exclusions apply as on the other sites. Role pages
-  do not say whether the owner applied, so that is read on the job page. With no place set (`WELLFOUND_LOCATIONS` and
-  `NAUKRI_LOCATIONS` both empty), the place is `india`.
-- **What the search leaves out** (role pages filter nothing themselves, unlike Naukri's and Indeed's searches; every Wellfound
-  application carries a written note and uses a small daily cap, so these come before the job page is opened):
-  - a job posted longer ago than `WELLFOUND_JOB_AGE_DAYS` days (empty: Naukri's job age; `liveStartAt` is in Unix seconds);
-  - a job whose `yearsExperienceMin` is above the owner's years (`WELLFOUND_MAX_YEARS_REQUIRED`; empty: the resume text's total
-    years, else the profile's);
-  - a job type outside `WELLFOUND_JOB_TYPES` (default `full-time,contract`; Wellfound writes `full-time` on role pages and
-    `full_time` on job pages, so both forms match; internships and co-founder posts are left out by default);
+  `WELLFOUND_MAX_DELAY_MS` (10000, 25000), `WELLFOUND_STEP_DELAY_MIN_MS` and `_MAX_MS` (3000, 8000, the pause before Learn more
+  and before the form's Apply).
+- **Search:** wellfound.com/jobs, which opens on the account's saved search. The jobs are the list's rows in its order: each
+  `/jobs/<id>-<slug>` link in a `StartupResult` card (its text the title, the card's h2 the company), with the page's Apollo data
+  over it (`JobListingSearchResult`: type, places, `liveStartAt`, pay, `currentUserApplied`; the company from the
+  `StartupSearchResult` whose `highlightedJobListings` names the job). When the jobs on the page run out, the list is scrolled to
+  its foot for more (14 startups a load), up to `WELLFOUND_MAX_PAGES` loads; the search scrolls only when the run still wants
+  jobs. A job seen twice is handed over once. A list that shows "0 results" ends the search with a line asking the owner to set
+  the search on that page. The title filters and company exclusions apply as on the other sites.
+- **What the search leaves out** (before any popup is opened):
+  - a job Wellfound says the account applied to (`currentUserApplied`), or that the applications page lists;
+  - a job posted longer ago than `WELLFOUND_JOB_AGE_DAYS` days (`liveStartAt` is in Unix seconds);
+  - a job type outside `WELLFOUND_JOB_TYPES` (default `full-time,contract`; `full-time` and `full_time` both match; internships
+    and co-founder posts are left out by default);
   - only when the owner names places in `WELLFOUND_REMOTE_PLACES`: a remote job whose accepted places
     (`acceptedRemoteLocationNames`) name none of them, when that list is not empty. Left empty, the default, remote jobs are
     kept wherever they hire, in India or not (the owner's decision, 2026-11-07).
-  Each left-out job is counted by reason in the run's log, not recorded: like a title the filters exclude, it was never taken up.
-- **Applied already:** the job's own data does not say (facts section 3). At the start of a run the tool reads Wellfound's
-  applications page once (`JobApplication` entries and their `jobListing`), and a job listed there is left out at the search,
-  as are the jobs the tool's own records hold as applied. On the job page, an Apply button that reads "Applied" (not seen yet)
-  is `already_applied` too.
-- **Job page:** the page's `__NEXT_DATA__` `JobListing` for the job id gives the company, places, and pay, and its
-  `descriptionHtml` the description's links. An Apply that is a link off Wellfound, or no Apply button: `external_apply` or
-  `no_apply_button`, listed on the Skipped page as on the other sites.
-- **The application:** Apply opens the panel (a dialog). A box whose label asks an open question (why this company, tell us
-  about yourself, anything that is not a short fact) gets the AI's note (Part B). A box whose label asks for a short fact (a
-  link, GitHub, portfolio, LinkedIn, salary or CTC, notice period, years, a number, a date, a city) is an ordinary text question,
-  and goes through the answer pipeline as on Indeed: the profile rules first, then saved answers, the AI, a guess. The owner's
-  own links in the resume text may be given when a box asks for them; email addresses and phone numbers never come from the AI.
-  Any other field (a choice, a short text input) goes through the pipeline too. A file input that is required skips the job as
-  `needs_document`. Anything the tool cannot place: the panel is saved to
-  `data/wellfound/captures/` and the job fails as `unknown_step`. A dry run fills the panel, reads the fills back, records the
-  note, and presses Cancel. A live run presses Send application and then only watches: the dialog closing with a confirmation,
-  or the job page reading applied on reload, is applied; anything else in 30 seconds is an unknown outcome, counted toward the
-  limits and never tried again, as on the other sites.
-- **Checks:** a Cloudflare page, a Turnstile box, or a reCAPTCHA box in the panel is a check: the run pauses for the owner on a
-  whole-page check, a box in the panel leaves the job unsent (as on Indeed), and a second check in a run ends the run.
-- **Wellfound's AI assessment:** the applications page marks some jobs `aiAssessmentRequired` (facts section 5); the job page's
-  data does not say so, and where Wellfound asks for it was not seen. A panel that asks for it is one the tool cannot place: a
-  copy is saved and the job fails as `unknown_step` with the panel's heading. The live phase looks for it and the facts file
-  records where it shows.
+  One log line counts the jobs read, those applied to already, and those left out by reason, written once however the search
+  ends (the list running out, the run's cap, an error). Left-out jobs are not recorded: like a title the filters exclude, they
+  were never taken up.
+- **The popup:** Learn more in the job's own row opens it (a job whose card is no longer on the page, after a reload, is opened by
+  the list's address with `?job_listing_slug=<id>-<slug>`, which opens the same popup). The popup must be for the job (its h1 is
+  the job's title), else the job fails as `unknown_step` with a copy and nothing touched. Its record (`JobListing:<id>`, which
+  arrives with the popup) gives the description (`description`, `descriptionHtml`) and decides, before anything is filled:
+  `currentUserApplied` or `currentUserHeldApplication`: `already_applied`; an `offsiteListingUrl`: `external_apply`; a
+  `yearsExperienceMin` above `WELLFOUND_MAX_YEARS_REQUIRED` (empty: the resume text's years, else the profile's): `too_senior`;
+  `aiAssessmentRequired`: `ai_assessment`. Each closes the popup with nothing sent.
+- **The application:** the popup's form. A box whose label asks an open question (why this company, tell us about yourself,
+  anything that is not a short fact) gets the AI's note (Part B). A box whose label asks for a short fact (a link, GitHub,
+  portfolio, LinkedIn, salary or CTC, notice period, years, a number, a date, a city) is an ordinary text question, and goes
+  through the answer pipeline as on Indeed: the profile rules first, then saved answers, the AI, a guess. The owner's own links
+  in the resume text may be given when a box asks for them; email addresses and phone numbers never come from the AI. Any other
+  field goes through the pipeline too. A file input that is required skips the job as `needs_document`. Every box typed in is
+  read back; one that holds less or other than what was typed (a length limit) fails the job as `unknown_step` with nothing
+  sent. Anything the tool cannot place: the page is saved to `data/wellfound/captures/` and the job fails as `unknown_step`. A
+  dry run fills the form, reads it back, records the note, and closes the popup (Escape, else its close button). A live run
+  presses the form's own submit button ("Apply", `JobDescriptionSlideIn--SubmitButton`), never the popup's other Apply buttons,
+  and then only watches: the job's record turning `currentUserHeldApplication` or `currentUserApplied`, an Undo button, or a
+  status message that confirms it is applied; an alert that reads as a refusal with Apply still there is refused (not counted);
+  anything else in 30 seconds is an unknown outcome, counted toward the limits and never tried again, as on the other sites.
+  The popup is closed and the run goes on down the list. A tab the job opened is closed.
+- **Checks:** a Cloudflare page, a Turnstile box, or a reCAPTCHA box in the popup is a check: the run pauses for the owner on a
+  whole-page check, a box in the popup leaves the job unsent (as on Indeed), and a second check in a run ends the run.
 
 ## 7. Part B: the note the AI writes
 
@@ -173,14 +176,17 @@ command itself ends at once.
 2. No note means no application (`no_note`, tried again later), rather than an empty or stock note.
 3. Wellfound's caps and delays (10 a run, 20 a day, 10 to 25 seconds between jobs, 3 to 8 seconds between presses) until its
    limits are known.
-4. The search: role pages from the keywords and places, remote included, three pages each; not the preference feed.
+4. The search: the owner decided on 2026-11-07 that it is the jobs list at wellfound.com/jobs with the search set on that page,
+   and the application is made in each job's Learn more popup, replacing the first call (role pages from the keywords and
+   places, not the preference feed). Each site's search and filters are its own, with no line taken from another site's.
 5. `apply:all` opens one window per site on Windows and ends at once.
 6. The job sites' own links are left out; only the descriptions of jobs the tool opens are read; no backfill from old records.
 7. A box (Turnstile or reCAPTCHA) in Wellfound's panel leaves the job unsent, as on Indeed; nothing is ever ticked.
-8. The search leaves out jobs older than the job age, needing more years than the owner has, and of other job types than
-   full-time and contract (section 6), each with a `WELLFOUND_*` setting. Remote jobs are kept wherever they hire: the owner
+8. The search leaves out jobs older than the job age and of other job types than full-time and contract, and the popup skips
+   jobs needing more years than the owner has (section 6), each with a `WELLFOUND_*` setting. Remote jobs are kept wherever they hire: the owner
    decided on 2026-11-07 that remote jobs are applied to outside India too, replacing the first call (remote jobs closed to
    India and the owner's places left out). `WELLFOUND_REMOTE_PLACES` narrows them only when set.
 9. Only open questions get a written note; short-fact boxes (links, salary, notice, numbers) go through the rules and the
    answer pipeline; the owner's own links from the resume may be given when asked for.
-10. A job whose panel asks for Wellfound's AI assessment fails as `unknown_step` with a copy, until its markup is known.
+10. A job whose record says `aiAssessmentRequired` is skipped as `ai_assessment` with nothing sent (the popup's record says so,
+    which the first build's job page did not).

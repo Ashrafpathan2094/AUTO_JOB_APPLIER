@@ -11,16 +11,20 @@ import { questionOf, type FormField } from '../indeed/form-read';
 import { SessionLostError } from '../indeed/page-state';
 import type { CheckCounter } from '../indeed/session';
 import { captureScreenshot } from '../naukri/apply';
+import { excerptOf } from '../naukri/job-details';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, type ApplyOutcome, type QaPair } from '../portal';
-import { readJobPage } from './job-page';
-import { awaitSendOutcome, capturePanel, closePanel, openPanel, pressSend, readPanel, type PanelRead } from './panel';
+import { awaitSubmitOutcome, capturePopup, closePopup, openJobPopup, pressSubmit, readJobRecord, readPopup } from './popup';
 import { BEHAVIOUR, WELLFOUND_HOST } from './selectors';
 import { isCheckPage, passCheck } from './session';
 
-/** Why the run stops when Wellfound's panel shows the box for the second time in a run. */
+/** Why the run stops when Wellfound's popup shows the box for the second time in a run. */
 export const WELLFOUND_BOX_STOP = 'Wellfound asked for "I\'m not a robot" a second time in this run. Run again in a few hours.';
 /** The reason recorded when no note could be written: nothing was sent, and a later run tries the job again. */
 export const NO_NOTE_REASON = 'no_note';
+/** The reason recorded for a job asking more years than WELLFOUND_MAX_YEARS_REQUIRED (or the owner's own): nothing was sent. */
+export const TOO_SENIOR_REASON = 'too_senior';
+/** The reason recorded for a job that asks for Wellfound's own AI assessment before applying: nothing was sent. */
+export const AI_ASSESSMENT_REASON = 'ai_assessment';
 
 export interface WellfoundApplyOptions {
   answer: QuestionAnswerer;
@@ -29,20 +33,20 @@ export interface WellfoundApplyOptions {
   resume?: ResumeText;
   /** Writes the note for an open question; without it, a job that asks one is left as `no_note`. */
   writeNote?: WriteNote;
-  /** The job's description, from the search, for the note. */
-  description: string;
+  /** A job asking more years than this is skipped as too_senior, read from its popup. No limit when left out. */
+  maxYearsRequired?: number;
   dryRun: boolean;
   checks: CheckCounter;
   waitForEnter: (message: string) => Promise<void>;
   captureDir: string;
   screenshotDir: string;
   runId: string;
-  /** The pause before Apply and before Send (WELLFOUND_STEP_DELAY_*). No pause when left out. */
+  /** The pause before Learn more and before the form's Apply (WELLFOUND_STEP_DELAY_*). No pause when left out. */
   pace?: () => Promise<void>;
   log?: Logger;
   /** How long a page gets to settle; checks shorten it. */
   settleMs?: number;
-  /** How long, after Send, the page gets to show how it ended; checks shorten it. */
+  /** How long, after Apply, the page gets to show how it ended; checks shorten it. */
   afterSendMs?: number;
 }
 
@@ -61,92 +65,148 @@ const words = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/)
 /** Text as one paragraph: every run of spaces, tabs, and line breaks becomes one space. */
 const oneParagraph = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
+/** A description's markup as plain text, for the note when the record has no text of its own. */
+const plainText = (html: string): string =>
+  html
+    .replace(/<\/?(?:br|p|div|li|ul|ol|tr|h[1-6])\b[^<>]*>/gi, ' ')
+    .replace(/<[^<>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 /** A box asking for the owner's name, email, or phone: by its input type, or by its label. */
 const CONTACT_WORDS = /\b(e-?mail|phone|mobile|whatsapp)\b/i;
 const NAME_LABEL = /^((full|first|last|your) )?name$|^surname$/i;
 const isContactField = (field: FormField): boolean =>
   field.kind === 'email' || field.kind === 'tel' || CONTACT_WORDS.test(field.label) || NAME_LABEL.test(field.label.trim());
 
-/** True when the panel names the job or its company: Apply on a page can only ever be sent for the job the page is about. */
-function panelIsForJob(panel: PanelRead, job: JobRef): boolean {
-  const said = new Set(panel.headings.flatMap(words));
-  const title = words(job.title);
-  const company = words(job.company);
-  const share = (list: string[]) => list.length > 0 && list.filter((word) => said.has(word)).length >= Math.ceil(list.length / 2);
-  return share(title) || share(company);
+/** The boxes whose text is read back after filling; a choice, a date, or a number is the filler's to check. */
+const READ_BACK_KINDS: ReadonlySet<FormField['kind']> = new Set(['text', 'textarea', 'email', 'tel']);
+
+/** True when the popup's title is the job's: a popup can only ever be applied in for the job it was opened for. */
+function popupIsForJob(title: string, job: JobRef): boolean {
+  if (oneParagraph(title).toLowerCase() === oneParagraph(job.title).toLowerCase() && title.trim() !== '') return true;
+  const said = new Set(words(title));
+  const wanted = words(job.title);
+  return wanted.length > 0 && wanted.filter((word) => said.has(word)).length >= Math.ceil(wanted.length / 2);
+}
+
+/** The slug of a job's own address (`/jobs/<id>-<slug>`), for the popup's address. Empty when the address has none. */
+function slugOf(job: JobRef): string {
+  try {
+    const path = new URL(job.url).pathname;
+    const prefix = `/jobs/${job.id}-`;
+    return path.startsWith(prefix) ? decodeURIComponent(path.slice(prefix.length)) : '';
+  } catch {
+    return '';
+  }
 }
 
 /**
- * Applies to one Wellfound job (spec section 6): its page, its apply panel, a note for each open question and the answer
- * pipeline for the rest, then Cancel in a dry run or Send in a live one. Every outcome carries the answers given, and the
- * job's description (the search's text, and the job page's markup once it was read) for its links and addresses.
+ * Applies to one Wellfound job in its popup on the jobs list (spec section 6): Learn more on the job's card, a note for each
+ * open question and the answer pipeline for the rest, every filled box read back, then the popup closed in a dry run or the
+ * form's Apply pressed in a live one. Every outcome carries the answers given, and the job's description (from the popup's
+ * record) for its links and addresses. Any tab the job opened is closed before the next one.
  */
 export async function applyToWellfoundJob(page: Page, job: JobRef, options: WellfoundApplyOptions): Promise<ApplyOutcome> {
-  const read: { html?: string } = {};
-  const outcome = await applyOnPage(page, job, options, read);
-  const text = options.description.trim() === '' ? undefined : options.description;
-  if (text === undefined && read.html === undefined) return outcome;
-  return { ...outcome, description: { ...(text === undefined ? {} : { text }), ...(read.html === undefined ? {} : { html: read.html }) } };
+  const read: { text?: string; html?: string } = {};
+  const context = page.context();
+  const opened: Page[] = [];
+  const onPage = (other: Page) => {
+    if (other !== page) opened.push(other);
+  };
+  context.on('page', onPage);
+  let outcome: ApplyOutcome;
+  try {
+    outcome = await applyInPopup(page, job, options, read);
+  } finally {
+    context.off('page', onPage);
+    for (const other of opened) if (!other.isClosed()) await other.close().catch(() => {});
+  }
+  const text = read.text?.trim() === '' ? undefined : read.text;
+  const html = read.html?.trim() === '' ? undefined : read.html;
+  if (text === undefined && html === undefined) return outcome;
+  const excerpt = excerptOf(text ?? html);
+  return {
+    ...outcome,
+    description: { ...(text === undefined ? {} : { text }), ...(html === undefined ? {} : { html }) },
+    job: outcome.job ?? { ...job, ...(excerpt === undefined ? {} : { descriptionExcerpt: excerpt }) },
+  };
 }
 
-async function applyOnPage(page: Page, job: JobRef, options: WellfoundApplyOptions, read: { html?: string }): Promise<ApplyOutcome> {
+async function applyInPopup(page: Page, job: JobRef, options: WellfoundApplyOptions, read: { text?: string; html?: string }): Promise<ApplyOutcome> {
   if (!isWellfoundUrl(job.url)) {
     options.log?.warn(`wellfound: skipping job ${job.id}, its link is not an https Wellfound address`);
     return { status: 'skipped', reason: 'untrusted_job_url', qa: [], job };
   }
-  const settleMs = options.settleMs ?? BEHAVIOUR.settleMs;
   const qa: QaPair[] = [];
   const shot = `wellfound-${options.runId}-${job.id}.png`.replace(/[^A-Za-z0-9_.-]/g, '_');
   const failed = async (reason: string, tag?: string): Promise<ApplyOutcome> => {
-    if (tag !== undefined) await capturePanel(page, options.captureDir, job.id, tag, options.log);
+    if (tag !== undefined) await capturePopup(page, options.captureDir, job.id, tag, options.log);
     const screenshot = await captureScreenshot(page, options.screenshotDir, shot);
     return { status: 'failed', reason, qa, job, ...(screenshot ? { screenshot } : {}) };
   };
-
-  await page.goto(job.url, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(settleMs);
-  if (await isCheckPage(page)) await passCheck(page, { checks: options.checks, waitForEnter: options.waitForEnter, log: options.log });
-  if (!isWellfoundUrl(page.url())) return { status: 'skipped', reason: 'redirected_off_site', qa: [], job };
-  if (/^\/(login|users\/sign_in)/.test(new URL(page.url()).pathname)) throw new SessionLostError('login', { site: 'wellfound' });
-
-  const { state, descriptionHtml } = await readJobPage(page, job.id);
-  read.html = descriptionHtml;
-  if (state === 'external_apply') return { status: 'skipped', reason: EXTERNAL_APPLY_REASON, qa: [], job };
-  if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job };
+  const leave = async (outcome: ApplyOutcome): Promise<ApplyOutcome> => {
+    await closePopup(page);
+    return outcome;
+  };
 
   await options.pace?.();
-  if (!(await openPanel(page))) return failed('unknown_step: the apply panel did not open', 'no-panel');
-  const panel = await readPanel(page);
-  if (!panelIsForJob(panel, job)) {
-    // The copy is taken with the panel still open, then the panel is closed: nothing in it is touched.
-    const outcome = await failed(`unknown_step: the panel was not for this job (${panel.heading || 'no heading'})`, 'other-job-panel');
-    await closePanel(page);
+  const slug = slugOf(job);
+  let how = await openJobPopup(page, job, slug);
+  if (await isCheckPage(page)) {
+    await passCheck(page, { checks: options.checks, waitForEnter: options.waitForEnter, log: options.log });
+    how = await openJobPopup(page, job, slug);
+  }
+  if (!isWellfoundUrl(page.url())) return { status: 'skipped', reason: 'redirected_off_site', qa: [], job };
+  if (/^\/(login|users\/sign_in)/.test(new URL(page.url()).pathname)) throw new SessionLostError('login', { site: 'wellfound' });
+  if (how === undefined) return failed("unknown_step: the job's popup did not open", 'no-popup');
+  await page.waitForTimeout(options.settleMs ?? BEHAVIOUR.settleMs);
+
+  const record = await readJobRecord(page, job.id);
+  read.text = record?.description;
+  read.html = record?.descriptionHtml;
+  const popup = await readPopup(page);
+  if (!popupIsForJob(popup.title, job)) {
+    // The copy is taken with the popup still open, then the popup is closed: nothing in it is touched.
+    const outcome = await failed(`unknown_step: the popup was not for this job (${popup.title || 'no title'})`, 'other-job-popup');
+    await closePopup(page);
     return outcome;
   }
-  if (panel.box) {
+  if (record?.applied || record?.held) return leave({ status: 'skipped', reason: 'already_applied', qa, job });
+  if (record?.offsiteUrl !== undefined) return leave({ status: 'skipped', reason: EXTERNAL_APPLY_REASON, qa, job });
+  const maxYears = options.maxYearsRequired;
+  if (maxYears !== undefined && record?.yearsExperienceMin !== undefined && record.yearsExperienceMin > maxYears) {
+    options.log?.info(`wellfound: job ${job.id} asks ${record.yearsExperienceMin} years or more, above ${maxYears}, so it is skipped`);
+    return leave({ status: 'skipped', reason: TOO_SENIOR_REASON, qa, job });
+  }
+  if (record?.aiAssessmentRequired) return leave({ status: 'skipped', reason: AI_ASSESSMENT_REASON, qa, job });
+  if (popup.box) {
     // A check, counted with the page checks: the box is never ticked, so the job goes unsent and a later run tries it again.
     options.checks.seen += 1;
     const repeated = options.checks.seen > 1;
-    await closePanel(page);
-    options.log?.warn(`wellfound: the panel of job ${job.id} shows a check's box; the tool does not tick it, so nothing was sent`);
+    await closePopup(page);
+    options.log?.warn(`wellfound: the popup of job ${job.id} shows a check's box; the tool does not tick it, so nothing was sent`);
     return { status: 'skipped', reason: CAPTCHA_BOX_REASON, qa, job, ...(repeated ? { stopRequested: true, stopReason: WELLFOUND_BOX_STOP } : {}) };
   }
+  if (!popup.hasSubmit && popup.fields.length === 0) return leave(await failed('unknown_step: the popup has no application form', 'no-form'));
 
-  const leave = async (outcome: ApplyOutcome): Promise<ApplyOutcome> => {
-    await closePanel(page);
-    return outcome;
-  };
+  const description = read.text ?? (read.html === undefined ? '' : plainText(read.html));
+  const typed: Array<{ field: FormField; text: string }> = [];
   const fill = async (field: FormField, answer: Answer): Promise<boolean> => {
     try {
       await fillField(page, field, answer);
+      if (READ_BACK_KINDS.has(field.kind)) typed.push({ field, text: answer.text ?? '' });
       return true;
     } catch (err) {
       options.log?.warn(`wellfound: could not fill "${field.label}" (${describeFailure(err)})`);
       return false;
     }
   };
+  const couldNotFill = async (field: FormField): Promise<ApplyOutcome> => leave(await failed(`unknown_step: the box "${field.label}" could not be filled`, 'popup'));
 
-  for (const field of panel.fields) {
+  for (const field of popup.fields) {
     if (field.kind === 'file') {
       if (field.required && field.empty) return leave({ status: 'skipped', reason: 'needs_document', qa, job });
       continue;
@@ -160,31 +220,19 @@ async function applyOnPage(page: Page, job: JobRef, options: WellfoundApplyOptio
         options.log?.warn(`wellfound: the profile has nothing for the required box "${field.label}" of job ${job.id}`);
         return leave({ status: 'failed', reason: 'unanswered_question', qa, job, blockedBy: { text: field.label, type: 'text' } });
       }
-      if (!(await fill(field, { text: value, source: 'rule' }))) {
-        await capturePanel(page, options.captureDir, job.id, 'panel', options.log);
-        return leave(await failed(`unknown_step: the box "${field.label}" could not be filled`));
-      }
+      if (!(await fill(field, { text: value, source: 'rule' }))) return couldNotFill(field);
       continue;
     }
     const question = questionOf(field);
     if (field.kind === 'textarea' && isOpenQuestion(field.label)) {
-      const note = options.writeNote ? await options.writeNote({ question: field.label, job, description: options.description, maxLength: field.maxLength }) : undefined;
+      const note = options.writeNote ? await options.writeNote({ question: field.label, job, description, maxLength: field.maxLength }) : undefined;
       if (note === undefined) {
         options.log?.info(`wellfound: no note could be written for job ${job.id}, so it is left for a later run`);
         return leave({ status: 'skipped', reason: NO_NOTE_REASON, qa, job });
       }
       // One paragraph, as the box is filled with it (the filler turns line breaks into spaces), so what is recorded is what was typed.
-      const text = oneParagraph(note.text);
-      const answer: Answer = { text, source: 'note', provider: note.provider, model: note.model };
-      if (!(await fill(field, answer))) {
-        await capturePanel(page, options.captureDir, job.id, 'panel', options.log);
-        return leave(await failed(`unknown_step: the box "${field.label}" could not be filled`));
-      }
-      const took = await page.locator(field.selector).inputValue({ timeout: 2000 }).catch(() => '');
-      if (oneParagraph(took) !== text) {
-        await capturePanel(page, options.captureDir, job.id, 'panel', options.log);
-        return leave(await failed(`unknown_step: the box "${field.label}" did not take the note`));
-      }
+      const answer: Answer = { text: oneParagraph(note.text), source: 'note', provider: note.provider, model: note.model };
+      if (!(await fill(field, answer))) return couldNotFill(field);
       qa.push({ question, answer });
       continue;
     }
@@ -196,34 +244,39 @@ async function applyOnPage(page: Page, job: JobRef, options: WellfoundApplyOptio
       if (!field.required || field.prefilled) continue;
       return leave({ status: 'failed', reason: 'unanswered_question', qa, job, blockedBy: { text: question.text, type: question.type, ...(question.options ? { options: question.options } : {}) } });
     }
-    if (!(await fill(field, result.answer))) {
-      await capturePanel(page, options.captureDir, job.id, 'panel', options.log);
-      return leave(await failed(`unknown_step: the field "${field.label}" could not be filled`));
-    }
+    if (!(await fill(field, result.answer))) return couldNotFill(field);
     qa.push({ question, answer: result.answer });
   }
 
+  // Every typed box is read back: a box whose limit cut an answer short, or that took something else, is never sent.
+  for (const { field, text } of typed) {
+    const took = await page.locator(field.selector).inputValue({ timeout: 2000 }).catch(() => '');
+    if (oneParagraph(took) !== oneParagraph(text)) {
+      options.log?.warn(`wellfound: the box "${field.label}" of job ${job.id} did not take the answer in full, so nothing was sent`);
+      return leave(await failed(`unknown_step: the box "${field.label}" did not take the answer in full`, 'popup'));
+    }
+  }
+
   if (options.dryRun) {
-    options.log?.info(`wellfound: dry run, closing the panel of job ${job.id} without sending`);
+    options.log?.info(`wellfound: dry run, closing the popup of job ${job.id} without applying`);
     return leave({ status: 'skipped', reason: DRY_RUN_REASON, qa, job });
   }
 
   await options.pace?.();
-  const alertsBefore = (await readPanel(page)).alerts;
-  if (!(await pressSend(page))) {
-    // A Send that is missing or stays disabled, as a panel asking for Wellfound's own assessment may be.
-    await capturePanel(page, options.captureDir, job.id, 'panel', options.log);
-    return leave(await failed(`unknown_step: Send application did not show or stayed disabled (${panel.heading || 'no heading'})`));
+  const alertsBefore = (await readPopup(page)).alerts;
+  if (!(await pressSubmit(page))) {
+    // An Apply that is missing or stays disabled, as a form asking for more than the tool can see may be.
+    return leave(await failed(`unknown_step: the form's Apply did not show or stayed disabled (${popup.title || 'no title'})`, 'popup'));
   }
-  const sent = await awaitSendOutcome(page, options.afterSendMs ?? BEHAVIOUR.afterSendMs, alertsBefore);
-  if (sent.outcome === 'sent') return { status: 'applied', qa, job, submitAttempted: true };
+  const sent = await awaitSubmitOutcome(page, job.id, options.afterSendMs ?? BEHAVIOUR.afterSendMs, alertsBefore);
+  if (sent.outcome === 'sent') return leave({ status: 'applied', qa, job, submitAttempted: true });
   if (sent.outcome === 'refused') {
-    await capturePanel(page, options.captureDir, job.id, 'refused', options.log);
-    return { status: 'failed', reason: `apply_refused: ${sent.refusal}`, refusal: sent.refusal, qa, job };
+    await capturePopup(page, options.captureDir, job.id, 'refused', options.log);
+    return leave({ status: 'failed', reason: `apply_refused: ${sent.refusal}`, refusal: sent.refusal, qa, job });
   }
-  // Send was pressed: the application may have gone in, so it counts toward the limits and is never tried again.
-  await capturePanel(page, options.captureDir, job.id, 'after-send', options.log);
+  // Apply was pressed: the application may have gone in, so it counts toward the limits and is never tried again.
+  await capturePopup(page, options.captureDir, job.id, 'after-apply', options.log);
   const screenshot = await captureScreenshot(page, options.screenshotDir, shot);
-  options.log?.warn(`wellfound: no confirmation after Send for job ${job.id}; check it on Wellfound's applications page`);
-  return { status: 'failed', reason: 'no_outcome', qa, job, submitAttempted: true, ...(screenshot ? { screenshot } : {}) };
+  options.log?.warn(`wellfound: no confirmation after Apply for job ${job.id}; check it on Wellfound's applications page`);
+  return leave({ status: 'failed', reason: 'no_outcome', qa, job, submitAttempted: true, ...(screenshot ? { screenshot } : {}) });
 }

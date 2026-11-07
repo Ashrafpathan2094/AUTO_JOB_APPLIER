@@ -35,7 +35,10 @@ export interface Config {
     email?: string;
     password?: string;
   };
-  /** Indeed's own lines (INDEED_*). Each search list left empty takes Naukri's, so Indeed can start with Naukri's search. */
+  /**
+   * Indeed's own lines (INDEED_*). Each site's search and filters are its own (the owner's decision, 2026-11-07): nothing is
+   * taken from the NAUKRI_* lines, so an Indeed line left empty stays empty.
+   */
   indeed: {
     domain: string;
     filters: SearchFilters;
@@ -54,14 +57,12 @@ export interface Config {
     stepDelayMinMs: number;
     stepDelayMaxMs: number;
   };
-  /** Wellfound's own lines (WELLFOUND_*). Each list left empty takes Naukri's, as Indeed's do. */
+  /**
+   * Wellfound's own lines (WELLFOUND_*), taking nothing from the other sites'. The search itself is the account's saved search
+   * on wellfound.com/jobs (role, place, skills, experience), set on that page; these lines leave some of its jobs out.
+   */
   wellfound: {
-    /** Role names, searched as Wellfound's role pages (`/role/<slug>`). */
-    roles: string[];
-    /** Place names, searched as `/role/l/<role>/<place>`; `india` when none is set anywhere. */
-    places: string[];
-    /** Whether each role's remote page is searched too. */
-    remote: boolean;
+    /** How many loads of the jobs list are read, the first and each scroll for more (about 14 startups each). */
     maxPages: number;
     jobAgeDays?: number;
     /** A job asking more years than this is left out; unset, the owner's own years are used. */
@@ -206,10 +207,7 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     INDEED_MAX_DELAY_MS: intOr(20000),
     INDEED_STEP_DELAY_MIN_MS: intOr(3000),
     INDEED_STEP_DELAY_MAX_MS: intOr(8000),
-    WELLFOUND_ROLES: csv,
-    WELLFOUND_LOCATIONS: csv,
-    WELLFOUND_REMOTE: boolOr(true),
-    WELLFOUND_MAX_PAGES: intOr(3, 1),
+    WELLFOUND_MAX_PAGES: intOr(10, 1),
     WELLFOUND_JOB_AGE_DAYS: optionalInt(),
     WELLFOUND_MAX_YEARS_REQUIRED: optionalInt(),
     WELLFOUND_JOB_TYPES: csv,
@@ -291,31 +289,23 @@ export function listConfiguredProviders(env: NodeJS.ProcessEnv = process.env): A
   }));
 }
 
-/** An Indeed list left empty takes Naukri's. */
-const orNaukri = (indeed: string[], naukri: string[]): string[] => (indeed.length > 0 ? indeed : naukri);
-
 type ParsedEnv = z.infer<ReturnType<typeof createEnvSchema>>;
 
 /** The job types Wellfound keeps when WELLFOUND_JOB_TYPES is empty: internships and co-founder posts are left out. */
 const DEFAULT_WELLFOUND_JOB_TYPES = ['full-time', 'contract'];
 
-/** Wellfound's lines, each list left empty taking Naukri's; with no place set anywhere, India. */
+/** Wellfound's own lines; a line left empty stays empty (no other site's line stands in for it). */
 function wellfoundSettings(e: ParsedEnv): Config['wellfound'] {
-  const places = orNaukri(e.WELLFOUND_LOCATIONS, e.NAUKRI_LOCATIONS);
-  const placesOrIndia = places.length > 0 ? places : ['india'];
   return {
-    roles: orNaukri(e.WELLFOUND_ROLES, e.NAUKRI_KEYWORDS),
-    places: placesOrIndia,
-    remote: e.WELLFOUND_REMOTE,
     maxPages: e.WELLFOUND_MAX_PAGES,
-    jobAgeDays: e.WELLFOUND_JOB_AGE_DAYS ?? e.NAUKRI_JOB_AGE_DAYS,
+    jobAgeDays: e.WELLFOUND_JOB_AGE_DAYS,
     maxYearsRequired: e.WELLFOUND_MAX_YEARS_REQUIRED,
     jobTypes: e.WELLFOUND_JOB_TYPES.length > 0 ? e.WELLFOUND_JOB_TYPES : DEFAULT_WELLFOUND_JOB_TYPES,
     // Remote jobs are applied to wherever they hire, unless the owner names the places (the owner's decision, 2026-11-07).
     remotePlaces: e.WELLFOUND_REMOTE_PLACES,
-    excludeTitleKeywords: orNaukri(e.WELLFOUND_EXCLUDE_TITLE_KEYWORDS, e.NAUKRI_EXCLUDE_TITLE_KEYWORDS),
-    requireTitleKeywords: orNaukri(e.WELLFOUND_REQUIRE_TITLE_KEYWORDS, e.NAUKRI_REQUIRE_TITLE_KEYWORDS),
-    excludeCompanies: orNaukri(e.WELLFOUND_EXCLUDE_COMPANIES, e.NAUKRI_EXCLUDE_COMPANIES),
+    excludeTitleKeywords: e.WELLFOUND_EXCLUDE_TITLE_KEYWORDS,
+    requireTitleKeywords: e.WELLFOUND_REQUIRE_TITLE_KEYWORDS,
+    excludeCompanies: e.WELLFOUND_EXCLUDE_COMPANIES,
     dryRun: e.WELLFOUND_DRY_RUN,
     maxApplicationsPerRun: e.WELLFOUND_MAX_APPLICATIONS_PER_RUN,
     maxApplicationsPerDay: e.WELLFOUND_MAX_APPLICATIONS_PER_DAY,
@@ -344,15 +334,13 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     : { providers: [], missingKeyOrModel: false };
 
   if (parsed.success) {
-    // A command that searches needs the keywords of the site it runs, after Indeed's fallback to Naukri's.
+    // A command that searches needs the keywords of the site it runs, from that site's own line. Wellfound has none: its
+    // search is the saved search on wellfound.com/jobs.
     if (requireKeywords && site === 'naukri' && parsed.data.NAUKRI_KEYWORDS.length === 0) {
       problems.push('NAUKRI_KEYWORDS: must list at least one keyword');
     }
-    if (requireKeywords && site === 'indeed' && orNaukri(parsed.data.INDEED_KEYWORDS, parsed.data.NAUKRI_KEYWORDS).length === 0) {
-      problems.push('INDEED_KEYWORDS: must list at least one keyword (NAUKRI_KEYWORDS is used when it is empty)');
-    }
-    if (requireKeywords && site === 'wellfound' && orNaukri(parsed.data.WELLFOUND_ROLES, parsed.data.NAUKRI_KEYWORDS).length === 0) {
-      problems.push('WELLFOUND_ROLES: must list at least one role (NAUKRI_KEYWORDS is used when it is empty)');
+    if (requireKeywords && site === 'indeed' && parsed.data.INDEED_KEYWORDS.length === 0) {
+      problems.push('INDEED_KEYWORDS: must list at least one keyword (Indeed no longer takes NAUKRI_KEYWORDS)');
     }
     if (parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
     if (parsed.data.WELLFOUND_MIN_DELAY_MS > parsed.data.WELLFOUND_MAX_DELAY_MS) {
@@ -395,14 +383,14 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       domain: e.INDEED_DOMAIN,
       // Experience and salary stay unset: Indeed's search has no such filters.
       filters: {
-        keywords: orNaukri(e.INDEED_KEYWORDS, e.NAUKRI_KEYWORDS),
-        locations: orNaukri(e.INDEED_LOCATIONS, e.NAUKRI_LOCATIONS),
-        jobAgeDays: e.INDEED_JOB_AGE_DAYS ?? e.NAUKRI_JOB_AGE_DAYS,
+        keywords: e.INDEED_KEYWORDS,
+        locations: e.INDEED_LOCATIONS,
+        jobAgeDays: e.INDEED_JOB_AGE_DAYS,
         maxPages: e.INDEED_MAX_PAGES,
       },
-      excludeTitleKeywords: orNaukri(e.INDEED_EXCLUDE_TITLE_KEYWORDS, e.NAUKRI_EXCLUDE_TITLE_KEYWORDS),
-      requireTitleKeywords: orNaukri(e.INDEED_REQUIRE_TITLE_KEYWORDS, e.NAUKRI_REQUIRE_TITLE_KEYWORDS),
-      excludeCompanies: orNaukri(e.INDEED_EXCLUDE_COMPANIES, e.NAUKRI_EXCLUDE_COMPANIES),
+      excludeTitleKeywords: e.INDEED_EXCLUDE_TITLE_KEYWORDS,
+      requireTitleKeywords: e.INDEED_REQUIRE_TITLE_KEYWORDS,
+      excludeCompanies: e.INDEED_EXCLUDE_COMPANIES,
       listCompanySiteJobs: e.INDEED_LIST_COMPANY_SITE_JOBS,
       dryRun: e.INDEED_DRY_RUN,
       maxApplicationsPerRun: e.INDEED_MAX_APPLICATIONS_PER_RUN,
@@ -498,8 +486,9 @@ export function siteRunSettings(config: Config, site: PortalId): SiteRunSettings
   const { wellfound } = config;
   return {
     site,
-    // Wellfound's search reads role pages, which take no experience or salary; its own filters live in config.wellfound.
-    filters: { keywords: wellfound.roles, locations: wellfound.places, jobAgeDays: wellfound.jobAgeDays, maxPages: wellfound.maxPages },
+    // Wellfound's search is the saved search on wellfound.com/jobs, so it has no keywords or places here; its own filters live
+    // in config.wellfound.
+    filters: { keywords: [], locations: [], jobAgeDays: wellfound.jobAgeDays, maxPages: wellfound.maxPages },
     excludeTitleKeywords: wellfound.excludeTitleKeywords,
     requireTitleKeywords: wellfound.requireTitleKeywords,
     excludeCompanies: wellfound.excludeCompanies,

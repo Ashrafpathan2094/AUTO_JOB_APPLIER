@@ -46,8 +46,6 @@ export class WellfoundPortal implements Portal {
   private readonly checks: CheckCounter = { seen: 0 };
   /** The jobs Wellfound's applications page lists, read once per run. */
   private applied: ReadonlySet<string> = new Set();
-  /** Each job's description from the search, for its note. */
-  private readonly descriptions = new Map<string, string>();
 
   constructor(private readonly deps: WellfoundPortalDeps) {
     this.paths = wellfoundPaths(deps.config.run.dataDir);
@@ -61,12 +59,11 @@ export class WellfoundPortal implements Portal {
 
   search(_filters: SearchFilters): AsyncIterable<JobRef> {
     const page = this.requirePage();
-    // Role pages are searched with Wellfound's own lines (config.wellfound), which hold more than the shared filters.
+    // The jobs list shows the account's saved search, set on wellfound.com/jobs; Wellfound's own lines (config.wellfound)
+    // leave some of its jobs out.
     return searchWellfound(page, this.deps.config.wellfound, {
       applied: this.applied,
-      years: this.deps.resume?.totalYears ?? this.deps.profile.experience.totalYears,
       log: this.deps.log,
-      onListing: (listing) => this.descriptions.set(listing.id, listing.description),
       isCheck: isCheckPage,
       onCheck: () => passCheck(page, { checks: this.checks, waitForEnter: this.deps.waitForEnter, log: this.deps.log }),
     });
@@ -79,7 +76,8 @@ export class WellfoundPortal implements Portal {
         profile: this.deps.profile,
         resume: this.deps.resume,
         writeNote: this.deps.writeNote,
-        description: this.descriptions.get(job.id) ?? '',
+        // The years a job asks show only in its popup; unset, the owner's own years from the resume text or the profile.
+        maxYearsRequired: this.deps.config.wellfound.maxYearsRequired ?? this.deps.resume?.totalYears ?? this.deps.profile.experience.totalYears,
         dryRun: siteRunSettings(this.deps.config, 'wellfound').dryRun,
         checks: this.checks,
         waitForEnter: this.deps.waitForEnter,
@@ -92,7 +90,8 @@ export class WellfoundPortal implements Portal {
     try {
       return await attempt();
     } catch (err) {
-      // A sign-in page on the way to a job: the owner logs in again, and the job is tried once more. Nothing was sent.
+      // A sign-in page on the way to a job: the owner logs in again, and the job is tried once more (its popup by address,
+      // since the list is gone). Nothing was sent.
       if (!(err instanceof SessionLostError) || err.kind !== 'login') throw err;
       this.deps.log.warn(`wellfound: the session ended before job ${job.id}; asking you to log in again`);
       await ensureLoggedIn(this.requirePage(), { waitForEnter: this.deps.waitForEnter, log: this.deps.log, checks: this.checks });

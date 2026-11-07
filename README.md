@@ -151,7 +151,7 @@ After a run, look at the dashboard's Answers page for questions the tool had to 
 
 ## Applying on Indeed
 
-Indeed works like Naukri, with its own saved login, its own settings (the `INDEED_*` lines, which fall back to their `NAUKRI_*` twins), and its own limits. It applies only to "Easily apply" jobs, whose application form is on Indeed. It uses the resume on your Indeed profile and uploads nothing, so add a resume there first.
+Indeed works like Naukri, with its own saved login, its own settings (the `INDEED_*` lines), and its own limits. Its search and filters are its own: an `INDEED_*` line left empty stays empty and never takes the `NAUKRI_*` line of the same name, so set `INDEED_KEYWORDS` (required), `INDEED_LOCATIONS`, and Indeed's exclusions yourself. It applies only to "Easily apply" jobs, whose application form is on Indeed. It uses the resume on your Indeed profile and uploads nothing, so add a resume there first.
 
 1. Log in once. Run `npm run browser:indeed`: Chrome opens on Indeed's own saved profile, with nothing driving it, so any sign-in works, Google included. Sign in, then close the window. `npm run check-login:indeed` then says `Indeed session is valid.` (Logging in through plain `npm run browser` saves the login in Naukri's profile instead, where Indeed's runs do not see it.)
 2. Do a dry run. Indeed stays in dry run until `INDEED_DRY_RUN=false`, whatever `DRY_RUN` says. Run `npm run apply:indeed`. Unlike Naukri's dry run, Indeed's fills in each application form, step by step, and stops at the review step without submitting. The answers are recorded and shown on the Answers page, so later runs reuse the good ones. Check: jobs end with `(dry_run)`, and the log shows each step it read.
@@ -180,15 +180,16 @@ Indeed keeps a form you leave unfinished as a draft, so a job a dry run went thr
 
 ## Applying on Wellfound
 
-Wellfound works like the other two sites, with its own saved login, its own settings (the `WELLFOUND_*` lines, which fall back to their `NAUKRI_*` twins), and its own limits. Its application has no screening steps: a panel opens with a box or two the startup asks you to fill in, such as "What interests you about working for this company?". The AI writes that text for each job, from your resume text and the job's description.
+Wellfound works like the other two sites, with its own saved login, its own settings (the `WELLFOUND_*` lines, which take nothing from the other sites' lines), and its own limits. It works the way you do on wellfound.com/jobs: it opens the jobs list, presses Learn more on a job, and applies in the popup that opens. The application has no screening steps: the popup has a box or two the startup asks you to fill in, such as "What interests you about working for this company?". The AI writes that text for each job, from your resume text and the job's description.
 
 1. Log in once. Run `npm run browser:wellfound`: Chrome opens on Wellfound's own saved profile, with nothing driving it. Sign in, then close the window. `npm run check-login:wellfound` then says `Wellfound session is valid.`
-2. Do a dry run. Wellfound stays in dry run until `WELLFOUND_DRY_RUN=false`, whatever `DRY_RUN` says. Run `npm run apply:wellfound`. Each job's panel is filled in, the text read back, and the panel closed with Cancel: nothing is sent. Check: jobs end with `(dry_run)`, and each job's text shows in its details on the dashboard, under Questions and answers, marked Note.
-3. Apply to one job for real. In `.env`, set `WELLFOUND_DRY_RUN=false` (and `DRY_RUN=false`) and `WELLFOUND_MAX_APPLICATIONS_PER_RUN=1`, then run `npm run apply:wellfound`. Check the application on Wellfound's applications page and on the dashboard. Then raise the limit.
+2. Set your search on wellfound.com/jobs, in your own browser or in that window: the role, the place, skills, experience, remote, and the other filters there, until the list shows the jobs you want. Wellfound keeps the search with your account, and the tool's runs see the same list.
+3. Do a dry run. Wellfound stays in dry run until `WELLFOUND_DRY_RUN=false`, whatever `DRY_RUN` says. Run `npm run apply:wellfound`. Each job's popup is filled in, the text read back, and the popup closed: nothing is sent. Check: jobs end with `(dry_run)`, and each job's text shows in its details on the dashboard, under Questions and answers, marked Note.
+4. Apply to one job for real. In `.env`, set `WELLFOUND_DRY_RUN=false` (and `DRY_RUN=false`) and `WELLFOUND_MAX_APPLICATIONS_PER_RUN=1`, then run `npm run apply:wellfound`. Check the application on Wellfound's applications page and on the dashboard. Then raise the limit.
 
-How the search works: Wellfound has no keyword search, so each of your roles is searched as Wellfound's role page in each place (`wellfound.com/role/l/<role>/<place>`) and on its remote page (`wellfound.com/role/r/<role>`), `WELLFOUND_MAX_PAGES` pages each. A role name Wellfound has no page for (`frontend-developer` has none, `frontend-engineer` has one) is passed over with a line in the log; try the name Wellfound uses. Before any job page is opened, the search leaves out the jobs you applied to (as Wellfound's applications page lists them), jobs posted longer ago than `WELLFOUND_JOB_AGE_DAYS`, jobs asking more years than you have (`WELLFOUND_MAX_YEARS_REQUIRED`), and internships and co-founder posts (`WELLFOUND_JOB_TYPES`). The log counts each. Remote jobs are applied to wherever they hire, in India or not; to keep only the remote jobs open to certain places, name them in `WELLFOUND_REMOTE_PLACES`, and a remote job closed to all of them is left out and counted too.
+How the search works: the tool opens wellfound.com/jobs, which shows the search you set there, and takes the jobs in the list's order. When it has been through the jobs on the page, it scrolls down for more, `WELLFOUND_MAX_PAGES` loads in all (about 14 startups each); a run that reaches its limit stops scrolling. Before any popup is opened, it leaves out the jobs you applied to (as Wellfound's list or its applications page says), jobs posted longer ago than `WELLFOUND_JOB_AGE_DAYS`, and internships and co-founder posts (`WELLFOUND_JOB_TYPES`). Remote jobs are applied to wherever they hire, in India or not; to keep only the remote jobs open to certain places, name them in `WELLFOUND_REMOTE_PLACES`, and a remote job closed to all of them is left out too. One line in the log counts the jobs read and those left out, by reason, however the run ends, the limit included. Then each job's popup shows what the list does not: a job asking more years than `WELLFOUND_MAX_YEARS_REQUIRED` (or your own years) is skipped as `too_senior`, one that applies on the company's own site as `external_apply`, one asking for Wellfound's own AI assessment as `ai_assessment`, and one you applied to already as `already_applied`.
 
-What the tool does in the panel:
+What the tool does in the popup:
 
 | Box or field | What happens |
 | --- | --- |
@@ -198,9 +199,10 @@ What the tool does in the panel:
 | A name, email, or phone box | Filled from `profile/profile.yaml`, never by the AI or a guess, and not kept with the answers. With nothing there for a required one, the job fails as an unanswered question. |
 | A required file | The job is skipped as "Needs a document". The tool uploads nothing. |
 | An "I'm not a robot" box or another check | The job is left unsent and a later run tries it again; a second check in the same run stops the run. The tool never ticks or solves a check. |
-| Send application | A dry run presses Cancel instead. A live run presses Send and then only watches. Wellfound closes the panel and turns the job's Apply into an Undo button with five minutes on it; it sends the application when the five minutes are up, and only then lists it on its applications page. The tool takes that Undo as the sign the application is in, and never presses it (press it yourself within the five minutes to take an application back). Anything else in 30 seconds is an unknown outcome, counted toward the limits and never tried again. |
+| Every box it typed in | Read back before anything is sent. A box that cut an answer short (its length limit) or holds something else fails the job as `unknown_step`, and nothing is sent. |
+| Apply, at the foot of the form | A dry run closes the popup instead. A live run presses the form's own Apply, never the popup's other Apply buttons, and then only watches. Wellfound holds the application for five minutes, with an Undo button, before it sends it, and only then lists it on its applications page. The tool takes that hold as the sign the application is in, and never presses Undo (press it yourself within the five minutes to take an application back). Anything else in 30 seconds is an unknown outcome, counted toward the limits and never tried again. The popup is then closed and the run goes on down the list. |
 
-The tool waits a few seconds before Apply and before Send (`WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS`). Wellfound has no status sync yet: follow your applications on Wellfound's applications page.
+The tool waits a few seconds before Learn more and before Apply (`WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS`). Wellfound has no status sync yet: follow your applications on Wellfound's applications page.
 
 ## Running every site at once
 
@@ -316,28 +318,28 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `NAUKRI_EXCLUDE_COMPANIES` | none | Skip jobs at companies whose name has one of these words. |
 | `NAUKRI_EMAIL`, `NAUKRI_PASSWORD` | none | Optional. The login step tries Naukri's login form with them once before it asks you. |
 | `INDEED_DOMAIN` | `in.indeed.com` | The Indeed site of your account. |
-| `INDEED_KEYWORDS`, `INDEED_LOCATIONS`, `INDEED_JOB_AGE_DAYS` | the `NAUKRI_*` lines | Indeed's own search. Each line left empty takes its `NAUKRI_*` twin. Indeed offers 1, 3, 7, and 14 days; other values round up to the next. |
+| `INDEED_KEYWORDS` | none, required for Indeed | The job titles to search for on Indeed, separated by commas. Indeed's own: it never takes `NAUKRI_KEYWORDS`. |
+| `INDEED_LOCATIONS` | any | Cities, and `remote`, for Indeed's search. Indeed searches one place at a time. |
+| `INDEED_JOB_AGE_DAYS` | any | Only Indeed jobs posted within this many days. Indeed offers 1, 3, 7, and 14 days; other values round up to the next. |
 | `INDEED_MAX_PAGES` | 3 | Result pages read for each keyword and place on Indeed. |
-| `INDEED_EXCLUDE_TITLE_KEYWORDS`, `INDEED_REQUIRE_TITLE_KEYWORDS`, `INDEED_EXCLUDE_COMPANIES` | the `NAUKRI_*` lines | As on Naukri. Each line left empty takes its `NAUKRI_*` twin. |
+| `INDEED_EXCLUDE_TITLE_KEYWORDS`, `INDEED_REQUIRE_TITLE_KEYWORDS`, `INDEED_EXCLUDE_COMPANIES` | none | As on Naukri, for Indeed's jobs only. Each site's lines are its own: an empty one excludes nothing, whatever the `NAUKRI_*` lines say. |
 | `INDEED_LIST_COMPANY_SITE_JOBS` | true | `true` lists the Indeed jobs that apply on the company's own site on the Skipped page, once each, with their link; `false` leaves them out. Only "Easily apply" jobs are applied to either way. |
 | `INDEED_DRY_RUN` | true | Indeed stays in dry run until this is `false`, whatever `DRY_RUN` says. Indeed is dry when either line says so. |
 | `INDEED_MAX_APPLICATIONS_PER_RUN` | 10 | An Indeed run stops after this many applications. |
 | `INDEED_MAX_APPLICATIONS_PER_DAY` | 25 | At most this many Indeed applications go out in one day, India time. Indeed's own limit is unknown, so this starts low. |
 | `INDEED_MIN_DELAY_MS`, `INDEED_MAX_DELAY_MS` | 8000, 20000 | The random pause between two Indeed jobs, in milliseconds. |
 | `INDEED_STEP_DELAY_MIN_MS`, `INDEED_STEP_DELAY_MAX_MS` | 3000, 8000 | The random pause before each button press in Indeed's form (Apply now, Continue, Apply anyway, Submit), in milliseconds. |
-| `WELLFOUND_ROLES`, `WELLFOUND_LOCATIONS` | the `NAUKRI_*` lines | Wellfound's role names and places, searched as its role pages (`wellfound.com/role/l/<role>/<place>`). Each line left empty takes its `NAUKRI_*` twin (`NAUKRI_KEYWORDS`, `NAUKRI_LOCATIONS`), and with no place anywhere the place is India. A name Wellfound has no role page for is passed over with a line in the log. |
-| `WELLFOUND_REMOTE` | true | `true` searches each role's remote page as well. |
-| `WELLFOUND_MAX_PAGES` | 3 | Pages read for each role and place on Wellfound. |
-| `WELLFOUND_JOB_AGE_DAYS` | `NAUKRI_JOB_AGE_DAYS` | Wellfound jobs posted longer ago than this are left out. |
-| `WELLFOUND_MAX_YEARS_REQUIRED` | your years | Wellfound jobs asking more years of experience than this are left out. Empty uses your own years, from the resume text or the profile. |
+| `WELLFOUND_MAX_PAGES` | 10 | How many loads of wellfound.com/jobs are read: the first, then one per scroll for more, about 14 startups each. The search itself (role, place, skills, experience, remote) is the one you set on that page; Wellfound has no keyword line here. |
+| `WELLFOUND_JOB_AGE_DAYS` | any | Wellfound jobs posted longer ago than this are left out. |
+| `WELLFOUND_MAX_YEARS_REQUIRED` | your years | Wellfound jobs asking more years of experience than this are skipped as `too_senior`, read in each job's popup. Empty uses your own years, from the resume text or the profile. |
 | `WELLFOUND_JOB_TYPES` | `full-time,contract` | The Wellfound job types kept. Internships (`internship`) and co-founder posts (`cofounder`) are left out unless listed. |
 | `WELLFOUND_REMOTE_PLACES` | any place | Empty applies to remote Wellfound jobs wherever they hire. Name places (such as `India, Worldwide`) and a remote job is kept only when one of the places it accepts names one of them, or it names none. |
-| `WELLFOUND_EXCLUDE_TITLE_KEYWORDS`, `WELLFOUND_REQUIRE_TITLE_KEYWORDS`, `WELLFOUND_EXCLUDE_COMPANIES` | the `NAUKRI_*` lines | As on Naukri. Each line left empty takes its `NAUKRI_*` twin. |
+| `WELLFOUND_EXCLUDE_TITLE_KEYWORDS`, `WELLFOUND_REQUIRE_TITLE_KEYWORDS`, `WELLFOUND_EXCLUDE_COMPANIES` | none | As on Naukri, for Wellfound's jobs only. An empty one excludes nothing, whatever the other sites' lines say. |
 | `WELLFOUND_DRY_RUN` | true | Wellfound stays in dry run until this is `false`, whatever `DRY_RUN` says. Wellfound is dry when either line says so. |
 | `WELLFOUND_MAX_APPLICATIONS_PER_RUN` | 10 | A Wellfound run stops after this many applications. |
 | `WELLFOUND_MAX_APPLICATIONS_PER_DAY` | 20 | At most this many Wellfound applications go out in one day, India time. Wellfound's own limit is unknown, so this starts low. |
 | `WELLFOUND_MIN_DELAY_MS`, `WELLFOUND_MAX_DELAY_MS` | 10000, 25000 | The random pause between two Wellfound jobs, in milliseconds. |
-| `WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS` | 3000, 8000 | The random pause before each button press on Wellfound (Apply, Send application), in milliseconds. |
+| `WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS` | 3000, 8000 | The random pause before each button press on Wellfound (Learn more, and the form's Apply), in milliseconds. |
 | `MAX_APPLICATIONS_PER_RUN` | 20 | A Naukri run stops after this many applications. |
 | `MAX_APPLICATIONS_PER_COMPANY` | 2 | At most this many applications go to one company, across all runs, counted for each site on its own. |
 | `NAUKRI_MAX_APPLICATIONS_PER_DAY` | 50 | At most this many Naukri applications go out in one day, India time, across all runs. Naukri's own limit is 50. |
@@ -473,9 +475,9 @@ The buttons under the tabs filter by reason, each with its count. The search box
 | Reason | What it means |
 | --- | --- |
 | Company site | The job is applied to on the company's own site, which the tool does not do. |
-| Title word excluded | The title has a word in `NAUKRI_EXCLUDE_TITLE_KEYWORDS` (or its `INDEED_*` or `WELLFOUND_*` twin for a job on those sites). |
-| Title lacks your words | `NAUKRI_REQUIRE_TITLE_KEYWORDS` (or its `INDEED_*` or `WELLFOUND_*` twin) is set and the title has none of those words. |
-| Company excluded | The company matches `NAUKRI_EXCLUDE_COMPANIES` (or its `INDEED_*` or `WELLFOUND_*` twin). |
+| Title word excluded | The title has a word in the job's own site's line: `NAUKRI_EXCLUDE_TITLE_KEYWORDS`, `INDEED_EXCLUDE_TITLE_KEYWORDS`, or `WELLFOUND_EXCLUDE_TITLE_KEYWORDS`. |
+| Title lacks your words | The job's own site's `*_REQUIRE_TITLE_KEYWORDS` line is set and the title has none of those words. |
+| Company excluded | The company matches the job's own site's `*_EXCLUDE_COMPANIES` line. |
 | Company limit | The tool already applied to `MAX_APPLICATIONS_PER_COMPANY` jobs at that company. |
 | No Apply button | The job page showed no Apply button, for example a walk-in, a closed posting, or a page that did not load fully. |
 | Already applied | The job page said it was applied to already. Mark it applied if that is right. |
@@ -484,6 +486,8 @@ The buttons under the tabs filter by reason, each with its count. The search box
 | Needs a document | The application asks for a file or a written cover letter. The tool uploads nothing. |
 | Asked "I'm not a robot" | The site showed its "I'm not a robot" box, or another check, before the application could be sent. Nothing was sent; a later run tries again. |
 | No note written | Wellfound: no AI provider could write a note that passed its checks. Nothing was sent; a later run tries again. |
+| Asks more years | Wellfound: the job's popup asks more years of experience than `WELLFOUND_MAX_YEARS_REQUIRED`, or your own years when that is empty. Nothing was sent. |
+| Needs Wellfound's AI assessment | Wellfound asks for its own AI assessment before this job's application. The tool does not take it; nothing was sent. |
 | You skipped it, or You stopped the run | You typed `s` or `q` at the terminal prompt, which only shows with `GUESS_UNKNOWN_ANSWERS=false`. |
 
 Jobs the tool applied to in an earlier run, or left with an unknown outcome, are not skipped again and are not listed here. They are under Applications.

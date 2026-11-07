@@ -86,4 +86,38 @@ of the pages are in `data/wellfound/study/` (recon-* and phase0-*). No check (Cl
 ## 7. Not seen yet
 
 A job whose apply leaves Wellfound; a panel with more than one question, a choice question, or a file; a required question; an
-applied job's own page; a limit on applications; a check of any kind; where Wellfound asks for its AI assessment.
+applied job's own page; a limit on applications; a check of any kind; where Wellfound asks for its AI assessment; what follows
+the popup's Apply (section 8).
+
+## 8. The jobs list and its Learn more popup (2026-11-07, evening)
+
+From the owner's own copies of the two pages (saved logged in; read for their structure only) and two read-only visits with the
+tool's launcher, in which only Learn more and Escape were pressed.
+
+- wellfound.com/jobs opens on the account's saved search, as the owner set it on the page (a role, a place, skills, years; kept
+  by Wellfound with the account, so the tool's own profile sees the same list). Over the list an h4 gives the count ("126
+  results"); tabs Browse all, Saved, and Hidden; the saved search shows as a tab (`SavedSearchTab-SavedSearch<id>--active`).
+- The list is `div[data-test="JobSearchResults"]`, one `div[data-test="StartupResult"]` card per startup, its h2 the company. Each
+  job is a row: its `/jobs/<id>-<slug>` link (text: the title) and, in the link's parent, `button[data-test="LearnMoreButton"]`
+  ("Learn more"). The first load held 14 cards and 16 Learn more buttons; Save, Hide, and Report buttons sit in the cards too.
+- Scrolling to the foot loads more: 14, 28, 42, 56 cards after three scrolls, each within 3.5 seconds; the Apollo data grows with
+  them (57 jobs after the three scrolls). No "load more" button.
+- The data is in `window.__APOLLO_CLIENT__.cache.extract()`: `JobListingSearchResult` (as in section 1, `currentUserApplied`
+  included; no description and no years) and `StartupSearchResult` (the company, with `highlightedJobListings`), plus
+  `PromotedResult`, `FeaturedStartups`, `Badge`, and `SavedSearch`.
+- Learn more opens a popup without leaving the page: a `div[role="dialog"]` holding `div[data-test="DiscoverModal"]` and in it
+  `div[data-test="JobListingSlideIn"]`, with a close button `[data-test="closeButton"]` beside the slide-in. The address becomes
+  `/jobs?job_listing_slug=<id>-<slug>`; loading that address opens the same popup over the list's first 14 cards. Escape closes
+  the popup, the address goes back to `/jobs`, and the list stays as it was (56 cards).
+- In the slide-in: the job's title as its h1 (not a link); "About the job" (h2) with the description in the next element; the
+  company's part ("About the company", "Recent Jobs", "Founders"); and a form with the startup's question in a textarea inside
+  its label (`for="form-input--undefined"`, as in the panel), named `customQuestionAnswers[<n>][answer]`, with no maxlength and
+  not required in its markup, and the form's submit button `button[type="submit"][data-test="JobDescriptionSlideIn--SubmitButton"]`
+  reading "Apply". The popup has three more buttons reading "Apply" (`type="button"`, `data-test="Button"`: one at its top, one
+  fixed at its foot, one more in the page); what they do was not tried.
+- The popup brings the job's own record into the Apollo data, `JobListing:<id>`, with `description`, `descriptionHtml`,
+  `yearsExperienceMin` and `Max`, `currentUserApplied`, `currentUserHeldApplication`, `offsiteListingUrl`, `aiAssessmentRequired`,
+  `candidateNoteRequired`, `questions`, `applicationQuestionSets`, `skills`, and the company and place fields. Only the opened
+  job's record has `descriptionHtml`.
+- Not seen yet: what follows the form's Apply (the tool reads the record's `currentUserHeldApplication`, an Undo button, or a
+  status message as sent, from what the job page showed in section 6).
