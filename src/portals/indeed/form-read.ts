@@ -30,6 +30,8 @@ export interface FormField {
   placeholder?: string;
   /** For a date field, the format it takes: YYYY-MM-DD for a native date input, else its placeholder's, such as DD/MM/YYYY. */
   dateFormat?: string;
+  /** The control's own character limit (`maxlength`), when it has one. */
+  maxLength?: number;
 }
 
 /** A placeholder that shows a date format, such as DD/MM/YYYY or YYYY-MM-DD. */
@@ -75,7 +77,7 @@ const EMPTY_STEP: RawStep = { headings: [], fields: [], buttons: [], alerts: [] 
  * before the group. Nothing here depends on Indeed's generated class names. The read never throws: a page that cannot be
  * read gives an empty step.
  */
-async function readRawStep(page: Page): Promise<RawStep> {
+async function readRawStep(page: Page, root = ''): Promise<RawStep> {
   // The callback below runs in the browser. Keep named functions out of it: tsx rewrites them with a helper the page lacks.
   const read = await page
     .evaluate(
@@ -144,7 +146,9 @@ async function readRawStep(page: Page): Promise<RawStep> {
 
         type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
         const SKIPPED_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
-        const controls = Array.from(document.querySelectorAll<Control>('input, select, textarea')).filter((el) => {
+        // With a root (Wellfound's apply dialog), only what is inside it is read; selectors stay unique in the whole page.
+        const scope: ParentNode = (arg.root === '' ? null : document.querySelector(arg.root)) ?? document;
+        const controls = Array.from(scope.querySelectorAll<Control>('input, select, textarea')).filter((el) => {
           const type = (el.getAttribute('type') ?? '').toLowerCase();
           if (SKIPPED_TYPES.includes(type)) return false;
           // reCAPTCHA's token field is never read or filled, wherever it shows.
@@ -225,6 +229,7 @@ async function readRawStep(page: Page): Promise<RawStep> {
           options?: Array<{ text: string; selector: string }>;
           placeholder?: string;
           dateFormat?: string;
+          maxLength?: number;
         }> = [];
         const datePlaceholder = new RegExp(arg.datePlaceholder.source, arg.datePlaceholder.flags);
         for (const group of groups.values()) {
@@ -308,28 +313,31 @@ async function readRawStep(page: Page): Promise<RawStep> {
             options,
             placeholder: el.getAttribute('placeholder') ?? undefined,
             dateFormat,
+            // An input or a textarea with no maxlength reports -1.
+            maxLength: 'maxLength' in el && (el as HTMLTextAreaElement).maxLength > 0 ? (el as HTMLTextAreaElement).maxLength : undefined,
           });
         }
         fields.sort((a, b) => a.position - b.position);
 
         // The headings that carry the job's title on every step say nothing about the step, so they are left out.
-        const headings = Array.from(document.querySelectorAll('h1, h2, h3'))
+        const headings = Array.from(scope.querySelectorAll('h1, h2, h3'))
           .filter((el) => visible(el) && !el.matches(arg.jobTitleHeading))
           .map(textOf)
           .filter((text) => text !== '')
           .slice(0, arg.maxHeadings);
-        const buttons = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]'))
+        const buttons = Array.from(scope.querySelectorAll('button, [role="button"], input[type="submit"]'))
           .filter(visible)
           .map((el) => (el instanceof HTMLInputElement ? el.value : textOf(el)))
           .filter((text) => text !== '')
           .slice(0, arg.maxButtons);
-        const alerts = Array.from(new Set(Array.from(document.querySelectorAll(arg.alertSelector)).filter(visible).map(textOf).filter((text) => text !== ''))).slice(
+        const alerts = Array.from(new Set(Array.from(scope.querySelectorAll(arg.alertSelector)).filter(visible).map(textOf).filter((text) => text !== ''))).slice(
           0,
           arg.maxAlerts,
         );
         return { headings, fields, buttons, alerts };
       },
       {
+        root,
         maxChars: MAX_TEXT_CHARS,
         maxHeadings: MAX_HEADINGS,
         maxButtons: MAX_BUTTONS,
@@ -377,7 +385,8 @@ export function classifyStep(path: string, headings: string[], buttons: string[]
   return 'unknown';
 }
 
-export async function readFormStep(page: Page): Promise<FormStep> {
+/** Reads the step in the page; with `root`, only the controls, headings, buttons, and alerts inside the first element it matches. */
+export async function readFormStep(page: Page, options: { root?: string } = {}): Promise<FormStep> {
   const url = page.url();
   let path = '';
   try {
@@ -385,7 +394,7 @@ export async function readFormStep(page: Page): Promise<FormStep> {
   } catch {
     path = '';
   }
-  const raw = await readRawStep(page);
+  const raw = await readRawStep(page, options.root ?? '');
   const headings = raw.headings.map(clean).filter((text) => text !== '');
   const buttons = raw.buttons.map(clean).filter((text) => text !== '');
   const alerts = raw.alerts.map(clean).filter((text) => text !== '');
@@ -400,6 +409,7 @@ export async function readFormStep(page: Page): Promise<FormStep> {
     ...(field.options ? { options: field.options.map((option) => ({ text: clean(option.text), selector: option.selector })) } : {}),
     ...(field.placeholder ? { placeholder: clean(field.placeholder) } : {}),
     ...(field.dateFormat ? { dateFormat: field.dateFormat } : {}),
+    ...(field.maxLength ? { maxLength: field.maxLength } : {}),
   }));
   return { url, path, headings, kind: classifyStep(path, headings, buttons), fields, buttons, alerts };
 }

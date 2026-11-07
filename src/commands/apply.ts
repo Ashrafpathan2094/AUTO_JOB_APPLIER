@@ -1,13 +1,14 @@
 import { join } from 'node:path';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
 import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
-import { resumeCandidate, yamlCandidate } from '../ai/prompt';
+import { resumeCandidate, yamlCandidate, type CandidateProfile } from '../ai/prompt';
 import { ProviderStateStore } from '../ai/provider-state';
 import { AiAnswerer, type ChainLike } from '../answering/ai-answerer';
 import { AnswerService } from '../answering/answer-service';
 import { CacheAnswerer } from '../answering/cache-answerer';
 import { GuessAnswerer } from '../answering/guess-answerer';
 import { HumanAnswerer } from '../answering/human-answerer';
+import { NoteWriter, type WriteNote } from '../answering/note-writer';
 import { RuleAnswerer } from '../answering/rule-answerer';
 import type { Answerer } from '../answering/types';
 import type { CommandContext } from '../cli';
@@ -47,6 +48,11 @@ export function buildAnswerer(service: QuestionAnswerer, cache: Pick<CacheAnswer
   };
 }
 
+/** What the AI reads about the owner: the filled resume text (contacts removed) when there is one, else the profile. */
+function candidateFor(profile: Profile, resume?: ResumeText): CandidateProfile {
+  return resume ? resumeCandidate(resume.text) : yamlCandidate(renderProfileForPrompt(profile));
+}
+
 /**
  * The answer tiers in the order they are tried: the profile rules, the answer cache, the AI providers, then a guess
  * (GUESS_UNKNOWN_ANSWERS, the default) or the person at the terminal. With no AI providers the AI tier is left out
@@ -67,8 +73,7 @@ export function buildAnswerTiers(deps: {
   const { config, profile, resume, chain, cache, prompt, log, out } = deps;
   const tiers: Answerer[] = [new RuleAnswerer(profile.defaultAnswers), cache];
   if (config.ai.providers.length > 0) {
-    const candidate = resume ? resumeCandidate(resume.text) : yamlCandidate(renderProfileForPrompt(profile));
-    tiers.push(new AiAnswerer(chain, candidate, config.ai.minConfidence, log));
+    tiers.push(new AiAnswerer(chain, candidateFor(profile, resume), config.ai.minConfidence, log));
   } else {
     log.info(
       `AI answers are off (AI_PROVIDERS=none): questions are answered from the profile rules and the answer cache, and anything else is ${config.run.guessUnknownAnswers ? 'guessed' : 'left to you'}.`,
@@ -107,7 +112,16 @@ export async function run(context: CommandContext): Promise<number | void> {
   const resume = loadResumeText(config.resumePath, log);
   // Built before the stores and the AI are set up, so a site that is not built yet is refused here. runApply closes the
   // portal, and with it the browser, on every way out of the run.
-  const portal = createPortal(context.portal, { config, log, profile, resume, waitForEnter: (message) => waitForEnter(message, prompt) });
+  // Wellfound's notes are written by the AI, which is set up below; until then the portal's writer has nothing to call.
+  let writeNote: WriteNote | undefined;
+  const portal = createPortal(context.portal, {
+    config,
+    log,
+    profile,
+    resume,
+    waitForEnter: (message) => waitForEnter(message, prompt),
+    writeNote: (request) => (writeNote ? writeNote(request) : Promise.resolve(undefined)),
+  });
   if (config.ai.providers.length > 0) {
     log.info(
       resume
@@ -139,6 +153,13 @@ export async function run(context: CommandContext): Promise<number | void> {
   const cache = new CacheAnswerer(await qaStore.latestByKey(flagged), config.ai.minConfidence, await qaStore.flaggedAnswers(flagged));
   const service = new AnswerService(buildAnswerTiers({ config, profile, resume, chain, cache, prompt, log }), log);
   const answer = buildAnswerer(service.answer, cache, log);
+  if (config.ai.providers.length > 0) {
+    // Every note written so far, so no job gets the same text as an earlier one.
+    const earlierNotes = (await qaStore.readAll()).flatMap((record) => (record.answer.source === 'note' && typeof record.answer.text === 'string' ? [record.answer.text] : []));
+    writeNote = new NoteWriter(chain, candidateFor(profile, resume), earlierNotes, log).write;
+  } else if (context.portal === 'wellfound') {
+    log.warn('Wellfound notes are written by the AI and AI_PROVIDERS is none, so every Wellfound job with an open question is left for a later run');
+  }
 
   let interrupted = false;
   process.once('SIGINT', () => {

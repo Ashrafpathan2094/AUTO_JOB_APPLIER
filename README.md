@@ -178,6 +178,29 @@ The tool waits a few seconds before each button press in Indeed's form (`INDEED_
 
 Indeed keeps a form you leave unfinished as a draft, so a job a dry run went through can open on its review step next time, with the dry run's answers. A live run then sends it as it stands. If you changed a rule or flagged an answer on the dashboard since, open that job on Indeed and check its answers first.
 
+## Applying on Wellfound
+
+Wellfound works like the other two sites, with its own saved login, its own settings (the `WELLFOUND_*` lines, which fall back to their `NAUKRI_*` twins), and its own limits. Its application has no screening steps: a panel opens with a box or two the startup asks you to fill in, such as "What interests you about working for this company?". The AI writes that text for each job, from your resume text and the job's description.
+
+1. Log in once. Run `npm run browser:wellfound`: Chrome opens on Wellfound's own saved profile, with nothing driving it. Sign in, then close the window. `npm run check-login:wellfound` then says `Wellfound session is valid.`
+2. Do a dry run. Wellfound stays in dry run until `WELLFOUND_DRY_RUN=false`, whatever `DRY_RUN` says. Run `npm run apply:wellfound`. Each job's panel is filled in, the text read back, and the panel closed with Cancel: nothing is sent. Check: jobs end with `(dry_run)`, and each job's text shows in its details on the dashboard, under Questions and answers, marked Note.
+3. Apply to one job for real. In `.env`, set `WELLFOUND_DRY_RUN=false` (and `DRY_RUN=false`) and `WELLFOUND_MAX_APPLICATIONS_PER_RUN=1`, then run `npm run apply:wellfound`. Check the application on Wellfound's applications page and on the dashboard. Then raise the limit.
+
+How the search works: Wellfound has no keyword search, so each of your roles is searched as Wellfound's role page in each place (`wellfound.com/role/l/<role>/<place>`) and on its remote page (`wellfound.com/role/r/<role>`), `WELLFOUND_MAX_PAGES` pages each. A role name Wellfound has no page for (`frontend-developer` has none, `frontend-engineer` has one) is passed over with a line in the log; try the name Wellfound uses. Before any job page is opened, the search leaves out the jobs you applied to (as Wellfound's applications page lists them), jobs posted longer ago than `WELLFOUND_JOB_AGE_DAYS`, jobs asking more years than you have (`WELLFOUND_MAX_YEARS_REQUIRED`), internships and co-founder posts (`WELLFOUND_JOB_TYPES`), and remote jobs closed to India and your places (`WELLFOUND_REMOTE_PLACES`). The log counts each.
+
+What the tool does in the panel:
+
+| Box or field | What happens |
+| --- | --- |
+| A question that asks for something about you, such as "What interests you about working for this company?" or "Tell us about a project" | The AI writes 70 to 150 words in your voice from your resume text and the job's description: two or three points where your resume meets the job, nothing the resume does not say, no salary, notice period, links, email, or phone, no greeting to someone unnamed, no sign-off. A text that breaks a rule is asked for once more; with no good text, nothing is sent and the job is skipped as `no_note`, for a later run. A text is never reused for another job. |
+| A box asking for a short fact: a link, GitHub, portfolio, LinkedIn, salary, notice period, years, a number, a date, a city | Answered like any question: your rules in `profile/profile.yaml` first, then saved answers, the AI, then a guess. A rule for your GitHub or portfolio link is the surest way to fill those. |
+| A choice or a short text field | Answered the same way. An optional one with no answer is left empty. |
+| A required file | The job is skipped as "Needs a document". The tool uploads nothing. |
+| An "I'm not a robot" box or another check | The job is left unsent and a later run tries it again; a second check in the same run stops the run. The tool never ticks or solves a check. |
+| Send application | A dry run presses Cancel instead. A live run presses Send and then only watches: the panel closing with Wellfound's confirmation, or the job reading Applied, is an application; anything else in 30 seconds is an unknown outcome, counted toward the limits and never tried again. |
+
+The tool waits a few seconds before Apply and before Send (`WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS`). Wellfound has no status sync yet: follow your applications on Wellfound's applications page.
+
 ## Updating
 
 ```
@@ -338,11 +361,11 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | Command | What it does |
 | --- | --- |
 | `npm run check-login` | Opens the browser so you can log in to Naukri once. The login is saved for later runs. No AI keys are needed. |
-| `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser:indeed` opens Indeed's own saved profile the same way. No AI keys are needed. |
+| `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser:indeed` and `npm run browser:wellfound` open Indeed's and Wellfound's own saved profiles the same way. No AI keys are needed. |
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. The same as `npm run apply:naukri`. |
-| `npm run apply:naukri`, `npm run apply:indeed` | One run for one site. A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. See Applying on Indeed. |
-| `npm run check-login:indeed` | Opens Indeed's own saved profile and checks its login, asking you to log in in the window when there is none. |
+| `npm run apply:naukri`, `npm run apply:indeed`, `npm run apply:wellfound` | One run for one site. A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. See Applying on Indeed and Applying on Wellfound. |
+| `npm run check-login:indeed`, `npm run check-login:wellfound` | Opens the site's own saved profile and checks its login, asking you to log in in the window when there is none. |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
 | `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |

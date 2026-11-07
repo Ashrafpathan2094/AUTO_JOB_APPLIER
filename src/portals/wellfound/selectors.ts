@@ -17,8 +17,20 @@ export const WELLFOUND_URLS = {
 } as const;
 
 export const SELECTORS = {
-  /** The apply panel (seen 2026-11-07). */
-  dialog: '[role="dialog"]',
+  /**
+   * The job's own part of its page, holding its title and its Apply buttons (seen 2026-11-07). The left navigation
+   * (`nav[data-test="CandidateLeftNav"]`) has an "Applied" link to the applications page, which says nothing about the job.
+   */
+  jobDetail: '[data-test="JobDetail"]',
+  /** Page parts whose links and buttons are never the job's own: navigation, header, side columns. */
+  landmarks: 'nav, header, aside, [role="navigation"], [role="banner"]',
+  /**
+   * The apply panel's content (seen 2026-11-07: a div[data-test="JobApplication-Modal"] inside a role="dialog" aria-modal
+   * container). The page has other role="dialog" elements, a hidden help widget's among them, so the role alone is not enough.
+   */
+  dialog: '[data-test="JobApplication-Modal"]',
+  /** The panel's headings: "Apply to", the company (an h3 link), the job's title (an h4), "Your Application" (seen 2026-11-07). */
+  panelHeadings: 'h1, h2, h3, h4, h5, h6',
   /** Send application (seen 2026-11-07: enabled with the note box empty). */
   sendButton: 'button[data-test="JobApplicationModal--SubmitButton"]',
   /** The rendered description (seen 2026-11-07: a div whose class starts styles_description). */

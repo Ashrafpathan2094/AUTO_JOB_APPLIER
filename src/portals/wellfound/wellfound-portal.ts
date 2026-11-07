@@ -1,0 +1,122 @@
+import { join } from 'node:path';
+import type { BrowserContext, Page } from 'playwright';
+import type { WriteNote } from '../../answering/note-writer';
+import { siteRunSettings, type Config } from '../../config/env';
+import type { Profile } from '../../config/profile';
+import type { ResumeText } from '../../config/resume';
+import type { Logger } from '../../core/logger';
+import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
+import { randomDelayMs, sleep } from '../../runner/delays';
+import { SessionLostError } from '../indeed/page-state';
+import type { CheckCounter } from '../indeed/session';
+import type { ApplyOutcome, ApplyRunContext, Portal } from '../portal';
+import { browserProfileDir } from '../sites';
+import { applyToWellfoundJob } from './apply';
+import { readAppliedIds } from './applied';
+import { searchWellfound } from './search';
+import { ensureLoggedIn, isCheckPage, launchWellfound, passCheck } from './session';
+
+export interface WellfoundPortalDeps {
+  config: Config;
+  log: Logger;
+  waitForEnter: (message: string) => Promise<void>;
+  profile: Profile;
+  resume?: ResumeText;
+  /** Writes the note for each open question; without it, such jobs are left as `no_note`. */
+  writeNote?: WriteNote;
+  /** Opens the browser. Defaults to launchWellfound; checks replace it. */
+  launch?: typeof launchWellfound;
+}
+
+/** Where the Wellfound portal keeps its browser profile, its failure screenshots (shared with the other sites'), and its captures. */
+export function wellfoundPaths(dataDir: string): { userDataDir: string; screenshotDir: string; captureDir: string } {
+  return {
+    userDataDir: browserProfileDir(dataDir, 'wellfound'),
+    screenshotDir: join(dataDir, 'screenshots'),
+    captureDir: join(dataDir, 'wellfound', 'captures'),
+  };
+}
+
+export class WellfoundPortal implements Portal {
+  readonly id = 'wellfound' as const;
+  readonly paths: ReturnType<typeof wellfoundPaths>;
+  private context?: BrowserContext;
+  private page?: Page;
+  /** How many checks Wellfound has shown in this run: a second one ends the run. */
+  private readonly checks: CheckCounter = { seen: 0 };
+  /** The jobs Wellfound's applications page lists, read once per run. */
+  private applied: ReadonlySet<string> = new Set();
+  /** Each job's description from the search, for its note. */
+  private readonly descriptions = new Map<string, string>();
+
+  constructor(private readonly deps: WellfoundPortalDeps) {
+    this.paths = wellfoundPaths(deps.config.run.dataDir);
+  }
+
+  async ensureLoggedIn(): Promise<void> {
+    const page = await this.openBrowser();
+    await ensureLoggedIn(page, { waitForEnter: this.deps.waitForEnter, log: this.deps.log, checks: this.checks });
+    this.applied = await readAppliedIds(page, { log: this.deps.log });
+  }
+
+  search(_filters: SearchFilters): AsyncIterable<JobRef> {
+    const page = this.requirePage();
+    // Role pages are searched with Wellfound's own lines (config.wellfound), which hold more than the shared filters.
+    return searchWellfound(page, this.deps.config.wellfound, {
+      applied: this.applied,
+      years: this.deps.resume?.totalYears ?? this.deps.profile.experience.totalYears,
+      log: this.deps.log,
+      onListing: (listing) => this.descriptions.set(listing.id, listing.description),
+      isCheck: isCheckPage,
+      onCheck: () => passCheck(page, { checks: this.checks, waitForEnter: this.deps.waitForEnter, log: this.deps.log }),
+    });
+  }
+
+  async apply(job: JobRef, answer: QuestionAnswerer, run: ApplyRunContext): Promise<ApplyOutcome> {
+    const attempt = () =>
+      applyToWellfoundJob(this.requirePage(), job, {
+        answer,
+        writeNote: this.deps.writeNote,
+        description: this.descriptions.get(job.id) ?? '',
+        dryRun: siteRunSettings(this.deps.config, 'wellfound').dryRun,
+        checks: this.checks,
+        waitForEnter: this.deps.waitForEnter,
+        captureDir: this.paths.captureDir,
+        screenshotDir: this.paths.screenshotDir,
+        runId: run.runId,
+        pace: () => sleep(randomDelayMs(this.deps.config.wellfound.stepDelayMinMs, this.deps.config.wellfound.stepDelayMaxMs)),
+        log: this.deps.log,
+      });
+    try {
+      return await attempt();
+    } catch (err) {
+      // A sign-in page on the way to a job: the owner logs in again, and the job is tried once more. Nothing was sent.
+      if (!(err instanceof SessionLostError) || err.kind !== 'login') throw err;
+      this.deps.log.warn(`wellfound: the session ended before job ${job.id}; asking you to log in again`);
+      await ensureLoggedIn(this.requirePage(), { waitForEnter: this.deps.waitForEnter, log: this.deps.log, checks: this.checks });
+      return attempt();
+    }
+  }
+
+  async close(): Promise<void> {
+    const context = this.context;
+    this.context = undefined;
+    this.page = undefined;
+    await context?.close().catch(() => {});
+  }
+
+  private async openBrowser(): Promise<Page> {
+    if (this.page) return this.page;
+    const launch = this.deps.launch ?? launchWellfound;
+    // The apply command handles Ctrl+C itself, so Playwright must not close the browser under a job on the first one.
+    const { context, page } = await launch({ userDataDir: this.paths.userDataDir, headless: this.deps.config.run.headless, handleSignals: false });
+    this.context = context;
+    this.page = page;
+    return page;
+  }
+
+  private requirePage(): Page {
+    if (!this.page) throw new Error('WellfoundPortal: call ensureLoggedIn() before search() or apply()');
+    return this.page;
+  }
+}
