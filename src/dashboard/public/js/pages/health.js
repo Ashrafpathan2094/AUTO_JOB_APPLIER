@@ -119,6 +119,15 @@ function settingsCard(config) {
 }
 
 /**
+ * A site's search. Wellfound's is the account's own saved search on wellfound.com/jobs, so the settings hold no keywords or
+ * places for it and one line says so; the other sites search by their keywords and places.
+ */
+const searchFacts = (site) =>
+  site.id === 'wellfound'
+    ? [fact('Search', 'Your saved search on wellfound.com/jobs')]
+    : [fact('Search keywords', words(site.keywords, 'none set')), fact('Locations', words(site.locations, 'any'))];
+
+/**
  * One block per site: its own search, caps, dry-run setting, whether its saved browser profile exists, whether a run is going,
  * when it last synced, and a Sync button for a site that has a sync.
  */
@@ -130,8 +139,7 @@ function sitesCard(sites, running, lastSyncBySite, ctx) {
     return el('section', { class: 'site-block', 'aria-label': site.name }, [
       el('h3', { class: 'section__title' }, [siteChip(site.id), ' ', el('span', { text: site.name }), ' ', going ? chip('running', { tone: 'ok', title: 'A run of this site is going now.' }) : null]),
       el('dl', { class: 'facts' }, [
-        fact('Search keywords', words(site.keywords, 'none set')),
-        fact('Locations', words(site.locations, 'any')),
+        ...searchFacts(site),
         fact('Applications per run', number(site.maxApplicationsPerRun)),
         fact('Applications per day', number(site.maxApplicationsPerDay)),
         fact('Dry run', site.dryRun ? 'Yes: nothing is submitted' : 'No'),
