@@ -38,6 +38,11 @@ export interface ApplyOutcome {
   /** Why the run stops, when `stopRequested` is set for a reason other than the person asking (a fatal error after a submit, say). */
   stopReason?: string;
   /**
+   * The job's description as the page or the search gave it, for the links and email addresses it holds (spec section 9). The
+   * runner scans it into `jd-contacts.jsonl`; it is never written to the application records.
+   */
+  description?: { html?: string; text?: string };
+  /**
    * True when the Apply button was clicked for this job and the site did not refuse the application. After the click the job
    * may have been submitted whatever the outcome reads, so a failure that carries this flag counts toward the run's cap and
    * is not tried again automatically.

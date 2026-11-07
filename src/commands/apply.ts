@@ -27,6 +27,7 @@ import { runApply } from '../runner/run';
 import { AnnotationStore, appliedByHandIds, flaggedAnswerPairs } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
 import { QaStore } from '../storage/qa-store';
+import { JdContactsStore } from '../storage/jd-contacts-store';
 import { RunStore } from '../storage/run-store';
 import { warnIfHeadless } from './headless-warning';
 import { syncSummaryLines } from './sync';
@@ -135,6 +136,8 @@ export async function run(context: CommandContext): Promise<number | void> {
   const qaStore = new QaStore(join(dataDir, 'qa-log.jsonl'), log);
   const runs = new RunStore(join(dataDir, 'runs.jsonl'), log);
   const annotations = new AnnotationStore(join(dataDir, 'annotations.jsonl'), log);
+  // The links and email addresses in the job descriptions the run reads, for the dashboard's Links and Emails pages.
+  const jdContacts = new JdContactsStore(join(dataDir, 'jd-contacts.jsonl'), log);
 
   const chain = new ProviderChain(
     config.ai.providers,
@@ -175,6 +178,7 @@ export async function run(context: CommandContext): Promise<number | void> {
     qaStore,
     runs,
     runStatePath: statePath,
+    jdContacts,
     log,
     appliedByHand,
     shouldStop: () => interrupted,
