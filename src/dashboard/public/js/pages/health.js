@@ -147,19 +147,26 @@ function sitesCard(sites, running, lastSyncBySite, ctx) {
   return card('Sites', { id: 'health-sites', aside: plural(blocks.length, 'site'), body: el('div', { class: 'site-blocks' }, blocks) });
 }
 
+// The commands of package.json a person runs (the study scripts and the typecheck are left out). A line with several commands
+// has one for each site.
 const COMMANDS = [
-  ['npm run apply', 'Applies to jobs on Naukri and records the run (the same as npm run apply:naukri).'],
-  ['npm run apply:indeed', 'Applies to Easily-apply jobs on Indeed, in a dry run until INDEED_DRY_RUN=false.'],
-  ['npm run sync', 'Reads the status of each application and your profile figures from Naukri.'],
-  ['npm run sync:indeed', 'Reads the status of each Indeed application from Indeed\u2019s My jobs page.'],
-  ['npm run dashboard', 'Opens this dashboard.'],
+  [['npm run apply'], 'Applies to jobs on Naukri and records the run (the same as npm run apply:naukri).'],
+  [['npm run apply:indeed'], 'Applies to Easily-apply jobs on Indeed, in a dry run until INDEED_DRY_RUN=false.'],
+  [['npm run apply:wellfound'], 'Applies to jobs on Wellfound with a note written for each, in a dry run until WELLFOUND_DRY_RUN=false.'],
+  [['npm run apply:all'], 'Starts every site\u2019s run at once, each in a window of its own.'],
+  [['npm run sync'], 'Reads the status of each application and your profile figures from Naukri.'],
+  [['npm run sync:indeed'], 'Reads the status of each Indeed application from Indeed\u2019s My jobs page.'],
+  [['npm run check-login', 'npm run check-login:indeed', 'npm run check-login:wellfound'], 'Checks the site\u2019s saved login, and lets you log in in the window when there is none.'],
+  [['npm run browser', 'npm run browser:indeed', 'npm run browser:wellfound'], 'Opens Chrome on the site\u2019s saved profile with nothing driving it, for you to use. Not while that site\u2019s run or sync is going.'],
+  [['npm run test-ai'], 'Sends one sample question to your AI providers and shows the reply.'],
+  [['npm run dashboard'], 'Opens this dashboard.'],
 ];
 
 function aboutCard({ version, dataDir }) {
   const body = [
     el('dl', { class: 'facts facts--single' }, [fact('Version', version), fact('Data folder', el('code', { class: 'path', text: dataDir }))]),
     el('h3', { class: 'section__title about__title', text: 'Commands to know' }),
-    el('ul', { class: 'commands' }, COMMANDS.map(([command, text]) => el('li', { class: 'commands__item' }, [el('code', { text: command }), el('span', { class: 'muted', text }) ]))),
+    el('ul', { class: 'commands' }, COMMANDS.map(([commands, text]) => el('li', { class: 'commands__item' }, [...commands.map((command) => el('code', { text: command })), el('span', { class: 'muted', text })]))),
   ];
   return card('About', { id: 'health-about', body });
 }
