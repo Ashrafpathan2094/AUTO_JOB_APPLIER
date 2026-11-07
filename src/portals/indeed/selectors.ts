@@ -63,8 +63,13 @@ export const SELECTORS = {
   applyNow: 'a[data-testid="viewjob-indeed-apply"], button[data-testid="viewjob-indeed-apply"]',
   /** The Apply on company site button (seen 2026-11-06 on two of two). */
   companySiteApply: 'button[data-testid="viewjob-apply"], a[data-testid="viewjob-apply"]',
-  /** The mark of a job already applied to (hypothesis 2026-11-06: none of the five study jobs was applied to). */
-  appliedMarker: '[data-testid="viewjob-applied"], [data-testid*="applied" i]',
+  /**
+   * The mark of a job already applied to (hypothesis 2026-11-06: none of the five study jobs was applied to), named like the
+   * job page's seen test ids (viewjob-indeed-apply, viewjob-apply). Only this exact id: any test id holding "applied" (a header
+   * count, a filter) would mark a job applied after a reload. An Apply control that reads Applied still counts (TEXT.applied),
+   * and the search leaves out the jobs its data marks applied (appliedOrGreater).
+   */
+  appliedMarker: '[data-testid="viewjob-applied"]',
 
   // Application form, on smartapply.indeed.com in the same tab (seen 2026-11-06 with the owner logged in). The text fallbacks
   // in TEXT are tried too.
