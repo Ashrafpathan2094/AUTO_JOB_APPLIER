@@ -49,7 +49,8 @@
   --scrim: rgba(5, 8, 14, 0.55);
 
   /* Site colours: one per job site, used the same way on chips, rows, cards, and run indicators, so two sites are told apart at
-     a glance. The -text values are measured at 4.5:1 or more on the surfaces. */
+     a glance. The -text values are measured at 4.5:1 or more on their own fill over each surface, in a hovered or selected
+     table row too. */
   --site-naukri: #2bb3a3;
   --site-naukri-text: #3fc1b0;
   --site-naukri-fill: color-mix(in srgb, var(--site-naukri) 16%, transparent);
@@ -157,7 +158,7 @@
   --info-text: #1c609a;
 
   --site-naukri: #1a8a7c;
-  --site-naukri-text: #0f6f63;
+  --site-naukri-text: #0b6459;
   --site-indeed: #c2741a;
   --site-indeed-text: #8a4b05;
 
