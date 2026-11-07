@@ -1,8 +1,10 @@
-import type { Page } from 'playwright';
+import type { Page, Response } from 'playwright';
 import type { Config } from '../../config/env';
+import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef } from '../../core/types';
 import { excerptOf } from '../naukri/job-details';
+import { FatalPortalError } from '../portal';
 import { entriesOf, readApollo, refId, type ApolloData } from './apollo';
 import { BEHAVIOUR, WELLFOUND_URLS } from './selectors';
 
@@ -55,8 +57,11 @@ export function rolePageUrls(settings: Pick<Config['wellfound'], 'roles' | 'plac
   const add = (group: string) => {
     for (let n = 1; n <= settings.maxPages; n += 1) pages.push({ url: n === 1 ? group : `${group}?page=${n}`, group });
   };
+  // "remote" is no place: Wellfound sends /role/l/<role>/remote to /role/<role>, every place (seen 2026-11-07); remote jobs
+  // come from the remote pages (WELLFOUND_REMOTE).
+  const places = unique(settings.places).filter((place) => place !== 'remote');
   for (const role of unique(settings.roles)) {
-    for (const place of unique(settings.places)) add(`${WELLFOUND_URLS.origin}/role/l/${role}/${place}`);
+    for (const place of places) add(`${WELLFOUND_URLS.origin}/role/l/${role}/${place}`);
     if (settings.remote) add(`${WELLFOUND_URLS.origin}/role/r/${role}`);
   }
   return pages;
@@ -166,6 +171,26 @@ export interface SearchOptions {
 
 const NOT_FOUND_TITLE = /^404\b|page not found/i;
 
+/** Loads a page, once more when its load was cut short by another navigation (an error page or a redirect still landing). */
+async function loadPage(page: Page, url: string): Promise<Response | null> {
+  try {
+    return await page.goto(url, { waitUntil: 'domcontentloaded' });
+  } catch (err) {
+    if (page.isClosed() || !/interrupted by another navigation/i.test(String((err as Error)?.message ?? ''))) throw err;
+    await page.waitForTimeout(BEHAVIOUR.settleMs);
+    return page.goto(url, { waitUntil: 'domcontentloaded' });
+  }
+}
+
+/** An address's path, lower case and without a trailing slash, for telling whether a page landed where it was asked to. */
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  } catch {
+    return url;
+  }
+}
+
 /**
  * Wellfound's jobs, from its role pages (spec section 6): each job once, the applied ones and the ones the rules leave out
  * skipped. A page that does not exist, or lists nothing, ends its group with one log line for a missing page. The counts of
@@ -183,10 +208,21 @@ export async function* searchWellfound(page: Page, settings: Config['wellfound']
   const leftOut = new Map<LeaveOut, number>();
   for (const { url, group } of rolePageUrls(settings)) {
     if (ended.has(group)) continue;
-    let response = await page.goto(url, { waitUntil: 'domcontentloaded' });
-    if (options.isCheck && options.onCheck && (await options.isCheck(page))) {
-      await options.onCheck();
-      response = await page.goto(url, { waitUntil: 'domcontentloaded' });
+    let response: Response | null;
+    try {
+      response = await loadPage(page, url);
+      if (options.isCheck && options.onCheck && (await options.isCheck(page))) {
+        await options.onCheck();
+        response = await loadPage(page, url);
+      }
+    } catch (err) {
+      // One page that will not load ends its own group, not the run; a closed browser and a second check still end it.
+      if (page.isClosed() || err instanceof FatalPortalError) throw err;
+      ended.add(group);
+      options.log.warn(`wellfound: ${new URL(url).pathname} could not be loaded (${describeFailure(err)}), so the rest of its pages are passed over`);
+      // The browser's own error page would cut the next page's load short; a blank tab starts it clean.
+      await page.goto('about:blank').catch(() => {});
+      continue;
     }
     const status = response?.status() ?? 0;
     const title = await page.title().catch(() => '');
@@ -201,6 +237,13 @@ export async function* searchWellfound(page: Page, settings: Config['wellfound']
       continue;
     }
     await page.waitForTimeout(BEHAVIOUR.settleMs);
+    // A page that lands elsewhere (a place Wellfound sends to the role's page for every place) is not the place asked for.
+    const landed = pathOf(page.url());
+    if (landed !== pathOf(url)) {
+      ended.add(group);
+      options.log.info(`wellfound: ${pathOf(url)} led to ${landed}, so that role and place are passed over`);
+      continue;
+    }
     const listings = parseRolePage(await readApollo(page));
     if (listings.length === 0) {
       ended.add(group);
