@@ -111,9 +111,6 @@ const shortText = (text: string): string => {
   return squashed.length > MAX_SHOWN ? `${squashed.slice(0, MAX_SHOWN - 1)}...` : squashed;
 };
 
-/** Still taken from here by the Wellfound panel's captures; its home is core/captures. */
-export { stripHtml };
-
 /** What a step is called in a reason or a log line: its own heading (the job's title is never one), else its address path. */
 function stepName(step: FormStep): string {
   return step.headings[0] ?? step.path;

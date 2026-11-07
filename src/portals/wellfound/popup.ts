@@ -1,11 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
+import { safeFilePart, stripHtml } from '../../core/captures';
 import { redactContacts } from '../../core/contacts';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef } from '../../core/types';
-import { stripHtml } from '../indeed/apply-form';
 import { readFormStep, type FormField } from '../indeed/form-read';
 import { readApollo } from './apollo';
 import { LIVE_REGIONS, SELECTORS, TEXT, WELLFOUND_URLS } from './selectors';
@@ -229,9 +229,6 @@ export async function awaitSubmitOutcome(page: Page, jobId: string, ms: number, 
     await page.waitForTimeout(OUTCOME_POLL_MS).catch(() => {});
   }
 }
-
-/** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a job id cannot add a path segment. */
-const safeFilePart = (value: string): string => value.replace(/[^A-Za-z0-9_-]/g, '_');
 
 /**
  * Saves the page (scripts, hidden inputs, and tokens stripped; contact details masked) to `<captureDir>/<job>-<tag>.html`, so
