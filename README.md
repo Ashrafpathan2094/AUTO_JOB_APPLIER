@@ -571,7 +571,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `qa-log.jsonl`: each question, its answer, and where the answer came from.
   - `ai-state.json`: the state of each AI provider.
   - `runs.jsonl`: two lines for each run, one when it starts and one when it ends, with the filters and limits it used, its counts, and why it stopped.
-  - `run-state-naukri.json`, `run-state-indeed.json`: written every 30 seconds while a run of that site is going, and removed when it ends. The dashboard uses them to show that a run is in progress, and a second run of the same site refuses to start while one is there.
+  - `run-state-naukri.json`, `run-state-indeed.json`, `run-state-wellfound.json`: written every 30 seconds while a run of that site is going, and removed when it ends. The dashboard uses them to show that a run is in progress, and a second run of the same site refuses to start while one is there.
   - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.
   - `indeed-status.jsonl`: Indeed's status for each application, from `npm run sync:indeed`, the same way. `indeed-last-sync.json` says when that sync last finished.
   - `naukri-performance.jsonl`: one line for each sync, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.

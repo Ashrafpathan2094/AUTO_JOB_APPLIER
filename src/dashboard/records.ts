@@ -1,5 +1,5 @@
 import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Logger } from '../core/logger';
 import {
   ANNOTATION_STAGES,
@@ -12,6 +12,7 @@ import {
   type RunEvent,
   type StatusSnapshot,
 } from '../core/types';
+import { SITES } from '../portals/sites';
 import { runStatePath } from '../runner/heartbeat';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
@@ -297,8 +298,8 @@ export async function readRunState(dataDir: string, site: PortalId = 'naukri'): 
   return readRunStateFile(join(dataDir, 'run-state.json'));
 }
 
-/** The data files the health page lists, in the order it lists them. */
-export const DATA_FILES = [
+/** The data files the health page lists, in the order it lists them: the shared files, then each site's run-in-progress file. */
+export const DATA_FILES: readonly string[] = [
   'applications.jsonl',
   'qa-log.jsonl',
   'naukri-status.jsonl',
@@ -309,9 +310,9 @@ export const DATA_FILES = [
   'annotations.jsonl',
   'jd-contacts.jsonl',
   'ai-state.json',
-  'run-state-naukri.json',
-  'run-state-indeed.json',
-] as const;
+  // Named as the runner names them, one for every site, so a site added later is listed too.
+  ...SITES.map((site) => basename(runStatePath('', site.id))),
+];
 
 export interface DataFileInfo {
   name: string;
