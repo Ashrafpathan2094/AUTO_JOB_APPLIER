@@ -381,7 +381,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
 | `npm run spike:indeed` | Saves copies of Indeed's pages to `data/indeed/study/`, one step at a time (`-- login`, `-- search`, and so on), for the study of Indeed's pages. |
 
-Each run is for one site. Naukri and Indeed can run at the same time in two terminals, because each site has its own saved browser profile; the records, the saved answers, and the AI state are shared, so a question answered on one site is reused on the other.
+Each run is for one site. Naukri, Indeed, and Wellfound can run at the same time, in three terminals or with `npm run apply:all`, because each site has its own saved browser profile; the records, the saved answers, and the AI state are shared, so a question answered on one site is reused on the others.
 
 `npm run sync` uses the login that `npm run check-login` saved. If that login has expired, it asks you to log in in the browser window and then press Enter in the terminal. Keep `HEADLESS=false`, because Naukri refuses a hidden browser. Do not start a sync while `npm run apply` is running, because both use the same saved browser. A sync takes longer when there are many new or changed applications, because it reads the details of each one, about one second apart. At the end it prints how many applications Naukri knows about and which statuses changed since the last sync. The Dashboard section below describes the Sync button, which does the same thing.
 
