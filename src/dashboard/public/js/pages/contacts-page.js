@@ -1,0 +1,303 @@
+// The Links and Emails pages: the links and the email addresses found in the descriptions of the jobs the tool read, on every
+// site, one row per value with the jobs that held it. A link opens in a new tab with no referrer and an address as mailto;
+// any other value is shown as text and never becomes a link.
+
+import { api, createLoader, queryOf } from '../api.js';
+import { bindAddress } from '../address.js';
+import { siteChip } from '../components/chip.js';
+import { button, selectControl } from '../components/controls.js';
+import { emptyState, errorCard } from '../components/empty.js';
+import { skeleton } from '../components/skeleton.js';
+import { DataTable } from '../components/table.js';
+import { toast } from '../components/toast.js';
+import { el, icon, keepFocus } from '../dom.js';
+import { exactTime, number, plural, relativeTime } from '../format.js';
+import { detailHref } from '../router.js';
+import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
+
+const PAGE_SIZES = [25, 50, 100];
+const DEFAULT_PAGE_SIZE = 50;
+const SEARCH_DEBOUNCE_MS = 250;
+const SKELETON_ROWS = 8;
+const SHOWN_JOBS = 3;
+const WEB_ADDRESS = /^https?:\/\//i;
+const ONE_ADDRESS = /^[^\s@<>"',;:]+@[^\s@<>"',;:]+\.[a-z0-9-]{2,}$/i;
+
+const COPY = {
+  link: {
+    noun: 'link',
+    nouns: 'links',
+    column: 'Link',
+    search: 'Search links',
+    note: 'Links found in the descriptions of the jobs the tool read, on every site: application forms, company pages, briefs. A link opens in a new tab.',
+    emptyTitle: 'No links found yet',
+    emptyText: 'Each run reads the description of every job it takes up and keeps the links it holds here.',
+    emptyIcon: 'links',
+  },
+  email: {
+    noun: 'email address',
+    nouns: 'email addresses',
+    column: 'Address',
+    search: 'Search email addresses',
+    note: 'Email addresses found in the descriptions of the jobs the tool read, on every site. They stay on this computer: the tool never writes to them and never sends them anywhere.',
+    emptyTitle: 'No email addresses found yet',
+    emptyText: 'Each run reads the description of every job it takes up and keeps the addresses it holds here.',
+    emptyIcon: 'emails',
+  },
+};
+
+/** Mounts the page for one kind: `link` or `email`. */
+export function mountContacts(root, ctx, { kind }) {
+  const copy = COPY[kind];
+  const { signal } = ctx;
+  const loader = createLoader(signal);
+  let data = { rows: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE };
+  let loaded = false;
+  let searchTimer = 0;
+  let queryKey = null;
+
+  const address = bindAddress(ctx, {
+    range: true,
+    site: true,
+    read: (query) => {
+      const page = Number(query.get('page'));
+      const size = Number(query.get('pageSize'));
+      return {
+        q: (query.get('q') ?? '').trim().slice(0, 200),
+        page: Number.isInteger(page) && page >= 1 ? page : 1,
+        pageSize: PAGE_SIZES.includes(size) ? size : DEFAULT_PAGE_SIZE,
+      };
+    },
+    write: (view) => ({
+      q: view.q || undefined,
+      page: view.page > 1 ? view.page : undefined,
+      pageSize: view.pageSize === DEFAULT_PAGE_SIZE ? undefined : view.pageSize,
+    }),
+    onView: (view, source) => {
+      if (source === 'address' && search.value.trim() !== view.q) search.value = view.q;
+      if (keyOf(view) !== queryKey) void load();
+    },
+  });
+  const keyOf = (view) => [view.q, view.page, view.pageSize].join('|');
+  const params = () => ({
+    kind,
+    ...rangeParams(),
+    ...siteParams(),
+    search: address.view.q || undefined,
+    page: address.view.page,
+    pageSize: address.view.pageSize,
+  });
+
+  async function copyValue(value) {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.ok('Copied to the clipboard.');
+    } catch {
+      toast({ tone: 'danger', title: 'Could not copy', message: 'Select the text and copy it yourself.' });
+    }
+  }
+
+  function valueCell(row) {
+    const isLink = kind === 'link' && WEB_ADDRESS.test(row.value);
+    const isMail = kind === 'email' && ONE_ADDRESS.test(row.value);
+    const main = isLink
+      ? el('a', { class: 'contact__value', href: row.value, target: '_blank', rel: 'noopener noreferrer', title: row.value, text: row.value })
+      : isMail
+        ? el('a', { class: 'contact__value', href: 'mailto:' + row.value, title: row.value, text: row.value })
+        : el('span', { class: 'contact__value', title: row.value, text: row.value });
+    return el('div', { class: 'contact' }, [main, row.text ? el('span', { class: 'contact__text muted', title: row.text, text: row.text }) : null]);
+  }
+
+  function jobsCell(row) {
+    const shown = row.jobs.slice(0, SHOWN_JOBS);
+    const more = row.jobs.length - shown.length;
+    return el('ul', { class: 'contact__jobs' }, [
+      ...shown.map((job) =>
+        el('li', { class: 'contact__job' }, [
+          siteChip(job.site),
+          el('a', { href: detailHref(job.applicationId), title: job.title || 'Untitled job', text: job.title || 'Untitled job' }),
+          job.company ? el('span', { class: 'muted', title: job.company, text: 'at ' + job.company }) : null,
+        ]),
+      ),
+      more > 0 ? el('li', { class: 'muted', text: 'and ' + number(more) + ' more' }) : null,
+    ]);
+  }
+
+  const columns = [
+    { key: 'value', label: copy.column, min: 260, render: valueCell, skeleton: () => skeleton({ width: 220, height: 16 }) },
+    { key: 'count', label: 'Jobs', width: 64, render: (row) => el('span', { class: 'num', text: number(row.jobs.length) }) },
+    { key: 'jobs', label: 'Found in', min: 260, render: jobsCell, skeleton: () => skeleton({ width: 180, height: 16 }) },
+    {
+      key: 'first',
+      label: 'First found',
+      width: 112,
+      render: (row) => el('span', { class: 'muted', title: exactTime(row.firstSeenAt), text: relativeTime(row.firstSeenAt) }),
+    },
+    {
+      key: 'copy',
+      label: 'Copy',
+      width: 96,
+      render: (row) => button({ text: 'Copy', iconName: 'copy', small: true, label: 'Copy ' + row.value, onClick: () => copyValue(row.value) }),
+      skeleton: () => skeleton({ width: 64, height: 24 }),
+    },
+  ];
+
+  const table = new DataTable({
+    caption: kind === 'link' ? 'Links found in job descriptions' : 'Email addresses found in job descriptions',
+    columns,
+    getKey: (row) => row.value,
+    density: state.get('density'),
+    // A row opens the first job that held the value.
+    onOpen: (row) => {
+      if (row.jobs[0]) window.location.hash = detailHref(row.jobs[0].applicationId);
+    },
+  });
+  state.subscribe('density', (value) => table.setDensity(value), { signal });
+
+  const search = el('input', {
+    type: 'search',
+    class: 'input',
+    placeholder: copy.search,
+    'aria-label': copy.search,
+    autocomplete: 'off',
+    spellcheck: 'false',
+    value: address.view.q,
+    dataset: { pageSearch: '' },
+  });
+  const commitSearch = () => {
+    window.clearTimeout(searchTimer);
+    address.set({ q: search.value.trim(), page: 1 }, { replace: true });
+  };
+  search.addEventListener('input', () => {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(commitSearch, SEARCH_DEBOUNCE_MS);
+  });
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && search.value !== '') {
+      event.stopPropagation();
+      search.value = '';
+      commitSearch();
+    }
+  });
+  signal.addEventListener('abort', () => window.clearTimeout(searchTimer), { once: true });
+
+  const exportButton = button({
+    text: 'Export',
+    iconName: 'download',
+    small: true,
+    onClick: () => {
+      const { page, pageSize, ...filters } = params();
+      const link = el('a', { href: `/api/contacts${queryOf({ ...filters, format: 'csv' })}`, download: `contacts-${kind}.csv` });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      toast.info(`Exporting ${plural(data.total, copy.noun, copy.nouns)} as a CSV file.`);
+    },
+  });
+
+  const summary = el('span', { class: 'toolbar__note', 'aria-live': 'polite' });
+  const note = el('p', { class: 'page-note' });
+  const footerHost = el('div', { class: 'table-footer', hidden: true });
+  root.replaceChildren(
+    el('div', { class: 'apps' }, [
+      el('p', { class: 'page-note', text: copy.note }),
+      el('div', { class: 'toolbar' }, [el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]), summary, exportButton]),
+      note,
+      el('div', { class: 'table-card' }, [table.element, footerHost]),
+    ]),
+  );
+
+  function renderFooter() {
+    const { total, page, pageSize } = data;
+    if (total === 0) {
+      footerHost.hidden = true;
+      return;
+    }
+    const first = (page - 1) * pageSize + 1;
+    const last = Math.min(total, page * pageSize);
+    const size = selectControl({
+      label: 'Rows per page',
+      small: true,
+      value: String(pageSize),
+      options: PAGE_SIZES.map((value) => ({ value: String(value), label: `${value} per page` })),
+      onChange: (value) => address.set({ pageSize: Number(value), page: 1 }),
+    });
+    const move = (to) => {
+      address.set({ page: to });
+      ctx.shell.main.scrollTop = 0;
+    };
+    const previous = button({ text: 'Previous', iconName: 'chevron', small: true, onClick: () => move(page - 1), disabled: page <= 1 });
+    previous.querySelector('.icon').classList.add('icon--prev');
+    const next = button({ text: 'Next', iconName: 'chevron', small: true, onClick: () => move(page + 1), disabled: last >= total });
+    next.append(next.querySelector('.icon'));
+    footerHost.hidden = false;
+    keepFocus(footerHost, () =>
+      footerHost.replaceChildren(
+        el('span', { class: 'num', 'aria-live': 'polite', text: `${number(first)}-${number(last)} of ${number(total)}` }),
+        el('div', { class: 'table-footer__group' }, [size, previous, next]),
+      ),
+    );
+  }
+
+  function emptyMessage() {
+    const { q } = address.view;
+    if (q !== '') {
+      const clear = () => {
+        search.value = '';
+        address.set({ q: '', page: 1 });
+      };
+      return emptyState({ icon: 'search', title: `No ${copy.noun} matches "${q}"`, text: 'Clear the search to see them all.', actions: [button({ text: 'Clear search', variant: 'primary', onClick: clear })] });
+    }
+    const limited = Object.keys(rangeParams()).length > 0;
+    return emptyState({
+      icon: copy.emptyIcon,
+      title: copy.emptyTitle,
+      text: copy.emptyText + (limited ? ' Choose All in the date range to look further back.' : ''),
+    });
+  }
+
+  async function load({ quiet = false } = {}) {
+    if (signal.aborted) return;
+    const view = address.view;
+    queryKey = keyOf(view);
+    const limited = Object.keys(rangeParams()).length > 0;
+    note.textContent = limited ? 'Date range: ' + rangeLabel(state.get('range')) + '. Found first in that period.' : 'All time.';
+    if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
+    try {
+      const result = await loader.run((s) => api.get('/api/contacts', params(), { signal: s }));
+      if (result === null) return;
+      data = result.value;
+      loaded = true;
+      const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
+      if (data.total > 0 && view.page > lastPage) {
+        address.set({ page: lastPage }, { replace: true });
+        return;
+      }
+      summary.textContent = plural(data.total, copy.noun, copy.nouns);
+      exportButton.disabled = data.total === 0;
+      if (data.rows.length > 0) table.setRows(data.rows);
+      else table.setMessage(emptyMessage());
+      renderFooter();
+    } catch (error) {
+      if (quiet && loaded) return;
+      loaded = false;
+      summary.textContent = '';
+      footerHost.hidden = true;
+      table.setMessage(errorCard({ title: 'Could not load the ' + copy.nouns, message: error.message, onRetry: () => load() }));
+    }
+  }
+
+  state.subscribe('range', () => (address.view.page > 1 ? address.set({ page: 1 }, { replace: true }) : load()), { signal });
+  state.subscribe('site', () => (address.view.page > 1 ? address.set({ page: 1 }, { replace: true }) : load()), { signal });
+  ctx.onDataChanged(() => load({ quiet: true }));
+  void load();
+
+  return {
+    update(route) {
+      address.sync(route);
+    },
+    unmount() {
+      table.destroy();
+    },
+  };
+}

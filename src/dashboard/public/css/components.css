@@ -2066,3 +2066,40 @@ select option,
   font-size: var(--fs-xs);
   text-align: center;
 }
+
+.contact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.contact__value {
+  overflow-wrap: anywhere;
+}
+
+.contact__text {
+  font-size: var(--fs-xs);
+}
+
+.contact__jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contact__job {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.contact__job a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

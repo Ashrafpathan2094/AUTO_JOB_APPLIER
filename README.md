@@ -169,7 +169,7 @@ What the tool does on each step of Indeed's form:
 | "It looks like you don't meet these employer requirements" | A live run presses Apply anyway, always (your choice). A dry run stops here, since where Apply anyway leads has not been seen yet. |
 | Documents | An optional cover letter or file is left empty. A required one, a file or a cover letter written in a box, skips the job as "Needs a document". |
 | Phone verification | The run pauses once and asks you to verify in the window, then press Enter. |
-| Review | A dry run stops here. A live run presses Submit, and from then on presses nothing: it only watches for Indeed's confirmation. With none in 30 seconds, or if the page goes elsewhere, closes, or loses the login, the job is recorded as an unknown outcome: counted toward the limits and never tried again. Check it on Indeed's My jobs. If Indeed shows its "I'm not a robot" box above Submit, the tool does not tick it: nothing is sent, the job goes on the Skipped page as "Indeed asked "I'm not a robot"", and a later run tries it again. |
+| Review | A dry run stops here. A live run presses Submit, and from then on presses nothing: it only watches for Indeed's confirmation. With none in 30 seconds, or if the page goes elsewhere, closes, or loses the login, the job is recorded as an unknown outcome: counted toward the limits and never tried again. Check it on Indeed's My jobs. If Indeed shows its "I'm not a robot" box above Submit, the tool does not tick it: nothing is sent, the job goes on the Skipped page as "Asked "I'm not a robot"", and a later run tries it again. |
 | Anything else | A copy of the step is saved to `data/indeed/captures/`. If the step has nothing required, the tool presses Continue; otherwise the job fails as `unknown_step` with the step's heading. |
 
 If Indeed shows a check ("verify you are human"), the run pauses and asks you to pass it in the window, then press Enter. The tool never solves or hides from a check; a second check in the same run stops the run, so try again later. The "I'm not a robot" box on the review step counts as a check too, but the run does not wait for you: it leaves that job and goes on.
@@ -228,7 +228,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | `Stopped: Naukri daily limit of 50 reached`, or `Naukri refused 2 applications in a row` | Naukri takes 50 applications a day, the ones you make by hand included. Run again after midnight, India time. |
 | `Log in to Indeed in the browser window.` | Indeed's saved login ended, or was never made. Log in in that window and press Enter. With Google, close the run, log in with `npm run browser:indeed`, and run again. |
 | `Indeed is showing a check. Pass it in the browser window.` | Pass it in the window, then press Enter in the terminal. |
-| Indeed jobs skipped as "Indeed asked "I'm not a robot"", or `Indeed asked for "I'm not a robot" a second time in this run` | Indeed checks every visitor without showing anything, and adds the box when that check scores the session low. The tool's Chrome tells sites that a program drives it, which the tool does not hide, and many applications or dry runs in a short time lower the score further. The tool never ticks the box. Run less often, with fewer applications a run (`INDEED_MAX_APPLICATIONS_PER_RUN`) and longer pauses (`INDEED_MIN_DELAY_MS`, `INDEED_STEP_DELAY_MIN_MS`), leave a few hours between runs, and apply by hand to the jobs you want most. |
+| Indeed jobs skipped as "Asked "I'm not a robot"", or `Indeed asked for "I'm not a robot" a second time in this run` | Indeed checks every visitor without showing anything, and adds the box when that check scores the session low. The tool's Chrome tells sites that a program drives it, which the tool does not hide, and many applications or dry runs in a short time lower the score further. The tool never ticks the box. Run less often, with fewer applications a run (`INDEED_MAX_APPLICATIONS_PER_RUN`) and longer pauses (`INDEED_MIN_DELAY_MS`, `INDEED_STEP_DELAY_MIN_MS`), leave a few hours between runs, and apply by hand to the jobs you want most. |
 | `Indeed showed a second check in this run.` | Indeed checks the browser too often for now. Wait a while, then run again. |
 | An Indeed job skipped as "No resume on Indeed" | Indeed had no resume chosen for the application. Add a resume to your Indeed profile. |
 | An Indeed job skipped as "Needs a document" | The employer asks for a file, such as a cover letter. The tool uploads nothing; apply by hand if you want the job. |
@@ -404,7 +404,7 @@ Leave it open during a run. Every 10 seconds it checks for new results and updat
 
 ### Around the pages
 
-- The sidebar lists the nine pages: Overview, Applications, Skipped, Pipeline, Companies, Answers, Runs, Visibility, and Health. The number beside Applications is how many applications you have in all. The number beside Skipped is how many skipped jobs are left for you to apply to by hand. The number beside Overview is how many things need your attention. The button at the bottom of the sidebar collapses it to icons.
+- The sidebar lists the eleven pages: Overview, Applications, Skipped, Links, Emails, Pipeline, Companies, Answers, Runs, Visibility, and Health. The number beside Applications is how many applications you have in all. The number beside Skipped is how many skipped jobs are left for you to apply to by hand. The number beside Overview is how many things need your attention. The button at the bottom of the sidebar collapses it to icons.
 - The search box in the top bar finds part of a job title, company, location, or question. From any page, it opens Applications with that search.
 - The Site switch in the top bar shows every site together (All) or one site alone, as a row of buttons with the number of applications on each: All, Naukri, Indeed. It applies to Overview, Applications, Skipped, Pipeline, Companies, and Runs, and the numbers in the sidebar follow it. Answers, Visibility, and Health do not split by site, and a line in its place says so. Each site has its own colour and short label (N for Naukri, In for Indeed), used the same way on every row, card, and chip, so two sites are told apart at a glance even under All.
 - The date range in the top bar offers 7d, 30d, 90d, All, and Custom, which takes two dates. It starts at the last 30 days. It applies to Overview, Applications, Skipped, Companies, and Runs, and each of those shows which range it is using. Pipeline, Answers, Visibility, and Health do not use it and say so.
@@ -467,16 +467,29 @@ The buttons under the tabs filter by reason, each with its count. The search box
 | Reason | What it means |
 | --- | --- |
 | Company site | The job is applied to on the company's own site, which the tool does not do. |
-| Title word excluded | The title has a word in `NAUKRI_EXCLUDE_TITLE_KEYWORDS` (or its `INDEED_*` twin for an Indeed job). |
-| Title lacks your words | `NAUKRI_REQUIRE_TITLE_KEYWORDS` (or its `INDEED_*` twin) is set and the title has none of those words. |
-| Company excluded | The company matches `NAUKRI_EXCLUDE_COMPANIES` (or its `INDEED_*` twin). |
+| Title word excluded | The title has a word in `NAUKRI_EXCLUDE_TITLE_KEYWORDS` (or its `INDEED_*` or `WELLFOUND_*` twin for a job on those sites). |
+| Title lacks your words | `NAUKRI_REQUIRE_TITLE_KEYWORDS` (or its `INDEED_*` or `WELLFOUND_*` twin) is set and the title has none of those words. |
+| Company excluded | The company matches `NAUKRI_EXCLUDE_COMPANIES` (or its `INDEED_*` or `WELLFOUND_*` twin). |
 | Company limit | The tool already applied to `MAX_APPLICATIONS_PER_COMPANY` jobs at that company. |
 | No Apply button | The job page showed no Apply button, for example a walk-in, a closed posting, or a page that did not load fully. |
 | Already applied | The job page said it was applied to already. Mark it applied if that is right. |
-| Left Naukri, or Link not on Naukri | The job link led away from naukri.com, so the tool did not touch the page. |
+| Left the site, or Link not on the site | The job link led away from the job site, or was not an address on it, so the tool did not touch the page. |
+| No resume on Indeed | Indeed had no resume chosen for the application. Add a resume to your Indeed profile, then run again. |
+| Needs a document | The application asks for a file or a written cover letter. The tool uploads nothing. |
+| Asked "I'm not a robot" | The site showed its "I'm not a robot" box, or another check, before the application could be sent. Nothing was sent; a later run tries again. |
+| No note written | Wellfound: no AI provider could write a note that passed its checks. Nothing was sent; a later run tries again. |
 | You skipped it, or You stopped the run | You typed `s` or `q` at the terminal prompt, which only shows with `GUESS_UNKNOWN_ANSWERS=false`. |
 
 Jobs the tool applied to in an earlier run, or left with an unknown outcome, are not skipped again and are not listed here. They are under Applications.
+
+### Links and Emails
+
+Two pages of what the job descriptions held. Every run reads the description of each job it takes up, on every site, whatever became of the job (applied, skipped as a company-site job, already applied), and keeps the links and the email addresses in it in `data/jd-contacts.jsonl`. The descriptions of jobs the search leaves out are not read.
+
+- **Links** lists each link once: application forms, company pages, briefs. Links to the job sites themselves and to the pages' own images are left out. A link opens in a new tab.
+- **Emails** lists each email address once, in lower case, without example addresses such as name@example.com. An address opens your mail program. The addresses stay on this computer: the tool never writes to them, never sends them to an AI service, and its log only counts them.
+
+Each row shows how many jobs held the value, up to three of those jobs with their site (click one for its details), and when the value was first found. Copy puts the value on the clipboard. The search box finds part of the value, of a link's text, or of a job's title or company. The site switch and the date range (by when a value was first found) apply. Export downloads every row that matches as a CSV file.
 
 ### Pipeline
 

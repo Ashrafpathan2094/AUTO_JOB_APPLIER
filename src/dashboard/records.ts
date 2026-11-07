@@ -15,6 +15,7 @@ import {
 import { runStatePath } from '../runner/heartbeat';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
+import type { JdContactLine, JdContactsStore } from '../storage/jd-contacts-store';
 import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
 import type { QaStore } from '../storage/qa-store';
@@ -206,7 +207,7 @@ export function isRunState(value: unknown): value is RunState {
   return isObject(value) && typeof value.runId === 'string' && value.runId !== '' && isDateString(value.at);
 }
 
-type RecordKind = 'application' | 'qa' | 'status' | 'performance' | 'run' | 'annotation';
+type RecordKind = 'application' | 'qa' | 'status' | 'performance' | 'run' | 'annotation' | 'contact';
 
 // Warns with the kind and the count only. The dropped records' own text must never reach the log.
 function reportSkipped(logger: Logger | undefined, kind: RecordKind, skipped: number): void {
@@ -224,6 +225,28 @@ async function readGuarded<T>(
   const valid = all.filter(guard);
   reportSkipped(logger, kind, all.length - valid.length);
   return valid;
+}
+
+/** A line of jd-contacts.jsonl the pages can show: a link or an address, with the job it came from. */
+export function isJdContactLine(value: unknown): value is JdContactLine {
+  return (
+    isObject(value) &&
+    (value.kind === 'link' || value.kind === 'email') &&
+    typeof value.value === 'string' &&
+    value.value !== '' &&
+    value.value.length <= 4000 &&
+    typeof value.site === 'string' &&
+    typeof value.jobId === 'string' &&
+    typeof value.title === 'string' &&
+    typeof value.company === 'string' &&
+    typeof value.applicationId === 'string' &&
+    isDateString(value.at) &&
+    isOptional(value.text, (text) => typeof text === 'string')
+  );
+}
+
+export function readJdContacts(store: Pick<JdContactsStore, 'readAll'>, logger?: Logger): Promise<JdContactLine[]> {
+  return readGuarded(() => store.readAll(), isJdContactLine, 'contact', logger);
 }
 
 export function readApplications(store: Pick<ApplicationStore, 'readAll'>, logger?: Logger): Promise<ApplicationRecord[]> {
@@ -284,6 +307,7 @@ export const DATA_FILES = [
   'naukri-performance.jsonl',
   'runs.jsonl',
   'annotations.jsonl',
+  'jd-contacts.jsonl',
   'ai-state.json',
   'run-state-naukri.json',
   'run-state-indeed.json',

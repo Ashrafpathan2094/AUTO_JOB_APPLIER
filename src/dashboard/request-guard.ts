@@ -15,6 +15,7 @@ import {
   type SortKey,
   type Stage,
 } from './aggregate';
+import type { ContactsQuery } from './contacts';
 
 export type Parsed<T> = { value: T } | { error: string };
 
@@ -202,6 +203,48 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
 /** Reads the `from` and `to` days of `/api/overview`. */
 /** A reason key as the runner writes it: lower-case letters and underscores. */
 const SKIP_REASON_KEY = /^[a-z_]{1,40}$/;
+
+export interface ContactsRequest extends ContactsQuery {
+  page: number;
+  pageSize: number;
+  /** `csv` answers the whole list as a file; `json`, one page. */
+  format: 'json' | 'csv';
+}
+
+/**
+ * Reads the query of `/api/contacts`: `kind` (link or email, required), `site`, `from` and `to` (days), `search`, `page`,
+ * `pageSize`, and `format` (csv for the export). A value that is not one of the known ones is an error.
+ */
+export function parseContactsQuery(params: URLSearchParams): Parsed<ContactsRequest> {
+  const kind = (params.get('kind') ?? '').trim();
+  if (kind !== 'link' && kind !== 'email') return { error: 'invalid kind' };
+  const site = siteOf(params);
+  if ('error' in site) return site;
+  const from = dayOf(params, 'from');
+  if ('error' in from) return from;
+  const to = dayOf(params, 'to');
+  if ('error' in to) return to;
+  if (from.value !== undefined && to.value !== undefined && from.value > to.value) return { error: 'from is after to' };
+  const page = integerOf(params, 'page', 1, 1, MAX_PAGE);
+  if ('error' in page) return page;
+  const pageSize = integerOf(params, 'pageSize', DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
+  if ('error' in pageSize) return pageSize;
+  const formatRaw = (params.get('format') ?? '').trim() || 'json';
+  if (formatRaw !== 'json' && formatRaw !== 'csv') return { error: 'invalid format' };
+  const search = capped(params.get('search') ?? '').toLowerCase();
+  return {
+    value: {
+      kind,
+      ...(site.value === undefined ? {} : { portals: new Set([site.value]) }),
+      ...(from.value === undefined ? {} : { from: from.value }),
+      ...(to.value === undefined ? {} : { to: to.value }),
+      ...(search === '' ? {} : { search }),
+      page: page.value,
+      pageSize: pageSize.value,
+      format: formatRaw,
+    },
+  };
+}
 
 export function parseSkippedQuery(params: URLSearchParams): Parsed<SkippedQuery> {
   const site = siteOf(params);

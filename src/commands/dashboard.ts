@@ -20,6 +20,7 @@ import { ApplicationStore } from '../storage/application-store';
 import { StatusStore, statusFileName } from '../storage/naukri-status-store';
 import { PerformanceStore } from '../storage/performance-store';
 import { QaStore } from '../storage/qa-store';
+import { JdContactsStore } from '../storage/jd-contacts-store';
 import { RunStore } from '../storage/run-store';
 
 /** The dashboard only reads the data folder, so it starts with no AI settings and no search keywords. */
@@ -151,6 +152,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     statuses: siteStatusReader(dataDir, log),
     performance: new PerformanceStore(join(dataDir, 'naukri-performance.jsonl'), log),
     runs: new RunStore(join(dataDir, 'runs.jsonl'), log),
+    jdContacts: new JdContactsStore(join(dataDir, 'jd-contacts.jsonl'), log),
     annotations: new AnnotationStore(join(dataDir, 'annotations.jsonl'), log),
     providerState: new ProviderStateStore(join(dataDir, 'ai-state.json')),
     publicDir: join(fileURLToPath(new URL('.', import.meta.url)), '..', 'dashboard', 'public'),
