@@ -68,7 +68,10 @@ export interface Config {
     maxYearsRequired?: number;
     /** The job types kept (`full-time`, `contract`, `internship`, `cofounder`...). */
     jobTypes: string[];
-    /** A remote job is kept when one of its accepted places names one of these (or it names none). */
+    /**
+     * When set, a remote job is kept only if one of its accepted places names one of these (or it names none). Empty, the
+     * default, keeps every remote job wherever it hires (the owner's decision, 2026-11-07).
+     */
     remotePlaces: string[];
     excludeTitleKeywords: string[];
     requireTitleKeywords: string[];
@@ -308,8 +311,8 @@ function wellfoundSettings(e: ParsedEnv): Config['wellfound'] {
     jobAgeDays: e.WELLFOUND_JOB_AGE_DAYS ?? e.NAUKRI_JOB_AGE_DAYS,
     maxYearsRequired: e.WELLFOUND_MAX_YEARS_REQUIRED,
     jobTypes: e.WELLFOUND_JOB_TYPES.length > 0 ? e.WELLFOUND_JOB_TYPES : DEFAULT_WELLFOUND_JOB_TYPES,
-    // India, and the places searched, unless the owner names their own.
-    remotePlaces: e.WELLFOUND_REMOTE_PLACES.length > 0 ? e.WELLFOUND_REMOTE_PLACES : ['India', ...places.filter((place) => place.toLowerCase() !== 'india')],
+    // Remote jobs are applied to wherever they hire, unless the owner names the places (the owner's decision, 2026-11-07).
+    remotePlaces: e.WELLFOUND_REMOTE_PLACES,
     excludeTitleKeywords: orNaukri(e.WELLFOUND_EXCLUDE_TITLE_KEYWORDS, e.NAUKRI_EXCLUDE_TITLE_KEYWORDS),
     requireTitleKeywords: orNaukri(e.WELLFOUND_REQUIRE_TITLE_KEYWORDS, e.NAUKRI_REQUIRE_TITLE_KEYWORDS),
     excludeCompanies: orNaukri(e.WELLFOUND_EXCLUDE_COMPANIES, e.NAUKRI_EXCLUDE_COMPANIES),

@@ -79,8 +79,9 @@ Live runs from a worktree pass the main data folder (`DATA_DIR`); every test app
     years, else the profile's);
   - a job type outside `WELLFOUND_JOB_TYPES` (default `full-time,contract`; Wellfound writes `full-time` on role pages and
     `full_time` on job pages, so both forms match; internships and co-founder posts are left out by default);
-  - a remote job whose accepted places (`acceptedRemoteLocationNames`) name neither India nor one of the owner's places, when
-    the list is not empty (`WELLFOUND_REMOTE_PLACES`, default `India` plus the owner's places).
+  - only when the owner names places in `WELLFOUND_REMOTE_PLACES`: a remote job whose accepted places
+    (`acceptedRemoteLocationNames`) name none of them, when that list is not empty. Left empty, the default, remote jobs are
+    kept wherever they hire, in India or not (the owner's decision, 2026-11-07).
   Each left-out job is counted by reason in the run's log, not recorded: like a title the filters exclude, it was never taken up.
 - **Applied already:** the job's own data does not say (facts section 3). At the start of a run the tool reads Wellfound's
   applications page once (`JobApplication` entries and their `jobListing`), and a job listed there is left out at the search,
@@ -176,8 +177,10 @@ command itself ends at once.
 5. `apply:all` opens one window per site on Windows and ends at once.
 6. The job sites' own links are left out; only the descriptions of jobs the tool opens are read; no backfill from old records.
 7. A box (Turnstile or reCAPTCHA) in Wellfound's panel leaves the job unsent, as on Indeed; nothing is ever ticked.
-8. The search leaves out jobs older than the job age, needing more years than the owner has, of other job types than full-time
-   and contract, and remote jobs closed to India and the owner's places (section 6), each with a `WELLFOUND_*` setting.
+8. The search leaves out jobs older than the job age, needing more years than the owner has, and of other job types than
+   full-time and contract (section 6), each with a `WELLFOUND_*` setting. Remote jobs are kept wherever they hire: the owner
+   decided on 2026-11-07 that remote jobs are applied to outside India too, replacing the first call (remote jobs closed to
+   India and the owner's places left out). `WELLFOUND_REMOTE_PLACES` narrows them only when set.
 9. Only open questions get a written note; short-fact boxes (links, salary, notice, numbers) go through the rules and the
    answer pipeline; the owner's own links from the resume may be given when asked for.
 10. A job whose panel asks for Wellfound's AI assessment fails as `unknown_step` with a copy, until its markup is known.

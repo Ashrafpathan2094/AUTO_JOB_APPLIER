@@ -119,7 +119,8 @@ const jobTypeKey = (value: string): string => value.toLowerCase().replace(/_/g, 
 
 /**
  * Why a job is left out before its page is opened, or undefined to keep it (spec section 6): posted longer ago than the job
- * age, asking more years than the owner has, of a job type not kept, or remote but closed to the owner's places.
+ * age, asking more years than the owner has, of a job type not kept, or, only when WELLFOUND_REMOTE_PLACES names places,
+ * remote but closed to them. With no places named (the default), every remote job is kept wherever it hires.
  */
 export function leaveOutReason(listing: WellfoundListing, rules: LeaveOutRules, now: Date): LeaveOut | undefined {
   if (rules.jobAgeDays !== undefined && listing.liveStartAt !== undefined && now.getTime() - listing.liveStartAt * 1000 > rules.jobAgeDays * DAY_MS) {
@@ -129,7 +130,7 @@ export function leaveOutReason(listing: WellfoundListing, rules: LeaveOutRules, 
     return 'too_senior';
   }
   if (listing.jobType !== undefined && !rules.jobTypes.map(jobTypeKey).includes(jobTypeKey(listing.jobType))) return 'job_type';
-  if (listing.remote && listing.acceptedRemoteLocationNames.length > 0) {
+  if (listing.remote && rules.remotePlaces.length > 0 && listing.acceptedRemoteLocationNames.length > 0) {
     const places = rules.remotePlaces.map((place) => place.toLowerCase());
     const open = listing.acceptedRemoteLocationNames.some((name) => places.some((place) => name.toLowerCase().includes(place)));
     if (!open) return 'remote_place';
