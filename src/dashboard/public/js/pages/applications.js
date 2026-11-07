@@ -608,7 +608,8 @@ export function mount(root, ctx) {
   async function emptyMessage() {
     emptySerial += 1;
     const mine = emptySerial;
-    const known = ctx.shell.sync.summary()?.applications;
+    const summary = ctx.shell.sync.summary();
+    const known = summary && summary.site === state.get('site') ? summary.applications : undefined;
     const everything = known ?? (await api.get('/api/applications', { pageSize: 1, ...siteParams() }).then((result) => result.total).catch(() => 1));
     if (mine !== emptySerial) return null;
     if (everything === 0) return noApplicationsYet();

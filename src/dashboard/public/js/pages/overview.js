@@ -259,7 +259,7 @@ export function mount(root, ctx) {
   async function totalEver(overview, signal) {
     if (Object.keys(rangeParams()).length === 0) return overview.kpis.applications.value;
     const summary = ctx.shell.sync.summary();
-    if (summary) return summary.applications;
+    if (summary && summary.site === state.get('site')) return summary.applications;
     return (await api.get('/api/overview', siteParams(), { signal })).kpis.applications.value;
   }
 
