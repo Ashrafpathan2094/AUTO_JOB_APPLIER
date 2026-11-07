@@ -96,7 +96,7 @@ export async function pressSend(page: Page): Promise<boolean> {
 export type SendOutcome = { outcome: 'sent' } | { outcome: 'refused'; refusal: string } | { outcome: 'timeout' };
 
 /**
- * After Send, only reads (spec section 6): the panel gone with a confirmation on the page, or the job's own control reading
+ * After Send, only reads (spec section 6): the panel gone with the job's Undo showing, a confirmation on the page, or the job's own control reading
  * Applied, is `sent`; an alert in the panel that was not there before Send is `refused`; anything else when `ms` runs out,
  * the page closed included, is `timeout`.
  */
@@ -106,6 +106,8 @@ export async function awaitSendOutcome(page: Page, ms: number, alertsBefore: rea
     if (page.isClosed()) return { outcome: 'timeout' };
     const open = (await page.locator(SELECTORS.dialog).filter({ visible: true }).count().catch(() => 0)) > 0;
     if (!open) {
+      // Wellfound's own word: the job's Apply has become a five-minute Undo (seen 2026-11-07). Read, never pressed.
+      if ((await page.locator(SELECTORS.undoButton).filter({ visible: true }).count().catch(() => 0)) > 0) return { outcome: 'sent' };
       const body = await page.locator('body').innerText({ timeout: 2000 }).catch(() => '');
       if (TEXT.sent.test(body)) return { outcome: 'sent' };
       if ((await mainApplyControl(page))?.kind === 'applied') return { outcome: 'sent' };

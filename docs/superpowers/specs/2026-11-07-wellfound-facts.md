@@ -66,7 +66,24 @@ of the pages are in `data/wellfound/study/` (recon-* and phase0-*). No check (Cl
   `userInterestedAt`, `createdAt`, `startup`, `jobListing`, `archived`, `status`) with their `JobListing` (`id`, `title`,
   `aiAssessmentRequired`, `currentUserCompletedRequiredAiAssessment`). Status words seen: "Applied", "Archived". Five applications.
 
-## 6. Not seen yet
+## 6. The panel as the tool met it, and what follows Send (2026-11-07)
 
-A job whose apply leaves Wellfound; a panel with more than one question, a choice question, or a file; a required question; the
-page after Send application; an applied job's page; a limit on applications; a check of any kind.
+- The panel is a `div[data-test="JobApplication-Modal"]` inside a `role="dialog" aria-modal="true"` container (a ReactModal);
+  the page holds other `role="dialog"` elements, a hidden help widget's ("Help Scout Beacon") among them. Its headings: an h6
+  "Apply to", the company as an h3 link, the job's title as an h4, an h6 "Your Application". The panel shows at once and draws
+  its content a moment later. The question box sits inside its `label`, whose `for` names no element (`form-input--undefined`).
+- The left navigation (`nav[data-test="CandidateLeftNav"]`) has an "Applied" link (`a[data-test="ItemApplied"]`) to the
+  applications page; the job's own Apply buttons are inside `div[data-test="JobDetail"]`. A job page opened by its id alone
+  (`/jobs/<id>`, no slug) showed no job.
+- Send application, on the first live application (run 20261107-122837, 12:29 IST): the panel closed and the job's buttons
+  became a disabled "Save" and an "Undo" button with the time left beside it, "4:30" when read (`button[data-test="JobApplicationUndoButton"]`, counting down from five minutes),
+  with no other message on the page. Wellfound holds the application for those five minutes before it sends it (the job data's
+  `currentUserHeldApplication`); the applications page did not list it during that window. The tool reads the Undo button as
+  sent and never presses it.
+- Five dry runs read one optional "What interests you about working for this company?" box per panel; no choice question, no
+  file, and no check showed.
+
+## 7. Not seen yet
+
+A job whose apply leaves Wellfound; a panel with more than one question, a choice question, or a file; a required question; an
+applied job's own page; a limit on applications; a check of any kind; where Wellfound asks for its AI assessment.

@@ -33,6 +33,12 @@ export const SELECTORS = {
   panelHeadings: 'h1, h2, h3, h4, h5, h6',
   /** Send application (seen 2026-11-07: enabled with the note box empty). */
   sendButton: 'button[data-test="JobApplicationModal--SubmitButton"]',
+  /**
+   * What follows Send (seen 2026-11-07 on the first live application): the panel closes and the job's Apply buttons become
+   * "Undo" with the time left, a five-minute window before Wellfound sends the application; the applications page lists it only after.
+   * The tool reads this as sent and never presses it.
+   */
+  undoButton: '[data-test="JobApplicationUndoButton"]',
   /** The rendered description (seen 2026-11-07: a div whose class starts styles_description). */
   description: '[class^="styles_description"], [class*=" styles_description"]',
   /** Cloudflare's Turnstile box (hypothesis: Wellfound's settings carry a Turnstile key; none was seen). */

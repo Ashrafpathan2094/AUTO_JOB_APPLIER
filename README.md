@@ -197,7 +197,7 @@ What the tool does in the panel:
 | A choice or a short text field | Answered the same way. An optional one with no answer is left empty. |
 | A required file | The job is skipped as "Needs a document". The tool uploads nothing. |
 | An "I'm not a robot" box or another check | The job is left unsent and a later run tries it again; a second check in the same run stops the run. The tool never ticks or solves a check. |
-| Send application | A dry run presses Cancel instead. A live run presses Send and then only watches: the panel closing with Wellfound's confirmation, or the job reading Applied, is an application; anything else in 30 seconds is an unknown outcome, counted toward the limits and never tried again. |
+| Send application | A dry run presses Cancel instead. A live run presses Send and then only watches. Wellfound closes the panel and turns the job's Apply into an Undo button with five minutes on it; it sends the application when the five minutes are up, and only then lists it on its applications page. The tool takes that Undo as the sign the application is in, and never presses it (press it yourself within the five minutes to take an application back). Anything else in 30 seconds is an unknown outcome, counted toward the limits and never tried again. |
 
 The tool waits a few seconds before Apply and before Send (`WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS`). Wellfound has no status sync yet: follow your applications on Wellfound's applications page.
 
