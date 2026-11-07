@@ -13,8 +13,9 @@ export class SessionLostError extends Error {
   /** The answers the walk had given when the session was lost, so a record made after it still holds them. */
   readonly qa: QaPair[];
 
-  constructor(kind: 'login' | 'check' = 'login', options: { submitAttempted?: boolean; qa?: QaPair[] } = {}) {
-    super(kind === 'check' ? 'indeed is showing a check' : 'indeed asked for a sign-in');
+  constructor(kind: 'login' | 'check' = 'login', options: { submitAttempted?: boolean; qa?: QaPair[]; site?: string } = {}) {
+    const site = options.site ?? 'indeed';
+    super(kind === 'check' ? `${site} is showing a check` : `${site} asked for a sign-in`);
     this.name = 'SessionLostError';
     this.kind = kind;
     this.submitAttempted = options.submitAttempted ?? false;
@@ -22,10 +23,10 @@ export class SessionLostError extends Error {
   }
 }
 
-/** Indeed showed a check for the second time in one run. The run stops so the owner can try later (spec section 7.1). */
+/** A site showed a check for the second time in one run. The run stops so the owner can try later (spec section 7.1). */
 export class RepeatedCheckError extends FatalPortalError {
-  constructor() {
-    super('Indeed showed a second check in this run. Wait a while and run again.');
+  constructor(site = 'Indeed') {
+    super(`${site} showed a second check in this run. Wait a while and run again.`);
     this.name = 'RepeatedCheckError';
   }
 }
