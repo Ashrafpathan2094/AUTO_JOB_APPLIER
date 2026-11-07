@@ -1088,6 +1088,7 @@ export interface Overview {
   attention: AttentionItem[];
   activity: ActivityItem[];
   lastSync: LastSync | null;
+  /** Naukri's run in progress (the field from before the sites), counted over every site's records whatever site is shown. */
   runInProgress: RunInProgress | null;
   /** Each site's run in progress, from its own run-in-progress file. `runInProgress` stays Naukri's. */
   runsInProgress: Array<RunInProgress & { site: PortalId }>;
@@ -1424,11 +1425,20 @@ export interface OverviewInput {
   range: Range;
   runs: readonly RunEvent[];
   providers: ProviderStateFile;
-  heartbeat: RunState | null;
   lastSync: LastSync | null;
-  /** Each site's run in progress and today's count against its cap, worked out over every site's records (see `runsInProgressOf`, `todayBySite`). */
+  /**
+   * Each site's run in progress and today's count against its cap, worked out over every site's records (see
+   * `runsInProgressOf`, `todayBySite`). The legacy `runInProgress` is Naukri's entry here, so it too is the same whatever site
+   * the dataset was narrowed to.
+   */
   runsInProgress: Array<RunInProgress & { site: PortalId }>;
   today: Array<{ site: PortalId; made: number; cap: number }>;
+}
+
+/** Naukri's run in progress, without its site: what `Overview.runInProgress` has always held. */
+function naukriRunOf(runs: ReadonlyArray<RunInProgress & { site: PortalId }>): RunInProgress | null {
+  const run = runs.find((candidate) => candidate.site === 'naukri');
+  return run === undefined ? null : { runId: run.runId, startedAt: run.startedAt, lastHeartbeat: run.lastHeartbeat, applied: run.applied };
 }
 
 export function buildOverview(dataset: Dataset, input: OverviewInput): Overview {
@@ -1518,7 +1528,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     attention,
     activity: activityItems(dataset, input.runs),
     lastSync: input.lastSync,
-    runInProgress: runInProgressOf(input.runs, input.heartbeat, dataset.records, dataset.now),
+    runInProgress: naukriRunOf(input.runsInProgress),
     runsInProgress: input.runsInProgress,
     today: input.today,
     skippedPending: skippedJobs(dataset).filter((job) => job.applied === null).length,
