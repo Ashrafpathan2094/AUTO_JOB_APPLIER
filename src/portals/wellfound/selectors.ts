@@ -61,9 +61,20 @@ export const TEXT = {
   checkTitle: /just a moment|verify you are|attention required|captcha|access denied/i,
   /** A check in the address path. */
   checkPath: /challenge|captcha/i,
-  /** The page after Send (hypothesis until the first live application). */
+  /**
+   * A confirmation in a status message after Send (hypothesis: the first live application showed only the Undo button). Read
+   * only in live regions, never in the page's text, where a job description can say "applied to".
+   */
   sent: /application (was |has been )?sent|you('ve| have) applied|applied to/i,
+  /**
+   * An alert in the panel that says the application was not taken (hypothesis: none was seen). Only such an alert, with Send
+   * still in the panel, is a refusal; any other alert after Send ("Sending...") is watched past.
+   */
+  refusal: /could ?n['o]?t|unable|failed|error|try again|went wrong|required|too (long|short)|limit|no longer|not accepting/i,
 } as const;
+
+/** Live regions, where a status message or a toast shows. */
+export const LIVE_REGIONS = '[role="status"], [role="alert"], [aria-live="polite"], [aria-live="assertive"]';
 
 export const BEHAVIOUR = {
   /** How long a page gets to settle after a load before it is read. */

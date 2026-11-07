@@ -146,8 +146,11 @@ async function readRawStep(page: Page, root = ''): Promise<RawStep> {
 
         type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
         const SKIPPED_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
-        // With a root (Wellfound's apply dialog), only what is inside it is read; selectors stay unique in the whole page.
-        const scope: ParentNode = (arg.root === '' ? null : document.querySelector(arg.root)) ?? document;
+        // With a root (Wellfound's apply dialog), only what is inside it is read; selectors stay unique in the whole page. A root
+        // that is not there (a panel that has just closed) gives an empty step, never the page around it.
+        const rootElement = arg.root === '' ? null : document.querySelector(arg.root);
+        if (arg.root !== '' && rootElement === null) return { headings: [], fields: [], buttons: [], alerts: [] };
+        const scope: ParentNode = rootElement ?? document;
         const controls = Array.from(scope.querySelectorAll<Control>('input, select, textarea')).filter((el) => {
           const type = (el.getAttribute('type') ?? '').toLowerCase();
           if (SKIPPED_TYPES.includes(type)) return false;
