@@ -121,6 +121,19 @@ export interface Config {
   /** The filled resume text the AI reads (RESUME_PATH); the profile is read instead when it is missing or unfilled. */
   resumePath: string;
   dashboardPort: number;
+  /** Emailing the addresses found in job descriptions from the Emails page (docs/superpowers/specs/2026-11-08-jd-emails-design.md). */
+  email: {
+    /** The Gmail address the emails are sent from (GMAIL_ADDRESS). */
+    address?: string;
+    /** Its app password (GMAIL_APP_PASSWORD): never printed, logged, or shown on the dashboard. */
+    appPassword?: string;
+    /** The folder holding the one resume PDF attached to every email (EMAIL_RESUME_DIR). */
+    resumeDir: string;
+    /** Emails a day at most, by India's day (EMAIL_MAX_PER_DAY), and the random pause between two (EMAIL_MIN_DELAY_MS, _MAX_MS). */
+    maxPerDay: number;
+    minDelayMs: number;
+    maxDelayMs: number;
+  };
 }
 
 export class ConfigError extends Error {
@@ -252,6 +265,12 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     PROFILE_PATH: stringOr('./profile/profile.yaml'),
     RESUME_PATH: stringOr('./profile/resume.txt'),
     DASHBOARD_PORT: intOr(3000),
+    GMAIL_ADDRESS: optionalString(),
+    GMAIL_APP_PASSWORD: optionalString(),
+    EMAIL_RESUME_DIR: stringOr('./profile/resume-pdf'),
+    EMAIL_MAX_PER_DAY: intOr(20),
+    EMAIL_MIN_DELAY_MS: intOr(60000),
+    EMAIL_MAX_DELAY_MS: intOr(120000),
   });
 }
 
@@ -349,6 +368,8 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       problems.push('INDEED_KEYWORDS: must list at least one keyword (Indeed no longer takes NAUKRI_KEYWORDS)');
     }
     if (parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
+    if (parsed.data.EMAIL_MIN_DELAY_MS > parsed.data.EMAIL_MAX_DELAY_MS) problems.push('EMAIL_MIN_DELAY_MS must not exceed EMAIL_MAX_DELAY_MS');
+    if (parsed.data.GMAIL_ADDRESS !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parsed.data.GMAIL_ADDRESS)) problems.push('GMAIL_ADDRESS: must be an email address');
     if (parsed.data.WELLFOUND_MIN_DELAY_MS > parsed.data.WELLFOUND_MAX_DELAY_MS) {
       problems.push('WELLFOUND_MIN_DELAY_MS must not exceed WELLFOUND_MAX_DELAY_MS');
     }
@@ -433,6 +454,14 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     profilePath: e.PROFILE_PATH,
     resumePath: e.RESUME_PATH,
     dashboardPort: e.DASHBOARD_PORT,
+    email: {
+      address: e.GMAIL_ADDRESS,
+      appPassword: e.GMAIL_APP_PASSWORD,
+      resumeDir: e.EMAIL_RESUME_DIR,
+      maxPerDay: e.EMAIL_MAX_PER_DAY,
+      minDelayMs: e.EMAIL_MIN_DELAY_MS,
+      maxDelayMs: e.EMAIL_MAX_DELAY_MS,
+    },
   };
 }
 

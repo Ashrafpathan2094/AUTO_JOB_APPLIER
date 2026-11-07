@@ -21,6 +21,7 @@ import { StatusStore, statusFileName } from '../storage/naukri-status-store';
 import { PerformanceStore } from '../storage/performance-store';
 import { QaStore } from '../storage/qa-store';
 import { JdContactsStore } from '../storage/jd-contacts-store';
+import { createOutreachService, reloadDashboardConfig } from '../email/dashboard-outreach';
 import { RunStore } from '../storage/run-store';
 
 /** The dashboard only reads the data folder, so it starts with no AI settings and no search keywords. */
@@ -146,13 +147,15 @@ function readVersion(): string {
 // the sync write (see naukriSyncStores, which is not imported here: it would load the browser library).
 export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.ProcessEnv = process.env): DashboardDeps {
   const dataDir = config.run.dataDir;
+  const applications = new ApplicationStore(join(dataDir, 'applications.jsonl'), log);
+  const jdContacts = new JdContactsStore(join(dataDir, 'jd-contacts.jsonl'), log);
   return {
-    applications: new ApplicationStore(join(dataDir, 'applications.jsonl'), log),
+    applications,
     qaStore: new QaStore(join(dataDir, 'qa-log.jsonl'), log),
     statuses: siteStatusReader(dataDir, log),
     performance: new PerformanceStore(join(dataDir, 'naukri-performance.jsonl'), log),
     runs: new RunStore(join(dataDir, 'runs.jsonl'), log),
-    jdContacts: new JdContactsStore(join(dataDir, 'jd-contacts.jsonl'), log),
+    jdContacts,
     annotations: new AnnotationStore(join(dataDir, 'annotations.jsonl'), log),
     providerState: new ProviderStateStore(join(dataDir, 'ai-state.json')),
     publicDir: join(fileURLToPath(new URL('.', import.meta.url)), '..', 'dashboard', 'public'),
@@ -160,6 +163,9 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     settings: dashboardSettings(config, env),
     profile: profileTermsReader(config.profilePath, config.resumePath, log),
     sync: syncRunners(config, log),
+    // Writing and sending emails to the addresses on the Emails page: the AI is set up only when Write emails is pressed, and
+    // Gmail's settings are read again each time, so lines added to .env since the start are seen.
+    outreach: createOutreachService({ config, reloadConfig: reloadDashboardConfig, applications, jdContacts, log }),
     version: readVersion(),
     logger: log,
   };
@@ -188,7 +194,10 @@ export function listenOnLoopback(server: Server, port: number): Promise<number> 
 export async function run(_context: CommandContext): Promise<void> {
   const config = loadConfig(DASHBOARD_CONFIG_OPTIONS);
   const log = createLogger(config.run.logLevel);
-  const server = createDashboardServer(buildDashboardDeps(config, log));
+  const deps = buildDashboardDeps(config, log);
+  // An email that was being sent when the dashboard last stopped may have gone out: it reads as unknown, never sent again.
+  await deps.outreach?.recover().catch((err) => log.warn(`emails: could not check the outbox (${String(err)})`));
+  const server = createDashboardServer(deps);
 
   const port = await listenOnLoopback(server, config.dashboardPort);
   console.log(`Dashboard: http://${DASHBOARD_HOST}:${port}/  (Ctrl+C to stop)`);

@@ -15,6 +15,7 @@ import type { ProfileTerms } from './aggregate';
 import { isAllowedRequest } from './request-guard';
 import { ROUTES } from './routes';
 import type { SyncRunner } from './sync-runner';
+import type { OutreachService } from '../email/dashboard-outreach';
 
 /**
  * The part of the configuration the dashboard shows. It holds no key, no login, and nothing from the profile, so no route can
@@ -76,6 +77,8 @@ export interface DashboardDeps {
   profile: () => ProfileTerms;
   /** Runs each site's sync in this process, one at a time per site. A site with no sync has no runner. */
   sync: Partial<Record<PortalId, Pick<SyncRunner, 'start' | 'status'>>>;
+  /** The Emails page's emailing (writing and sending emails to the addresses found); left out, its routes answer 404. */
+  outreach?: OutreachService;
   version: string;
   logger?: Logger;
   // Undefined means the machine's local zone.

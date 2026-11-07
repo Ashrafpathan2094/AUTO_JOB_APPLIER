@@ -108,6 +108,29 @@ const TOKENS = new RegExp(
 );
 
 /**
+ * A job description as plain text, for an email written about the job: the site's own text when it gave one, else its markup
+ * with scripts and styles dropped, block ends as line breaks, tags removed, and entities decoded; runs of spaces become one and
+ * runs of blank lines one blank line.
+ */
+export function descriptionText(input: { html?: string; text?: string }): string {
+  const raw =
+    input.text !== undefined && input.text.trim() !== ''
+      ? input.text
+      : decodeEntities(
+          (input.html ?? '')
+            .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
+            .replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, '\n')
+            .replace(/<[^>]*>/g, ' '),
+        );
+  return raw
+    .split('\n')
+    .map((line) => line.replace(/[ \t ]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
  * Every link and email address a job description holds, in the order it shows them (spec section 9): the description's own
  * links (`href`s and `mailto:`s) and the addresses written in its text, markdown links included. Only http and https links
  * are kept, as the addresses a browser makes of them (normalizeLink), without the job sites' own and the page's own files;
