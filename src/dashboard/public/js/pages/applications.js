@@ -543,11 +543,14 @@ export function mount(root, ctx) {
     return list;
   }
 
+  // Every token the bar shows goes, the site's too: the site and the range are shared with the other pages, and Clear all puts
+  // both back to what shows everything.
   function clearAll() {
     window.clearTimeout(searchTimer);
     state.patch('applications', clearedFilters());
     state.set('search', '');
     state.set('range', { preset: 'all', from: null, to: null });
+    state.set('site', 'all');
     state.set('page', 1);
   }
 
