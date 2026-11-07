@@ -56,9 +56,11 @@ export class CacheAnswerer implements Answerer {
     return previous;
   }
 
-  async answer(question: Question, _context: AnswerContext): Promise<AnswerResult | undefined> {
+  async answer(question: Question, context: AnswerContext): Promise<AnswerResult | undefined> {
     const previous = this.latestByKey.get(question.key) ?? this.otherTypeMatch(question);
     if (!previous) return undefined;
+    // The site has just refused this very answer: the next tier is asked instead.
+    if (context.rejected && answerFingerprint(question, context.rejected) === answerFingerprint(previous.question, previous.answer)) return undefined;
     const { source, confidence } = previous.answer;
     const eligible = source === 'rule' || source === 'human' || (source === 'ai' && (confidence ?? 0) >= this.minConfidence);
     if (!eligible) return undefined;

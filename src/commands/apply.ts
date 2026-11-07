@@ -38,7 +38,7 @@ import { syncSummaryLines } from './sync';
 export function buildAnswerer(service: QuestionAnswerer, cache: Pick<CacheAnswerer, 'remember'>, log: Logger): QuestionAnswerer {
   return async (question, context) => {
     if (CHOICE_TYPES.has(question.type) && (question.options?.length ?? 0) === 0) {
-      log.warn(`naukri: no options were read for a ${question.type} question, so it cannot be answered: ${question.text}`);
+      log.warn(`no options were read for a ${question.type} question, so it cannot be answered: ${question.text}`);
       return { kind: 'unanswered' };
     }
     const result = await service(question, context);
@@ -101,12 +101,13 @@ export async function run(context: CommandContext): Promise<number | void> {
   }
   warnIfHeadless(config.run.headless, log);
   const prompt = createTerminalPrompt();
-  // Built before anything is loaded, so a site that is not built yet is refused here. runApply closes the portal, and with it
-  // the browser, on every way out of the run.
-  const portal = createPortal(context.portal, { config, log, waitForEnter: (message) => waitForEnter(message, prompt) });
   const profile = loadProfile(config.profilePath);
-  // The owner's filled resume text, when there is one: the AI reads it instead of the profile.
+  // The owner's filled resume text, when there is one: the AI reads it instead of the profile, and Indeed's contact and
+  // experience steps take the current title from it.
   const resume = loadResumeText(config.resumePath, log);
+  // Built before the stores and the AI are set up, so a site that is not built yet is refused here. runApply closes the
+  // portal, and with it the browser, on every way out of the run.
+  const portal = createPortal(context.portal, { config, log, profile, resume, waitForEnter: (message) => waitForEnter(message, prompt) });
   if (config.ai.providers.length > 0) {
     log.info(
       resume
@@ -162,11 +163,13 @@ export async function run(context: CommandContext): Promise<number | void> {
     // interrupt means the person asked to stop, so neither syncs. A failure is a warning and never changes the outcome.
     afterRun: async (finishing) => {
       if (!config.run.syncAfterRun || site.dryRun || interrupted || !finishing.syncStatuses) return;
-      log.info('syncing what Naukri says about your applications (SYNC_AFTER_RUN=false turns this off)');
+      const siteName = siteInfo(context.portal).name;
+      log.info(`syncing what ${siteName} says about your applications (SYNC_AFTER_RUN=false turns this off)`);
       try {
-        for (const line of syncSummaryLines(await finishing.syncStatuses())) log.info(line);
+        for (const line of syncSummaryLines(await finishing.syncStatuses(), context.portal)) log.info(line);
       } catch (err) {
-        log.warn(`naukri: the status sync failed (${describeFailure(err)}), npm run sync tries it again`);
+        const again = context.portal === 'naukri' ? 'npm run sync' : `npm run sync:${context.portal}`;
+        log.warn(`${context.portal}: the status sync failed (${describeFailure(err)}), ${again} tries it again`);
       }
     },
   });

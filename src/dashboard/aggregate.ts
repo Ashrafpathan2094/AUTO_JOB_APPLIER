@@ -9,12 +9,12 @@ import {
   type ApplicationStatus,
   type MergedAnnotation,
   type NaukriStatusEntry,
-  type NaukriStatusSnapshot,
   type PerformanceSnapshot,
   type PortalId,
   type QaRecord,
   type RunEvent,
   type RunFilters,
+  type StatusSnapshot,
 } from '../core/types';
 import { hasRecruiterAction, naukriTimeMs, newestStatus } from '../portals/naukri/history-parse';
 import { indiaDay, isSiteId, SITES } from '../portals/sites';
@@ -129,18 +129,24 @@ const RANK: Record<Reached, number> = { none: 0, applied: 1, viewed: 2, shortlis
 /** The funnel, from the first step to the last. */
 export const FUNNEL_STAGES = ['applied', 'viewed', 'shortlisted', 'interview', 'offer'] as const;
 
-const REJECTED = /reject|not shortlisted|declined/i;
+// Naukri's words and Indeed's (Application viewed, Not selected by employer, Interviewing, Offer received, Hired).
+const REJECTED = /reject|not shortlisted|not selected|declined/i;
 const CLOSED = /\bclosed\b/i;
+const OFFER = /\boffer\b|\bhired\b/i;
 const INTERVIEW = /interview/i;
 const SHORTLISTED = /shortlist|contact/i;
 const VIEWED = /viewed/i;
 
-type StatusClass = 'rejected' | 'closed' | 'interview' | 'shortlisted' | 'viewed' | 'other';
+type StatusClass = 'rejected' | 'closed' | 'offer' | 'interview' | 'shortlisted' | 'viewed' | 'other';
 
-/** What a Naukri status text means. A rejection is tested first, so "Not shortlisted" is not read as a shortlist. */
+/**
+ * What a site's status text means. A rejection is tested first, so "Not shortlisted" or "Not selected" is not read as a step
+ * forward, and an offer before an interview, so "Offer received after interview" is an offer.
+ */
 export function classifyStatus(value: string): StatusClass {
   if (REJECTED.test(value)) return 'rejected';
   if (CLOSED.test(value)) return 'closed';
+  if (OFFER.test(value)) return 'offer';
   if (INTERVIEW.test(value)) return 'interview';
   if (SHORTLISTED.test(value)) return 'shortlisted';
   if (VIEWED.test(value)) return 'viewed';
@@ -160,9 +166,10 @@ export interface StageResolution {
  * Works out the stage of an application.
  * - The stage the owner set wins.
  * - Otherwise a rejection among the newest status ends it (`rejected`).
- * - Otherwise it is the furthest status reached: viewed, then shortlisted or contacted, then interview; and `applied` when the
- *   application is known to have gone in (a tool application, a Naukri-only one, or an unknown outcome that Naukri lists).
- * - An unknown outcome with no Naukri status is `unknown`; an attempt that submitted nothing is `none`.
+ * - Otherwise it is the furthest status reached: viewed, then shortlisted or contacted, then interview, then an offer; and
+ *   `applied` when the application is known to have gone in (a tool application, one made outside the tool, or an unknown
+ *   outcome that the site lists).
+ * - An unknown outcome with no status from the site is `unknown`; an attempt that submitted nothing is `none`.
  * What was reached counts the owner's own interview and offer too, and a rejection or withdrawal does not undo it.
  */
 export function resolveStage(input: { kind: RowKind; statuses: NaukriStatusEntry[]; manual: AnnotationStage | null }): StageResolution {
@@ -173,6 +180,9 @@ export function resolveStage(input: { kind: RowKind; statuses: NaukriStatusEntry
     switch (classifyStatus(status.value)) {
       case 'closed':
         closed = true;
+        break;
+      case 'offer':
+        progress = Math.max(progress, RANK.offer);
         break;
       case 'interview':
         progress = Math.max(progress, RANK.interview);
@@ -206,12 +216,18 @@ export function resolveStage(input: { kind: RowKind; statuses: NaukriStatusEntry
 // ---------------------------------------------------------------------------------------------------------------------
 // Rows
 
-export interface RowNaukri {
+/** What the site says about an application, for any site with a sync: its newest status and every status it lists. */
+export interface RowStatus {
+  site: PortalId;
   /** The newest status, and when it happened. */
-  status: string | null;
-  statusAt: string | null;
-  /** Every status Naukri lists, oldest first. */
-  statuses: Array<{ id: number; value: string; at: string }>;
+  text: string | null;
+  at: string | null;
+  /** Every status the site lists, oldest first. */
+  history: Array<{ id: number; value: string; at: string }>;
+}
+
+/** Naukri's own extras about an application, beside its status: only Naukri reports these. */
+export interface RowNaukri {
   isOpen: boolean | null;
   /** Naukri's own match between the profile and the job, 0 to 100. */
   arsScore: number | null;
@@ -275,8 +291,11 @@ export interface Row {
   stage: Stage;
   reached: Reached;
   closed: boolean;
-  /** Naukri lists a status beyond Applied or Application Sent. */
+  /** The site lists a status beyond Applied or Application Sent. */
   recruiterAction: boolean;
+  /** What the site says about the application, once a sync has read it. Null when no sync has listed it. */
+  status: RowStatus | null;
+  /** Naukri's own extras (match, applicants, openness), for a Naukri row a sync has read; null otherwise. */
   naukri: RowNaukri | null;
   annotation: RowAnnotation | null;
   job: RowJob;
@@ -290,7 +309,7 @@ export interface JobEntry {
   /** The newest record, which stands for the job. */
   record?: ApplicationRecord;
   /** Every Naukri snapshot of the job, oldest first. */
-  snapshots: NaukriStatusSnapshot[];
+  snapshots: StatusSnapshot[];
   annotation?: MergedAnnotation;
 }
 
@@ -317,7 +336,7 @@ export interface Dataset {
 export interface DashboardData {
   records: ApplicationRecord[];
   qa: QaRecord[];
-  snapshots: NaukriStatusSnapshot[];
+  snapshots: StatusSnapshot[];
   annotations: ReadonlyMap<string, MergedAnnotation>;
 }
 
@@ -425,7 +444,7 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
   const dayKey = dayKeyOf(options.timeZone);
   interface Gathered {
     attempts: ApplicationRecord[];
-    snapshots: NaukriStatusSnapshot[];
+    snapshots: StatusSnapshot[];
   }
   const entries = new Map<string, Gathered>();
   const entryFor = (key: string): Gathered => {
@@ -497,15 +516,21 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
       reached,
       closed,
       recruiterAction: hasRecruiterAction(statuses),
-      naukri: snapshot
+      status: snapshot
         ? {
-            status: newest?.value ?? null,
-            statusAt: textOrNull(newest?.at),
-            statuses: sortedStatuses(statuses).map(({ id: statusId, value, at }) => ({
+            site: portal,
+            text: newest?.value ?? null,
+            at: textOrNull(newest?.at),
+            history: sortedStatuses(statuses).map(({ id: statusId, value, at }) => ({
               id: typeof statusId === 'number' ? statusId : 0,
               value,
               at,
             })),
+          }
+        : null,
+      naukri:
+        snapshot && portal === 'naukri'
+        ? {
             isOpen: booleanOrNull(snapshot.isOpen),
             arsScore: numberOrNull(snapshot.arsScore),
             totalApplicants: numberOrNull(snapshot.totalApplicants),
@@ -582,7 +607,7 @@ function matchesFilter(dataset: Dataset, row: Row, filter: RowFilter): boolean {
   if (filter.portals && !filter.portals.has(row.portal)) return false;
   if (!filter.kinds.has(row.kind)) return false;
   if (filter.stages && !filter.stages.has(row.stage)) return false;
-  if (filter.statuses && !filter.statuses.has((row.naukri?.status ?? '').trim().toLowerCase())) return false;
+  if (filter.statuses && !filter.statuses.has((row.status?.text ?? '').trim().toLowerCase())) return false;
   if (filter.companies && !filter.companies.has(row.company.trim().toLowerCase())) return false;
   if (filter.from !== undefined || filter.to !== undefined) {
     const day = dataset.dayKey(row.appliedAt);
@@ -625,11 +650,12 @@ export function narrowDataset(dataset: Dataset, portals: ReadonlySet<PortalId> |
 }
 
 /** The sites with their application counts for all time (the tracked rows), for the site switch. */
-export function siteCounts(dataset: Dataset): Array<{ id: PortalId; name: string; short: string; applications: number }> {
+export function siteCounts(dataset: Dataset): Array<{ id: PortalId; name: string; short: string; syncs: boolean; applications: number }> {
   return SITES.map((site) => ({
     id: site.id,
     name: site.name,
     short: site.short,
+    syncs: site.syncs,
     applications: dataset.rows.filter((row) => row.portal === site.id && TRACKED.has(row.kind)).length,
   }));
 }
@@ -656,7 +682,7 @@ function sortValue(row: Row, key: SortKey): number | string | null {
     case 'followUp':
       return row.annotation?.followUpAt ?? null;
     case 'statusAt': {
-      const time = timeOf(row.naukri?.statusAt ?? '');
+      const time = timeOf(row.status?.at ?? '');
       return Number.isNaN(time) ? null : time;
     }
   }
@@ -707,7 +733,7 @@ export function facetsOf(rows: readonly Row[]): Facets {
   for (const row of rows) stages.set(row.stage, (stages.get(row.stage) ?? 0) + 1);
   return {
     stages: STAGE_ORDER.filter((stage) => stages.has(stage)).map((stage) => ({ value: stage, count: stages.get(stage) ?? 0 })),
-    statuses: facetOf(rows.map((row) => row.naukri?.status ?? null)),
+    statuses: facetOf(rows.map((row) => row.status?.text ?? null)),
     companies: facetOf(rows.map((row) => row.company)),
   };
 }
@@ -776,7 +802,7 @@ export interface QaView {
 
 export interface TimelineItem {
   at: string;
-  kind: 'bot' | 'naukri';
+  kind: 'bot' | 'site';
   label: string;
   detail: string;
 }
@@ -837,6 +863,8 @@ function jobView(entry: JobEntry): JobView {
 const MATCHING_FIELDS = ['industry', 'experience', 'functionalArea', 'keySkills', 'earlyApplicant', 'location'] as const;
 
 function naukriView(entry: JobEntry): NaukriView | null {
+  // Naukri's own figures; another site's snapshots carry none of them.
+  if (entry.row.portal !== 'naukri') return null;
   const snapshot = entry.snapshots.at(-1);
   if (snapshot === undefined) return null;
   const matching = snapshot.matching;
@@ -849,7 +877,7 @@ function naukriView(entry: JobEntry): NaukriView | null {
     arsScore: numberOrNull(snapshot.arsScore),
     jobActivity: textOrNull(snapshot.jobActivity),
     logoUrl: httpsUrl(snapshot.logoUrl),
-    statuses: entry.row.naukri?.statuses ?? [],
+    statuses: entry.row.status?.history ?? [],
     totalApplicants: numberOrNull(snapshot.totalApplicants),
     matchScore: textOrNull(snapshot.matchScore),
     matching: matching
@@ -943,7 +971,7 @@ export function buildDetail(dataset: Dataset, id: string, runs: readonly RunEven
 
   const timeline: TimelineItem[] = [
     ...entry.attempts.map((attempt): TimelineItem => ({ at: attempt.finishedAt, kind: 'bot', label: botLabel(attempt), detail: botDetail(attempt) })),
-    ...(row.naukri?.statuses ?? []).map((status): TimelineItem => ({ at: status.at, kind: 'naukri', label: status.value, detail: '' })),
+    ...(row.status?.history ?? []).map((status): TimelineItem => ({ at: status.at, kind: 'site', label: status.value, detail: '' })),
   ];
   // Newest first. An entry whose date cannot be read goes last.
   const ordered = timeline
@@ -1013,7 +1041,7 @@ export interface AttentionItem {
 
 export interface ActivityItem {
   at: string;
-  kind: 'application' | 'naukri_status' | 'run';
+  kind: 'application' | 'site_status' | 'run';
   title: string;
   company: string | null;
   detail: string;
@@ -1134,7 +1162,7 @@ function periodKpi(counts: ReadonlyMap<string, number>, range: Range): Kpi {
 function recruiterActionDays(dataset: Dataset): Array<{ day: string; row: Row; value: string; at: string }> {
   const actions: Array<{ day: string; row: Row; value: string; at: string }> = [];
   for (const row of dataset.rows) {
-    for (const status of row.naukri?.statuses ?? []) {
+    for (const status of row.status?.history ?? []) {
       if (!hasRecruiterAction([status as NaukriStatusEntry]) || Number.isNaN(timeOf(status.at))) continue;
       actions.push({ day: dataset.dayKey(status.at), row, value: status.value, at: status.at });
     }
@@ -1151,7 +1179,7 @@ function firstRecruiterActionDays(dataset: Dataset): string[] {
   const days: string[] = [];
   for (const row of dataset.rows) {
     let first: string | undefined;
-    for (const status of row.naukri?.statuses ?? []) {
+    for (const status of row.status?.history ?? []) {
       if (!hasRecruiterAction([status as NaukriStatusEntry]) || Number.isNaN(timeOf(status.at))) continue;
       if (first === undefined || timeOf(status.at) < timeOf(first)) first = status.at;
     }
@@ -1163,14 +1191,40 @@ function firstRecruiterActionDays(dataset: Dataset): string[] {
 const SYNC_OVERDUE_HOURS = 24;
 const HOUR_MS = 3_600_000;
 
+/**
+ * When each site last synced. Naukri's sync writes a performance line every time; a status line is written only when
+ * something changed, so a site without performance figures also names its last sync in a file of its own (`extra`, such as
+ * Indeed's `indeed-last-sync.json`). The newest time of each wins; a site that never synced is left out.
+ */
+export function lastSyncBySite(
+  snapshots: readonly StatusSnapshot[],
+  performance: readonly PerformanceSnapshot[],
+  extra: Partial<Record<PortalId, string>> = {},
+): Partial<Record<PortalId, string>> {
+  const newest = new Map<PortalId, { at: string; time: number }>();
+  const note = (site: PortalId, at: string): void => {
+    const time = timeOf(at);
+    if (Number.isNaN(time)) return;
+    const current = newest.get(site);
+    if (current === undefined || time > current.time) newest.set(site, { at, time });
+  };
+  for (const snapshot of snapshots) note(snapshot.portal, snapshot.syncedAt);
+  for (const line of performance) note('naukri', line.syncedAt);
+  for (const [site, at] of Object.entries(extra) as Array<[PortalId, string | undefined]>) if (at !== undefined) note(site, at);
+  return Object.fromEntries([...newest].map(([site, { at }]) => [site, at]));
+}
+
 /** The newest sync recorded: a performance snapshot is written on every sync, a status line only when something changed. */
 export function lastSyncOf(
-  snapshots: readonly NaukriStatusSnapshot[],
+  snapshots: readonly StatusSnapshot[],
   performance: readonly PerformanceSnapshot[],
+  extra: Partial<Record<PortalId, string>> = {},
 ): LastSync | null {
   let latest: string | undefined;
   let latestTime = Number.NEGATIVE_INFINITY;
-  for (const { syncedAt } of [...snapshots, ...performance]) {
+  // A site whose status lines are written only on a change names its last sync in a file of its own (`extra`).
+  const extraTimes = Object.values(extra).filter((at): at is string => typeof at === 'string').map((syncedAt) => ({ syncedAt }));
+  for (const { syncedAt } of [...snapshots, ...performance, ...extraTimes]) {
     const time = timeOf(syncedAt);
     if (!Number.isNaN(time) && time > latestTime) {
       latest = syncedAt;
@@ -1178,8 +1232,8 @@ export function lastSyncOf(
     }
   }
   if (latest === undefined) return null;
-  const newest = new Map<string, NaukriStatusSnapshot>();
-  for (const snapshot of snapshots) newest.set(snapshot.jobId, snapshot);
+  const newest = new Map<string, StatusSnapshot>();
+  for (const snapshot of snapshots) newest.set(jobKey(snapshot.portal, snapshot.jobId), snapshot);
   const listed = [...newest.values()];
   return { at: latest, applications: listed.length, recruiterActions: listed.filter((snapshot) => hasRecruiterAction(snapshot.statuses)).length };
 }
@@ -1242,7 +1296,11 @@ export function todayBySite(
   }));
 }
 
-const UNKNOWN_OUTCOME_DETAIL = 'Apply was clicked but no confirmation was seen. Check the application on Naukri.';
+/** A site's name for a line of text; an id no site backs is shown as it is. */
+const siteNameOf = (portal: string): string => SITES.find((site) => site.id === portal)?.name ?? portal;
+
+const unknownOutcomeDetail = (portal: string): string =>
+  `Apply was clicked but no confirmation was seen. Check the application on ${siteNameOf(portal)}.`;
 
 /** Cuts text to one short line for a list. */
 function shorten(text: string, limit = 160): string {
@@ -1261,7 +1319,7 @@ export function attentionItems(
   for (const entry of dataset.byId.values()) {
     const { row, record } = entry;
     // Naukri listing the application, or the owner setting a stage, settles what the tool could not.
-    const settled = (row.naukri?.statuses.length ?? 0) > 0 || row.annotation?.stage != null;
+    const settled = (row.status?.history.length ?? 0) > 0 || row.annotation?.stage != null;
     if (record !== undefined && row.kind !== 'site_only' && !settled && record.status !== 'applied') {
       const rejected = (dataset.qaByApplication.get(record.id) ?? []).find((answer) => answer.runId === record.runId && answer.rejected === true);
       if (record.reason === 'unanswered_question' || rejected !== undefined) {
@@ -1272,12 +1330,12 @@ export function attentionItems(
           title: row.title,
           company: row.company,
           detail: text
-            ? shorten(row.blockedBy ? `Stopped at: ${text}` : `Naukri did not accept the answer to: ${text}`)
+            ? shorten(row.blockedBy ? `Stopped at: ${text}` : `${siteNameOf(row.portal)} did not accept the answer to: ${text}`)
             : 'A question could not be answered.',
           at: record.finishedAt,
         });
       } else if (row.kind === 'unknown') {
-        unknown.push({ kind: 'unknown_outcome', applicationId: row.id, title: row.title, company: row.company, detail: UNKNOWN_OUTCOME_DETAIL, at: record.finishedAt });
+        unknown.push({ kind: 'unknown_outcome', applicationId: row.id, title: row.title, company: row.company, detail: unknownOutcomeDetail(row.portal), at: record.finishedAt });
       }
     }
     const due = row.annotation?.followUpAt;
@@ -1337,7 +1395,7 @@ export function activityItems(dataset: Dataset, runs: readonly RunEvent[]): Acti
     }
   }
   for (const action of recruiterActionDays(dataset)) {
-    items.push({ at: action.at, kind: 'naukri_status', title: action.row.title, company: action.row.company, detail: action.value, applicationId: action.row.id });
+    items.push({ at: action.at, kind: 'site_status', title: action.row.title, company: action.row.company, detail: action.value, applicationId: action.row.id });
   }
   for (const line of runs) {
     if (line.event !== 'finished') continue;
@@ -1672,10 +1730,10 @@ export function buildCompanies(dataset: Dataset, perCompanyLimit: number): Compa
     for (const row of group.rows) {
       stages.set(row.stage, (stages.get(row.stage) ?? 0) + 1);
       if (row.naukri?.arsScore != null) scores.push(row.naukri.arsScore);
-      const at = row.naukri?.statusAt;
+      const at = row.status?.at;
       const time = at == null ? Number.NaN : timeOf(at);
-      if (row.naukri?.status && !Number.isNaN(time) && (newest === undefined || time > newest.time)) {
-        newest = { value: row.naukri.status, at: at as string, time };
+      if (row.status?.text && !Number.isNaN(time) && (newest === undefined || time > newest.time)) {
+        newest = { value: row.status.text, at: at as string, time };
       }
     }
     // The limit counts each site on its own (the owner's decision): a company that is full on Naukri is still open on Indeed.

@@ -1,5 +1,5 @@
 // The companies page: one row for each company the owner has applied to, with how many applications, how many outcomes are unknown,
-// the newest Naukri status, the stages the applications are in, the average match, whether the per-company limit is reached,
+// the newest site status, the stages the applications are in, the average match, whether the per-company limit is reached,
 // and a trend. A company's name opens the applications page filtered to it. The date range limits which applications are counted.
 
 import { api, createLoader } from '../api.js';
@@ -55,8 +55,8 @@ export function companiesOf(rows, all) {
       stages.set(row.stage, (stages.get(row.stage) ?? 0) + 1);
       bySite[row.portal] = (bySite[row.portal] ?? 0) + 1;
       if (typeof row.naukri?.arsScore === 'number') scores.push(row.naukri.arsScore);
-      const time = parseTime(row.naukri?.statusAt);
-      if (row.naukri?.status && !Number.isNaN(time) && (newest === null || time > newest.time)) newest = { value: row.naukri.status, at: row.naukri.statusAt, time };
+      const time = parseTime(row.status?.at);
+      if (row.status?.text && !Number.isNaN(time) && (newest === null || time > newest.time)) newest = { value: row.status.text, at: row.status.at, time };
     }
     const server = known.get(key);
     list.push({
@@ -190,7 +190,7 @@ export function mount(root, ctx) {
     { key: 'applications', label: 'Applications', width: 100, sort: 'applications', render: applicationsCell },
     { key: 'bySite', label: 'By site', width: 150, optional: true, priority: 65, render: bySiteCell },
     { key: 'unknown', label: 'Unknown outcomes', width: 136, optional: true, priority: 60, sort: 'unknown', render: unknownCell },
-    { key: 'newest', label: 'Newest Naukri status', width: 188, optional: true, priority: 70, sort: 'newest', render: newestCell },
+    { key: 'newest', label: 'Newest site status', width: 188, optional: true, priority: 70, sort: 'newest', render: newestCell },
     { key: 'stages', label: 'Stages', width: 104, optional: true, priority: 40, render: stagesCell },
     { key: 'match', label: 'Average match', width: 112, optional: true, priority: 50, sort: 'match', render: matchCell },
     { key: 'cap', label: 'Cap', width: 100, optional: true, priority: 30, sort: 'cap', render: capCell },

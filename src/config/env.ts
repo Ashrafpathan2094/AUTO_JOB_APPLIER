@@ -50,6 +50,9 @@ export interface Config {
     maxApplicationsPerDay: number;
     minDelayMs: number;
     maxDelayMs: number;
+    /** The random pause before each button press in Indeed's form, Apply now included (INDEED_STEP_DELAY_MIN_MS, _MAX_MS). */
+    stepDelayMinMs: number;
+    stepDelayMaxMs: number;
   };
   run: {
     maxApplicationsPerRun: number;
@@ -169,6 +172,8 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     INDEED_MAX_APPLICATIONS_PER_DAY: intOr(25),
     INDEED_MIN_DELAY_MS: intOr(8000),
     INDEED_MAX_DELAY_MS: intOr(20000),
+    INDEED_STEP_DELAY_MIN_MS: intOr(3000),
+    INDEED_STEP_DELAY_MAX_MS: intOr(8000),
     MAX_APPLICATIONS_PER_RUN: intOr(20),
     MAX_APPLICATIONS_PER_COMPANY: intOr(2, 1),
     HEADLESS: boolOr(false),
@@ -265,6 +270,9 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       problems.push('INDEED_KEYWORDS: must list at least one keyword (NAUKRI_KEYWORDS is used when it is empty)');
     }
     if (parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
+    if (parsed.data.INDEED_STEP_DELAY_MIN_MS > parsed.data.INDEED_STEP_DELAY_MAX_MS) {
+      problems.push('INDEED_STEP_DELAY_MIN_MS must not exceed INDEED_STEP_DELAY_MAX_MS');
+    }
     if (parsed.data.INDEED_MIN_DELAY_MS > parsed.data.INDEED_MAX_DELAY_MS) {
       problems.push('INDEED_MIN_DELAY_MS must not exceed INDEED_MAX_DELAY_MS');
     }
@@ -310,6 +318,8 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       maxApplicationsPerDay: e.INDEED_MAX_APPLICATIONS_PER_DAY,
       minDelayMs: e.INDEED_MIN_DELAY_MS,
       maxDelayMs: e.INDEED_MAX_DELAY_MS,
+      stepDelayMinMs: e.INDEED_STEP_DELAY_MIN_MS,
+      stepDelayMaxMs: e.INDEED_STEP_DELAY_MAX_MS,
     },
     run: {
       maxApplicationsPerRun: e.MAX_APPLICATIONS_PER_RUN,

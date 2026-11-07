@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import type { PortalId } from '../core/types';
-import { SITES } from '../portals/sites';
+import { isSiteId, SITES } from '../portals/sites';
 import { annotationKey, mergeAnnotations } from '../storage/annotation-store';
 import {
   annotationView,
@@ -16,6 +16,7 @@ import {
   buildVisibility,
   facetsOf,
   filterRows,
+  lastSyncBySite,
   lastSyncOf,
   narrowDataset,
   resolveRange,
@@ -35,6 +36,7 @@ import {
   readAnnotations,
   readApplications,
   readDataFiles,
+  readLastSyncFile,
   readPerformance,
   readQa,
   readRuns,
@@ -59,6 +61,14 @@ const nowOf = (deps: DashboardDeps): Date => deps.now?.() ?? new Date();
 const readRunStates = (deps: DashboardDeps) =>
   Promise.all(SITES.map(async (site) => ({ site: site.id, heartbeat: await readRunState(deps.dataDir, site.id) })));
 
+/** When each site that keeps a file of its own (Indeed's `indeed-last-sync.json`) last synced: its status lines are written only on a change. */
+async function lastSyncFiles(deps: DashboardDeps): Promise<Partial<Record<PortalId, string>>> {
+  const read = await Promise.all(SITES.map(async (site) => [site.id, await readLastSyncFile(deps.dataDir, site.id)] as const));
+  const files: Partial<Record<PortalId, string>> = {};
+  for (const [site, at] of read) if (at !== null) files[site] = at;
+  return files;
+}
+
 /** Each site's daily cap, from the settings. */
 const dailyCaps = (deps: DashboardDeps) => deps.settings.sites.map((site) => ({ site: site.id, cap: site.maxApplicationsPerDay }));
 
@@ -77,7 +87,7 @@ async function loadDataset(deps: DashboardDeps): Promise<{ dataset: Dataset; dat
 /** The query's filter, with the companies and Naukri statuses it asks for read against the names the rows have. */
 function filterOf(query: ApplicationsQuery, dataset: Dataset): RowFilter {
   const companies = new Set(dataset.rows.map((row) => row.company.trim().toLowerCase()));
-  const statuses = new Set(dataset.rows.flatMap((row) => (row.naukri?.status ? [row.naukri.status.trim().toLowerCase()] : [])));
+  const statuses = new Set(dataset.rows.flatMap((row) => (row.status?.text ? [row.status.text.trim().toLowerCase()] : [])));
   return {
     ...query.filter,
     companies: resolveNames(query.companyValues, companies),
@@ -112,7 +122,7 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
       runs,
       providers,
       heartbeat: states.find((state) => state.site === 'naukri')?.heartbeat ?? null,
-      lastSync: lastSyncOf(data.snapshots, performance),
+      lastSync: lastSyncOf(data.snapshots, performance, await lastSyncFiles(deps)),
       // Over every site's records, whatever site is shown: the runs going and today's counts are facts about the tool.
       runsInProgress: runsInProgressOf(runs, states, dataset.records, now),
       today: todayBySite(dataset.records, dailyCaps(deps), now),
@@ -220,9 +230,11 @@ async function health({ deps, json }: RouteContext): Promise<void> {
   // Which sites have a run going now, from their run-in-progress files.
   const running: Partial<Record<PortalId, boolean>> = Object.fromEntries(SITES.map((site) => [site.id, false]));
   for (const run of runsInProgressOf(lines, states, [], nowOf(deps))) running[run.site] = true;
+  const extra = await lastSyncFiles(deps);
   json(200, {
     providers: buildProviders(state, providers),
-    lastSync: lastSyncOf(snapshots, performance),
+    lastSync: lastSyncOf(snapshots, performance, extra),
+    lastSyncBySite: lastSyncBySite(snapshots, performance, extra),
     files,
     // The names only: no key, no login, and nothing of the profile is ever in the settings.
     config: { ...settings, providers: providers.map(({ name }) => name) },
@@ -245,8 +257,8 @@ const CSV_HEADER = [
   'applied_at',
   'kind',
   'stage',
-  'naukri_status',
-  'naukri_status_at',
+  'status',
+  'status_at',
   'match',
   'questions',
   'answer_sources',
@@ -271,8 +283,8 @@ function csvRow(row: Row): CsvCell[] {
     row.appliedAt,
     row.kind,
     row.stage,
-    row.naukri?.status,
-    row.naukri?.statusAt,
+    row.status?.text,
+    row.status?.at,
     row.naukri?.arsScore,
     row.questionsAsked,
     sources.join('; '),
@@ -403,26 +415,46 @@ async function flagAnswer({ deps, req, json }: RouteContext): Promise<void> {
   });
 }
 
-/** Starts the Naukri sync in this process. Not while a run is going: both would use the one saved browser profile. */
+/** The site a sync request names, Naukri when it names none (the requests from before the sites), or an error to answer with. */
+function syncSiteOf(named: unknown, deps: DashboardDeps): { site: PortalId } | { error: string } {
+  if (named === undefined || named === null || named === '') return { site: 'naukri' };
+  if (typeof named !== 'string' || !isSiteId(named)) return { error: 'invalid site' };
+  if (deps.sync[named] === undefined) return { error: 'this site has no sync' };
+  return { site: named };
+}
+
+/**
+ * Starts one site's sync in this process. The body is empty (Naukri's, as before the sites) or `{ "site": "indeed" }`. Not
+ * while a run of that site is going: both would use its one saved browser profile. A run of another site does not matter.
+ */
 async function startSync({ deps, req, json }: RouteContext): Promise<void> {
   const body = await readWriteBody(req, { allowEmpty: true });
   if (!body.ok) return refuse(json, body.status, body.error);
-  const empty = body.value === undefined || (typeof body.value === 'object' && body.value !== null && !Array.isArray(body.value) && Object.keys(body.value).length === 0);
-  if (!empty) return refuse(json, 400, 'the body must be empty');
-  const [lines, heartbeat] = await Promise.all([readRuns(deps.runs, deps.logger), readRunState(deps.dataDir, 'naukri')]);
+  const value = body.value;
+  if (value !== undefined && (typeof value !== 'object' || value === null || Array.isArray(value))) return refuse(json, 400, 'the body must be an object');
+  if (value !== undefined && Object.keys(value).some((key) => key !== 'site')) return refuse(json, 400, 'the body may only name a site');
+  const chosen = syncSiteOf((value as { site?: unknown } | undefined)?.site, deps);
+  if ('error' in chosen) return refuse(json, 400, chosen.error);
+  const { site } = chosen;
+  const [lines, heartbeat] = await Promise.all([readRuns(deps.runs, deps.logger), readRunState(deps.dataDir, site)]);
   if (runInProgressOf(lines, heartbeat, [], nowOf(deps)) !== null) {
-    json(409, { running: true, runInProgress: true });
+    json(409, { running: true, runInProgress: true, site });
     return;
   }
-  if (!deps.sync.start()) {
-    json(409, { running: true });
+  if (!deps.sync[site]?.start()) {
+    json(409, { running: true, site });
     return;
   }
-  json(202, { started: true });
+  json(202, { started: true, site });
 }
 
-function syncStatus({ deps, json }: RouteContext): void {
-  json(200, deps.sync.status());
+/** How one site's sync is going (`?site=`, Naukri when left out). */
+function syncStatus({ deps, url, json }: RouteContext): void {
+  const chosen = syncSiteOf(url.searchParams.get('site') ?? undefined, deps);
+  if ('error' in chosen) return refuse(json, 400, chosen.error);
+  const runner = deps.sync[chosen.site];
+  if (runner === undefined) return refuse(json, 400, 'this site has no sync');
+  json(200, runner.status());
 }
 
 /**
@@ -435,7 +467,7 @@ function syncStatus({ deps, json }: RouteContext): void {
  * - `GET /api/overview?from&to`: days as YYYY-MM-DD; `to` is today and `from` the first day with data unless given.
  * - `GET /api/applications` and `GET /api/export.csv`: `search`, `kind` (application, unknown, site_only, failed, skipped;
  *   `naukri_only` still reads as site_only;
- *   several with commas; the real applications when left out), `stage`, `status` (Naukri's newest status text), `company`,
+ *   several with commas; the real applications when left out), `stage`, `status` (the site's newest status text), `company`,
  *   `run`, `source` (ai, rule, cache, human), `from`, `to`, `matchMin` (0 to 100), `questions` (yes or no), `starred` (yes or
  *   no), `followUp=due`, `sort` (appliedAt, title, company, location, stage, match, questions, followUp, statusAt), `dir`,
  *   `page`, `pageSize` (50, at most 200). A list filter takes a value more than once or several split by commas; a company or
@@ -445,8 +477,10 @@ function syncStatus({ deps, json }: RouteContext): void {
  *   (reason keys such as external_apply or company_cap, several with commas), `search`, `from`, `to` (the day of the skip),
  *   `sort` (skippedAt, title, company, postedAt), `dir`, `page`, `pageSize` (50, at most 200).
  * - `POST /api/applications/:id/annotation`, `POST /api/qa/flag`, `POST /api/sync`: they need the `X-Requested-With:
- *   job-auto-applier` header and a JSON body of at most 16 KB (see write-guard.ts). A sync is refused with 409 when one is
- *   running (`{ running: true }`) or when a run is in progress (`{ running: true, runInProgress: true }`).
+ *   job-auto-applier` header and a JSON body of at most 16 KB (see write-guard.ts). `POST /api/sync` takes `{}` (Naukri) or
+ *   `{ "site": "indeed" }`; an unknown site is 400. A site's sync is refused with 409 when that site's sync is running
+ *   (`{ running: true }`) or a run of that site is in progress (`{ running: true, runInProgress: true }`).
+ * - `GET /api/sync/status?site=<id>`: one site's sync (Naukri when left out).
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },

@@ -281,6 +281,11 @@ input[type="radio"] {
   gap: var(--space-2);
 }
 
+/* The Sync button opens a menu: its chevron points down */
+.sync__chevron {
+  transform: rotate(90deg);
+}
+
 .sync__caption {
   color: var(--text-2);
   font-size: var(--fs-xs);
@@ -467,6 +472,9 @@ input[type="radio"] {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+.site-block__actions {
+  margin-top: var(--space-3);
 }
 .panel__site {
   margin-bottom: var(--space-1);

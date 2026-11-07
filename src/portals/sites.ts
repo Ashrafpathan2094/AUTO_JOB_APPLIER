@@ -7,12 +7,14 @@ export interface SiteInfo {
   name: string;
   short: string;
   defaultDailyCap: number;
+  /** Whether the site has a status sync, which the dashboard's Sync menu offers. */
+  syncs: boolean;
 }
 
 /** The sites, in the order the commands, settings, and dashboard list them. Wellfound joins the list when it is built. */
 export const SITES: readonly SiteInfo[] = [
-  { id: 'naukri', name: 'Naukri', short: 'N', defaultDailyCap: 50 },
-  { id: 'indeed', name: 'Indeed', short: 'In', defaultDailyCap: 25 },
+  { id: 'naukri', name: 'Naukri', short: 'N', defaultDailyCap: 50, syncs: true },
+  { id: 'indeed', name: 'Indeed', short: 'In', defaultDailyCap: 25, syncs: true },
 ];
 
 /** True only for the ids in SITES, so a portal id the type allows but no site backs (wellfound) is not one. */

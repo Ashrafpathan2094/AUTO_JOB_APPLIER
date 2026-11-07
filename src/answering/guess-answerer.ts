@@ -33,6 +33,8 @@ export class GuessAnswerer implements Answerer {
   ) {}
 
   async answer(question: Question, _context: AnswerContext): Promise<AnswerResult | undefined> {
+    // An optional question is never guessed: left empty, it costs nothing, while a random answer could count against the person.
+    if (!question.required) return undefined;
     if (CHOICE_TYPES.has(question.type)) {
       const count = question.options?.length ?? 0;
       if (count === 0) return undefined;

@@ -6,8 +6,8 @@ import { api } from './api.js';
 import { emit, setKnownSites } from './state.js';
 
 const FALLBACK = [
-  { id: 'naukri', name: 'Naukri', short: 'N', applications: 0 },
-  { id: 'indeed', name: 'Indeed', short: 'In', applications: 0 },
+  { id: 'naukri', name: 'Naukri', short: 'N', syncs: true, applications: 0 },
+  { id: 'indeed', name: 'Indeed', short: 'In', syncs: true, applications: 0 },
 ];
 
 let list = FALLBACK;

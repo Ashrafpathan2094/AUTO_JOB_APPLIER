@@ -40,14 +40,17 @@ const STAGE_TONES = {
 export const stageLabel = (stage) => STAGE_LABELS[stage] ?? String(stage);
 export const stageTone = (stage) => STAGE_TONES[stage] ?? 'neutral';
 
-const REJECTED = /reject|not shortlisted|declined/i;
+const REJECTED = /reject|not shortlisted|not selected|declined/i;
 
-/** The tone of a Naukri status text, read the way the API reads it: a rejection first, then interview, shortlist, and viewed. */
+/**
+ * The tone of a site's status text, read the way the API reads it: a rejection first, then an offer or a hire, interview,
+ * shortlist, and viewed.
+ */
 export function statusTone(text) {
   if (typeof text !== 'string' || text === '') return 'neutral';
   if (REJECTED.test(text)) return 'danger';
   if (/\bclosed\b/i.test(text)) return 'neutral';
-  if (/interview|shortlist|contact/i.test(text)) return 'ok';
+  if (/\boffer\b|\bhired\b|interview|shortlist|contact/i.test(text)) return 'ok';
   if (/viewed/i.test(text)) return 'info';
   return 'neutral';
 }
@@ -96,7 +99,7 @@ export function sourceDots(sources) {
   return el('span', { class: 'dots', 'aria-hidden': 'true' }, dots.map((source) => sourceDot(source)));
 }
 
-/** A chip for a Naukri status text, toned by how far it says the application got. */
+/** A chip for a site's status text, toned by how far it says the application got. */
 export function statusChip(text) {
   return chip(text, { tone: statusTone(text), title: text });
 }

@@ -35,6 +35,8 @@ export interface ApplyOutcome {
   qa: QaPair[];
   screenshot?: string;
   stopRequested?: boolean;
+  /** Why the run stops, when `stopRequested` is set for a reason other than the person asking (a fatal error after a submit, say). */
+  stopReason?: string;
   /**
    * True when the Apply button was clicked for this job and the site did not refuse the application. After the click the job
    * may have been submitted whatever the outcome reads, so a failure that carries this flag counts toward the run's cap and

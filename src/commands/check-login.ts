@@ -1,6 +1,9 @@
 import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
 import { createLogger, type Logger } from '../core/logger';
+import type { PortalId } from '../core/types';
+import { indeedPaths } from '../portals/indeed/indeed-portal';
+import { checkSession, ensureLoggedIn as ensureIndeedLogin, type CheckCounter } from '../portals/indeed/session';
 import { naukriPaths } from '../portals/naukri/naukri-portal';
 import { ensureLoggedIn, launchNaukri, probeSession } from '../portals/naukri/session';
 import { siteInfo } from '../portals/sites';
@@ -12,29 +15,52 @@ export interface CheckLoginDeps {
   log: Logger;
   waitForEnter: (message: string) => Promise<void>;
   out: (line: string) => void;
-  /** Opens the browser. Defaults to launchNaukri; tests replace it. */
+  /** Which site's saved login to check. Defaults to Naukri. */
+  site?: PortalId;
+  /** Opens the browser. Defaults to launchNaukri (the one launcher every site uses); tests replace it. */
   launch?: typeof launchNaukri;
 }
 
-/** Opens the saved browser profile and checks the Naukri session, asking for a login when there is none. The browser is always closed. */
+const LOGGED_IN_LINE = 'Logged in. The session is saved in the browser profile for future runs.';
+
+/**
+ * Opens the site's saved browser profile and checks its session, asking for a login when there is none. The browser is
+ * always closed. Naukri's login can be scripted from NAUKRI_EMAIL and NAUKRI_PASSWORD; Indeed's is always the person's.
+ */
 export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
   const { config, log, out } = deps;
+  const site = deps.site ?? 'naukri';
+  if (site !== 'naukri' && site !== 'indeed') throw new Error(`${siteInfo(site).name} is not built yet.`);
+  const name = siteInfo(site).name;
   warnIfHeadless(config.run.headless, log);
   const launch = deps.launch ?? launchNaukri;
-  const { context, page } = await launch({ userDataDir: naukriPaths(config.run.dataDir).userDataDir, headless: config.run.headless });
+  const { userDataDir } = site === 'indeed' ? indeedPaths(config.run.dataDir) : naukriPaths(config.run.dataDir);
+  const { context, page } = await launch({ userDataDir, headless: config.run.headless });
   try {
-    if (await probeSession(page, { log })) {
-      out('Naukri session is valid.');
+    if (site === 'indeed') {
+      const checks: CheckCounter = { seen: 0 };
+      const options = { domain: config.indeed.domain, waitForEnter: deps.waitForEnter, log, checks };
+      if (await checkSession(page, options)) {
+        out(`${name} session is valid.`);
+        return;
+      }
+      out(`No ${name} session yet.`);
+      await ensureIndeedLogin(page, options);
+      out(LOGGED_IN_LINE);
       return;
     }
-    out('No Naukri session yet.');
+    if (await probeSession(page, { log })) {
+      out(`${name} session is valid.`);
+      return;
+    }
+    out(`No ${name} session yet.`);
     await ensureLoggedIn(page, {
       email: config.naukri.email,
       password: config.naukri.password,
       waitForEnter: deps.waitForEnter,
       log,
     });
-    out('Logged in. The session is saved in the browser profile for future runs.');
+    out(LOGGED_IN_LINE);
   } finally {
     await context.close();
   }
@@ -46,14 +72,13 @@ export function loadCheckLoginConfig(env: NodeJS.ProcessEnv = process.env): Conf
 }
 
 export async function run(context: CommandContext): Promise<void> {
-  // Only Naukri's login can be checked until Indeed's portal is built.
-  if (context.portal !== 'naukri') throw new Error(`${siteInfo(context.portal).name} is not built yet.`);
   const config = loadCheckLoginConfig();
   const log = createLogger(config.run.logLevel);
   const prompt = createTerminalPrompt();
   await checkLogin({
     config,
     log,
+    site: context.portal,
     waitForEnter: (message) => waitForEnter(message, prompt),
     out: (line) => console.log(line),
   });
