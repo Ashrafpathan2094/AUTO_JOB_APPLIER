@@ -60,12 +60,6 @@ export function isIndeedUrl(url: string, domain: string): boolean {
   return parsed !== undefined && parsed.protocol === 'https:' && isIndeedHost(parsed.hostname, domain);
 }
 
-/** True for an https address of the application form. */
-export function isApplyFormUrl(url: string): boolean {
-  const parsed = parts(url);
-  return parsed !== undefined && parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === INDEED_HOSTS.apply;
-}
-
 /** True for a sign-in address: Indeed's accounts host, or a sign-in path. */
 export function isLoginUrl(url: string): boolean {
   const parsed = parts(url);

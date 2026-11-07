@@ -134,7 +134,7 @@ the tool cannot place; the first live run at `INDEED_MAX_APPLICATIONS_PER_RUN=1`
 
 | In `src/portals/indeed/selectors.ts` | Confirmed by |
 | --- | --- |
-| `appliedMarker` (a test id containing "applied" on a job page) | a job page after an application, in a live run's reload check |
+| `appliedMarker` (the test id `viewjob-applied` on a job page; narrowed 2026-11-07 from any test id containing "applied", which could match a header count or a filter and mark a job applied after a reload) | a job page after an application, in a live run's reload check |
 | `formAlert` and `aria-invalid` after a refused answer | a dry run that meets a question Indeed refuses (a capture tagged `stuck` or a retry in the log) |
 | `STEP_RULES` for contact, experience, documents, phone, confirmation | a dry run's log line `indeed: step N, <kind> at <path>`, or an `unknown` capture |
 | `TEXT.submitted`, `TEXT.confirmationPath` | the first live run (`applied`, or a capture tagged `end`) |

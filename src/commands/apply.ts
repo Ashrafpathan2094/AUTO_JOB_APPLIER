@@ -8,7 +8,7 @@ import { AnswerService } from '../answering/answer-service';
 import { CacheAnswerer } from '../answering/cache-answerer';
 import { GuessAnswerer } from '../answering/guess-answerer';
 import { HumanAnswerer } from '../answering/human-answerer';
-import { NoteWriter, type WriteNote } from '../answering/note-writer';
+import { NoteWriter, runNotes } from '../answering/note-writer';
 import { RuleAnswerer } from '../answering/rule-answerer';
 import type { Answerer } from '../answering/types';
 import type { CommandContext } from '../cli';
@@ -113,15 +113,17 @@ export async function run(context: CommandContext): Promise<number | void> {
   const resume = loadResumeText(config.resumePath, log);
   // Built before the stores and the AI are set up, so a site that is not built yet is refused here. runApply closes the
   // portal, and with it the browser, on every way out of the run.
-  // Wellfound's notes are written by the AI, which is set up below; until then the portal's writer has nothing to call.
-  let writeNote: WriteNote | undefined;
+  // Wellfound's notes are written by the AI, which is set up below; until then the portal's writer has nothing to call. Once a
+  // note is asked for and no AI provider can write it, the run stops (notes.stopReason).
+  let noteWriter: NoteWriter | undefined;
+  const notes = runNotes(() => noteWriter);
   const portal = createPortal(context.portal, {
     config,
     log,
     profile,
     resume,
     waitForEnter: (message) => waitForEnter(message, prompt),
-    writeNote: (request) => (writeNote ? writeNote(request) : Promise.resolve(undefined)),
+    writeNote: notes.writeNote,
   });
   if (config.ai.providers.length > 0) {
     log.info(
@@ -159,9 +161,9 @@ export async function run(context: CommandContext): Promise<number | void> {
   if (config.ai.providers.length > 0) {
     // Every note written so far, so no job gets the same text as an earlier one.
     const earlierNotes = (await qaStore.readAll()).flatMap((record) => (record.answer.source === 'note' && typeof record.answer.text === 'string' ? [record.answer.text] : []));
-    writeNote = new NoteWriter(chain, candidateFor(profile, resume), earlierNotes, log).write;
+    noteWriter = new NoteWriter(chain, candidateFor(profile, resume), earlierNotes, log);
   } else if (context.portal === 'wellfound') {
-    log.warn('Wellfound notes are written by the AI and AI_PROVIDERS is none, so every Wellfound job with an open question is left for a later run');
+    log.warn('Wellfound notes are written by the AI and AI_PROVIDERS is none, so the run stops at the first job that asks for one');
   }
 
   let interrupted = false;
@@ -182,6 +184,8 @@ export async function run(context: CommandContext): Promise<number | void> {
     log,
     appliedByHand,
     shouldStop: () => interrupted,
+    // No AI provider can write Wellfound's notes: every later job would be opened only to be skipped as no_note.
+    stopReason: notes.stopReason,
     // A rejected answer must not be replayed from the cache for the next job that asks the same question.
     onRejectedAnswer: (question) => cache.forget(question),
     // Naukri's own word on every application, pulled while the browser is still open. A dry run has submitted nothing, and an
