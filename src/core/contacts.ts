@@ -8,3 +8,8 @@ const PHONE_NUMBER = /\+?\d(?:[\s().-]{0,2}\d){9,}/g;
 export function redactContacts(text: string): string {
   return text.replace(EMAIL_ADDRESS, '[email]').replace(PHONE_NUMBER, '[phone]');
 }
+
+/** True when the text holds anything that looks like an email address or a phone number, as redactContacts would replace. */
+export function hasContactDetails(text: string): boolean {
+  return new RegExp(EMAIL_ADDRESS.source).test(text) || new RegExp(PHONE_NUMBER.source).test(text);
+}

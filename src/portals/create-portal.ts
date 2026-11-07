@@ -1,3 +1,4 @@
+import type { WriteNote } from '../answering/note-writer';
 import type { Config } from '../config/env';
 import type { Profile } from '../config/profile';
 import type { ResumeText } from '../config/resume';
@@ -7,6 +8,7 @@ import { IndeedPortal } from './indeed/indeed-portal';
 import { NaukriPortal } from './naukri/naukri-portal';
 import type { Portal } from './portal';
 import { siteInfo } from './sites';
+import { WellfoundPortal } from './wellfound/wellfound-portal';
 
 /**
  * What a portal needs: the settings, a log, a way to wait for the person at the browser, and the profile (with the resume
@@ -18,11 +20,14 @@ export interface PortalDeps {
   waitForEnter: (message: string) => Promise<void>;
   profile: Profile;
   resume?: ResumeText;
+  /** Writes the note for an open question in Wellfound's panel. Only Wellfound's portal reads it. */
+  writeNote?: WriteNote;
 }
 
-/** The portal of one site. A site without a module yet (Wellfound) says so. */
+/** The portal of one site. A site without a module says so. */
 export function createPortal(site: PortalId, deps: PortalDeps): Portal {
   if (site === 'naukri') return new NaukriPortal(deps);
   if (site === 'indeed') return new IndeedPortal(deps);
+  if (site === 'wellfound') return new WellfoundPortal(deps);
   throw new Error(`${siteInfo(site).name} is not built yet.`);
 }

@@ -11,13 +11,15 @@ export interface SiteInfo {
   syncs: boolean;
 }
 
-/** The sites, in the order the commands, settings, and dashboard list them. Wellfound joins the list when it is built. */
+/** The sites, in the order the commands, settings, and dashboard list them. */
 export const SITES: readonly SiteInfo[] = [
   { id: 'naukri', name: 'Naukri', short: 'N', defaultDailyCap: 50, syncs: true },
   { id: 'indeed', name: 'Indeed', short: 'In', defaultDailyCap: 25, syncs: true },
+  // Wellfound's limit on applications is unknown, so its cap starts low; its applications page is not synced yet.
+  { id: 'wellfound', name: 'Wellfound', short: 'W', defaultDailyCap: 20, syncs: false },
 ];
 
-/** True only for the ids in SITES, so a portal id the type allows but no site backs (wellfound) is not one. */
+/** True only for the ids in SITES. */
 export function isSiteId(value: string): value is PortalId {
   return SITES.some((site) => site.id === value);
 }

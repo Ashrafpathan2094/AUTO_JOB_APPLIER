@@ -169,7 +169,7 @@ What the tool does on each step of Indeed's form:
 | "It looks like you don't meet these employer requirements" | A live run presses Apply anyway, always (your choice). A dry run stops here, since where Apply anyway leads has not been seen yet. |
 | Documents | An optional cover letter or file is left empty. A required one, a file or a cover letter written in a box, skips the job as "Needs a document". |
 | Phone verification | The run pauses once and asks you to verify in the window, then press Enter. |
-| Review | A dry run stops here. A live run presses Submit, and from then on presses nothing: it only watches for Indeed's confirmation. With none in 30 seconds, or if the page goes elsewhere, closes, or loses the login, the job is recorded as an unknown outcome: counted toward the limits and never tried again. Check it on Indeed's My jobs. If Indeed shows its "I'm not a robot" box above Submit, the tool does not tick it: nothing is sent, the job goes on the Skipped page as "Indeed asked "I'm not a robot"", and a later run tries it again. |
+| Review | A dry run stops here. A live run presses Submit, and from then on presses nothing: it only watches for Indeed's confirmation. With none in 30 seconds, or if the page goes elsewhere, closes, or loses the login, the job is recorded as an unknown outcome: counted toward the limits and never tried again. Check it on Indeed's My jobs. If Indeed shows its "I'm not a robot" box above Submit, the tool does not tick it: nothing is sent, the job goes on the Skipped page as "Asked "I'm not a robot"", and a later run tries it again. |
 | Anything else | A copy of the step is saved to `data/indeed/captures/`. If the step has nothing required, the tool presses Continue; otherwise the job fails as `unknown_step` with the step's heading. |
 
 If Indeed shows a check ("verify you are human"), the run pauses and asks you to pass it in the window, then press Enter. The tool never solves or hides from a check; a second check in the same run stops the run, so try again later. The "I'm not a robot" box on the review step counts as a check too, but the run does not wait for you: it leaves that job and goes on.
@@ -177,6 +177,34 @@ If Indeed shows a check ("verify you are human"), the run pauses and asks you to
 The tool waits a few seconds before each button press in Indeed's form (`INDEED_STEP_DELAY_MIN_MS`, `INDEED_STEP_DELAY_MAX_MS`), so a form is not raced through.
 
 Indeed keeps a form you leave unfinished as a draft, so a job a dry run went through can open on its review step next time, with the dry run's answers. A live run then sends it as it stands. If you changed a rule or flagged an answer on the dashboard since, open that job on Indeed and check its answers first.
+
+## Applying on Wellfound
+
+Wellfound works like the other two sites, with its own saved login, its own settings (the `WELLFOUND_*` lines, which fall back to their `NAUKRI_*` twins), and its own limits. Its application has no screening steps: a panel opens with a box or two the startup asks you to fill in, such as "What interests you about working for this company?". The AI writes that text for each job, from your resume text and the job's description.
+
+1. Log in once. Run `npm run browser:wellfound`: Chrome opens on Wellfound's own saved profile, with nothing driving it. Sign in, then close the window. `npm run check-login:wellfound` then says `Wellfound session is valid.`
+2. Do a dry run. Wellfound stays in dry run until `WELLFOUND_DRY_RUN=false`, whatever `DRY_RUN` says. Run `npm run apply:wellfound`. Each job's panel is filled in, the text read back, and the panel closed with Cancel: nothing is sent. Check: jobs end with `(dry_run)`, and each job's text shows in its details on the dashboard, under Questions and answers, marked Note.
+3. Apply to one job for real. In `.env`, set `WELLFOUND_DRY_RUN=false` (and `DRY_RUN=false`) and `WELLFOUND_MAX_APPLICATIONS_PER_RUN=1`, then run `npm run apply:wellfound`. Check the application on Wellfound's applications page and on the dashboard. Then raise the limit.
+
+How the search works: Wellfound has no keyword search, so each of your roles is searched as Wellfound's role page in each place (`wellfound.com/role/l/<role>/<place>`) and on its remote page (`wellfound.com/role/r/<role>`), `WELLFOUND_MAX_PAGES` pages each. A role name Wellfound has no page for (`frontend-developer` has none, `frontend-engineer` has one) is passed over with a line in the log; try the name Wellfound uses. Before any job page is opened, the search leaves out the jobs you applied to (as Wellfound's applications page lists them), jobs posted longer ago than `WELLFOUND_JOB_AGE_DAYS`, jobs asking more years than you have (`WELLFOUND_MAX_YEARS_REQUIRED`), internships and co-founder posts (`WELLFOUND_JOB_TYPES`), and remote jobs closed to India and your places (`WELLFOUND_REMOTE_PLACES`). The log counts each.
+
+What the tool does in the panel:
+
+| Box or field | What happens |
+| --- | --- |
+| A question that asks for something about you, such as "What interests you about working for this company?" or "Tell us about a project" | The AI writes 70 to 150 words in your voice from your resume text and the job's description: two or three points where your resume meets the job, nothing the resume does not say, no salary, notice period, links, email, or phone, no greeting to someone unnamed, no sign-off. A text that breaks a rule is asked for once more; with no good text, nothing is sent and the job is skipped as `no_note`, for a later run. A text is never reused for another job. |
+| A box asking for a short fact: a link, GitHub, portfolio, LinkedIn, salary, notice period, years, a number, a date, a city | Answered like any question: your rules in `profile/profile.yaml` first, then saved answers, the AI, then a guess. A rule for your GitHub or portfolio link is the surest way to fill those. |
+| A choice or a short text field | Answered the same way. An optional one with no answer is left empty. |
+| A name, email, or phone box | Filled from `profile/profile.yaml`, never by the AI or a guess, and not kept with the answers. With nothing there for a required one, the job fails as an unanswered question. |
+| A required file | The job is skipped as "Needs a document". The tool uploads nothing. |
+| An "I'm not a robot" box or another check | The job is left unsent and a later run tries it again; a second check in the same run stops the run. The tool never ticks or solves a check. |
+| Send application | A dry run presses Cancel instead. A live run presses Send and then only watches. Wellfound closes the panel and turns the job's Apply into an Undo button with five minutes on it; it sends the application when the five minutes are up, and only then lists it on its applications page. The tool takes that Undo as the sign the application is in, and never presses it (press it yourself within the five minutes to take an application back). Anything else in 30 seconds is an unknown outcome, counted toward the limits and never tried again. |
+
+The tool waits a few seconds before Apply and before Send (`WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS`). Wellfound has no status sync yet: follow your applications on Wellfound's applications page.
+
+## Running every site at once
+
+`npm run apply:all` starts each site's run at the same time, each in a console window of its own titled with the site's name (on Windows; elsewhere it prints the three commands to run in three terminals). Each window is a full run with its own settings, limits, and prompts: a login or a check on one site is dealt with in that window while the others go on, and closing a window, or Ctrl+C in it, stops that site only. The windows take the settings of the terminal you started from, so `DRY_RUN=true npm run apply:all` makes all three dry. Each window stays open when its run ends, so you can read its summary. A site that is already running refuses in its own window. Watch them all on the dashboard.
 
 ## Updating
 
@@ -205,7 +233,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | `Stopped: Naukri daily limit of 50 reached`, or `Naukri refused 2 applications in a row` | Naukri takes 50 applications a day, the ones you make by hand included. Run again after midnight, India time. |
 | `Log in to Indeed in the browser window.` | Indeed's saved login ended, or was never made. Log in in that window and press Enter. With Google, close the run, log in with `npm run browser:indeed`, and run again. |
 | `Indeed is showing a check. Pass it in the browser window.` | Pass it in the window, then press Enter in the terminal. |
-| Indeed jobs skipped as "Indeed asked "I'm not a robot"", or `Indeed asked for "I'm not a robot" a second time in this run` | Indeed checks every visitor without showing anything, and adds the box when that check scores the session low. The tool's Chrome tells sites that a program drives it, which the tool does not hide, and many applications or dry runs in a short time lower the score further. The tool never ticks the box. Run less often, with fewer applications a run (`INDEED_MAX_APPLICATIONS_PER_RUN`) and longer pauses (`INDEED_MIN_DELAY_MS`, `INDEED_STEP_DELAY_MIN_MS`), leave a few hours between runs, and apply by hand to the jobs you want most. |
+| Indeed jobs skipped as "Asked "I'm not a robot"", or `Indeed asked for "I'm not a robot" a second time in this run` | Indeed checks every visitor without showing anything, and adds the box when that check scores the session low. The tool's Chrome tells sites that a program drives it, which the tool does not hide, and many applications or dry runs in a short time lower the score further. The tool never ticks the box. Run less often, with fewer applications a run (`INDEED_MAX_APPLICATIONS_PER_RUN`) and longer pauses (`INDEED_MIN_DELAY_MS`, `INDEED_STEP_DELAY_MIN_MS`), leave a few hours between runs, and apply by hand to the jobs you want most. |
 | `Indeed showed a second check in this run.` | Indeed checks the browser too often for now. Wait a while, then run again. |
 | An Indeed job skipped as "No resume on Indeed" | Indeed had no resume chosen for the application. Add a resume to your Indeed profile. |
 | An Indeed job skipped as "Needs a document" | The employer asks for a file, such as a cover letter. The tool uploads nothing; apply by hand if you want the job. |
@@ -297,6 +325,19 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `INDEED_MAX_APPLICATIONS_PER_DAY` | 25 | At most this many Indeed applications go out in one day, India time. Indeed's own limit is unknown, so this starts low. |
 | `INDEED_MIN_DELAY_MS`, `INDEED_MAX_DELAY_MS` | 8000, 20000 | The random pause between two Indeed jobs, in milliseconds. |
 | `INDEED_STEP_DELAY_MIN_MS`, `INDEED_STEP_DELAY_MAX_MS` | 3000, 8000 | The random pause before each button press in Indeed's form (Apply now, Continue, Apply anyway, Submit), in milliseconds. |
+| `WELLFOUND_ROLES`, `WELLFOUND_LOCATIONS` | the `NAUKRI_*` lines | Wellfound's role names and places, searched as its role pages (`wellfound.com/role/l/<role>/<place>`). Each line left empty takes its `NAUKRI_*` twin (`NAUKRI_KEYWORDS`, `NAUKRI_LOCATIONS`), and with no place anywhere the place is India. A name Wellfound has no role page for is passed over with a line in the log. |
+| `WELLFOUND_REMOTE` | true | `true` searches each role's remote page as well. |
+| `WELLFOUND_MAX_PAGES` | 3 | Pages read for each role and place on Wellfound. |
+| `WELLFOUND_JOB_AGE_DAYS` | `NAUKRI_JOB_AGE_DAYS` | Wellfound jobs posted longer ago than this are left out. |
+| `WELLFOUND_MAX_YEARS_REQUIRED` | your years | Wellfound jobs asking more years of experience than this are left out. Empty uses your own years, from the resume text or the profile. |
+| `WELLFOUND_JOB_TYPES` | `full-time,contract` | The Wellfound job types kept. Internships (`internship`) and co-founder posts (`cofounder`) are left out unless listed. |
+| `WELLFOUND_REMOTE_PLACES` | India and your places | A remote Wellfound job is kept when one of the places it accepts names one of these, or it names none. |
+| `WELLFOUND_EXCLUDE_TITLE_KEYWORDS`, `WELLFOUND_REQUIRE_TITLE_KEYWORDS`, `WELLFOUND_EXCLUDE_COMPANIES` | the `NAUKRI_*` lines | As on Naukri. Each line left empty takes its `NAUKRI_*` twin. |
+| `WELLFOUND_DRY_RUN` | true | Wellfound stays in dry run until this is `false`, whatever `DRY_RUN` says. Wellfound is dry when either line says so. |
+| `WELLFOUND_MAX_APPLICATIONS_PER_RUN` | 10 | A Wellfound run stops after this many applications. |
+| `WELLFOUND_MAX_APPLICATIONS_PER_DAY` | 20 | At most this many Wellfound applications go out in one day, India time. Wellfound's own limit is unknown, so this starts low. |
+| `WELLFOUND_MIN_DELAY_MS`, `WELLFOUND_MAX_DELAY_MS` | 10000, 25000 | The random pause between two Wellfound jobs, in milliseconds. |
+| `WELLFOUND_STEP_DELAY_MIN_MS`, `WELLFOUND_STEP_DELAY_MAX_MS` | 3000, 8000 | The random pause before each button press on Wellfound (Apply, Send application), in milliseconds. |
 | `MAX_APPLICATIONS_PER_RUN` | 20 | A Naukri run stops after this many applications. |
 | `MAX_APPLICATIONS_PER_COMPANY` | 2 | At most this many applications go to one company, across all runs, counted for each site on its own. |
 | `NAUKRI_MAX_APPLICATIONS_PER_DAY` | 50 | At most this many Naukri applications go out in one day, India time, across all runs. Naukri's own limit is 50. |
@@ -325,11 +366,12 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | Command | What it does |
 | --- | --- |
 | `npm run check-login` | Opens the browser so you can log in to Naukri once. The login is saved for later runs. No AI keys are needed. |
-| `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser:indeed` opens Indeed's own saved profile the same way. No AI keys are needed. |
+| `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which refuses the tool's own windows. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser:indeed` and `npm run browser:wellfound` open Indeed's and Wellfound's own saved profiles the same way. No AI keys are needed. |
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. The same as `npm run apply:naukri`. |
-| `npm run apply:naukri`, `npm run apply:indeed` | One run for one site. A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. See Applying on Indeed. |
-| `npm run check-login:indeed` | Opens Indeed's own saved profile and checks its login, asking you to log in in the window when there is none. |
+| `npm run apply:naukri`, `npm run apply:indeed`, `npm run apply:wellfound` | One run for one site. A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. See Applying on Indeed and Applying on Wellfound. |
+| `npm run apply:all` | Starts every site's run at once, each in a window of its own. See Running every site at once. |
+| `npm run check-login:indeed`, `npm run check-login:wellfound` | Opens the site's own saved profile and checks its login, asking you to log in in the window when there is none. |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
 | `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
@@ -368,7 +410,7 @@ Leave it open during a run. Every 10 seconds it checks for new results and updat
 
 ### Around the pages
 
-- The sidebar lists the nine pages: Overview, Applications, Skipped, Pipeline, Companies, Answers, Runs, Visibility, and Health. The number beside Applications is how many applications you have in all. The number beside Skipped is how many skipped jobs are left for you to apply to by hand. The number beside Overview is how many things need your attention. The button at the bottom of the sidebar collapses it to icons.
+- The sidebar lists the eleven pages: Overview, Applications, Skipped, Links, Emails, Pipeline, Companies, Answers, Runs, Visibility, and Health. The number beside Applications is how many applications you have in all. The number beside Skipped is how many skipped jobs are left for you to apply to by hand. The number beside Overview is how many things need your attention. The button at the bottom of the sidebar collapses it to icons.
 - The search box in the top bar finds part of a job title, company, location, or question. From any page, it opens Applications with that search.
 - The Site switch in the top bar shows every site together (All) or one site alone, as a row of buttons with the number of applications on each: All, Naukri, Indeed. It applies to Overview, Applications, Skipped, Pipeline, Companies, and Runs, and the numbers in the sidebar follow it. Answers, Visibility, and Health do not split by site, and a line in its place says so. Each site has its own colour and short label (N for Naukri, In for Indeed), used the same way on every row, card, and chip, so two sites are told apart at a glance even under All.
 - The date range in the top bar offers 7d, 30d, 90d, All, and Custom, which takes two dates. It starts at the last 30 days. It applies to Overview, Applications, Skipped, Companies, and Runs, and each of those shows which range it is using. Pipeline, Answers, Visibility, and Health do not use it and say so.
@@ -431,16 +473,29 @@ The buttons under the tabs filter by reason, each with its count. The search box
 | Reason | What it means |
 | --- | --- |
 | Company site | The job is applied to on the company's own site, which the tool does not do. |
-| Title word excluded | The title has a word in `NAUKRI_EXCLUDE_TITLE_KEYWORDS` (or its `INDEED_*` twin for an Indeed job). |
-| Title lacks your words | `NAUKRI_REQUIRE_TITLE_KEYWORDS` (or its `INDEED_*` twin) is set and the title has none of those words. |
-| Company excluded | The company matches `NAUKRI_EXCLUDE_COMPANIES` (or its `INDEED_*` twin). |
+| Title word excluded | The title has a word in `NAUKRI_EXCLUDE_TITLE_KEYWORDS` (or its `INDEED_*` or `WELLFOUND_*` twin for a job on those sites). |
+| Title lacks your words | `NAUKRI_REQUIRE_TITLE_KEYWORDS` (or its `INDEED_*` or `WELLFOUND_*` twin) is set and the title has none of those words. |
+| Company excluded | The company matches `NAUKRI_EXCLUDE_COMPANIES` (or its `INDEED_*` or `WELLFOUND_*` twin). |
 | Company limit | The tool already applied to `MAX_APPLICATIONS_PER_COMPANY` jobs at that company. |
 | No Apply button | The job page showed no Apply button, for example a walk-in, a closed posting, or a page that did not load fully. |
 | Already applied | The job page said it was applied to already. Mark it applied if that is right. |
-| Left Naukri, or Link not on Naukri | The job link led away from naukri.com, so the tool did not touch the page. |
+| Left the site, or Link not on the site | The job link led away from the job site, or was not an address on it, so the tool did not touch the page. |
+| No resume on Indeed | Indeed had no resume chosen for the application. Add a resume to your Indeed profile, then run again. |
+| Needs a document | The application asks for a file or a written cover letter. The tool uploads nothing. |
+| Asked "I'm not a robot" | The site showed its "I'm not a robot" box, or another check, before the application could be sent. Nothing was sent; a later run tries again. |
+| No note written | Wellfound: no AI provider could write a note that passed its checks. Nothing was sent; a later run tries again. |
 | You skipped it, or You stopped the run | You typed `s` or `q` at the terminal prompt, which only shows with `GUESS_UNKNOWN_ANSWERS=false`. |
 
 Jobs the tool applied to in an earlier run, or left with an unknown outcome, are not skipped again and are not listed here. They are under Applications.
+
+### Links and Emails
+
+Two pages of what the job descriptions held. Every run reads the description of each job it takes up, on every site, whatever became of the job (applied, skipped as a company-site job, already applied), and keeps the links and the email addresses in it in `data/jd-contacts.jsonl`. The descriptions of jobs the search leaves out are not read.
+
+- **Links** lists each link once: application forms, company pages, briefs. Links to the job sites themselves and to the pages' own images are left out. A link opens in a new tab.
+- **Emails** lists each email address once, in lower case, without example addresses such as name@example.com. An address opens your mail program. The addresses stay on this computer: the tool never writes to them, never sends them to an AI service, and its log only counts them.
+
+Each row shows how many jobs held the value, up to three of those jobs with their site (click one for its details), and when the value was first found. Copy puts the value on the clipboard. The search box finds part of the value, of a link's text, or of a job's title or company. The site switch and the date range (by when a value was first found) apply. Export downloads every row that matches as a CSV file.
 
 ### Pipeline
 

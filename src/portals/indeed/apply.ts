@@ -8,7 +8,7 @@ import { captureScreenshot } from '../naukri/apply';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
 import { captureStep, newFormProgress, runApplyForm, type FormResult } from './apply-form';
 import { readFormStep } from './form-read';
-import { detectJobPageState, firstVisible, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
+import { detectJobPageState, firstVisible, isIndeedUrl, isLoginPage, readDescriptionHtml, SessionLostError } from './page-state';
 import { SELECTORS } from './selectors';
 import { passCheck, type CheckCounter } from './session';
 
@@ -149,9 +149,16 @@ async function waitForForm(page: Page, context: BrowserContext, jobUrl: string):
  * Applies to one job: opens its page, reads what it offers, presses Apply now, and walks the form that opens (in a new tab
  * or in the same one). A failed outcome takes a screenshot of the form page; an unknown outcome also saves the page for
  * study. The tab is closed and the job page left blank at the end, unless the session was lost: the page the person needs
- * to log in on, or to pass a check on, is left in front of them.
+ * to log in on, or to pass a check on, is left in front of them. The job page's description is handed over with whatever
+ * outcome follows, for the links and email addresses it holds (spec section 9).
  */
 export async function applyToJob(page: Page, context: BrowserContext, job: JobRef, options: ApplyOptions): Promise<ApplyOutcome> {
+  const read: { description?: string } = {};
+  const outcome = await applyOnPage(page, context, job, options, read);
+  return read.description === undefined ? outcome : { ...outcome, description: { html: read.description } };
+}
+
+async function applyOnPage(page: Page, context: BrowserContext, job: JobRef, options: ApplyOptions, read: { description?: string }): Promise<ApplyOutcome> {
   const shotName = `indeed-${safeFilePart(options.runId)}-${safeFilePart(job.id)}.png`;
   const checkOptions = { waitForEnter: options.waitForEnter, log: options.log, checks: options.checks };
   let popup: Page | undefined;
@@ -168,6 +175,7 @@ export async function applyToJob(page: Page, context: BrowserContext, job: JobRe
       return { status: 'skipped', reason: 'redirected_off_site', qa: [] };
     }
     await page.locator(JOB_PAGE_MARKERS).filter({ visible: true }).first().waitFor({ timeout: MARKER_WAIT_MS }).catch(() => {});
+    read.description = await readDescriptionHtml(page);
     const state = await detectJobPageState(page, options.domain);
     if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job };
 

@@ -6,7 +6,7 @@ import { describeKeys } from '../../core/json-fields';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
 import { DRY_RUN_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
-import { enrichJobFromApi, listenForJobReply, readJobReply } from './job-details';
+import { descriptionHtmlOf, enrichJobFromApi, listenForJobReply, readJobReply } from './job-details';
 import {
   AccessDeniedError,
   detectJobPageState,
@@ -144,7 +144,17 @@ export async function captureScreenshot(page: Page, dir: string, fileName: strin
   }
 }
 
+/**
+ * Applies to one job, and hands over the job's description from its page's details reply, whatever the outcome, for the
+ * links and email addresses it holds (spec section 9).
+ */
 export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions): Promise<ApplyOutcome> {
+  const read: { description?: string } = {};
+  const outcome = await applyOnPage(page, job, options, read);
+  return read.description === undefined ? outcome : { ...outcome, description: { html: read.description } };
+}
+
+async function applyOnPage(page: Page, job: JobRef, options: ApplyOptions, read: { description?: string }): Promise<ApplyOutcome> {
   const shotName = `${safeFilePart(options.runId)}-${safeFilePart(job.id)}.png`;
   let keepPage = false;
   // Set once the Apply click has gone through. From then on the job may have been submitted, whatever the page shows, so
@@ -178,6 +188,7 @@ export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions)
     // Read after the checks above, so a page that was refused or left is never read. The read is bounded and never throws.
     const reply = await readJobReply(jobReply);
     detailed = enrichJobFromApi(job, reply);
+    read.description = descriptionHtmlOf(reply, job.id);
     if (reply === undefined) options.log?.debug(`naukri: no details reply was read for job ${job.id}`);
     else if (detailed === job) {
       options.log?.debug(`naukri: the details reply for job ${job.id} held nothing that could be read (${describeKeys(reply)})`);

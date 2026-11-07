@@ -60,8 +60,8 @@ export function stageChip(stage, { manual = false } = {}) {
   return chip(stageLabel(stage), { tone: stageTone(stage), title: manual ? `${stageLabel(stage)} (set manually)` : undefined });
 }
 
-export const SOURCE_LABELS = { ai: 'AI', rule: 'Rule', cache: 'Cache', human: 'You', guess: 'Guess' };
-const SOURCE_TONES = { ai: 'accent', rule: 'info', cache: 'neutral', human: 'warn', guess: 'danger' };
+export const SOURCE_LABELS = { ai: 'AI', rule: 'Rule', cache: 'Cache', human: 'You', guess: 'Guess', note: 'Note' };
+const SOURCE_TONES = { ai: 'accent', rule: 'info', cache: 'neutral', human: 'warn', guess: 'danger', note: 'ok' };
 
 export const sourceLabel = (source) => SOURCE_LABELS[source] ?? String(source);
 
@@ -71,7 +71,7 @@ export function sourceChip(source, { count } = {}) {
   return chip(label, { tone: SOURCE_TONES[source] ?? 'neutral', title: count === undefined ? `Answered by: ${sourceLabel(source)}` : `${count} answered by: ${sourceLabel(source)}` });
 }
 
-/** A 6px dot coloured by answer source: AI accent, rule info, cache muted, human warn, guess danger. */
+/** A 6px dot coloured by answer source: AI accent, rule info, cache muted, human warn, guess danger, note ok. */
 export function sourceDot(source) {
   return el('span', { class: ['dot', `dot--${source}`], 'aria-hidden': 'true' });
 }
@@ -90,7 +90,7 @@ export function matchBar(score) {
   ]);
 }
 
-const SOURCE_ORDER = ['ai', 'rule', 'cache', 'human', 'guess'];
+const SOURCE_ORDER = ['ai', 'note', 'rule', 'cache', 'human', 'guess'];
 const MAX_DOTS = 4;
 
 /** Up to four small dots, one for each answer, coloured by source: AI accent, rule info, cache muted, human warn. */

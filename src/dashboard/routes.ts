@@ -31,11 +31,13 @@ import {
   type Row,
   type RowFilter,
 } from './aggregate';
+import { CONTACTS_CSV_HEADER, contactCsvRow, contactRows } from './contacts';
 import { toCsv, type CsvCell } from './csv';
 import {
   readAnnotations,
   readApplications,
   readDataFiles,
+  readJdContacts,
   readLastSyncFile,
   readPerformance,
   readQa,
@@ -43,9 +45,9 @@ import {
   readRunState,
   readStatuses,
 } from './records';
-import { parseApplicationsQuery, parseOverviewQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
+import { parseApplicationsQuery, parseContactsQuery, parseOverviewQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
 import type { DashboardDeps, Route, RouteContext } from './server';
-import { computeStats } from './stats';
+import { computeStats, dayKeyOf } from './stats';
 import { MAX_FLAGGED_ANSWERS, parseAnnotationBody, parseFlagBody, readWriteBody } from './write-guard';
 
 const MAX_ID_LENGTH = 200;
@@ -272,7 +274,7 @@ const CSV_HEADER = [
 ] as const;
 
 function csvRow(row: Row): CsvCell[] {
-  const sources = (['ai', 'rule', 'cache', 'human', 'guess'] as const).filter((source) => row.sources[source] > 0).map((source) => `${source} ${row.sources[source]}`);
+  const sources = (['ai', 'note', 'rule', 'cache', 'human', 'guess'] as const).filter((source) => row.sources[source] > 0).map((source) => `${source} ${row.sources[source]}`);
   return [
     row.id,
     row.portal,
@@ -313,6 +315,28 @@ async function exportCsv({ deps, url, json, send }: RouteContext): Promise<void>
     'content-type': 'text/csv; charset=utf-8',
     'content-disposition': 'attachment; filename="applications.csv"',
   });
+}
+
+/**
+ * The links or email addresses found in the job descriptions the tool read (`kind`), one row per value with the jobs that
+ * held it, a page at a time; with `format=csv`, every row as a file.
+ */
+async function contacts({ deps, url, json, send }: RouteContext): Promise<void> {
+  const query = parseContactsQuery(url.searchParams);
+  if ('error' in query) {
+    json(400, { error: query.error });
+    return;
+  }
+  const rows = contactRows(await readJdContacts(deps.jdContacts, deps.logger), query.value, dayKeyOf(deps.timeZone));
+  if (query.value.format === 'csv') {
+    send(200, `${BYTE_ORDER_MARK}${toCsv(CONTACTS_CSV_HEADER, rows.map(contactCsvRow))}`, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="contacts-${query.value.kind}.csv"`,
+    });
+    return;
+  }
+  const { page, pageSize } = query.value;
+  json(200, { rows: rows.slice((page - 1) * pageSize, page * pageSize), total: rows.length, page, pageSize });
 }
 
 /** A failure screenshot, only when a record of the tool names it and it is a plain file name in the screenshots folder. */
@@ -492,6 +516,7 @@ export const ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/api\/sync$/, handler: startSync },
   { method: 'GET', pattern: /^\/api\/sync\/status$/, handler: syncStatus },
   { method: 'GET', pattern: /^\/api\/skipped$/, handler: skipped },
+  { method: 'GET', pattern: /^\/api\/contacts$/, handler: contacts },
   { method: 'GET', pattern: /^\/api\/companies$/, handler: companies },
   { method: 'GET', pattern: /^\/api\/answers$/, handler: answers },
   { method: 'GET', pattern: /^\/api\/runs$/, handler: runs },

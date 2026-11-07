@@ -6,7 +6,8 @@ import { indeedPaths } from '../portals/indeed/indeed-portal';
 import { checkSession, ensureLoggedIn as ensureIndeedLogin, type CheckCounter } from '../portals/indeed/session';
 import { naukriPaths } from '../portals/naukri/naukri-portal';
 import { ensureLoggedIn, launchNaukri, probeSession } from '../portals/naukri/session';
-import { siteInfo } from '../portals/sites';
+import { browserProfileDir, siteInfo } from '../portals/sites';
+import { checkSession as checkWellfoundSession, ensureLoggedIn as ensureWellfoundLogin } from '../portals/wellfound/session';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
 import { warnIfHeadless } from './headless-warning';
 
@@ -25,18 +26,34 @@ const LOGGED_IN_LINE = 'Logged in. The session is saved in the browser profile f
 
 /**
  * Opens the site's saved browser profile and checks its session, asking for a login when there is none. The browser is
- * always closed. Naukri's login can be scripted from NAUKRI_EMAIL and NAUKRI_PASSWORD; Indeed's is always the person's.
+ * always closed. Naukri's login can be scripted from NAUKRI_EMAIL and NAUKRI_PASSWORD; Indeed's and Wellfound's are always the person's.
  */
 export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
   const { config, log, out } = deps;
   const site = deps.site ?? 'naukri';
-  if (site !== 'naukri' && site !== 'indeed') throw new Error(`${siteInfo(site).name} is not built yet.`);
   const name = siteInfo(site).name;
   warnIfHeadless(config.run.headless, log);
   const launch = deps.launch ?? launchNaukri;
-  const { userDataDir } = site === 'indeed' ? indeedPaths(config.run.dataDir) : naukriPaths(config.run.dataDir);
+  const userDataDir =
+    site === 'indeed'
+      ? indeedPaths(config.run.dataDir).userDataDir
+      : site === 'wellfound'
+        ? browserProfileDir(config.run.dataDir, 'wellfound')
+        : naukriPaths(config.run.dataDir).userDataDir;
   const { context, page } = await launch({ userDataDir, headless: config.run.headless });
   try {
+    if (site === 'wellfound') {
+      // Wellfound's login is always the person's, as Indeed's is.
+      const options = { waitForEnter: deps.waitForEnter, log, checks: { seen: 0 } };
+      if (await checkWellfoundSession(page, options)) {
+        out(`${name} session is valid.`);
+        return;
+      }
+      out(`No ${name} session yet.`);
+      await ensureWellfoundLogin(page, options);
+      out(LOGGED_IN_LINE);
+      return;
+    }
     if (site === 'indeed') {
       const checks: CheckCounter = { seen: 0 };
       const options = { domain: config.indeed.domain, waitForEnter: deps.waitForEnter, log, checks };

@@ -67,6 +67,10 @@ Domain: `in.indeed.com`. Profile: `data/indeed/browser-profile/` in the main dat
   and no link in the page.
 - **Not seen:** the applied marker on a job page (none of the five was applied to); the data flag `appliedOrGreater` on the search
   result stands in. No apply control at all (an expired job) was not seen either.
+- **Seen 2026-11-07, the description:** an `h4[data-testid="vj-job-description-heading"]` ("Job description"), then an empty
+  `div[data-testid="vj-rcv-flag-sentinel-jobDescriptionTitleSeen"]`, then a `div` holding the description (864 characters of text
+  on the job read), all inside `div[data-testid="viewjob-job-content"]`. There is no `#jobDescriptionText`, and the same names
+  are no longer ids. The tool reads what follows the heading, for the links and email addresses it holds.
 
 ## 7. The application form (smartapply.indeed.com)
 

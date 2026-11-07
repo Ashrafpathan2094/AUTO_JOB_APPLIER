@@ -9,6 +9,7 @@ import type { ApplicationStore } from '../storage/application-store';
 import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
 import type { QaStore } from '../storage/qa-store';
+import type { JdContactsStore } from '../storage/jd-contacts-store';
 import type { RunStore } from '../storage/run-store';
 import type { ProfileTerms } from './aggregate';
 import { isAllowedRequest } from './request-guard';
@@ -59,6 +60,8 @@ export interface DashboardDeps {
   statuses: Pick<StatusStore, 'readAll'>;
   performance: Pick<PerformanceStore, 'readAll'>;
   runs: Pick<RunStore, 'readAll'>;
+  /** The links and email addresses found in job descriptions (jd-contacts.jsonl), for the Links and Emails pages. */
+  jdContacts: Pick<JdContactsStore, 'readAll'>;
   /** The owner's notes. The dashboard reads them and, on a POST, appends a line. */
   annotations: Pick<AnnotationStore, 'readAll' | 'append'>;
   providerState: Pick<ProviderStateStore, 'load'>;

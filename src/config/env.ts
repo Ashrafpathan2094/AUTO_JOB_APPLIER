@@ -54,6 +54,35 @@ export interface Config {
     stepDelayMinMs: number;
     stepDelayMaxMs: number;
   };
+  /** Wellfound's own lines (WELLFOUND_*). Each list left empty takes Naukri's, as Indeed's do. */
+  wellfound: {
+    /** Role names, searched as Wellfound's role pages (`/role/<slug>`). */
+    roles: string[];
+    /** Place names, searched as `/role/l/<role>/<place>`; `india` when none is set anywhere. */
+    places: string[];
+    /** Whether each role's remote page is searched too. */
+    remote: boolean;
+    maxPages: number;
+    jobAgeDays?: number;
+    /** A job asking more years than this is left out; unset, the owner's own years are used. */
+    maxYearsRequired?: number;
+    /** The job types kept (`full-time`, `contract`, `internship`, `cofounder`...). */
+    jobTypes: string[];
+    /** A remote job is kept when one of its accepted places names one of these (or it names none). */
+    remotePlaces: string[];
+    excludeTitleKeywords: string[];
+    requireTitleKeywords: string[];
+    excludeCompanies: string[];
+    /** Wellfound's own dry-run line (WELLFOUND_DRY_RUN), on by default; the shared DRY_RUN turns it on as well. */
+    dryRun: boolean;
+    maxApplicationsPerRun: number;
+    maxApplicationsPerDay: number;
+    minDelayMs: number;
+    maxDelayMs: number;
+    /** The random pause before each button press on Wellfound (WELLFOUND_STEP_DELAY_MIN_MS, _MAX_MS). */
+    stepDelayMinMs: number;
+    stepDelayMaxMs: number;
+  };
   run: {
     maxApplicationsPerRun: number;
     maxApplicationsPerCompany: number;
@@ -174,6 +203,24 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     INDEED_MAX_DELAY_MS: intOr(20000),
     INDEED_STEP_DELAY_MIN_MS: intOr(3000),
     INDEED_STEP_DELAY_MAX_MS: intOr(8000),
+    WELLFOUND_ROLES: csv,
+    WELLFOUND_LOCATIONS: csv,
+    WELLFOUND_REMOTE: boolOr(true),
+    WELLFOUND_MAX_PAGES: intOr(3, 1),
+    WELLFOUND_JOB_AGE_DAYS: optionalInt(),
+    WELLFOUND_MAX_YEARS_REQUIRED: optionalInt(),
+    WELLFOUND_JOB_TYPES: csv,
+    WELLFOUND_REMOTE_PLACES: csv,
+    WELLFOUND_EXCLUDE_TITLE_KEYWORDS: csv,
+    WELLFOUND_REQUIRE_TITLE_KEYWORDS: csv,
+    WELLFOUND_EXCLUDE_COMPANIES: csv,
+    WELLFOUND_DRY_RUN: boolOr(true),
+    WELLFOUND_MAX_APPLICATIONS_PER_RUN: intOr(10),
+    WELLFOUND_MAX_APPLICATIONS_PER_DAY: intOr(20),
+    WELLFOUND_MIN_DELAY_MS: intOr(10000),
+    WELLFOUND_MAX_DELAY_MS: intOr(25000),
+    WELLFOUND_STEP_DELAY_MIN_MS: intOr(3000),
+    WELLFOUND_STEP_DELAY_MAX_MS: intOr(8000),
     MAX_APPLICATIONS_PER_RUN: intOr(20),
     MAX_APPLICATIONS_PER_COMPANY: intOr(2, 1),
     HEADLESS: boolOr(false),
@@ -244,6 +291,38 @@ export function listConfiguredProviders(env: NodeJS.ProcessEnv = process.env): A
 /** An Indeed list left empty takes Naukri's. */
 const orNaukri = (indeed: string[], naukri: string[]): string[] => (indeed.length > 0 ? indeed : naukri);
 
+type ParsedEnv = z.infer<ReturnType<typeof createEnvSchema>>;
+
+/** The job types Wellfound keeps when WELLFOUND_JOB_TYPES is empty: internships and co-founder posts are left out. */
+const DEFAULT_WELLFOUND_JOB_TYPES = ['full-time', 'contract'];
+
+/** Wellfound's lines, each list left empty taking Naukri's; with no place set anywhere, India. */
+function wellfoundSettings(e: ParsedEnv): Config['wellfound'] {
+  const places = orNaukri(e.WELLFOUND_LOCATIONS, e.NAUKRI_LOCATIONS);
+  const placesOrIndia = places.length > 0 ? places : ['india'];
+  return {
+    roles: orNaukri(e.WELLFOUND_ROLES, e.NAUKRI_KEYWORDS),
+    places: placesOrIndia,
+    remote: e.WELLFOUND_REMOTE,
+    maxPages: e.WELLFOUND_MAX_PAGES,
+    jobAgeDays: e.WELLFOUND_JOB_AGE_DAYS ?? e.NAUKRI_JOB_AGE_DAYS,
+    maxYearsRequired: e.WELLFOUND_MAX_YEARS_REQUIRED,
+    jobTypes: e.WELLFOUND_JOB_TYPES.length > 0 ? e.WELLFOUND_JOB_TYPES : DEFAULT_WELLFOUND_JOB_TYPES,
+    // India, and the places searched, unless the owner names their own.
+    remotePlaces: e.WELLFOUND_REMOTE_PLACES.length > 0 ? e.WELLFOUND_REMOTE_PLACES : ['India', ...places.filter((place) => place.toLowerCase() !== 'india')],
+    excludeTitleKeywords: orNaukri(e.WELLFOUND_EXCLUDE_TITLE_KEYWORDS, e.NAUKRI_EXCLUDE_TITLE_KEYWORDS),
+    requireTitleKeywords: orNaukri(e.WELLFOUND_REQUIRE_TITLE_KEYWORDS, e.NAUKRI_REQUIRE_TITLE_KEYWORDS),
+    excludeCompanies: orNaukri(e.WELLFOUND_EXCLUDE_COMPANIES, e.NAUKRI_EXCLUDE_COMPANIES),
+    dryRun: e.WELLFOUND_DRY_RUN,
+    maxApplicationsPerRun: e.WELLFOUND_MAX_APPLICATIONS_PER_RUN,
+    maxApplicationsPerDay: e.WELLFOUND_MAX_APPLICATIONS_PER_DAY,
+    minDelayMs: e.WELLFOUND_MIN_DELAY_MS,
+    maxDelayMs: e.WELLFOUND_MAX_DELAY_MS,
+    stepDelayMinMs: e.WELLFOUND_STEP_DELAY_MIN_MS,
+    stepDelayMaxMs: e.WELLFOUND_STEP_DELAY_MAX_MS,
+  };
+}
+
 export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {}): Config {
   const requireAi = options.requireAi ?? true;
   const requireKeywords = options.requireKeywords ?? true;
@@ -269,7 +348,16 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     if (requireKeywords && site === 'indeed' && orNaukri(parsed.data.INDEED_KEYWORDS, parsed.data.NAUKRI_KEYWORDS).length === 0) {
       problems.push('INDEED_KEYWORDS: must list at least one keyword (NAUKRI_KEYWORDS is used when it is empty)');
     }
+    if (requireKeywords && site === 'wellfound' && orNaukri(parsed.data.WELLFOUND_ROLES, parsed.data.NAUKRI_KEYWORDS).length === 0) {
+      problems.push('WELLFOUND_ROLES: must list at least one role (NAUKRI_KEYWORDS is used when it is empty)');
+    }
     if (parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
+    if (parsed.data.WELLFOUND_MIN_DELAY_MS > parsed.data.WELLFOUND_MAX_DELAY_MS) {
+      problems.push('WELLFOUND_MIN_DELAY_MS must not exceed WELLFOUND_MAX_DELAY_MS');
+    }
+    if (parsed.data.WELLFOUND_STEP_DELAY_MIN_MS > parsed.data.WELLFOUND_STEP_DELAY_MAX_MS) {
+      problems.push('WELLFOUND_STEP_DELAY_MIN_MS must not exceed WELLFOUND_STEP_DELAY_MAX_MS');
+    }
     if (parsed.data.INDEED_STEP_DELAY_MIN_MS > parsed.data.INDEED_STEP_DELAY_MAX_MS) {
       problems.push('INDEED_STEP_DELAY_MIN_MS must not exceed INDEED_STEP_DELAY_MAX_MS');
     }
@@ -321,6 +409,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       stepDelayMinMs: e.INDEED_STEP_DELAY_MIN_MS,
       stepDelayMaxMs: e.INDEED_STEP_DELAY_MAX_MS,
     },
+    wellfound: wellfoundSettings(e),
     run: {
       maxApplicationsPerRun: e.MAX_APPLICATIONS_PER_RUN,
       maxApplicationsPerCompany: e.MAX_APPLICATIONS_PER_COMPANY,
@@ -368,7 +457,10 @@ export interface SiteRunSettings {
   maxDelayMs: number;
 }
 
-/** Naukri runs on the shared lines it always had; Indeed on its own, and dry whenever either DRY_RUN or INDEED_DRY_RUN says so. */
+/**
+ * Naukri runs on the shared lines it always had; Indeed and Wellfound on their own, each dry whenever DRY_RUN or its own dry-run
+ * line (INDEED_DRY_RUN, WELLFOUND_DRY_RUN) says so.
+ */
 export function siteRunSettings(config: Config, site: PortalId): SiteRunSettings {
   if (site === 'naukri') {
     const { naukri, run } = config;
@@ -400,5 +492,18 @@ export function siteRunSettings(config: Config, site: PortalId): SiteRunSettings
       maxDelayMs: indeed.maxDelayMs,
     };
   }
-  throw new Error(`${site} has no run settings yet`);
+  const { wellfound } = config;
+  return {
+    site,
+    // Wellfound's search reads role pages, which take no experience or salary; its own filters live in config.wellfound.
+    filters: { keywords: wellfound.roles, locations: wellfound.places, jobAgeDays: wellfound.jobAgeDays, maxPages: wellfound.maxPages },
+    excludeTitleKeywords: wellfound.excludeTitleKeywords,
+    requireTitleKeywords: wellfound.requireTitleKeywords,
+    excludeCompanies: wellfound.excludeCompanies,
+    dryRun: config.run.dryRun || wellfound.dryRun,
+    maxApplicationsPerRun: wellfound.maxApplicationsPerRun,
+    maxApplicationsPerDay: wellfound.maxApplicationsPerDay,
+    minDelayMs: wellfound.minDelayMs,
+    maxDelayMs: wellfound.maxDelayMs,
+  };
 }

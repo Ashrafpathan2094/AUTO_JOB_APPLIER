@@ -1,10 +1,12 @@
 import { siteRunSettings, type Config } from '../config/env';
 import { describeFailure } from '../core/failure-text';
+import { extractContacts } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
 import type { ApplicationRecord, JobRef, PortalId, Question, QuestionAnswerer, RunCounts, RunEvent } from '../core/types';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome, type Portal } from '../portals/portal';
 import { indiaDay, siteInfo } from '../portals/sites';
 import type { ApplicationStore } from '../storage/application-store';
+import type { JdContactsStore } from '../storage/jd-contacts-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
 import { randomDelayMs, sleep } from './delays';
@@ -37,6 +39,8 @@ export interface RunDeps {
    * ends with an error, and an error it throws is logged and never turns the run into a failure.
    */
   afterRun?: (portal: Portal) => Promise<void>;
+  /** Where the links and email addresses found in each job's description are kept (`jd-contacts.jsonl`). Left out, none are kept. */
+  jdContacts?: Pick<JdContactsStore, 'record'>;
 }
 
 export interface RunSummary {
@@ -278,6 +282,21 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         const { question, answer } = pair;
         await deps.qaStore.append({ applicationId, runId, question, answer, at: finishedAt, ...(pair.rejected ? { rejected: true } : {}) });
         if (pair.rejected) deps.onRejectedAnswer?.(question);
+      }
+      if (deps.jdContacts && outcome.description) {
+        // The links and addresses in the job's description, for the dashboard's Links and Emails pages. Counted in the log,
+        // never named there; a failure here never changes the job's outcome.
+        try {
+          const found = extractContacts(outcome.description);
+          if (found.length > 0) {
+            await deps.jdContacts.record(outcome.job ?? job, found, finishedAt);
+            const links = found.filter((contact) => contact.kind === 'link').length;
+            const emails = found.length - links;
+            log.info(`found ${links} link${links === 1 ? '' : 's'} and ${emails} email address${emails === 1 ? '' : 'es'} in the description of ${job.title}`);
+          }
+        } catch (err) {
+          log.warn(`could not save the links and email addresses of a job description (${describeFailure(err)})`);
+        }
       }
 
       summary[outcome.status] += 1;
