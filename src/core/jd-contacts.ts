@@ -47,13 +47,27 @@ function linkValue(raw: string): string | undefined {
   return trimmed.toLowerCase().startsWith('www.') ? `https://${trimmed}` : trimmed;
 }
 
-/** The address as kept, in lower case, or undefined for a placeholder. */
+/** An address's domain ends in a top-level label of two or more letters: `react@18.2.0` is a version, not an address. */
+const TOP_LEVEL_LABEL = /\.[a-z]{2,}$/;
+
+/** The address as kept, in lower case, or undefined for a placeholder or a domain that is no address's. */
 function emailValue(raw: string): string | undefined {
   const value = raw.trim().replace(TRAILING, '').toLowerCase();
   const at = value.lastIndexOf('@');
   if (at <= 0 || at === value.length - 1) return undefined;
-  if (PLACEHOLDER_NAMES.has(value.slice(0, at)) || PLACEHOLDER_DOMAINS.has(value.slice(at + 1))) return undefined;
+  const domain = value.slice(at + 1);
+  if (!TOP_LEVEL_LABEL.test(domain)) return undefined;
+  if (PLACEHOLDER_NAMES.has(value.slice(0, at)) || PLACEHOLDER_DOMAINS.has(domain)) return undefined;
   return value;
+}
+
+/** A mailto's address part with its % escapes decoded, or undefined when one is malformed. */
+function mailtoAddress(href: string): string | undefined {
+  try {
+    return decodeURIComponent(href.slice('mailto:'.length).split('?')[0] ?? '');
+  } catch {
+    return undefined;
+  }
 }
 
 /** A link's own text, when it says something other than the address. */
@@ -83,8 +97,9 @@ const TOKENS = new RegExp(
 /**
  * Every link and email address a job description holds, in the order it shows them (spec section 9): the description's own
  * links (`href`s and `mailto:`s) and the addresses written in its text, markdown links included. Only http and https links
- * are kept, without the job sites' own and the page's own files; addresses are kept in lower case, without placeholders. Each
- * kind and value comes once, with the first text seen for it.
+ * are kept, without the job sites' own and the page's own files; addresses are kept in lower case, without placeholders and
+ * version strings. A `mailto:` that cannot be decoded is passed over alone. Each kind and value comes once, with the first
+ * text seen for it.
  */
 export function extractContacts(input: { html?: string; text?: string }): FoundContact[] {
   const anchors: Array<{ href: string; text: string }> = [];
@@ -118,8 +133,9 @@ export function extractContacts(input: { html?: string; text?: string }): FoundC
       const anchor = anchors[Number(anchorIndex)];
       if (anchor === undefined) continue;
       if (/^mailto:/i.test(anchor.href)) {
-        const address = decodeURIComponent(anchor.href.slice('mailto:'.length).split('?')[0] ?? '');
-        for (const part of address.split(',')) add('email', emailValue(part));
+        // A mailto with a bad % escape cannot be read: it is passed over, and the description's other contacts are kept.
+        const address = mailtoAddress(anchor.href);
+        for (const part of address?.split(',') ?? []) add('email', emailValue(part));
       } else {
         add('link', linkValue(anchor.href), anchor.text);
       }

@@ -493,7 +493,7 @@ Jobs the tool applied to in an earlier run, or left with an unknown outcome, are
 Two pages of what the job descriptions held. Every run reads the description of each job it takes up, on every site, whatever became of the job (applied, skipped as a company-site job, already applied), and keeps the links and the email addresses in it in `data/jd-contacts.jsonl`. The descriptions of jobs the search leaves out are not read.
 
 - **Links** lists each link once: application forms, company pages, briefs. Links to the job sites themselves and to the pages' own images are left out. A link opens in a new tab.
-- **Emails** lists each email address once, in lower case, without example addresses such as name@example.com. An address opens your mail program. The addresses stay on this computer: the tool never writes to them, never sends them to an AI service, and its log only counts them.
+- **Emails** lists each email address once, in lower case, without example addresses such as name@example.com, and without package versions such as react@18.2.0, which only look like addresses. An address opens your mail program. The addresses stay on this computer: the tool never writes to them, never sends them to an AI service, and its log only counts them.
 
 Each row shows how many jobs held the value, up to three of those jobs with their site (click one for its details), and when the value was first found. Copy puts the value on the clipboard. The search box finds part of the value, of a link's text, or of a job's title or company. The site switch and the date range (by when a value was first found) apply. Export downloads every row that matches as a CSV file.
 
