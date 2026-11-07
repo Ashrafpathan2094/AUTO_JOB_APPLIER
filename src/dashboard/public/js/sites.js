@@ -1,14 +1,15 @@
 // The sites the dashboard knows, from /api/sites: each one's id, name, short label, and application count. The list is read at
-// boot and again when data changes; until it arrives, the sites the tool ships with stand in, so chips and the switch can
-// render at once. A site not in the list is shown by its id.
+// boot and again when data changes; until it arrives, the sites the tool ships with stand in, with no count (none is known
+// yet, and a zero would say there are none), so chips and the switch can render at once. A site not in the list is shown by
+// its id.
 
 import { api } from './api.js';
 import { emit, setKnownSites } from './state.js';
 
 const FALLBACK = [
-  { id: 'naukri', name: 'Naukri', short: 'N', syncs: true, applications: 0 },
-  { id: 'indeed', name: 'Indeed', short: 'In', syncs: true, applications: 0 },
-  { id: 'wellfound', name: 'Wellfound', short: 'W', syncs: false, applications: 0 },
+  { id: 'naukri', name: 'Naukri', short: 'N', syncs: true },
+  { id: 'indeed', name: 'Indeed', short: 'In', syncs: true },
+  { id: 'wellfound', name: 'Wellfound', short: 'W', syncs: false },
 ];
 
 let list = FALLBACK;

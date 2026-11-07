@@ -6,7 +6,7 @@ import { api, createLoader } from '../api.js';
 import { bindAddress, listOfQuery, rangePhrase } from '../address.js';
 import { chip, siteChip } from '../components/chip.js';
 import { button, iconButton } from '../components/controls.js';
-import { emptyState, errorCard } from '../components/empty.js';
+import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { skeleton } from '../components/skeleton.js';
 import { DataTable } from '../components/table.js';
 import { el } from '../dom.js';
@@ -46,8 +46,10 @@ function expanderCell(run, { isOpen, toggle }) {
   return control;
 }
 
+// The link keeps the site switch as it is: the list holds only runs of the site it shows (every site under All), so the run's
+// rows show either way. It sets the range to All time, since a run's rows can fall outside a range the list is kept to.
 function runCell(run) {
-  const href = hrefFor('/applications', { run: run.runId, range: 'all', kind: KINDS_OF_ATTEMPT, site: run.portal });
+  const href = hrefFor('/applications', { run: run.runId, range: 'all', kind: KINDS_OF_ATTEMPT, ...siteParams() });
   return el('span', { class: 'cell' }, [siteChip(run.portal), el('a', { class: 'run-id mono', href, title: 'Show the applications and attempts of this run', text: run.runId })]);
 }
 
@@ -178,7 +180,7 @@ export function mount(root, ctx) {
   function noRuns() {
     const range = state.get('range');
     if (runs.length === 0) {
-      return emptyState({ icon: 'runs', title: 'No runs yet', text: ['Run ', el('code', { text: 'npm run apply' }), ' from the project folder; each run is listed here with what it did.'] });
+      return emptyState({ icon: 'runs', title: 'No runs yet', text: ['Run ', ...runCommands(), ' from the project folder; each run is listed here with what it did.'] });
     }
     return emptyState({
       icon: 'runs',

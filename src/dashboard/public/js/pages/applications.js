@@ -56,7 +56,11 @@ const jobSkeleton = () =>
 
 const locationCell = (row) => (row.location ? el('span', { class: 'cell__text', title: row.location, text: row.location }) : muted(NO_VALUE));
 
-const appliedCell = (row) => el('span', { class: 'cell__text', title: exactTime(row.appliedAt), text: relativeTime(row.appliedAt) });
+// A row the site lists with no date of its own (an Indeed one made outside the tool): its time is when a sync first listed it.
+const appliedCell = (row) =>
+  row.appliedDateKnown === false
+    ? muted('not known', { title: `${siteName(row.portal)} gives no date for this application. A sync first listed it ${exactTime(row.appliedAt)}.` })
+    : el('span', { class: 'cell__text', title: exactTime(row.appliedAt), text: relativeTime(row.appliedAt) });
 
 function statusCell(row) {
   if (row.status === null) {
@@ -543,11 +547,14 @@ export function mount(root, ctx) {
     return list;
   }
 
+  // Every token the bar shows goes, the site's too: the site and the range are shared with the other pages, and Clear all puts
+  // both back to what shows everything.
   function clearAll() {
     window.clearTimeout(searchTimer);
     state.patch('applications', clearedFilters());
     state.set('search', '');
     state.set('range', { preset: 'all', from: null, to: null });
+    state.set('site', 'all');
     state.set('page', 1);
   }
 
@@ -605,7 +612,8 @@ export function mount(root, ctx) {
   async function emptyMessage() {
     emptySerial += 1;
     const mine = emptySerial;
-    const known = ctx.shell.sync.summary()?.applications;
+    const summary = ctx.shell.sync.summary();
+    const known = summary && summary.site === state.get('site') ? summary.applications : undefined;
     const everything = known ?? (await api.get('/api/applications', { pageSize: 1, ...siteParams() }).then((result) => result.total).catch(() => 1));
     if (mine !== emptySerial) return null;
     if (everything === 0) return noApplicationsYet();

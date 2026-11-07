@@ -18,21 +18,26 @@ export function emptyState({ icon: iconName = 'info', title, text, actions = [],
 }
 
 /**
- * The empty state for a database with nothing in it yet, shared by the overview and the applications page. It names the run
- * command of the site the switch shows, or of every site under All.
+ * The run command of a site, as nodes for an empty state's text: the site the switch shows (or `site`), or each site's under
+ * All, never the bare `npm run apply`, which is Naukri's alone. A page that does not split by site passes 'all'.
  */
-export function noApplicationsYet() {
-  const chosen = state.get('site');
+export function runCommands({ site = state.get('site') } = {}) {
   const known = sites();
-  const shown = chosen && chosen !== 'all' ? known.filter((site) => site.id === chosen) : known;
-  const commands = shown.flatMap((site, index) => [
+  const one = site && site !== 'all';
+  const shown = one ? known.filter((entry) => entry.id === site) : known;
+  if (shown.length === 0) return [el('code', { text: one ? `npm run apply:${site}` : 'npm run apply:all' })];
+  return shown.flatMap((entry, index) => [
     index === 0 ? null : index === shown.length - 1 ? ' or ' : ', ',
-    el('code', { text: `npm run apply:${site.id}` }),
+    el('code', { text: `npm run apply:${entry.id}` }),
   ]);
+}
+
+/** The empty state for a database with nothing in it yet, shared by the overview and the applications page. */
+export function noApplicationsYet() {
   return emptyState({
     icon: 'applications',
     title: 'No applications yet',
-    text: ['Run ', ...(commands.length > 0 ? commands : [el('code', { text: 'npm run apply' })]), ' from the project folder; this page fills in as the run goes.'],
+    text: ['Run ', ...runCommands(), ' from the project folder; this page fills in as the run goes.'],
   });
 }
 

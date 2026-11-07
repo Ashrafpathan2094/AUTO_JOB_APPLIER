@@ -21,6 +21,7 @@ import { indiaDay, isSiteId, SITES } from '../portals/sites';
 import { HEARTBEAT_INTERVAL_MS } from '../runner/heartbeat';
 import { reasonKey } from '../runner/run';
 import { annotationKey } from '../storage/annotation-store';
+import { countAppliedByDay } from '../storage/application-store';
 import { flaggedAnswerKey } from '../storage/qa-store';
 import type { RunState } from './records';
 import { dayKeyOf, type DayKey } from './stats';
@@ -275,8 +276,15 @@ export interface Row {
   location: string | null;
   /** The job's page, only when it is an https address. */
   url: string | null;
-  /** When the application was made: the tool's record time, or for a Naukri-only row its first status. */
+  /** When the application was made: the tool's record time, or for a row the tool did not make its first status. */
   appliedAt: string;
+  /**
+   * False when nothing says when the application was made: a row a site lists that the tool did not make, whose first status
+   * is dated no earlier than the first sync that listed it (Indeed's My jobs shows no dates, so its sync dates each status by
+   * the sync that first saw it). `appliedAt` is then when the tool first heard of it; the per-day figures leave the row out,
+   * and so does any date range with a start, while All time counts it.
+   */
+  appliedDateKnown: boolean;
   runId: string | null;
   dryRun: boolean | null;
   kind: RowKind;
@@ -491,6 +499,11 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
     const answers = botRow ? (qaByApplication.get(record.id) ?? []).filter((answer) => answer.runId === record.runId) : [];
     const newest = newestStatus(statuses);
     const id = record?.id ?? jobKey(portal, jobId);
+    // A site's own date for an application it lists comes before the sync that first listed it, as Naukri's times do; a first
+    // status dated by that sync (Indeed's), or no status at all, says only when the tool heard of it.
+    const firstStatus = firstStatusTime(statuses);
+    const firstListed = snapshots[0]?.syncedAt;
+    const appliedDateKnown = botRow || (firstStatus !== undefined && firstListed !== undefined && timeOf(firstStatus) < timeOf(firstListed));
 
     const row: Row = {
       id,
@@ -500,9 +513,8 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
       company: botRow ? record.job.company : (snapshot?.company ?? record?.job.company ?? ''),
       location: textOrNull(botRow ? record.job.location : (snapshot?.location ?? record?.job.location)),
       url: httpsUrl(record?.job.url),
-      appliedAt: botRow
-        ? record.finishedAt
-        : (firstStatusTime(statuses) ?? snapshots[0]?.syncedAt ?? record?.finishedAt ?? options.now.toISOString()),
+      appliedAt: botRow ? record.finishedAt : (firstStatus ?? firstListed ?? record?.finishedAt ?? options.now.toISOString()),
+      appliedDateKnown,
       runId: botRow ? record.runId : null,
       dryRun: botRow ? record.dryRun : null,
       kind,
@@ -609,7 +621,10 @@ function matchesFilter(dataset: Dataset, row: Row, filter: RowFilter): boolean {
   if (filter.stages && !filter.stages.has(row.stage)) return false;
   if (filter.statuses && !filter.statuses.has((row.status?.text ?? '').trim().toLowerCase())) return false;
   if (filter.companies && !filter.companies.has(row.company.trim().toLowerCase())) return false;
-  if (filter.from !== undefined || filter.to !== undefined) {
+  if (!row.appliedDateKnown) {
+    // A row with no date is in no period with a start; All time holds it.
+    if (filter.from !== undefined) return false;
+  } else if (filter.from !== undefined || filter.to !== undefined) {
     const day = dataset.dayKey(row.appliedAt);
     if (filter.from !== undefined && day < filter.from) return false;
     if (filter.to !== undefined && day > filter.to) return false;
@@ -1033,6 +1048,8 @@ export type AttentionKind = 'question' | 'unknown_outcome' | 'follow_up' | 'prov
 export interface AttentionItem {
   kind: AttentionKind;
   applicationId: string | null;
+  /** The site of the application the item is about; null for an item about no application (a provider, the sync). */
+  site: PortalId | null;
   title: string;
   company: string | null;
   detail: string;
@@ -1086,6 +1103,7 @@ export interface Overview {
   attention: AttentionItem[];
   activity: ActivityItem[];
   lastSync: LastSync | null;
+  /** Naukri's run in progress (the field from before the sites), counted over every site's records whatever site is shown. */
   runInProgress: RunInProgress | null;
   /** Each site's run in progress, from its own run-in-progress file. `runInProgress` stays Naukri's. */
   runsInProgress: Array<RunInProgress & { site: PortalId }>;
@@ -1110,7 +1128,7 @@ export function resolveRange(dataset: Dataset, from: string | undefined, to: str
   const last = to ?? dataset.today;
   let first = from;
   if (first === undefined) {
-    const days = dataset.rows.filter((row) => TRACKED.has(row.kind)).map((row) => dataset.dayKey(row.appliedAt)).sort();
+    const days = dataset.rows.filter((row) => TRACKED.has(row.kind) && row.appliedDateKnown).map((row) => dataset.dayKey(row.appliedAt)).sort();
     first = days[0] !== undefined && days[0] < last ? days[0] : last;
     // The first day with data, but never further back than a request may reach: one very old row must not make the default
     // range an error. (A range asked for with `from` that is too long is still refused.)
@@ -1146,13 +1164,16 @@ function tally(days: Iterable<string | null>): Map<string, number> {
   return counts;
 }
 
-/** A KPI whose figure is a count per day: this period, the one before it, and a point per day. */
-function periodKpi(counts: ReadonlyMap<string, number>, range: Range): Kpi {
+/**
+ * A KPI whose figure is a count per day: this period, the one before it, and a point per day. `undated` counts what has no
+ * day (see Row.appliedDateKnown): it is in the figure for All time only, and on no day of the trend.
+ */
+function periodKpi(counts: ReadonlyMap<string, number>, range: Range, undated = 0): Kpi {
   const days = listDays(range.from, range.to);
   const length = days.length;
   const previousDays = listDays(addDays(range.from, -length), addDays(range.from, -1));
   return {
-    value: sumOver(counts, days),
+    value: sumOver(counts, days) + (range.fromGiven ? 0 : undated),
     previous: range.fromGiven ? sumOver(counts, previousDays) : null,
     spark: compress(days.map((day) => counts.get(day) ?? 0)),
   };
@@ -1173,19 +1194,24 @@ function recruiterActionDays(dataset: Dataset): Array<{ day: string; row: Row; v
 /**
  * The day each application first drew a recruiter action: the day of its earliest status beyond Applied or Application Sent.
  * An application counts once. Naukri can date all of an application's statuses to the same second, so counting every status
- * says nothing; counting applications agrees with Naukri's own figure and with the last sync's.
+ * says nothing; counting applications agrees with Naukri's own figure and with the last sync's. On a row with no date of its
+ * own, a first action dated with its first status was there when a sync first listed it, so it has no day either: it is
+ * counted in `undated`.
  */
-function firstRecruiterActionDays(dataset: Dataset): string[] {
+function firstRecruiterActionDays(dataset: Dataset): { days: string[]; undated: number } {
   const days: string[] = [];
+  let undated = 0;
   for (const row of dataset.rows) {
     let first: string | undefined;
     for (const status of row.status?.history ?? []) {
       if (!hasRecruiterAction([status as NaukriStatusEntry]) || Number.isNaN(timeOf(status.at))) continue;
       if (first === undefined || timeOf(status.at) < timeOf(first)) first = status.at;
     }
-    if (first !== undefined) days.push(dataset.dayKey(first));
+    if (first === undefined) continue;
+    if (!row.appliedDateKnown && timeOf(first) <= timeOf(row.appliedAt)) undated += 1;
+    else days.push(dataset.dayKey(first));
   }
-  return days;
+  return { days, undated };
 }
 
 const SYNC_OVERDUE_HOURS = 24;
@@ -1278,8 +1304,9 @@ export function runsInProgressOf(
 }
 
 /**
- * Today's live applications and unknown outcomes against each site's daily cap, counted by India's calendar as the runner
- * counts them: an application, or any record whose Apply click may have gone through, made outside a dry run.
+ * Today's live applications and unknown outcomes against each site's daily cap, by India's calendar, counted by the very
+ * function a run seeds its daily limit from (`countAppliedByDay`): the newest record of each job, an application or a failure
+ * after the Apply click, outside a dry run. So the "today" shown is the count the next run starts from.
  */
 export function todayBySite(
   records: readonly ApplicationRecord[],
@@ -1287,13 +1314,7 @@ export function todayBySite(
   now: Date,
 ): Array<{ site: PortalId; made: number; cap: number }> {
   const today = indiaDay(now.toISOString());
-  return caps.map(({ site, cap }) => ({
-    site,
-    made: records.filter(
-      (record) => record.portal === site && !record.dryRun && (record.status === 'applied' || record.submitAttempted === true) && indiaDay(record.finishedAt) === today,
-    ).length,
-    cap,
-  }));
+  return caps.map(({ site, cap }) => ({ site, made: countAppliedByDay(records, site, indiaDay).get(today) ?? 0, cap }));
 }
 
 /** A site's name for a line of text; an id no site backs is shown as it is. */
@@ -1327,6 +1348,7 @@ export function attentionItems(
         questions.push({
           kind: 'question',
           applicationId: row.id,
+          site: row.portal,
           title: row.title,
           company: row.company,
           detail: text
@@ -1335,7 +1357,7 @@ export function attentionItems(
           at: record.finishedAt,
         });
       } else if (row.kind === 'unknown') {
-        unknown.push({ kind: 'unknown_outcome', applicationId: row.id, title: row.title, company: row.company, detail: unknownOutcomeDetail(row.portal), at: record.finishedAt });
+        unknown.push({ kind: 'unknown_outcome', applicationId: row.id, site: row.portal, title: row.title, company: row.company, detail: unknownOutcomeDetail(row.portal), at: record.finishedAt });
       }
     }
     const due = row.annotation?.followUpAt;
@@ -1344,6 +1366,7 @@ export function attentionItems(
       followUps.push({
         kind: 'follow_up',
         applicationId: row.id,
+        site: row.portal,
         title: row.title,
         company: row.company,
         detail: late === 0 ? 'Follow-up due today' : `Follow-up overdue by ${late} day${late === 1 ? '' : 's'}`,
@@ -1360,18 +1383,18 @@ export function attentionItems(
   for (const [name, entry] of Object.entries(context.providers.providers)) {
     const until = typeof entry?.cooldownUntil === 'string' ? entry.cooldownUntil : null;
     if (until !== null && timeOf(until) > dataset.now.getTime()) {
-      cooling.push({ kind: 'provider_cooling', applicationId: null, title: name, company: null, detail: `Cooling down until ${until}`, at: until });
+      cooling.push({ kind: 'provider_cooling', applicationId: null, site: null, title: name, company: null, detail: `Cooling down until ${until}`, at: until });
     }
   }
 
   const overdue: AttentionItem[] = [];
   const sync = context.lastSync;
   if (sync === null) {
-    overdue.push({ kind: 'sync_overdue', applicationId: null, title: 'Naukri sync', company: null, detail: 'Never synced. Run npm run sync or use the Sync button.', at: null });
+    overdue.push({ kind: 'sync_overdue', applicationId: null, site: null, title: 'Naukri sync', company: null, detail: 'Never synced. Run npm run sync or use the Sync button.', at: null });
   } else {
     const hours = Math.floor((dataset.now.getTime() - timeOf(sync.at)) / HOUR_MS);
     if (hours >= SYNC_OVERDUE_HOURS) {
-      overdue.push({ kind: 'sync_overdue', applicationId: null, title: 'Naukri sync', company: null, detail: `Last synced ${hours} hours ago`, at: sync.at });
+      overdue.push({ kind: 'sync_overdue', applicationId: null, site: null, title: 'Naukri sync', company: null, detail: `Last synced ${hours} hours ago`, at: sync.at });
     }
   }
   return [...questions, ...unknown, ...followUps, ...cooling, ...overdue];
@@ -1420,25 +1443,39 @@ export interface OverviewInput {
   range: Range;
   runs: readonly RunEvent[];
   providers: ProviderStateFile;
-  heartbeat: RunState | null;
   lastSync: LastSync | null;
-  /** Each site's run in progress and today's count against its cap, worked out over every site's records (see `runsInProgressOf`, `todayBySite`). */
+  /**
+   * Each site's run in progress and today's count against its cap, worked out over every site's records (see
+   * `runsInProgressOf`, `todayBySite`). The legacy `runInProgress` is Naukri's entry here, so it too is the same whatever site
+   * the dataset was narrowed to.
+   */
   runsInProgress: Array<RunInProgress & { site: PortalId }>;
   today: Array<{ site: PortalId; made: number; cap: number }>;
+}
+
+/** Naukri's run in progress, without its site: what `Overview.runInProgress` has always held. */
+function naukriRunOf(runs: ReadonlyArray<RunInProgress & { site: PortalId }>): RunInProgress | null {
+  const run = runs.find((candidate) => candidate.site === 'naukri');
+  return run === undefined ? null : { runId: run.runId, startedAt: run.startedAt, lastHeartbeat: run.lastHeartbeat, applied: run.applied };
 }
 
 export function buildOverview(dataset: Dataset, input: OverviewInput): Overview {
   const { range } = input;
   const days = listDays(range.from, range.to);
+  // A row with no date of its own (Row.appliedDateKnown) is in All time only, and on no day of a chart.
   const inRange = (row: Row) => {
+    if (!row.appliedDateKnown) return !range.fromGiven;
     const day = dataset.dayKey(row.appliedAt);
     return day >= range.from && day <= range.to;
   };
   const tracked = dataset.rows.filter((row) => TRACKED.has(row.kind));
+  const dated = tracked.filter((row) => row.appliedDateKnown);
+  const undated = tracked.filter((row) => !row.appliedDateKnown);
   const dayOf = (row: Row) => dataset.dayKey(row.appliedAt);
 
   const perDay = new Map<string, { applied: number; unknown: number; skipped: number; failed: number }>();
   for (const row of dataset.rows) {
+    if (!row.appliedDateKnown) continue;
     const day = dayOf(row);
     if (day < range.from || day > range.to) continue;
     const bucket = perDay.get(day) ?? { applied: 0, unknown: 0, skipped: 0, failed: 0 };
@@ -1449,7 +1486,8 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     perDay.set(day, bucket);
   }
 
-  const actionCounts = tally(firstRecruiterActionDays(dataset));
+  const actions = firstRecruiterActionDays(dataset);
+  const actionCounts = tally(actions.days);
   const reachedShortlist = (row: Row) => RANK[row.reached] >= RANK.shortlisted;
 
   const attention = attentionItems(dataset, { providers: input.providers, lastSync: input.lastSync });
@@ -1485,15 +1523,15 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
   return {
     range: { from: range.from, to: range.to },
     kpis: {
-      applications: periodKpi(tally(tracked.map(dayOf)), range),
-      recruiterActions: periodKpi(actionCounts, range),
+      applications: periodKpi(tally(dated.map(dayOf)), range, undated.length),
+      recruiterActions: periodKpi(actionCounts, range, actions.undated),
       responseRate: {
         value: madeByAnyone.length > 0 ? ratio(responders.length, madeByAnyone.length) : null,
         numerator: responders.length,
         denominator: madeByAnyone.length,
         definition: RESPONSE_RATE_DEFINITION,
       },
-      shortlisted: periodKpi(tally(tracked.filter(reachedShortlist).map(dayOf)), range),
+      shortlisted: periodKpi(tally(dated.filter(reachedShortlist).map(dayOf)), range, undated.filter(reachedShortlist).length),
       attention: {
         value: attention.length,
         previous: null,
@@ -1514,7 +1552,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     attention,
     activity: activityItems(dataset, input.runs),
     lastSync: input.lastSync,
-    runInProgress: runInProgressOf(input.runs, input.heartbeat, dataset.records, dataset.now),
+    runInProgress: naukriRunOf(input.runsInProgress),
     runsInProgress: input.runsInProgress,
     today: input.today,
     skippedPending: skippedJobs(dataset).filter((job) => job.applied === null).length,
@@ -1700,6 +1738,8 @@ export interface CompanyRow {
   /** The applications by site, and on which sites the limit is reached: it counts each site on its own. */
   bySite: Partial<Record<PortalId, number>>;
   capReachedBySite: Partial<Record<PortalId, boolean>>;
+  /** The unknown outcomes by site, so the page can say where to check each. */
+  unknownBySite: Partial<Record<PortalId, number>>;
   /** Applications per day over the last 30 days, oldest first. */
   spark: number[];
 }
@@ -1739,13 +1779,16 @@ export function buildCompanies(dataset: Dataset, perCompanyLimit: number): Compa
     // The limit counts each site on its own (the owner's decision): a company that is full on Naukri is still open on Indeed.
     const bySite: Partial<Record<PortalId, number>> = {};
     const botMadeBySite: Partial<Record<PortalId, number>> = {};
+    const unknownBySite: Partial<Record<PortalId, number>> = {};
     for (const row of group.rows) {
       bySite[row.portal] = (bySite[row.portal] ?? 0) + 1;
       if (row.kind === 'application' || row.kind === 'unknown') botMadeBySite[row.portal] = (botMadeBySite[row.portal] ?? 0) + 1;
+      if (row.kind === 'unknown') unknownBySite[row.portal] = (unknownBySite[row.portal] ?? 0) + 1;
     }
     const capReachedBySite: Partial<Record<PortalId, boolean>> = {};
     for (const site of SITES) capReachedBySite[site.id] = perCompanyLimit > 0 && (botMadeBySite[site.id] ?? 0) >= perCompanyLimit;
-    const perDay = tally(group.rows.map((row) => dataset.dayKey(row.appliedAt)));
+    // The trend leaves out a row with no date of its own (Row.appliedDateKnown); the count above takes it.
+    const perDay = tally(group.rows.filter((row) => row.appliedDateKnown).map((row) => dataset.dayKey(row.appliedAt)));
     companies.push({
       company: name,
       applications: group.rows.length,
@@ -1757,6 +1800,7 @@ export function buildCompanies(dataset: Dataset, perCompanyLimit: number): Compa
       capReached: Object.values(capReachedBySite).some(Boolean),
       bySite,
       capReachedBySite,
+      unknownBySite,
       spark: sparkDays.map((day) => perDay.get(day) ?? 0),
     });
   }

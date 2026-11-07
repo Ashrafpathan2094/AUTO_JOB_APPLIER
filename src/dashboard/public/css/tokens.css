@@ -49,7 +49,8 @@
   --scrim: rgba(5, 8, 14, 0.55);
 
   /* Site colours: one per job site, used the same way on chips, rows, cards, and run indicators, so two sites are told apart at
-     a glance. The -text values are measured at 4.5:1 or more on the surfaces. */
+     a glance. The -text values are measured at 4.5:1 or more on their own fill over each surface, in a hovered or selected
+     table row too. */
   --site-naukri: #2bb3a3;
   --site-naukri-text: #3fc1b0;
   --site-naukri-fill: color-mix(in srgb, var(--site-naukri) 16%, transparent);
@@ -58,6 +59,12 @@
   --site-indeed-text: #f0a04b;
   --site-indeed-fill: color-mix(in srgb, var(--site-indeed) 16%, transparent);
   --site-indeed-line: color-mix(in srgb, var(--site-indeed) 40%, transparent);
+  /* Wellfound's own red (#ec2e3a, the colon of its logo) has the hue of --danger, so it would read as a failure; its colour
+     is that red turned to raspberry, which keeps the brand's warmth and is no colour this dashboard gives a failure or warning. */
+  --site-wellfound: #e652a3;
+  --site-wellfound-text: #ff78be;
+  --site-wellfound-fill: color-mix(in srgb, var(--site-wellfound) 16%, transparent);
+  --site-wellfound-line: color-mix(in srgb, var(--site-wellfound) 40%, transparent);
 
   /* Stage colours (donut, dots): the status colours, and two mixes of them */
   --stage-applied: var(--accent);
@@ -157,9 +164,11 @@
   --info-text: #1c609a;
 
   --site-naukri: #1a8a7c;
-  --site-naukri-text: #0f6f63;
+  --site-naukri-text: #0b6459;
   --site-indeed: #c2741a;
   --site-indeed-text: #8a4b05;
+  --site-wellfound: #bf2a82;
+  --site-wellfound-text: #a7016d;
 
   --scrim: rgba(20, 26, 36, 0.4);
 }

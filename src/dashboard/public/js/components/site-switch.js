@@ -10,13 +10,17 @@ export function createSiteSwitch() {
   const root = el('div', { class: 'segmented site-switch', role: 'group', 'aria-label': 'Site' });
   let counts = null;
 
+  // A count is null until it is known (the list from the server, or counts a page set): a button then shows no number at all,
+  // where a zero would say the site has no applications.
   function entries() {
     const list = sites();
-    const countOf = (site) => (counts !== null && typeof counts[site.id] === 'number' ? counts[site.id] : (site.applications ?? 0));
-    const total = list.reduce((sum, site) => sum + countOf(site), 0);
+    const countOf = (site) =>
+      counts !== null && typeof counts[site.id] === 'number' ? counts[site.id] : typeof site.applications === 'number' ? site.applications : null;
+    const known = list.map(countOf);
+    const total = known.every((count) => count !== null) ? known.reduce((sum, count) => sum + count, 0) : null;
     return [
       { id: 'all', name: 'All', count: total, title: 'Every site together' },
-      ...list.map((site) => ({ id: site.id, name: site.name, count: countOf(site), title: `${site.name} only` })),
+      ...list.map((site, index) => ({ id: site.id, name: site.name, count: known[index], title: `${site.name} only` })),
     ];
   }
 
@@ -31,11 +35,11 @@ export function createSiteSwitch() {
               type: 'button',
               class: 'segmented__btn',
               'aria-pressed': String(entry.id === current),
-              title: `${entry.title}: ${number(entry.count)} applications`,
+              title: entry.count === null ? entry.title : `${entry.title}: ${number(entry.count)} applications`,
               dataset: { site: entry.id },
               on: { click: () => state.set('site', entry.id) },
             },
-            [el('span', { text: entry.name }), el('span', { class: 'segmented__count', text: number(entry.count) })],
+            [el('span', { text: entry.name }), entry.count === null ? null : el('span', { class: 'segmented__count', text: number(entry.count) })],
           ),
         ),
       ),

@@ -1,13 +1,13 @@
-// The skipped page: every job the tool skipped, with what it is, why it was skipped, and a link to its page on Naukri, so the owner
-// can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. Only that
-// mark counts, never what Naukri says, since the owner may apply elsewhere. Dry runs are not listed: a live run applies to those
+// The skipped page: every job the tool skipped, with what it is, why it was skipped, and a link to its page on its site, so the
+// owner can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. Only
+// that mark counts, never what a site says, since the owner may apply elsewhere. Dry runs are not listed: a live run applies to those
 // jobs itself. The date range limits which skips are shown.
 
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, rangePhrase } from '../address.js';
 import { chip, monogram, siteChip } from '../components/chip.js';
 import { button, selectControl } from '../components/controls.js';
-import { emptyState, errorCard } from '../components/empty.js';
+import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
 import { skeleton } from '../components/skeleton.js';
 import { DataTable } from '../components/table.js';
@@ -31,12 +31,15 @@ const LEFT_QUOTE = '“';
 const RIGHT_QUOTE = '”';
 const quoted = (text) => LEFT_QUOTE + text + RIGHT_QUOTE;
 
-/** Why a job was skipped, in plain words: a short label for the chip and a sentence for its tooltip. */
+/** A site's own settings line, as .env names it (NAUKRI_EXCLUDE_COMPANIES, INDEED_..., WELLFOUND_...): each site filters by its own. */
+const siteSetting = (site, name) => `${String(site).toUpperCase()}_${name}`;
+
+/** Why a job was skipped, in plain words: a short label for the chip and a sentence for its tooltip, given the detail and the job's site. */
 const REASONS = {
   external_apply: { label: 'Company site', text: () => "The job is applied to on the company's own site, which the tool does not do." },
-  excluded_title: { label: 'Title word excluded', text: (detail) => `The title has ${quoted(detail ?? '')}, a word in NAUKRI_EXCLUDE_TITLE_KEYWORDS.` },
-  excluded_title_missing: { label: 'Title lacks your words', text: () => 'The title has none of the words in NAUKRI_REQUIRE_TITLE_KEYWORDS.' },
-  excluded_company: { label: 'Company excluded', text: (detail) => `The company matches ${quoted(detail ?? '')} in NAUKRI_EXCLUDE_COMPANIES.` },
+  excluded_title: { label: 'Title word excluded', text: (detail, site) => `The title has ${quoted(detail ?? '')}, a word in ${siteSetting(site, 'EXCLUDE_TITLE_KEYWORDS')}.` },
+  excluded_title_missing: { label: 'Title lacks your words', text: (detail, site) => `The title has none of the words in ${siteSetting(site, 'REQUIRE_TITLE_KEYWORDS')}.` },
+  excluded_company: { label: 'Company excluded', text: (detail, site) => `The company matches ${quoted(detail ?? '')} in ${siteSetting(site, 'EXCLUDE_COMPANIES')}.` },
   company_cap: {
     label: 'Company limit',
     text: (detail) => `The tool had already applied to ${detail ?? 'the limit of'} jobs at this company (MAX_APPLICATIONS_PER_COMPANY).`,
@@ -47,13 +50,15 @@ const REASONS = {
   needs_document: { label: 'Needs a document', text: () => 'The application asks for a file (a cover letter or another document). The tool uploads nothing; apply by hand if you want this job.' },
   captcha_box: { label: 'Asked "I\'m not a robot"', text: () => 'The site showed its "I\'m not a robot" box, or another check, before the application could be sent. The tool never ticks it, so nothing was sent. A later run tries the job again, or apply by hand.' },
   no_note: { label: 'No note written', text: () => 'No AI provider could write a note for this Wellfound job that passed its checks, so nothing was sent. A later run tries the job again.' },
+  too_senior: { label: 'Asks more years', text: () => "The job's popup asks for more years of experience than WELLFOUND_MAX_YEARS_REQUIRED, or than your own years when that is empty, so nothing was sent." },
+  ai_assessment: { label: "Needs Wellfound's AI assessment", text: () => "Wellfound asks for its own AI assessment before this job's application. The tool does not take it, so nothing was sent." },
   redirected_off_site: { label: 'Left the site', text: () => 'The job link led away from the job site, so the tool did not touch the page.' },
   untrusted_job_url: { label: 'Link not on the site', text: () => 'The job link was not an address on the job site, so the tool did not open it.' },
   skipped_by_user: { label: 'You skipped it', text: () => 'You typed s at the terminal when the tool asked you a question.' },
   stopped_by_user: { label: 'You stopped the run', text: () => 'You typed q at the terminal, which ended the run at this job.' },
 };
 const reasonLabel = (key) => REASONS[key]?.label ?? key.replace(/_/g, ' ');
-const reasonText = (row) => REASONS[row.reasonKey]?.text(row.reasonDetail) ?? 'Recorded as ' + quoted(row.reason) + '.';
+const reasonText = (row) => REASONS[row.reasonKey]?.text(row.reasonDetail, row.portal) ?? 'Recorded as ' + quoted(row.reason) + '.';
 
 const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
 const plainClick = (event) => event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
@@ -397,7 +402,7 @@ export function mount(root, ctx) {
       title: everything === 0 ? 'Nothing skipped yet' : 'Every skipped job is applied to',
       text:
         everything === 0
-          ? ['Jobs the tool skips show here with their link, so you can apply to them yourself. Run ', el('code', { text: 'npm run apply' }), ' from the project folder.']
+          ? ['Jobs the tool skips show here with their link, so you can apply to them yourself. Run ', ...runCommands(), ' from the project folder.']
           : 'Nothing is left to apply to by hand in this period.',
     });
   }
