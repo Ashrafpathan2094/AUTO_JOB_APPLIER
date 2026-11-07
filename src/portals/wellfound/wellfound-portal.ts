@@ -76,6 +76,8 @@ export class WellfoundPortal implements Portal {
     const attempt = () =>
       applyToWellfoundJob(this.requirePage(), job, {
         answer,
+        profile: this.deps.profile,
+        resume: this.deps.resume,
         writeNote: this.deps.writeNote,
         description: this.descriptions.get(job.id) ?? '',
         dryRun: siteRunSettings(this.deps.config, 'wellfound').dryRun,

@@ -99,13 +99,16 @@ function noteMessages(candidate: CandidateProfile, request: NoteRequest): ChatMe
   ];
 }
 
-/** A reply without what providers wrap a text in: code fences, a "Note:" label, surrounding quotes. */
+/**
+ * A reply without what providers wrap a text in (code fences, a "Note:" label, surrounding quotes), as one paragraph: the box
+ * is filled with it as one (the filler turns line breaks into spaces), so the note recorded is the note typed.
+ */
 function cleanNote(reply: string): string {
   let text = reply.trim().replace(/^```[a-z]*\s*|\s*```$/gi, '').trim();
   text = text.replace(/^(note|answer)\s*:\s*/i, '').trim();
   const quoted = /^["\u201c'](.*)["\u201d']$/s.exec(text);
   if (quoted) text = quoted[1].trim();
-  return text.replace(/\n{3,}/g, '\n\n');
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**

@@ -1,10 +1,12 @@
 import type { Page } from 'playwright';
 import { isOpenQuestion, type WriteNote } from '../../answering/note-writer';
+import type { Profile } from '../../config/profile';
+import type { ResumeText } from '../../config/resume';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { Answer, JobRef, QuestionAnswerer } from '../../core/types';
 import { CAPTCHA_BOX_REASON } from '../indeed/apply';
-import { fillField } from '../indeed/form-fill';
+import { fillField, profileValueFor } from '../indeed/form-fill';
 import { questionOf, type FormField } from '../indeed/form-read';
 import { SessionLostError } from '../indeed/page-state';
 import type { CheckCounter } from '../indeed/session';
@@ -22,6 +24,9 @@ export const NO_NOTE_REASON = 'no_note';
 
 export interface WellfoundApplyOptions {
   answer: QuestionAnswerer;
+  /** The owner's profile, and resume text when there is one: a name, email, or phone box is filled from these alone. */
+  profile: Profile;
+  resume?: ResumeText;
   /** Writes the note for an open question; without it, a job that asks one is left as `no_note`. */
   writeNote?: WriteNote;
   /** The job's description, from the search, for the note. */
@@ -52,6 +57,15 @@ export function isWellfoundUrl(url: string): boolean {
 }
 
 const words = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+
+/** Text as one paragraph: every run of spaces, tabs, and line breaks becomes one space. */
+const oneParagraph = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** A box asking for the owner's name, email, or phone: by its input type, or by its label. */
+const CONTACT_WORDS = /\b(e-?mail|phone|mobile|whatsapp)\b/i;
+const NAME_LABEL = /^((full|first|last|your) )?name$|^surname$/i;
+const isContactField = (field: FormField): boolean =>
+  field.kind === 'email' || field.kind === 'tel' || CONTACT_WORDS.test(field.label) || NAME_LABEL.test(field.label.trim());
 
 /** True when the panel names the job or its company: Apply on a page can only ever be sent for the job the page is about. */
 function panelIsForJob(panel: PanelRead, job: JobRef): boolean {
@@ -137,6 +151,21 @@ async function applyOnPage(page: Page, job: JobRef, options: WellfoundApplyOptio
       if (field.required && field.empty) return leave({ status: 'skipped', reason: 'needs_document', qa, job });
       continue;
     }
+    if (isContactField(field)) {
+      // A name, email, or phone box takes the owner's own details from the profile, never from the AI or a guess (spec
+      // section 6). Like Indeed's contact fields, it is not recorded as an answer.
+      const value = profileValueFor(field, options.profile, options.resume);
+      if (value === undefined || value.trim() === '') {
+        if (!field.required || field.prefilled) continue;
+        options.log?.warn(`wellfound: the profile has nothing for the required box "${field.label}" of job ${job.id}`);
+        return leave({ status: 'failed', reason: 'unanswered_question', qa, job, blockedBy: { text: field.label, type: 'text' } });
+      }
+      if (!(await fill(field, { text: value, source: 'rule' }))) {
+        await capturePanel(page, options.captureDir, job.id, 'panel', options.log);
+        return leave(await failed(`unknown_step: the box "${field.label}" could not be filled`));
+      }
+      continue;
+    }
     const question = questionOf(field);
     if (field.kind === 'textarea' && isOpenQuestion(field.label)) {
       const note = options.writeNote ? await options.writeNote({ question: field.label, job, description: options.description, maxLength: field.maxLength }) : undefined;
@@ -144,13 +173,15 @@ async function applyOnPage(page: Page, job: JobRef, options: WellfoundApplyOptio
         options.log?.info(`wellfound: no note could be written for job ${job.id}, so it is left for a later run`);
         return leave({ status: 'skipped', reason: NO_NOTE_REASON, qa, job });
       }
-      const answer: Answer = { text: note.text, source: 'note', provider: note.provider, model: note.model };
+      // One paragraph, as the box is filled with it (the filler turns line breaks into spaces), so what is recorded is what was typed.
+      const text = oneParagraph(note.text);
+      const answer: Answer = { text, source: 'note', provider: note.provider, model: note.model };
       if (!(await fill(field, answer))) {
         await capturePanel(page, options.captureDir, job.id, 'panel', options.log);
         return leave(await failed(`unknown_step: the box "${field.label}" could not be filled`));
       }
       const took = await page.locator(field.selector).inputValue({ timeout: 2000 }).catch(() => '');
-      if (took.trim() !== note.text.trim()) {
+      if (oneParagraph(took) !== text) {
         await capturePanel(page, options.captureDir, job.id, 'panel', options.log);
         return leave(await failed(`unknown_step: the box "${field.label}" did not take the note`));
       }
