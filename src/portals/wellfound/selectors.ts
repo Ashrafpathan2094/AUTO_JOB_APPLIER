@@ -73,10 +73,10 @@ export const TEXT = {
   /** A check in the address path. */
   checkPath: /challenge|captcha/i,
   /**
-   * A confirmation in a status message after Apply (hypothesis). Read only in live regions, never in the page's text, where a
-   * job description can say "applied to".
+   * A confirmation in a status message after Apply (hypothesis). Read only in live regions, and only in a message new since
+   * Apply, never in the page's text, where a job description can say "applied to".
    */
-  sent: /application (was |has been )?sent|you('ve| have) applied|applied to/i,
+  sent: /application (was |has been )?sent|you('ve| have) applied/i,
   /**
    * An alert in the form that says the application was not taken (hypothesis: none was seen). Only such an alert, with the
    * form's Apply still there, is a refusal; any other alert after Apply ("Sending...") is watched past.

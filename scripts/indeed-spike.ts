@@ -436,9 +436,9 @@ context.setDefaultTimeout(30000);
 try {
   if (step === 'login') await login(context, page);
   else if (step === 'search') {
-    // Without arguments, the first of the owner's Indeed keywords and places (which fall back to Naukri's).
+    // Without arguments, the first of the owner's Indeed keywords and places (Indeed's own lines).
     const keyword = first ?? config.indeed.filters.keywords[0];
-    if (!keyword) throw new Error('give a keyword, or set INDEED_KEYWORDS or NAUKRI_KEYWORDS');
+    if (!keyword) throw new Error('give a keyword, or set INDEED_KEYWORDS');
     await search(page, keyword, rest.join(' ') || config.indeed.filters.locations[0] || '');
   } else if (step === 'job') await job(page, first);
   else if (step === 'form') await form(context, page, first);

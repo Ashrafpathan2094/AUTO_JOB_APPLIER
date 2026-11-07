@@ -2,7 +2,7 @@
 
 Applies to matching jobs on Naukri for you. It searches with the settings in `.env`, opens each matching job, and answers the application questions from your own rules, from answers saved in earlier runs, and from a free AI service that reads your resume text. It writes everything to files on your computer. A dashboard in your browser shows your applications, what Naukri reports about each one, the jobs it skipped so you can apply to them yourself, and how often recruiters find your profile.
 
-It applies on Naukri and on Indeed (Indeed's "Easily apply" jobs, whose form is on Indeed itself). Each site runs on its own command, and the two can run at the same time. Wellfound is planned.
+It applies on Naukri, on Indeed (Indeed's "Easily apply" jobs, whose form is on Indeed itself), and on Wellfound (from the jobs list your saved search shows, with a note the AI writes for each job). Each site runs on its own command, with its own search settings, and all three can run at the same time (`npm run apply:all`).
 
 ## What you need
 

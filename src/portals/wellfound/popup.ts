@@ -26,6 +26,16 @@ export async function isPopupOpen(page: Page): Promise<boolean> {
   return (await visiblePopup(page).count().catch(() => 0)) > 0;
 }
 
+/** The job a popup is open for, by the id its address names (`job_listing_slug=<id>-<slug>`, seen 2026-11-07). */
+export function popupJobId(page: Page): string | undefined {
+  try {
+    const slug = new URL(page.url()).searchParams.get('job_listing_slug') ?? '';
+    return /^(\d+)-/.exec(slug)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The place, among the page's Learn more buttons, of the one in the job's own row (seen 2026-11-07: the job's link and its
  * Learn more share the link's parent). -1 when the job has no card on the page, or its row holds another job's link too.
@@ -167,10 +177,13 @@ export async function readPopup(page: Page): Promise<PopupRead> {
   return { fields: step.fields, box, title, alerts: step.alerts, hasSubmit };
 }
 
-/** Closes the popup with Escape, else its close button (seen 2026-11-07: either closes it and leaves the list as it was). */
-export async function closePopup(page: Page): Promise<void> {
-  if (!(await isPopupOpen(page))) return;
-  await page.keyboard.press('Escape').catch(() => {});
+/**
+ * Closes the popup: the focus taken out of its form first (a key pressed in a box can stay in the box), then Escape, then its
+ * close button (seen 2026-11-07: either closes it and leaves the list as it was), and as a last resort the jobs list loaded
+ * again, which the search then scrolls back through. True when it closed without that reload.
+ */
+export async function closePopup(page: Page, log?: Logger): Promise<boolean> {
+  if (!(await isPopupOpen(page))) return true;
   const gone = () =>
     visiblePopup(page)
       .waitFor({ state: 'hidden', timeout: 4000 })
@@ -178,10 +191,16 @@ export async function closePopup(page: Page): Promise<void> {
         () => true,
         () => false,
       );
-  if (await gone()) return;
+  await page.evaluate('document.activeElement && document.activeElement.blur && document.activeElement.blur()').catch(() => {});
+  await page.keyboard.press('Escape').catch(() => {});
+  if (await gone()) return true;
   const close = page.locator(SELECTORS.popupClose).filter({ visible: true }).first();
   if ((await close.count().catch(() => 0)) > 0) await close.click({ timeout: CLICK_TIMEOUT_MS }).catch(() => {});
+  if (await gone()) return true;
+  log?.warn('wellfound: the popup would not close, so the jobs list is loaded again');
+  await page.goto(WELLFOUND_URLS.jobs, { waitUntil: 'domcontentloaded' }).catch(() => {});
   await gone();
+  return false;
 }
 
 /**
@@ -204,26 +223,52 @@ export async function pressSubmit(page: Page): Promise<boolean> {
 
 export type SendOutcome = { outcome: 'sent' } | { outcome: 'refused'; refusal: string } | { outcome: 'timeout' };
 
+/** What the page shows before Apply: Undo buttons, status messages, and the form's alerts already there, so only new ones count. */
+export interface OutcomeBefore {
+  undo: number;
+  status: string[];
+  alerts: string[];
+}
+
+const liveTexts = (page: Page) =>
+  page
+    .locator(LIVE_REGIONS)
+    .filter({ visible: true })
+    .allInnerTexts()
+    .then((texts) => texts.map((text) => text.replace(/\s+/g, ' ').trim()).filter((text) => text !== ''))
+    .catch(() => [] as string[]);
+
+/** Reads what the page shows just before Apply (see OutcomeBefore). */
+export async function outcomeBefore(page: Page): Promise<OutcomeBefore> {
+  return {
+    undo: await page.locator(SELECTORS.undoButton).filter({ visible: true }).count().catch(() => 0),
+    status: await liveTexts(page),
+    alerts: (await readPopup(page).catch(() => undefined))?.alerts ?? [],
+  };
+}
+
 /**
- * After the form's Apply, only reads (spec section 6). `sent`: the job's record now holds the application
- * (`currentUserHeldApplication`, the five-minute Undo window, or `currentUserApplied`), an Undo button shows (seen 2026-11-07
- * on the job's own page), or a status message confirms it. `refused`: only an alert in the form that is new since Apply, reads
- * as a refusal, and shows with the form's Apply still there; any other alert ("Sending...") is watched past. Anything else
- * when `ms` runs out, a closed page included, is `timeout`.
+ * After the form's Apply, only reads (spec section 6), and only what is new since `before`, so another job's Undo or an old
+ * message never reads as this job. `sent`: this job's record now holds the application (`currentUserHeldApplication`, the
+ * five-minute Undo window, or `currentUserApplied`), one more Undo button shows than before (seen 2026-11-07 on the job's own
+ * page), or a new status message confirms it. `refused`: a new alert, in the form or anywhere on the page, that reads as a
+ * refusal while the form's Apply is still there; any other alert ("Sending...") is watched past. Anything else when `ms` runs
+ * out, a closed page included, is `timeout`.
  */
-export async function awaitSubmitOutcome(page: Page, jobId: string, ms: number, alertsBefore: readonly string[]): Promise<SendOutcome> {
+export async function awaitSubmitOutcome(page: Page, jobId: string, ms: number, before: OutcomeBefore): Promise<SendOutcome> {
   const deadline = Date.now() + ms;
   for (;;) {
     if (page.isClosed()) return { outcome: 'timeout' };
     const entry = (await readApollo(page))[`JobListing:${jobId}`];
     if (entry?.currentUserHeldApplication === true || entry?.currentUserApplied === true) return { outcome: 'sent' };
-    if ((await page.locator(SELECTORS.undoButton).filter({ visible: true }).count().catch(() => 0)) > 0) return { outcome: 'sent' };
-    const status = await page.locator(LIVE_REGIONS).filter({ visible: true }).allInnerTexts().catch(() => [] as string[]);
-    if (status.some((line) => TEXT.sent.test(line))) return { outcome: 'sent' };
-    if (await isPopupOpen(page)) {
-      const fresh = (await readPopup(page).catch(() => undefined))?.alerts.find((alert) => !alertsBefore.includes(alert) && TEXT.refusal.test(alert));
-      const submitStillThere = (await page.locator(SELECTORS.popupSubmit).filter({ visible: true }).count().catch(() => 0)) > 0;
-      if (fresh !== undefined && submitStillThere) return { outcome: 'refused', refusal: fresh };
+    if ((await page.locator(SELECTORS.undoButton).filter({ visible: true }).count().catch(() => 0)) > before.undo) return { outcome: 'sent' };
+    const freshStatus = (await liveTexts(page)).filter((text) => !before.status.includes(text));
+    if (freshStatus.some((text) => TEXT.sent.test(text))) return { outcome: 'sent' };
+    const submitStillThere = (await page.locator(SELECTORS.popupSubmit).filter({ visible: true }).count().catch(() => 0)) > 0;
+    if (submitStillThere) {
+      const formAlerts = ((await readPopup(page).catch(() => undefined))?.alerts ?? []).filter((alert) => !before.alerts.includes(alert));
+      const refusal = [...formAlerts, ...freshStatus].find((text) => TEXT.refusal.test(text) && !TEXT.sent.test(text));
+      if (refusal !== undefined) return { outcome: 'refused', refusal };
     }
     if (Date.now() >= deadline) return { outcome: 'timeout' };
     await page.waitForTimeout(OUTCOME_POLL_MS).catch(() => {});

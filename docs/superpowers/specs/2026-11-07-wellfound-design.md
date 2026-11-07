@@ -143,8 +143,8 @@ command itself ends at once.
 
 - **Where the descriptions come from:** Naukri's job details reply (its full `description` HTML, read where the 600-character
   excerpt is made); Indeed's job page, read before Apply now (what follows the "Job description" heading,
-  `[data-testid="vj-job-description-heading"]`, seen 2026-11-07); Wellfound's `description` (markdown) from the search's own data, and the job page's
-  `descriptionHtml` when the page is opened. Every job the tool takes up counts, whatever its outcome (an applied job, a
+  `[data-testid="vj-job-description-heading"]`, seen 2026-11-07); Wellfound's `description` (markdown) and `descriptionHtml`
+  from the job's own record, which arrives with its popup (since the owner's change of 2026-11-07). Every job the tool takes up counts, whatever its outcome (an applied job, a
   company-site job, an already applied one).
 - **Links:** every http or https address in the description's links and in its text (and `www.` text, read as https), with
   trailing punctuation trimmed and the link's own text kept when it has one. Left out: the three job sites' own addresses and

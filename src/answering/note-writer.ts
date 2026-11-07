@@ -33,8 +33,15 @@ export type WriteNote = (request: NoteRequest) => Promise<NoteResult | undefined
 const SHORT_FACT =
   /\b(links?|urls?|github|portfolio|linkedin|website|salary|ctc|compensation|expected pay|notice|how many|years of experience|number|date|when can you start|start date|joining|city|location|phone|mobile|e-?mail)\b/i;
 
+/**
+ * A box that asks for an account in the candidate's own words is open whatever fact it also names ("Tell us about a project,
+ * with links"): it starts with why, what interests, how would you, or explain, or asks to tell about, describe, walk through,
+ * or give an example. "Share your GitHub link" and "What is your notice period?" stay short facts.
+ */
+const OPEN_CUE = /^\s*(why\b|what (interests|excites|draws|attracts|motivates)\b|how would you\b|explain\b)|\b(tell (us|me)( more)? about|describe|walk (us|me) through|give (us|me) an example)\b/i;
+
 export function isOpenQuestion(label: string): boolean {
-  return !SHORT_FACT.test(label);
+  return OPEN_CUE.test(label) || !SHORT_FACT.test(label);
 }
 
 /** The most of a description a note's request carries: the free providers count tokens per minute (spec Review Focus 2). */

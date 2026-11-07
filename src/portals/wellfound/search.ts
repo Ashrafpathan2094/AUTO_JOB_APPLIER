@@ -203,20 +203,35 @@ async function openJobsList(page: Page, options: SearchOptions): Promise<'listed
   return 'listed';
 }
 
+const cardCount = (page: Page): Promise<number> => page.locator(SELECTORS.startupCard).count().catch(() => 0);
+
 /** Scrolls to the list's foot and waits for more startups. False when none came. */
 async function loadMore(page: Page, waitMs: number): Promise<boolean> {
-  const before = await page.locator(SELECTORS.startupCard).count().catch(() => 0);
+  const before = await cardCount(page);
   await page.evaluate('window.scrollTo(0, document.body.scrollHeight)').catch(() => {});
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline && !page.isClosed()) {
     await page.waitForTimeout(250);
-    if ((await page.locator(SELECTORS.startupCard).count().catch(() => 0)) > before) {
+    if ((await cardCount(page)) > before) {
       // The new cards' data lands with them; a moment more lets the last of them draw.
       await page.waitForTimeout(500);
       return true;
     }
   }
   return false;
+}
+
+/**
+ * Scrolls a list that was loaded again (a popup opened by its address, a new login, a popup that would not close) back to the
+ * depth it had reached, so those loads do not count against `WELLFOUND_MAX_PAGES` (the jobs on them were seen already).
+ * True when it had to.
+ */
+async function restoreDepth(page: Page, reached: number, waitMs: number): Promise<boolean> {
+  if ((await cardCount(page)) >= reached) return false;
+  for (let tries = 0; tries < 100 && (await cardCount(page)) < reached; tries += 1) {
+    if (!(await loadMore(page, waitMs))) break;
+  }
+  return true;
 }
 
 /**
@@ -236,10 +251,14 @@ export async function* searchWellfound(
   const leftOut = new Map<LeaveOut, number>();
   let appliedAlready = 0;
   let shown: 'listed' | 'empty' | 'not_shown' | undefined;
+  /** The most startup cards the list has held in this search. */
+  let reached = 0;
   try {
     shown = await openJobsList(page, options);
     if (shown !== 'listed') return;
+    const waitMs = options.scrollWaitMs ?? BEHAVIOUR.scrollWaitMs;
     for (let load = 1; ; load += 1) {
+      reached = Math.max(reached, await cardCount(page));
       const listings = mergeListings(await readListedJobs(page), await readApollo(page));
       const now = new Date();
       for (const listing of listings) {
@@ -257,7 +276,9 @@ export async function* searchWellfound(
         yield toJobRef(listing);
       }
       if (load >= settings.maxPages) break;
-      if (!(await loadMore(page, options.scrollWaitMs ?? BEHAVIOUR.scrollWaitMs))) break;
+      // An apply that loaded the list again left only its first startups: back to where it was, without counting those loads.
+      if (await restoreDepth(page, reached, waitMs)) options.log.info('wellfound: the jobs list was loaded again, so it was scrolled back to where it was');
+      if (!(await loadMore(page, waitMs))) break;
     }
   } finally {
     if (shown === 'empty') {

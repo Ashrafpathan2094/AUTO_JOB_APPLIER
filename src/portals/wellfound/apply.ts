@@ -13,7 +13,7 @@ import type { CheckCounter } from '../indeed/session';
 import { captureScreenshot } from '../naukri/apply';
 import { excerptOf } from '../naukri/job-details';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, type ApplyOutcome, type QaPair } from '../portal';
-import { awaitSubmitOutcome, capturePopup, closePopup, openJobPopup, pressSubmit, readJobRecord, readPopup } from './popup';
+import { awaitSubmitOutcome, capturePopup, closePopup, openJobPopup, outcomeBefore, popupJobId, pressSubmit, readJobRecord, readPopup, type JobRecord } from './popup';
 import { BEHAVIOUR, WELLFOUND_HOST } from './selectors';
 import { isCheckPage, passCheck } from './session';
 
@@ -48,6 +48,8 @@ export interface WellfoundApplyOptions {
   settleMs?: number;
   /** How long, after Apply, the page gets to show how it ended; checks shorten it. */
   afterSendMs?: number;
+  /** How long the popup's job record gets to arrive; checks shorten it. */
+  recordWaitMs?: number;
 }
 
 /** True only for an https address on wellfound.com: a link read from a page is not opened unless it passes. */
@@ -59,8 +61,6 @@ export function isWellfoundUrl(url: string): boolean {
     return false;
   }
 }
-
-const words = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2);
 
 /** Text as one paragraph: every run of spaces, tabs, and line breaks becomes one space. */
 const oneParagraph = (text: string): string => text.replace(/\s+/g, ' ').trim();
@@ -75,21 +75,33 @@ const plainText = (html: string): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
-/** A box asking for the owner's name, email, or phone: by its input type, or by its label. */
-const CONTACT_WORDS = /\b(e-?mail|phone|mobile|whatsapp)\b/i;
+/**
+ * A box asking only for the owner's name, email, or phone: by its input type, or by its whole label ("Phone number",
+ * "Email *"). A question that only mentions such a word ("Have you built mobile apps? Tell us about one.") is not one.
+ */
+const CONTACT_LABEL = /^(e-?mail( address| id)?|phone( number| no\.?)?|mobile( number| no\.?)?|whatsapp( number)?|contact number)$/i;
 const NAME_LABEL = /^((full|first|last|your) )?name$|^surname$/i;
+const bareLabel = (label: string): string => label.replace(/[\s*:?]+$/, '').replace(/\s+/g, ' ').trim();
 const isContactField = (field: FormField): boolean =>
-  field.kind === 'email' || field.kind === 'tel' || CONTACT_WORDS.test(field.label) || NAME_LABEL.test(field.label.trim());
+  field.kind === 'email' || field.kind === 'tel' || CONTACT_LABEL.test(bareLabel(field.label)) || NAME_LABEL.test(bareLabel(field.label));
 
 /** The boxes whose text is read back after filling; a choice, a date, or a number is the filler's to check. */
 const READ_BACK_KINDS: ReadonlySet<FormField['kind']> = new Set(['text', 'textarea', 'email', 'tel']);
 
-/** True when the popup's title is the job's: a popup can only ever be applied in for the job it was opened for. */
-function popupIsForJob(title: string, job: JobRef): boolean {
-  if (oneParagraph(title).toLowerCase() === oneParagraph(job.title).toLowerCase() && title.trim() !== '') return true;
-  const said = new Set(words(title));
-  const wanted = words(job.title);
-  return wanted.length > 0 && wanted.filter((word) => said.has(word)).length >= Math.ceil(wanted.length / 2);
+const sameText = (a: string, b: string): boolean => oneParagraph(a).toLowerCase() === oneParagraph(b).toLowerCase();
+
+/**
+ * Why the popup is not the job's own, or undefined when it is: a popup can only ever be applied in for the job it was opened
+ * for. Its address must name the job's id, the job's own record must have come, and its title must be the record's (else the
+ * job's) word for word. Anything less, and nothing in it is touched.
+ */
+function popupNotForJob(page: Page, title: string, record: JobRecord | undefined, job: JobRef): string | undefined {
+  const named = popupJobId(page);
+  if (named !== job.id) return `its address names ${named === undefined ? 'no job' : `job ${named}`}`;
+  if (record === undefined) return "the job's own record never came";
+  const wanted = record.title ?? job.title;
+  if (title.trim() === '' || !sameText(title, wanted)) return `its title reads "${title || 'nothing'}"`;
+  return undefined;
 }
 
 /** The slug of a job's own address (`/jobs/<id>-<slug>`), for the popup's address. Empty when the address has none. */
@@ -148,7 +160,7 @@ async function applyInPopup(page: Page, job: JobRef, options: WellfoundApplyOpti
     return { status: 'failed', reason, qa, job, ...(screenshot ? { screenshot } : {}) };
   };
   const leave = async (outcome: ApplyOutcome): Promise<ApplyOutcome> => {
-    await closePopup(page);
+    await closePopup(page, options.log);
     return outcome;
   };
 
@@ -164,33 +176,34 @@ async function applyInPopup(page: Page, job: JobRef, options: WellfoundApplyOpti
   if (how === undefined) return failed("unknown_step: the job's popup did not open", 'no-popup');
   await page.waitForTimeout(options.settleMs ?? BEHAVIOUR.settleMs);
 
-  const record = await readJobRecord(page, job.id);
+  const record = await readJobRecord(page, job.id, options.recordWaitMs);
   read.text = record?.description;
   read.html = record?.descriptionHtml;
   const popup = await readPopup(page);
-  if (!popupIsForJob(popup.title, job)) {
+  const notForJob = popupNotForJob(page, popup.title, record, job);
+  if (notForJob !== undefined || record === undefined) {
     // The copy is taken with the popup still open, then the popup is closed: nothing in it is touched.
-    const outcome = await failed(`unknown_step: the popup was not for this job (${popup.title || 'no title'})`, 'other-job-popup');
-    await closePopup(page);
+    const outcome = await failed(`unknown_step: the popup was not this job's own (${notForJob ?? "no record"})`, 'other-job-popup');
+    await closePopup(page, options.log);
     return outcome;
   }
-  if (record?.applied || record?.held) return leave({ status: 'skipped', reason: 'already_applied', qa, job });
-  if (record?.closed) {
+  if (record.applied || record.held) return leave({ status: 'skipped', reason: 'already_applied', qa, job });
+  if (record.closed) {
     options.log?.info(`wellfound: job ${job.id} is closed (no longer live), so it is skipped`);
     return leave({ status: 'skipped', reason: 'no_apply_button', qa, job });
   }
-  if (record?.offsiteUrl !== undefined) return leave({ status: 'skipped', reason: EXTERNAL_APPLY_REASON, qa, job });
+  if (record.offsiteUrl !== undefined) return leave({ status: 'skipped', reason: EXTERNAL_APPLY_REASON, qa, job });
   const maxYears = options.maxYearsRequired;
-  if (maxYears !== undefined && record?.yearsExperienceMin !== undefined && record.yearsExperienceMin > maxYears) {
+  if (maxYears !== undefined && record.yearsExperienceMin !== undefined && record.yearsExperienceMin > maxYears) {
     options.log?.info(`wellfound: job ${job.id} asks ${record.yearsExperienceMin} years or more, above ${maxYears}, so it is skipped`);
     return leave({ status: 'skipped', reason: TOO_SENIOR_REASON, qa, job });
   }
-  if (record?.aiAssessmentRequired) return leave({ status: 'skipped', reason: AI_ASSESSMENT_REASON, qa, job });
+  if (record.aiAssessmentRequired) return leave({ status: 'skipped', reason: AI_ASSESSMENT_REASON, qa, job });
   if (popup.box) {
     // A check, counted with the page checks: the box is never ticked, so the job goes unsent and a later run tries it again.
     options.checks.seen += 1;
     const repeated = options.checks.seen > 1;
-    await closePopup(page);
+    await closePopup(page, options.log);
     options.log?.warn(`wellfound: the popup of job ${job.id} shows a check's box; the tool does not tick it, so nothing was sent`);
     return { status: 'skipped', reason: CAPTCHA_BOX_REASON, qa, job, ...(repeated ? { stopRequested: true, stopReason: WELLFOUND_BOX_STOP } : {}) };
   }
@@ -267,12 +280,12 @@ async function applyInPopup(page: Page, job: JobRef, options: WellfoundApplyOpti
   }
 
   await options.pace?.();
-  const alertsBefore = (await readPopup(page)).alerts;
+  const before = await outcomeBefore(page);
   if (!(await pressSubmit(page))) {
     // An Apply that is missing or stays disabled, as a form asking for more than the tool can see may be.
     return leave(await failed(`unknown_step: the form's Apply did not show or stayed disabled (${popup.title || 'no title'})`, 'popup'));
   }
-  const sent = await awaitSubmitOutcome(page, job.id, options.afterSendMs ?? BEHAVIOUR.afterSendMs, alertsBefore);
+  const sent = await awaitSubmitOutcome(page, job.id, options.afterSendMs ?? BEHAVIOUR.afterSendMs, before);
   if (sent.outcome === 'sent') return leave({ status: 'applied', qa, job, submitAttempted: true });
   if (sent.outcome === 'refused') {
     await capturePopup(page, options.captureDir, job.id, 'refused', options.log);
