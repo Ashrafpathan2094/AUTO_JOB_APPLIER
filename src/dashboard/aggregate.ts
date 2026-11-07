@@ -21,6 +21,7 @@ import { indiaDay, isSiteId, SITES } from '../portals/sites';
 import { HEARTBEAT_INTERVAL_MS } from '../runner/heartbeat';
 import { reasonKey } from '../runner/run';
 import { annotationKey } from '../storage/annotation-store';
+import { countAppliedByDay } from '../storage/application-store';
 import { flaggedAnswerKey } from '../storage/qa-store';
 import type { RunState } from './records';
 import { dayKeyOf, type DayKey } from './stats';
@@ -1281,8 +1282,9 @@ export function runsInProgressOf(
 }
 
 /**
- * Today's live applications and unknown outcomes against each site's daily cap, counted by India's calendar as the runner
- * counts them: an application, or any record whose Apply click may have gone through, made outside a dry run.
+ * Today's live applications and unknown outcomes against each site's daily cap, by India's calendar, counted by the very
+ * function a run seeds its daily limit from (`countAppliedByDay`): the newest record of each job, an application or a failure
+ * after the Apply click, outside a dry run. So the "today" shown is the count the next run starts from.
  */
 export function todayBySite(
   records: readonly ApplicationRecord[],
@@ -1290,13 +1292,7 @@ export function todayBySite(
   now: Date,
 ): Array<{ site: PortalId; made: number; cap: number }> {
   const today = indiaDay(now.toISOString());
-  return caps.map(({ site, cap }) => ({
-    site,
-    made: records.filter(
-      (record) => record.portal === site && !record.dryRun && (record.status === 'applied' || record.submitAttempted === true) && indiaDay(record.finishedAt) === today,
-    ).length,
-    cap,
-  }));
+  return caps.map(({ site, cap }) => ({ site, made: countAppliedByDay(records, site, indiaDay).get(today) ?? 0, cap }));
 }
 
 /** A site's name for a line of text; an id no site backs is shown as it is. */
