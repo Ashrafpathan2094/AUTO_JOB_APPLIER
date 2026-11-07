@@ -190,7 +190,9 @@ export function mount(root, ctx) {
         el('div', { class: 'kanban__top' }, [link, menu]),
         el('div', { class: 'kanban__sub' }, [el('span', { class: 'kanban__company', title: row.company, text: row.company || NO_VALUE }), siteChip(row.portal), star]),
         el('div', { class: 'kanban__meta' }, [
-          el('span', { title: exactTime(row.appliedAt), text: appliedText(row.appliedAt) }),
+          row.appliedDateKnown === false
+            ? el('span', { title: `${siteName(row.portal)} gives no date for this application. A sync first listed it ${exactTime(row.appliedAt)}.`, text: 'applied, date not known' })
+            : el('span', { title: exactTime(row.appliedAt), text: appliedText(row.appliedAt) }),
           naukri?.arsScore === null || naukri?.arsScore === undefined ? null : matchBar(naukri.arsScore),
         ]),
         el('div', { class: 'kanban__status', title: site?.at ? site.text + ', ' + exactTime(site.at) : status, text: status }),

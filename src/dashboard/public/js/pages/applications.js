@@ -56,7 +56,11 @@ const jobSkeleton = () =>
 
 const locationCell = (row) => (row.location ? el('span', { class: 'cell__text', title: row.location, text: row.location }) : muted(NO_VALUE));
 
-const appliedCell = (row) => el('span', { class: 'cell__text', title: exactTime(row.appliedAt), text: relativeTime(row.appliedAt) });
+// A row the site lists with no date of its own (an Indeed one made outside the tool): its time is when a sync first listed it.
+const appliedCell = (row) =>
+  row.appliedDateKnown === false
+    ? muted('not known', { title: `${siteName(row.portal)} gives no date for this application. A sync first listed it ${exactTime(row.appliedAt)}.` })
+    : el('span', { class: 'cell__text', title: exactTime(row.appliedAt), text: relativeTime(row.appliedAt) });
 
 function statusCell(row) {
   if (row.status === null) {

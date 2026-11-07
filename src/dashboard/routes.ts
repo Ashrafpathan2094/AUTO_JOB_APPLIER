@@ -281,7 +281,8 @@ function csvRow(row: Row): CsvCell[] {
     row.company,
     row.location,
     row.url,
-    row.appliedAt,
+    // Left empty when nothing says when the application was made (see Row.appliedDateKnown).
+    row.appliedDateKnown ? row.appliedAt : null,
     row.kind,
     row.stage,
     row.status?.text,
