@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import type { Profile } from '../../config/profile';
 import type { ResumeText } from '../../config/resume';
+import { redact, safeFilePart, stripHtml } from '../../core/captures';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import { normalizeText } from '../../core/question-key';
@@ -110,28 +111,8 @@ const shortText = (text: string): string => {
   return squashed.length > MAX_SHOWN ? `${squashed.slice(0, MAX_SHOWN - 1)}...` : squashed;
 };
 
-/** Masks email addresses and Indian mobile numbers, as the study script does, so a capture holds no contact details. */
-function redact(text: string): string {
-  return text
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, 'candidate@example.com')
-    .replace(/(?<!\d)(?:\+?91[-\s]?)?[6-9]\d{9}(?!\d)/g, '9999999999');
-}
-
-/**
- * Drops script blocks, hidden inputs, and reCAPTCHA's token field from an HTML capture: each can carry a token, and the tool
- * never keeps reCAPTCHA's.
- */
-export function stripHtml(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<input\b[^>]*type=["']?hidden["']?[^>]*>/gi, '')
-    .replace(/<textarea\b[^>]*g-recaptcha-response[^>]*>[\s\S]*?<\/textarea>/gi, '');
-}
-
-/** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a job key cannot add a path segment. */
-function safeFilePart(value: string): string {
-  return value.replace(/[^A-Za-z0-9_-]/g, '_');
-}
+/** Still taken from here by the Wellfound panel's captures; its home is core/captures. */
+export { stripHtml };
 
 /** What a step is called in a reason or a log line: its own heading (the job's title is never one), else its address path. */
 function stepName(step: FormStep): string {

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
+import { safeFilePart } from '../../core/captures';
 import { describeFailure } from '../../core/failure-text';
 import { describeKeys } from '../../core/json-fields';
 import type { Logger } from '../../core/logger';
@@ -127,11 +128,6 @@ async function captureEndState(page: Page, job: JobRef, options: ApplyOptions): 
   } catch (err) {
     options.log?.debug(`naukri: could not save the page state (${describeFailure(err)})`);
   }
-}
-
-/** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a scraped id cannot add a path segment. */
-function safeFilePart(value: string): string {
-  return value.replace(/[^A-Za-z0-9_-]/g, '_');
 }
 
 export async function captureScreenshot(page: Page, dir: string, fileName: string): Promise<string | undefined> {

@@ -1,6 +1,7 @@
 import type { BrowserContext, Page } from 'playwright';
 import type { Profile } from '../../config/profile';
 import type { ResumeText } from '../../config/resume';
+import { safeFilePart } from '../../core/captures';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer } from '../../core/types';
@@ -49,11 +50,6 @@ const CLICK_TIMEOUT_MS = 10000;
 /** The three job-page markers. Whichever one is visible first settles the page state, so none of them is waited for alone. */
 const JOB_PAGE_MARKERS = [SELECTORS.applyNow, SELECTORS.companySiteApply, SELECTORS.appliedMarker].join(', ');
 const MARKER_WAIT_MS = 10000;
-
-/** Anything outside letters, digits, underscore, and hyphen becomes an underscore, so a job key cannot add a path segment. */
-function safeFilePart(value: string): string {
-  return value.replace(/[^A-Za-z0-9_-]/g, '_');
-}
 
 /**
  * The outcome of a job from how its form ended (spec sections 7.4 and 7.6). Every outcome after a Submit press says the
