@@ -30,21 +30,34 @@ function decodeEntities(text: string): string {
 
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
-/** The link as kept, or undefined when it is not an http or https address worth listing. */
-function linkValue(raw: string): string | undefined {
-  const trimmed = raw.trim().replace(TRAILING, '');
+/** An address as a browser reads it: ASCII tabs and line breaks taken out wherever they are, and the ends trimmed. */
+const asBrowserReads = (raw: string): string => raw.replace(/[\t\n\r]/g, '').trim();
+
+/**
+ * A link as it is kept and compared: the address a browser makes of it (its parsed href), or undefined when that is not an
+ * http or https address. `ht<tab>tps://x.in` is `https://x.in/`, so the dashboard can open it, and one address written two
+ * ways is one link.
+ */
+export function normalizeLink(raw: string): string | undefined {
   let url: URL;
   try {
-    url = new URL(trimmed.toLowerCase().startsWith('www.') ? `https://${trimmed}` : trimmed);
+    url = new URL(asBrowserReads(raw));
   } catch {
     return undefined;
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+  return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : undefined;
+}
+
+/** The link as kept (its parsed href), or undefined when it is not an http or https address worth listing. */
+function linkValue(raw: string): string | undefined {
+  const written = asBrowserReads(raw).replace(TRAILING, '');
+  const href = normalizeLink(written.toLowerCase().startsWith('www.') ? `https://${written}` : written);
+  if (href === undefined) return undefined;
+  const url = new URL(href);
   const host = url.hostname.toLowerCase();
   if (SITE_HOSTS.some((site) => host === site || host.endsWith(`.${site}`))) return undefined;
   if (ASSET_PATH.test(url.pathname)) return undefined;
-  // The address as written, less a slash the parser adds to a bare host.
-  return trimmed.toLowerCase().startsWith('www.') ? `https://${trimmed}` : trimmed;
+  return href;
 }
 
 /** An address's domain ends in a top-level label of two or more letters: `react@18.2.0` is a version, not an address. */
@@ -70,7 +83,7 @@ function mailtoAddress(href: string): string | undefined {
   }
 }
 
-/** A link's own text, when it says something other than the address. */
+/** A link's own text, when it says something other than the address (the trailing slash a parsed bare host gets aside). */
 function linkText(text: string | undefined, value: string): string | undefined {
   if (text === undefined) return undefined;
   const clean = squash(text);
@@ -97,9 +110,9 @@ const TOKENS = new RegExp(
 /**
  * Every link and email address a job description holds, in the order it shows them (spec section 9): the description's own
  * links (`href`s and `mailto:`s) and the addresses written in its text, markdown links included. Only http and https links
- * are kept, without the job sites' own and the page's own files; addresses are kept in lower case, without placeholders and
- * version strings. A `mailto:` that cannot be decoded is passed over alone. Each kind and value comes once, with the first
- * text seen for it.
+ * are kept, as the addresses a browser makes of them (normalizeLink), without the job sites' own and the page's own files;
+ * addresses are kept in lower case, without placeholders and version strings. A `mailto:` that cannot be decoded is passed
+ * over alone. Each kind and value comes once, with the first text seen for it.
  */
 export function extractContacts(input: { html?: string; text?: string }): FoundContact[] {
   const anchors: Array<{ href: string; text: string }> = [];
