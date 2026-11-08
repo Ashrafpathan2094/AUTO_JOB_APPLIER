@@ -35,7 +35,7 @@ rulings of phases 0 to 2; this plan's ledger is its own.
 - Naukri behaves exactly as before: `npm run apply` still runs Naukri, Naukri keeps `data/browser-profile/`, and every Naukri
   setting keeps its name and default.
 - Indeed is opened exactly as Naukri is, with the same launch helper (`launchNaukri` in `src/portals/naukri/session.ts`), visible,
-  with a saved profile and no changed flags. No stealth plugins, proxies, or check-solving of any kind. A check pauses for the owner.
+  with a saved profile and no changed flags.
 - Exact defaults: `INDEED_DOMAIN=in.indeed.com`, `INDEED_MAX_PAGES=3`, `INDEED_LIST_COMPANY_SITE_JOBS=true`,
   `INDEED_DRY_RUN=true`, `INDEED_MAX_APPLICATIONS_PER_RUN=10`, `INDEED_MAX_APPLICATIONS_PER_DAY=25`, `INDEED_MIN_DELAY_MS=8000`,
   `INDEED_MAX_DELAY_MS=20000`. `INDEED_KEYWORDS`, `INDEED_LOCATIONS`, `INDEED_JOB_AGE_DAYS`, and the three `INDEED_*` exclusion

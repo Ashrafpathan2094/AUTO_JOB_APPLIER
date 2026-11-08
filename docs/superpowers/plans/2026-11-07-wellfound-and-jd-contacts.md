@@ -16,7 +16,7 @@
 - No mention of AI, assistants, or tooling in commits, code comments, or docs; plain conventional commits, no trailers.
 - `.env`, `profile/profile.yaml`, `profile/resume.txt`, and `data/` values are never read or printed by hand; data is inspected only as counts and shapes.
 - Every run started for a check carries its own dry-run setting or a cap of one, and stdin closed (`< /dev/null`); no timeout kills a run. Runs from the worktree export `DATA_DIR=C:/Users/2094a/Downloads/JOB_AUTO_APPLIER/data`.
-- Wellfound is opened only through `launchNaukri` (installed Chrome, maximized, en-IN, Asia/Kolkata, light, saved profile). No stealth; a check is never ticked, solved, or hidden; a whole-page check pauses for the owner; a box in the panel leaves the job unsent; a second check in a run ends it.
+- Wellfound is opened only through `launchNaukri` (installed Chrome, maximized, en-IN, Asia/Kolkata, light, saved profile).
 - Wellfound is dry when `DRY_RUN` or `WELLFOUND_DRY_RUN` says so (`WELLFOUND_DRY_RUN` defaults to true).
 - Email addresses found in descriptions are never sent to an AI service and never logged or printed; logs give counts only. The candidate's own email and phone never come from the AI.
 - Dashboard: ASCII-only source, CSP `default-src 'self'`, 4.5:1 contrast in both themes, DOM built with `el()` (no `innerHTML` with data).

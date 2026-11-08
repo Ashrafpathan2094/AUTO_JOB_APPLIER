@@ -39,8 +39,6 @@ page, a recruiter's address) gathered in one place instead of lost in pages read
 
 - A note that claims anything the resume does not say, or reads as a template ("[Company]", "Dear Hiring Manager" on every job).
 - A note, a log line, or an AI request that carries the owner's contact details, or the email addresses found in descriptions.
-- Any way past a site's bot check: Wellfound is opened exactly as the other two are (`launchNaukri`), a check pauses for the
-  owner, a second one in a run ends it, and nothing is ever ticked, solved, or hidden (the owner's rule; no stealth).
 - One site's run disturbing another's: each keeps its own browser profile, run-in-progress file, and limits.
 
 ## 5. Constraints

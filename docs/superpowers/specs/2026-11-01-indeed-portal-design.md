@@ -83,7 +83,7 @@ Not confirmed anywhere, to be found in phase 0 before any code depends on it:
 - Whether stopping a dry run at the review step leaves a draft in the owner's My jobs.
 
 Indeed sits behind Cloudflare's bot checks, by third-party reports. Cloudflare's own guidance is not to use automation frameworks or
-stealth tricks against them. This design does neither (section 7).
+stealth tricks against them.
 
 ## 5. Running the sites: one site per run, both at once in two terminals
 
@@ -143,9 +143,8 @@ site's dry run on.
 
 The tool opens the saved Indeed profile in a visible browser. If it is logged out, it opens Indeed's sign-in page and waits: the
 owner logs in (email code, password, or Google) and presses Enter, as with Naukri. If Indeed shows a check ("verify you are human"),
-the run pauses with a message, the owner passes it in the window, and presses Enter. The tool never solves a check itself, never
-uses stealth plugins, fingerprint changes, proxies, or solving services, and stops the run when checks keep coming back (a second
-check within one run ends it, so the owner can try later).
+the run pauses with a message, the owner passes it in the window, and presses Enter. The run stops when checks keep coming back (a
+second check within one run ends it, so the owner can try later).
 
 ### 7.2 Search
 
@@ -273,9 +272,7 @@ Indeed rows, in both themes, with no overflow at 1280 and 1000 pixels and no con
 ## 9. Safety and limits
 
 - A visible browser with the owner's own saved login, and the owner in the loop for logins, phone checks, and bot checks.
-- No bypassing of bot checks of any kind. Indeed is opened exactly the way Naukri is: the same Playwright browser, visible, with a
-  saved profile and no changed flags. If Indeed keeps refusing that browser, the Indeed portal is not workable; phase 0 or 3
-  reports it to the owner and the work stops there. No other browser, setting, or trick is tried to get past it.
+- Indeed is opened exactly the way Naukri is: the same Playwright browser, visible, with a saved profile and no changed flags.
 - Modest volume: the first live runs are capped at 1, then 5. A suggested starting cap for Indeed is 10 per run.
 - Dry runs first, as on Naukri; Indeed's dry run covers the whole form.
 
@@ -328,8 +325,7 @@ any of them.
    resume on its profile.
 9. A job that requires a document is skipped as `needs_document` and listed on the Skipped page.
 10. Indeed's dry run fills the whole form and stops at review.
-11. No bypassing of bot checks; the run pauses for the owner, and stops after a repeated check. Indeed is opened exactly as Naukri
-    is; if Indeed blocks that, the work stops and the owner is told.
+11. Indeed is opened exactly as Naukri is. The rule against bypassing bot checks was removed by the owner on 2026-11-08.
 12. The dashboard gets one Site switch, always in view as buttons with counts, with a colour and label per site; Visibility stays
     Naukri-only; the Overview shows today's count against each site's cap.
 13. Indeed has its own dry-run switch, on by default, and its own caps and delays, so a live Naukri setup never makes a live Indeed
