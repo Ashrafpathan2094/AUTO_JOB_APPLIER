@@ -39,7 +39,8 @@ function sameState(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): b
 
 /** Names a sync writes when the page held none to read: Indeed's My jobs reader gives these two, Wellfound's an empty one. */
 const PLACEHOLDER_NAMES: ReadonlySet<string> = new Set(['', 'untitled job', 'unknown']);
-const isPlaceholderName = (name: string): boolean => PLACEHOLDER_NAMES.has(name.trim().toLowerCase());
+/** A name that says nothing: a placeholder, or no text at all (an old or hand-edited line without one). */
+const isPlaceholderName = (name: unknown): boolean => typeof name !== 'string' || PLACEHOLDER_NAMES.has(name.trim().toLowerCase());
 
 /** `next` with the newest line's title or company kept wherever `next` read only a placeholder: a bad read never replaces a good name. */
 function withKnownNames(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): NaukriStatusSnapshot {
@@ -76,8 +77,9 @@ export class StatusStore {
   ) {}
 
   /**
-   * Writes the snapshot unless it says what the newest line for its job already says (see `sameState`). Resolves with
-   * whether a line was written. The file is read afresh each time, so the answer holds even when another process has added
+   * Writes the snapshot, with the newest line's title and company kept wherever it read only a placeholder (see
+   * `withKnownNames`), unless it then says what that newest line already says (see `sameState`). Resolves with whether a line
+   * was written. The file is read afresh each time, so the answer holds even when another process has added
    * lines since the store was made.
    */
   async append(snapshot: NaukriStatusSnapshot): Promise<boolean> {
