@@ -101,9 +101,12 @@ export async function readMyJobsPage(page: Page): Promise<MyJobsEntry[]> {
         // title and as the company.
         const hidden = (el: Element): boolean => {
           const style = getComputedStyle(el);
-          if (style.display === 'none' || style.visibility === 'hidden' || style.clip === 'rect(0px, 0px, 0px, 0px)') return true;
+          if (style.display === 'none' || style.visibility === 'hidden') return true;
+          // An element that only passes its children on draws no box of its own, so its size says nothing.
+          if (style.display === 'contents') return false;
+          if (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clipPath === 'inset(50%)') return true;
           const box = el.getBoundingClientRect();
-          return style.position === 'absolute' && box.width <= 1 && box.height <= 1;
+          return style.position === 'absolute' && style.overflow === 'hidden' && box.width <= 1 && box.height <= 1;
         };
         const shownText = (root: Element): string => {
           let text = '';
@@ -148,7 +151,7 @@ export async function readMyJobsPage(page: Page): Promise<MyJobsEntry[]> {
     // The screen-reader note is also taken off here, in case a link's label carries it where the page's style did not hide it.
     const title = clean(entry.title.replace(SCREEN_READER_NOTE, ' ')) || 'Untitled job';
     // The title is the link's own text: a job called "Interview Coordinator" must not be read as a status.
-    const texts = entry.texts.map(clean).filter((text) => text !== '' && text !== title && !new RegExp(SCREEN_READER_NOTE.source, 'i').test(text));
+    const texts = entry.texts.map((text) => clean(text.replace(SCREEN_READER_NOTE, ' '))).filter((text) => text !== '' && text !== title);
     const status = statusOf(texts);
     // Only the card's status and the exact status words are passed over: a company called "Offer Solutions" is a company.
     const isStatus = (text: string) => text === status || KNOWN_STATUSES.some((known) => text.toLowerCase() === known.toLowerCase());

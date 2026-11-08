@@ -37,6 +37,19 @@ function sameState(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): b
   );
 }
 
+/** Names a sync writes when the page held none to read: Indeed's My jobs reader gives these two, Wellfound's an empty one. */
+const PLACEHOLDER_NAMES: ReadonlySet<string> = new Set(['', 'untitled job', 'unknown']);
+const isPlaceholderName = (name: string): boolean => PLACEHOLDER_NAMES.has(name.trim().toLowerCase());
+
+/** `next` with the newest line's title or company kept wherever `next` read only a placeholder: a bad read never replaces a good name. */
+function withKnownNames(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): NaukriStatusSnapshot {
+  return {
+    ...next,
+    ...(isPlaceholderName(next.title) && !isPlaceholderName(current.title) ? { title: current.title } : {}),
+    ...(isPlaceholderName(next.company) && !isPlaceholderName(current.company) ? { company: current.company } : {}),
+  };
+}
+
 /** Only lines the store can compare: a job id and a list of status entries. */
 function isSnapshot(value: unknown): value is NaukriStatusSnapshot {
   return (
@@ -69,8 +82,9 @@ export class StatusStore {
    */
   async append(snapshot: NaukriStatusSnapshot): Promise<boolean> {
     const newest = newestByJob(await this.read(false)).get(snapshot.jobId);
-    if (newest && sameState(newest, snapshot)) return false;
-    await appendJsonl(this.path, snapshot);
+    const named = newest ? withKnownNames(newest, snapshot) : snapshot;
+    if (newest && sameState(newest, named)) return false;
+    await appendJsonl(this.path, named);
     return true;
   }
 

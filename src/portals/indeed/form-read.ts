@@ -10,7 +10,10 @@ export type FieldKind = 'radio' | 'checkbox' | 'select' | 'text' | 'textarea' | 
 
 export interface FormOption {
   text: string;
-  /** For a radio or checkbox group, a selector of the option's input; for a select, the option's value. */
+  /**
+   * For a radio or checkbox group, a selector of the option's input; for a select, the option's value; for a list that opens
+   * from a box (FormField.widget `listbox`), a selector of the list's item.
+   */
   selector: string;
 }
 
@@ -161,12 +164,23 @@ async function readRawStep(page: Page, root = ''): Promise<RawStep> {
         // Indeed draws some single choices as a list that opens from a box (seen 2026-11-08 on a Capco form: a div with
         // role="combobox" and "Select an option", whose popup holds a search box and role="option" items such as "0-4yrs").
         // The box is read below as one select field; its popup's search box is not a question of its own.
+        // A combobox that wraps a native control (the ARIA 1.1 pattern) is not one: its control is read as usual.
         const comboboxes = Array.from(scope.querySelectorAll('[role="combobox"]')).filter(
-          (el) => !el.matches('input, select, textarea') && visible(el) && !el.matches(arg.recaptcha) && el.closest(arg.recaptcha) === null,
+          (el) =>
+            !el.matches('input, select, textarea') &&
+            el.querySelector('input:not([type="hidden"]), select, textarea') === null &&
+            visible(el) &&
+            !el.matches(arg.recaptcha) &&
+            el.closest(arg.recaptcha) === null,
         );
-        const comboPopups = comboboxes
-          .map((el) => document.getElementById(el.getAttribute('aria-controls') ?? ''))
-          .filter((popup): popup is HTMLElement => popup !== null);
+        // `aria-controls` may name several ids; the first that is in the page is the box's popup.
+        const popupOf = (box: Element): HTMLElement | null =>
+          (box.getAttribute('aria-controls') ?? '')
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((id) => document.getElementById(id))
+            .find((popup): popup is HTMLElement => popup !== null) ?? null;
+        const comboPopups = comboboxes.map(popupOf).filter((popup): popup is HTMLElement => popup !== null);
         const controls = Array.from(scope.querySelectorAll<Control>('input, select, textarea')).filter((el) => {
           const type = (el.getAttribute('type') ?? '').toLowerCase();
           if (SKIPPED_TYPES.includes(type)) return false;
@@ -348,20 +362,20 @@ async function readRawStep(page: Page, root = ''): Promise<RawStep> {
         for (const box of comboboxes) {
           const following = controls.findIndex((control) => (box.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
           const position = (following === -1 ? controls.length : following) - 0.5;
-          const popup = document.getElementById(box.getAttribute('aria-controls') ?? '');
+          const popup = popupOf(box);
           const items = Array.from((popup ?? box).querySelectorAll('[role="option"]'));
           const options = items
             .map((item) => ({ text: textOf(item), selector: testIdSelector(item) ?? (item.id ? `#${CSS.escape(item.id)}` : pathOf(item)) }))
             .filter((option) => option.text !== '');
           const label = labelledBy(box) || (box.getAttribute('aria-label') ?? '').trim() || precedingText(box);
           const shown = textOf(box);
-          const empty = !items.some((item) => item.getAttribute('aria-selected') === 'true') && (shown === '' || /^select\b|^choose\b/i.test(shown));
+          const empty = !items.some((item) => item.getAttribute('aria-selected') === 'true') && (shown === '' || selectPlaceholder.test(shown));
           fields.push({
             position,
             selector: testIdSelector(box) ?? selectorOf(box),
             kind: options.length > 0 ? 'select' : 'other',
             label,
-            required: box.getAttribute('aria-required') === 'true' || (requiredMark.test(label) && !optionalMark.test(label)) || /\*\s*required$/i.test(label),
+            required: box.getAttribute('aria-required') === 'true' || (requiredMark.test(label) && !optionalMark.test(label)),
             empty,
             invalid: isInvalid(box),
             prefilled: !empty,
