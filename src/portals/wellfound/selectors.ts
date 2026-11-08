@@ -77,6 +77,8 @@ export const TEXT = {
   checkTitle: /just a moment|verify you are|attention required|captcha|access denied/i,
   /** A check in the address path. */
   checkPath: /challenge|captcha/i,
+  /** A sign-in page by its address path: where Wellfound sends a browser that is logged out. */
+  loginPath: /^\/(login|users\/sign_in)/,
   /**
    * A confirmation in a status message after Apply (hypothesis). Read only in live regions, and only in a message new since
    * Apply, never in the page's text, where a job description can say "applied to".

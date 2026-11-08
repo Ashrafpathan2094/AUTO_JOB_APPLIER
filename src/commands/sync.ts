@@ -11,6 +11,9 @@ import { naukriPaths, naukriSyncStores } from '../portals/naukri/naukri-portal';
 import { ensureLoggedIn, launchNaukri } from '../portals/naukri/session';
 import type { SyncSummary } from '../portals/portal';
 import { siteInfo } from '../portals/sites';
+import { ensureLoggedIn as ensureWellfoundLogin } from '../portals/wellfound/session';
+import { syncWellfound } from '../portals/wellfound/status-sync';
+import { wellfoundPaths, wellfoundSyncDeps } from '../portals/wellfound/wellfound-portal';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
 import { warnIfHeadless } from './headless-warning';
 
@@ -27,13 +30,14 @@ export interface RunSyncOptions {
 /**
  * Opens the site's saved browser, makes sure it is logged in (asking, by default at the terminal, when it is not), and pulls
  * the site's own status for every application: Naukri's from its account API, with how the profile is doing; Indeed's from
- * its My jobs page. The browser is always closed. A window opens for as long as the sync takes.
+ * its My jobs page; Wellfound's from its applications page. The browser is always closed. A window opens for as long as the
+ * sync takes.
  */
 export async function runSync(config: Config, log: Logger, site: PortalId = 'naukri', options: RunSyncOptions = {}): Promise<SyncSummary> {
-  if (site !== 'naukri' && site !== 'indeed') throw new Error(`${siteInfo(site).name} is not built yet.`);
+  if (!siteInfo(site).syncs) throw new Error(`${siteInfo(site).name} has no sync.`);
   warnIfHeadless(config.run.headless, log);
   const dataDir = config.run.dataDir;
-  const userDataDir = site === 'indeed' ? indeedPaths(dataDir).userDataDir : naukriPaths(dataDir).userDataDir;
+  const userDataDir = site === 'indeed' ? indeedPaths(dataDir).userDataDir : site === 'wellfound' ? wellfoundPaths(dataDir).userDataDir : naukriPaths(dataDir).userDataDir;
   const { context, page } = await launchNaukri({ userDataDir, headless: config.run.headless });
   try {
     let ask = options.waitForEnter;
@@ -46,6 +50,11 @@ export async function runSync(config: Config, log: Logger, site: PortalId = 'nau
       await ensureIndeedLogin(page, { domain: config.indeed.domain, waitForEnter: ask, log, checks });
       const deps = indeedSyncDeps(dataDir, log);
       return await syncIndeed(page, deps, { domain: config.indeed.domain, checks, waitForEnter: ask });
+    }
+    if (site === 'wellfound') {
+      const checks: CheckCounter = { seen: 0 };
+      await ensureWellfoundLogin(page, { waitForEnter: ask, log, checks });
+      return await syncWellfound(page, wellfoundSyncDeps(dataDir, log), { checks, waitForEnter: ask });
     }
     await ensureLoggedIn(page, { email: config.naukri.email, password: config.naukri.password, waitForEnter: ask, log });
     return await syncNaukri(page, { ...naukriSyncStores(dataDir, log), log });

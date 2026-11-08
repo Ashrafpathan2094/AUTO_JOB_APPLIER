@@ -7,14 +7,16 @@ import type { ResumeText } from '../../config/resume';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
 import { randomDelayMs, sleep } from '../../runner/delays';
+import { StatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { SessionLostError } from '../indeed/page-state';
 import type { CheckCounter } from '../indeed/session';
-import type { ApplyOutcome, ApplyRunContext, Portal } from '../portal';
+import type { ApplyOutcome, ApplyRunContext, Portal, SyncSummary } from '../portal';
 import { browserProfileDir } from '../sites';
 import { applyToWellfoundJob } from './apply';
 import { readAppliedIds } from './applied';
 import { searchWellfound } from './search';
 import { ensureLoggedIn, isCheckPage, launchWellfound, passCheck } from './session';
+import { syncWellfound, type WellfoundSyncDeps } from './status-sync';
 
 export interface WellfoundPortalDeps {
   config: Config;
@@ -34,6 +36,15 @@ export function wellfoundPaths(dataDir: string): { userDataDir: string; screensh
     userDataDir: browserProfileDir(dataDir, 'wellfound'),
     screenshotDir: join(dataDir, 'screenshots'),
     captureDir: join(dataDir, 'wellfound', 'captures'),
+  };
+}
+
+/** What a Wellfound status sync writes, in the data folder. The portal and the sync command use the same files. */
+export function wellfoundSyncDeps(dataDir: string, log: Logger): WellfoundSyncDeps {
+  return {
+    statuses: new StatusStore(join(dataDir, statusFileName('wellfound')), log),
+    log,
+    lastSyncFile: join(dataDir, 'wellfound-last-sync.json'),
   };
 }
 
@@ -97,6 +108,25 @@ export class WellfoundPortal implements Portal {
       await ensureLoggedIn(this.requirePage(), { waitForEnter: this.deps.waitForEnter, log: this.deps.log, checks: this.checks });
       return attempt();
     }
+  }
+
+  /**
+   * Pulls what Wellfound's applications page says about each application, in the page that is open, into
+   * `wellfound-status.jsonl`. A sign-in page is handed to the owner once and the sync is tried again, as `apply` does; a
+   * second loss, or a second check in the run, reaches the caller.
+   */
+  async syncStatuses(): Promise<SyncSummary> {
+    const page = this.requirePage();
+    const deps = wellfoundSyncDeps(this.deps.config.run.dataDir, this.deps.log);
+    const options = { checks: this.checks, waitForEnter: this.deps.waitForEnter };
+    try {
+      return await syncWellfound(page, deps, options);
+    } catch (err) {
+      if (!(err instanceof SessionLostError) || err.kind !== 'login') throw err;
+      this.deps.log.warn('wellfound: the session ended before the sync; asking you to log in again');
+      await ensureLoggedIn(page, { waitForEnter: this.deps.waitForEnter, log: this.deps.log, checks: this.checks });
+    }
+    return syncWellfound(page, deps, options);
   }
 
   async close(): Promise<void> {

@@ -307,6 +307,8 @@ export const DATA_FILES: readonly string[] = [
   'naukri-status.jsonl',
   'indeed-status.jsonl',
   'indeed-last-sync.json',
+  'wellfound-status.jsonl',
+  'wellfound-last-sync.json',
   'naukri-performance.jsonl',
   'runs.jsonl',
   'annotations.jsonl',
