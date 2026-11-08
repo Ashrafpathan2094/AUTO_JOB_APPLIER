@@ -24,6 +24,10 @@ const PROBE_TIMEOUT_MS = 15000;
 /** How long the header gets to settle before its marker is read, when no search reply answered. */
 const MARKER_SETTLE_MS = 1500;
 
+/** Defines tsx's __name helper (see launchNaukri) in top-level pages, unless it is there already. */
+const INIT_SCRIPT =
+  "if (window.top === window && !('__name' in globalThis)) Object.defineProperty(globalThis, '__name', { value: (f) => f, writable: true, configurable: true });";
+
 /**
  * The options for Playwright's persistent context: the browser every launch opens (core/browser), over the saved profile.
  * Its signal handling stays at the defaults unless `handleSignals` is false.
@@ -41,7 +45,9 @@ export async function launchNaukri(options: SessionOptions): Promise<{ context: 
   const context = await chromium.launchPersistentContext(options.userDataDir, naukriLaunchOptions(options));
   try {
     // tsx wraps named functions with a __name helper that page scripts do not have; a string, as tsx would rewrite a function.
-    await context.addInitScript({ content: 'globalThis.__name = globalThis.__name || ((f) => f);' });
+    // The callbacks that need it (Indeed's form and My jobs readers) run only in top-level pages, so frames such as a check's
+    // never get it, and it is not enumerable, so it does not show among a page's own globals.
+    await context.addInitScript({ content: INIT_SCRIPT });
     const page = context.pages()[0] ?? (await context.newPage());
     return { context, page };
   } catch (error) {

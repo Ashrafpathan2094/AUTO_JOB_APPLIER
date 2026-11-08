@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
-import { findChrome } from '../core/browser';
+import { BROWSER_LANGUAGE_ARGS, findChrome } from '../core/browser';
 import { stripTerminalControls } from '../core/terminal-text';
 import { NAUKRI_URLS } from '../portals/naukri/selectors';
 import { browserProfileDir } from '../portals/sites';
@@ -28,9 +28,10 @@ export interface BrowserDeps {
 
 /**
  * Opens a site's saved browser profile in Chrome itself, as a normal browser that nothing drives, on the site's home page,
- * and waits until the window is closed. Playwright is kept out on purpose: a browser it drives says so to every page, and
- * Google, for one, refuses to sign in to such a browser. Whatever is logged in to here is kept for the runs, which open
- * the same profile.
+ * and waits until the window is closed. Playwright is kept out on purpose: the runs hide the signs that a program drives
+ * them, but a site can still refuse a driven browser (Google's sign-in refused the runs' window before they hid them), and
+ * nothing drives this one. Whatever is logged in to here is kept for the runs, which open the same profile. It offers
+ * sites the same languages as the runs do, so the account looks the same from both.
  */
 export async function openBrowser(deps: BrowserDeps): Promise<number> {
   const chrome = findChrome();
@@ -42,7 +43,7 @@ export async function openBrowser(deps: BrowserDeps): Promise<number> {
   const userDataDir = resolve(site.profile(deps.config.run.dataDir));
   const child = spawn(
     chrome,
-    [`--user-data-dir=${userDataDir}`, '--start-maximized', '--no-first-run', '--no-default-browser-check', site.home],
+    [`--user-data-dir=${userDataDir}`, '--start-maximized', '--no-first-run', '--no-default-browser-check', ...BROWSER_LANGUAGE_ARGS, site.home],
     { stdio: 'ignore' },
   );
   await once(child, 'spawn');
