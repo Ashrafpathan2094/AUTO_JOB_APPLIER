@@ -36,6 +36,7 @@ import { toCsv, type CsvCell } from './csv';
 import {
   readAnnotations,
   readApplications,
+  readCompanySiteOpens,
   readDataFiles,
   readJdContacts,
   readLastSyncFile,
@@ -76,13 +77,14 @@ const dailyCaps = (deps: DashboardDeps) => deps.settings.sites.map((site) => ({ 
 
 /** Reads what the application rows are made from and makes the dataset. Every request reads the files afresh. */
 async function loadDataset(deps: DashboardDeps): Promise<{ dataset: Dataset; data: DashboardData }> {
-  const [records, qa, snapshots, annotationLines] = await Promise.all([
+  const [records, qa, snapshots, annotationLines, companySiteOpens] = await Promise.all([
     readApplications(deps.applications, deps.logger),
     readQa(deps.qaStore, deps.logger),
     readStatuses(deps.statuses, deps.logger),
     readAnnotations(deps.annotations, deps.logger),
+    readCompanySiteOpens(deps.dataDir, deps.logger),
   ]);
-  const data: DashboardData = { records, qa, snapshots, annotations: mergeAnnotations(annotationLines) };
+  const data: DashboardData = { records, qa, snapshots, annotations: mergeAnnotations(annotationLines), companySiteOpens };
   return { dataset: buildDataset(data, { now: nowOf(deps), timeZone: deps.timeZone }), data };
 }
 
@@ -573,9 +575,11 @@ async function emailsDraft({ deps, req, json }: RouteContext): Promise<void> {
  *   `page`, `pageSize` (50, at most 200). A list filter takes a value more than once or several split by commas; a company or
  *   status the data has counts as one name even when it holds a comma ("Acme, Inc."). The export ignores `page` and `pageSize`.
  * - `GET /api/applications/:id`: the id as in a row, for example `naukri:123456`.
- * - `GET /api/skipped`: the jobs the tool skipped (dry runs left out). `state` (pending, the default, or applied), `reason`
- *   (reason keys such as external_apply or company_cap, several with commas), `search`, `from`, `to` (the day of the skip),
- *   `sort` (skippedAt, title, company, postedAt), `dir`, `page`, `pageSize` (50, at most 200).
+ * - `GET /api/skipped`: the jobs the tool skipped (dry runs left out), one row per opening: the postings of one site, title,
+ *   and company skipped for the same reason are one row (SkippedJob), and the counts, the paging, and every filter go by rows.
+ *   `state` (pending, the default, or applied), `reason` (reason keys such as external_apply or company_cap, several with
+ *   commas), `search`, `from`, `to` (the day of the row's newest skip), `sort` (skippedAt, title, company, postedAt), `dir`,
+ *   `page`, `pageSize` (50, at most 200).
  * - `POST /api/applications/:id/annotation`, `POST /api/qa/flag`, `POST /api/sync`: they need the `X-Requested-With:
  *   job-auto-applier` header and a JSON body of at most 16 KB (see write-guard.ts). `POST /api/sync` takes `{}` (Naukri) or
  *   `{ "site": "indeed" }`; an unknown site is 400. A site's sync is refused with 409 when that site's sync is running

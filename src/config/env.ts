@@ -2,6 +2,7 @@ import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
 import type { LogLevel } from '../core/logger';
 import type { PortalId, SearchFilters } from '../core/types';
+import { isSiteId, SITES } from '../portals/sites';
 
 export const KNOWN_PROVIDER_BASE_URLS: Readonly<Record<string, string>> = {
   groq: 'https://api.groq.com/openai/v1',
@@ -114,6 +115,13 @@ export interface Config {
     maxConsecutiveFailures: number;
     /** Whether a live run ends by pulling Naukri's own status for every application (SYNC_AFTER_RUN). */
     syncAfterRun: boolean;
+    /**
+     * The sites whose company-site jobs a live run opens on the site once its applications are done (OPEN_COMPANY_SITE_JOBS):
+     * the site's own "Apply on company site" is pressed and the company's page closed as soon as it loads. Naukri and Wellfound
+     * unless the line names others; empty for `none`. Indeed is left out by default: its press does not mark the job applied,
+     * and may bill the employer (docs/superpowers/specs/2026-11-08-company-site-opens-design.md).
+     */
+    openCompanySiteJobs: PortalId[];
     dataDir: string;
     logLevel: LogLevel;
   };
@@ -190,6 +198,30 @@ const isNoProviders = (value: string): boolean => value.trim().toLowerCase() ===
 
 const parseProviderNames = (value: string): string[] =>
   value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+/** The sites a run opens company-site jobs on when OPEN_COMPANY_SITE_JOBS is empty. Indeed's press does not mark the job applied. */
+const DEFAULT_COMPANY_SITE_OPENS: readonly PortalId[] = ['naukri', 'wellfound'];
+
+/**
+ * OPEN_COMPANY_SITE_JOBS: site ids, comma-separated, in any case. Empty (or only commas) gives the default sites, and `none`
+ * alone gives no site. A name that is no site's id is a problem, reported under the setting's name like any other.
+ */
+const companySiteOpens = z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): PortalId[] => {
+  if (value === undefined) return [...DEFAULT_COMPANY_SITE_OPENS];
+  if (value.trim().toLowerCase() === 'none') return [];
+  const names = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const unknown = names.filter((name) => !isSiteId(name));
+  if (unknown.length > 0) {
+    const sites = SITES.map((site) => site.id).join(', ');
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `unknown site${unknown.length === 1 ? '' : 's'} ${unknown.map((name) => `"${name}"`).join(', ')} (the sites are ${sites}; none alone opens no company-site job)`,
+    });
+    return z.NEVER;
+  }
+  const sites = [...new Set(names.filter(isSiteId))];
+  return sites.length > 0 ? sites : [...DEFAULT_COMPANY_SITE_OPENS];
+});
 
 /** The provider names AI_PROVIDERS asks for: the default list when blank, and none at all for `none`. */
 function requestedProviderNames(raw: string | undefined): string[] {
@@ -271,6 +303,7 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     MAX_DELAY_MS: intOr(12000),
     MAX_CONSECUTIVE_FAILURES: intOr(5),
     SYNC_AFTER_RUN: boolOr(true),
+    OPEN_COMPANY_SITE_JOBS: companySiteOpens,
     DATA_DIR: stringOr('./data'),
     LOG_LEVEL: z.preprocess(blankToUndefined, z.enum(['debug', 'info', 'warn', 'error']).default('info')),
     AI_PROVIDERS: z.preprocess(blankToUndefined, z.string().default(DEFAULT_AI_PROVIDERS)).refine(
@@ -462,6 +495,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       maxDelayMs: e.MAX_DELAY_MS,
       maxConsecutiveFailures: e.MAX_CONSECUTIVE_FAILURES,
       syncAfterRun: e.SYNC_AFTER_RUN,
+      openCompanySiteJobs: e.OPEN_COMPANY_SITE_JOBS,
       dataDir: e.DATA_DIR,
       logLevel: e.LOG_LEVEL,
     },

@@ -16,6 +16,7 @@ import { isSiteId, SITES } from '../portals/sites';
 import { runStatePath } from '../runner/heartbeat';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
+import { COMPANY_SITE_FILE, CompanySiteStore, type CompanySiteOpen } from '../storage/company-site-store';
 import type { JdContactLine, JdContactsStore } from '../storage/jd-contacts-store';
 import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
@@ -281,6 +282,18 @@ export function readAnnotations(store: Pick<AnnotationStore, 'readAll'>, logger?
   return readGuarded(() => store.readAll(), isAnnotation, 'annotation', logger);
 }
 
+/** A logger that keeps nothing, for a store read when the dashboard was given no logger. */
+const QUIET: Logger = { level: 'error', debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };
+
+/**
+ * Every time a run opened a company-site job on its own site, and what came of it, in the order made: the data folder's
+ * `company-site-opens.jsonl`, which the runner writes. A file that is not there reads as none. A line that does not parse or
+ * does not fit is left out, with a warning that names only its line number.
+ */
+export function readCompanySiteOpens(dataDir: string, logger?: Logger): Promise<CompanySiteOpen[]> {
+  return new CompanySiteStore(join(dataDir, COMPANY_SITE_FILE), logger ?? QUIET).readAll();
+}
+
 async function readRunStateFile(path: string): Promise<RunState | null> {
   try {
     const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
@@ -314,6 +327,7 @@ export const DATA_FILES: readonly string[] = [
   'annotations.jsonl',
   'jd-contacts.jsonl',
   'jd-texts.jsonl',
+  COMPANY_SITE_FILE,
   'email-outbox.jsonl',
   'ai-state.json',
   // Named as the runner names them, one for every site, so a site added later is listed too.
