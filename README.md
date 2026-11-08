@@ -208,6 +208,36 @@ The tool waits a few seconds before Learn more and before Apply (`WELLFOUND_STEP
 
 `npm run apply:all` starts each site's run at the same time, each in a console window of its own titled with the site's name (on Windows; elsewhere it prints the three commands to run in three terminals). Each window is a full run with its own settings, limits, and prompts: a login or a check on one site is dealt with in that window while the others go on, and closing a window, or Ctrl+C in it, stops that site only. The windows take the settings of the terminal you started from, so `DRY_RUN=true npm run apply:all` makes all three dry. Each window stays open when its run ends, so you can read its summary. A site that is already running refuses in its own window. Watch them all on the dashboard.
 
+## Emailing the addresses in job descriptions
+
+The Emails page can write to every address it lists. The AI writes one email per address, about the job it was found in, from that job's description and your resume, and the tool sends them from your Gmail with your resume PDF attached. Nothing is sent until you press Send all and confirm it.
+
+Set it up once:
+
+1. Turn on 2-Step Verification on your Google account, if it is not on yet. A work or school account, an account that uses only security keys, or one under Advanced Protection cannot make app passwords.
+2. Make an app password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords): name it, for example, Job Auto Applier. Google shows a 16-character code once; copy it.
+3. In `.env`, set `GMAIL_ADDRESS` to your Gmail address and `GMAIL_APP_PASSWORD` to that code (the spaces in it do not matter). Keep the code to yourself: it lets anything that has it send mail as you, until you delete it on that same page.
+4. Put your resume, as one PDF, in `profile/resume-pdf/` (make the folder; `EMAIL_RESUME_DIR` moves it). Recipients see its file name, so name it well, for example `Your_Name_Resume.pdf`. Only that one PDF may be in the folder.
+5. Run `npm run dashboard` and open Emails. The panel at the top says whether Gmail and the resume are ready.
+
+Then, on the Emails page:
+
+1. **Write emails** has the AI write an email for each address that has none yet. It gets the job's title, company, and description with every email address and phone number taken out, and your resume text without your name, your profile links, and your contact details (the signature adds those); the address it writes to never goes to the AI. Each email names the role, makes two or three points where your resume meets the job, says nothing your resume does not, mentions the attached resume, and asks for a conversation. One that breaks a rule is asked for once more; still wrong, that address waits for the next press. Each email shows its address, its job, its subject, and its text (click the subject).
+2. Untick an email to leave it out. Tick it again to put it back. While emails are being sent, press Stop first.
+3. **Send me a test** sends the first email to your own Gmail, marked `[Test]` and with your resume attached, so you see what recipients get. It counts for no one.
+4. **Send all** sends every ticked email, after you confirm it: one every 1 to 2 minutes (`EMAIL_MIN_DELAY_MS`, `EMAIL_MAX_DELAY_MS`), at most `EMAIL_MAX_PER_DAY` (20) a day, India time; the rest wait for the next day's press. **Stop** ends it after the email being sent. Each email ends with the tool's own signature: "Best regards," your name, your phone, and your Gmail address, from `profile/profile.yaml`.
+
+Each address gets one email, ever. Left out: addresses that say no one reads them or that are not for applications (no-reply, privacy, legal, abuse, security, unsubscribe, postmaster, mailer-daemon, support, billing), your own, and anything that is not one plain address (two run together, for example). An address found in several jobs is written to about the latest.
+
+When Gmail does not take an email:
+
+- It refuses the address for now (a full mailbox, say): the email shows as "Refused for now" and is tried again on the next Send all.
+- It refuses the address for good (one that does not exist): the email shows as "Address refused" and is never tried again.
+- It refuses the login, says the account's sending limit is reached, blocks the email itself (its words or the resume attached, not the address), or cannot be reached: sending stops at once and nothing changes for the emails, so the next Send all picks them up. Check the two `GMAIL_` lines, send the rest later, or read Gmail's reason in the dashboard's window.
+- The connection to Gmail is lost while an email is being sent, or the dashboard stops then: that email shows as Unknown and is never sent again, since it may have gone out. It counts toward the day's limit, and sending stops.
+
+Gmail blocks an account from sending for 1 to 24 hours once it sends more than 500 emails in a day, so keep the daily limit low; recipients who get many unasked emails can also mark them as spam. Each run now keeps the whole description of every job whose description has an email address (`data/jd-texts.jsonl`), so the emails are written from all of it; for addresses found before, only the first 600 characters of the description were kept. Every email written and sent is recorded in `data/email-outbox.jsonl`. The two `GMAIL_` lines are read from `.env` each time they are needed, so adding or correcting one needs no restart; after changing an `EMAIL_` setting, restart the dashboard.
+
 ## Updating
 
 ```
@@ -365,6 +395,11 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `PROFILE_PATH` | `./profile/profile.yaml` | Your profile and rules. |
 | `RESUME_PATH` | `./profile/resume.txt` | Your resume text for the AI. |
 | `DASHBOARD_PORT` | 3000 | The dashboard's port. |
+| `GMAIL_ADDRESS` | none | The Gmail address the Emails page sends from. |
+| `GMAIL_APP_PASSWORD` | none | An app password for that account, made at myaccount.google.com/apppasswords with 2-Step Verification on. Never shown by the tool. |
+| `EMAIL_RESUME_DIR` | `./profile/resume-pdf` | The folder holding the one resume PDF attached to every email. |
+| `EMAIL_MAX_PER_DAY` | 20 | At most this many emails a day from the Emails page, India time. Gmail blocks sending past 500 a day. |
+| `EMAIL_MIN_DELAY_MS`, `EMAIL_MAX_DELAY_MS` | 60000, 120000 | The random pause between two emails, in milliseconds. |
 
 ## Commands
 
@@ -501,7 +536,7 @@ Jobs the tool applied to in an earlier run, or left with an unknown outcome, are
 Two pages of what the job descriptions held. Every run reads the description of each job it takes up, on every site, whatever became of the job (applied, skipped as a company-site job, already applied), and keeps the links and the email addresses in it in `data/jd-contacts.jsonl`. The descriptions of jobs the search leaves out are not read.
 
 - **Links** lists each link once: application forms, company pages, briefs. Links to the job sites themselves and to the pages' own images are left out, and so is anything that is not an http or https address. Each link is kept as the full address a browser makes of it, so one address written two ways, such as `https://site.in` and `https://site.in/`, is listed once. A link opens in a new tab.
-- **Emails** lists each email address once, in lower case, without example addresses such as name@example.com, and without package versions such as react@18.2.0, which only look like addresses. An address opens your mail program. The addresses stay on this computer: the tool never writes to them, never sends them to an AI service, and its log only counts them.
+- **Emails** lists each email address once, in lower case, without example addresses such as name@example.com, and without package versions such as react@18.2.0, which only look like addresses. An address opens your mail program. The addresses stay on this computer: they never go to an AI service, the log only counts them, and the tool writes to them only from the panel at the top of the page, when you press Send all (see Emailing the addresses in job descriptions).
 
 Each row shows how many jobs held the value, up to three of those jobs with their site (click one for its details), and when the value was first found. Copy puts the value on the clipboard. The search box finds part of the value, of a link's text, or of a job's title or company. The site switch and the date range (by when a value was first found) apply. Export downloads every row that matches as a CSV file.
 
@@ -574,10 +609,14 @@ The sync does not read page layouts. It asks Naukri for the same information its
 - `.env`: your settings. Copy it from `.env.example`. Gitignored.
 - `profile/profile.yaml`: your details and default answers. Gitignored. The example file beside it is committed.
 - `profile/resume.txt`: your resume for the AI, made from `profile/resume.template.txt`. Gitignored. The template is committed.
+- `profile/resume-pdf/`: the one resume PDF the Emails page attaches to every email. Gitignored.
 - `data/`: everything the tool writes. Gitignored.
   - `applications.jsonl`: one line for each job the tool handled.
   - `qa-log.jsonl`: each question, its answer, and where the answer came from.
   - `ai-state.json`: the state of each AI provider.
+  - `jd-contacts.jsonl`: the links and email addresses found in job descriptions, for the Links and Emails pages.
+  - `jd-texts.jsonl`: the whole text of each job description that held an email address, for the emails written to it.
+  - `email-outbox.jsonl`: each email the Emails page wrote, left out, sent, or failed to send, by address.
   - `runs.jsonl`: two lines for each run, one when it starts and one when it ends, with the filters and limits it used, its counts, and why it stopped.
   - `run-state-naukri.json`, `run-state-indeed.json`, `run-state-wellfound.json`: written every 30 seconds while a run of that site is going, and removed when it ends. The dashboard uses them to show that a run is in progress, and a second run of the same site refuses to start while one is there.
   - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.

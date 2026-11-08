@@ -60,17 +60,23 @@ function linkValue(raw: string): string | undefined {
   return href;
 }
 
-/** An address's domain ends in a top-level label of two or more letters: `react@18.2.0` is a version, not an address. */
-const TOP_LEVEL_LABEL = /\.[a-z]{2,}$/;
+/**
+ * One plain address and nothing else: a local part, one `@`, and a domain whose last label is two or more letters
+ * (`react@18.2.0` is a version, not an address). Spaces, a second address after a `;` or `,`, a display name, or angle
+ * brackets make it something else, which a mail program could read as more than one recipient.
+ */
+const PLAIN_ADDRESS = /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
 
-/** The address as kept, in lower case, or undefined for a placeholder or a domain that is no address's. */
+export function isPlainAddress(value: string): boolean {
+  return PLAIN_ADDRESS.test(value);
+}
+
+/** The address as kept, in lower case, or undefined for a placeholder or anything but one plain address. */
 function emailValue(raw: string): string | undefined {
   const value = raw.trim().replace(TRAILING, '').toLowerCase();
+  if (!isPlainAddress(value)) return undefined;
   const at = value.lastIndexOf('@');
-  if (at <= 0 || at === value.length - 1) return undefined;
-  const domain = value.slice(at + 1);
-  if (!TOP_LEVEL_LABEL.test(domain)) return undefined;
-  if (PLACEHOLDER_NAMES.has(value.slice(0, at)) || PLACEHOLDER_DOMAINS.has(domain)) return undefined;
+  if (PLACEHOLDER_NAMES.has(value.slice(0, at)) || PLACEHOLDER_DOMAINS.has(value.slice(at + 1))) return undefined;
   return value;
 }
 
@@ -106,6 +112,29 @@ const TOKENS = new RegExp(
   ].join('|'),
   'gi',
 );
+
+/**
+ * A job description as plain text, for an email written about the job: the site's own text when it gave one, else its markup
+ * with scripts and styles dropped, block ends as line breaks, tags removed, and entities decoded; runs of spaces become one and
+ * runs of blank lines one blank line.
+ */
+export function descriptionText(input: { html?: string; text?: string }): string {
+  const raw =
+    input.text !== undefined && input.text.trim() !== ''
+      ? input.text
+      : decodeEntities(
+          (input.html ?? '')
+            .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
+            .replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, '\n')
+            .replace(/<[^>]*>/g, ' '),
+        );
+  return raw
+    .split('\n')
+    .map((line) => line.replace(/[ \t ]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 /**
  * Every link and email address a job description holds, in the order it shows them (spec section 9): the description's own
@@ -146,9 +175,10 @@ export function extractContacts(input: { html?: string; text?: string }): FoundC
       const anchor = anchors[Number(anchorIndex)];
       if (anchor === undefined) continue;
       if (/^mailto:/i.test(anchor.href)) {
-        // A mailto with a bad % escape cannot be read: it is passed over, and the description's other contacts are kept.
+        // A mailto with a bad % escape cannot be read: it is passed over, and the description's other contacts are kept. One
+        // that lists several addresses (split by commas, or semicolons as some mail programs write them) gives each.
         const address = mailtoAddress(anchor.href);
-        for (const part of address?.split(',') ?? []) add('email', emailValue(part));
+        for (const part of address?.split(/[;,]/) ?? []) add('email', emailValue(part));
       } else {
         add('link', linkValue(anchor.href), anchor.text);
       }

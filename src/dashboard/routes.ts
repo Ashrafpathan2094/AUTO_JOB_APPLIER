@@ -481,6 +481,82 @@ function syncStatus({ deps, url, json }: RouteContext): void {
   json(200, runner.status());
 }
 
+/** The longest address a body may name (the limit of an email address). */
+const MAX_ADDRESS_CHARS = 254;
+
+/** A write body for the emailing routes: an object with only the given keys (an empty body reads as `{}`). */
+async function emailBody(req: RouteContext['req'], allowed: readonly string[]): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; status: number; error: string }> {
+  const body = await readWriteBody(req, { allowEmpty: true });
+  if (!body.ok) return body;
+  const value = body.value ?? {};
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ok: false, status: 400, error: 'the body must be an object' };
+  const extra = Object.keys(value).find((key) => !allowed.includes(key));
+  if (extra !== undefined) return { ok: false, status: 400, error: `the body may not hold ${extra}` };
+  return { ok: true, value: value as Record<string, unknown> };
+}
+
+const addressOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() !== '' && value.length <= MAX_ADDRESS_CHARS ? value.trim() : undefined;
+
+/** The Emails page's emailing: its setup, the job going, the counts, and the written emails. */
+async function emailsView({ deps, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  json(200, await deps.outreach.view());
+}
+
+/** Starts writing an email for every address that has none (202), unless a job is going (409). */
+async function emailsWrite({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  const body = await emailBody(req, []);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  if (!deps.outreach.write()) return refuse(json, 409, 'emails are being written or sent already');
+  json(202, { started: true });
+}
+
+/** Starts sending every ticked email (202); what is missing, or a job going, is 400 with what to do. */
+async function emailsSend({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  const body = await emailBody(req, []);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const result = await deps.outreach.send();
+  if ('error' in result) return refuse(json, 400, result.error);
+  json(202, result);
+}
+
+/** Stops the job going after the email being written or sent. */
+async function emailsStop({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  const body = await emailBody(req, []);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  deps.outreach.stop();
+  json(200, { stopping: true });
+}
+
+/** Sends one written email (the first, or `{ address }`'s) to the owner's own address, marked as a test. */
+async function emailsTest({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  const body = await emailBody(req, ['address']);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const address = body.value.address === undefined ? undefined : addressOf(body.value.address);
+  if (body.value.address !== undefined && address === undefined) return refuse(json, 400, 'the address must be a short text');
+  const result = await deps.outreach.test(address);
+  if ('error' in result) return refuse(json, 400, result.error);
+  json(200, result);
+}
+
+/** Ticks one written email in or out: `{ address, send }`. */
+async function emailsDraft({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  const body = await emailBody(req, ['address', 'send']);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const address = addressOf(body.value.address);
+  if (address === undefined) return refuse(json, 400, 'the body must name an address');
+  if (typeof body.value.send !== 'boolean') return refuse(json, 400, 'send must be true or false');
+  const result = await deps.outreach.setSend(address, body.value.send);
+  if ('error' in result) return refuse(json, 400, result.error);
+  json(200, result);
+}
+
 /**
  * The routes. The shapes of the answers are the interfaces in aggregate.ts (Overview, Row, Detail, CompanyRow, AnswerGroup,
  * RunRow, Visibility, ProviderRow) and sync-runner.ts (SyncStatus). What a request may carry:
@@ -505,6 +581,10 @@ function syncStatus({ deps, url, json }: RouteContext): void {
  *   `{ "site": "indeed" }`; an unknown site is 400. A site's sync is refused with 409 when that site's sync is running
  *   (`{ running: true }`) or a run of that site is in progress (`{ running: true, runInProgress: true }`).
  * - `GET /api/sync/status?site=<id>`: one site's sync (Naukri when left out).
+ * - `GET /api/emails/outreach`: the Emails page's emailing (email/dashboard-outreach.ts OutreachView); no password is ever in it.
+ * - `POST /api/emails/write`, `/send`, `/stop` take `{}`; `POST /api/emails/test` takes `{}` or `{ "address": ... }`; `POST
+ *   /api/emails/draft` takes `{ "address": ..., "send": true|false }`. Write is 409 while a job is going; send, test, and draft
+ *   are 400 with what to do when something is missing.
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
@@ -515,6 +595,12 @@ export const ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/api\/qa\/flag$/, handler: flagAnswer },
   { method: 'POST', pattern: /^\/api\/sync$/, handler: startSync },
   { method: 'GET', pattern: /^\/api\/sync\/status$/, handler: syncStatus },
+  { method: 'GET', pattern: /^\/api\/emails\/outreach$/, handler: emailsView },
+  { method: 'POST', pattern: /^\/api\/emails\/write$/, handler: emailsWrite },
+  { method: 'POST', pattern: /^\/api\/emails\/send$/, handler: emailsSend },
+  { method: 'POST', pattern: /^\/api\/emails\/stop$/, handler: emailsStop },
+  { method: 'POST', pattern: /^\/api\/emails\/test$/, handler: emailsTest },
+  { method: 'POST', pattern: /^\/api\/emails\/draft$/, handler: emailsDraft },
   { method: 'GET', pattern: /^\/api\/skipped$/, handler: skipped },
   { method: 'GET', pattern: /^\/api\/contacts$/, handler: contacts },
   { method: 'GET', pattern: /^\/api\/companies$/, handler: companies },

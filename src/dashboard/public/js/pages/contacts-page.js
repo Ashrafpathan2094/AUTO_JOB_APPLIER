@@ -39,7 +39,7 @@ const COPY = {
     nouns: 'email addresses',
     column: 'Address',
     search: 'Search email addresses',
-    note: 'Email addresses found in the descriptions of the jobs the tool read, on every site. They stay on this computer: the tool never writes to them and never sends them anywhere.',
+    note: 'Email addresses found in the descriptions of the jobs the tool read, on every site. They stay on this computer and never go to an AI; the tool writes to them only from the panel above, when you press Send all.',
     emptyTitle: 'No email addresses found yet',
     emptyText: 'Each run reads the description of every job it takes up and keeps the addresses it holds here.',
     emptyIcon: 'emails',

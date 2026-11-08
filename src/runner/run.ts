@@ -1,12 +1,13 @@
 import { siteRunSettings, type Config } from '../config/env';
 import { describeFailure } from '../core/failure-text';
-import { extractContacts } from '../core/jd-contacts';
+import { descriptionText, extractContacts } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
 import type { ApplicationRecord, JobRef, PortalId, Question, QuestionAnswerer, RunCounts, RunEvent } from '../core/types';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome, type Portal } from '../portals/portal';
 import { indiaDay, siteInfo } from '../portals/sites';
 import type { ApplicationStore } from '../storage/application-store';
 import type { JdContactsStore } from '../storage/jd-contacts-store';
+import type { JdTextStore } from '../storage/jd-text-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
 import { randomDelayMs, sleep } from './delays';
@@ -47,6 +48,8 @@ export interface RunDeps {
   afterRun?: (portal: Portal) => Promise<void>;
   /** Where the links and email addresses found in each job's description are kept (`jd-contacts.jsonl`). Left out, none are kept. */
   jdContacts?: Pick<JdContactsStore, 'record'>;
+  /** Where the full text of a description holding an email address is kept, for the Emails page's emails. */
+  jdTexts?: Pick<JdTextStore, 'record'>;
 }
 
 export interface RunSummary {
@@ -305,6 +308,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
           const found = extractContacts(outcome.description);
           if (found.length > 0) {
             await deps.jdContacts.record(outcome.job ?? job, found, finishedAt);
+            // A description holding an address is kept whole, so an email to that address can be written from all of it.
+            if (deps.jdTexts && found.some((contact) => contact.kind === 'email')) {
+              await deps.jdTexts.record(outcome.job ?? job, descriptionText(outcome.description), finishedAt);
+            }
             const links = found.filter((contact) => contact.kind === 'link').length;
             const emails = found.length - links;
             log.info(`found ${links} link${links === 1 ? '' : 's'} and ${emails} email address${emails === 1 ? '' : 'es'} in the description of ${job.title}`);

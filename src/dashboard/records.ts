@@ -311,6 +311,8 @@ export const DATA_FILES: readonly string[] = [
   'runs.jsonl',
   'annotations.jsonl',
   'jd-contacts.jsonl',
+  'jd-texts.jsonl',
+  'email-outbox.jsonl',
   'ai-state.json',
   // Named as the runner names them, one for every site, so a site added later is listed too.
   ...SITES.map((site) => basename(runStatePath('', site.id))),
