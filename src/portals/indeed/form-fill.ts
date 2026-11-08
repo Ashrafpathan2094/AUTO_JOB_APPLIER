@@ -128,6 +128,14 @@ export async function fillField(page: Page, field: FormField, answer: Answer): P
     }
     case 'select': {
       const [option] = chosenOptions(field, answer);
+      if (field.widget === 'listbox') {
+        // A list that opens from a box: the box is pressed, then the option in the list it opens, as a person would.
+        const item = page.locator(option.selector).first();
+        if (!(await item.isVisible().catch(() => false))) await control().click({ timeout: ACTION_TIMEOUT_MS });
+        await item.waitFor({ state: 'visible', timeout: ACTION_TIMEOUT_MS });
+        await item.click({ timeout: ACTION_TIMEOUT_MS });
+        return;
+      }
       await control().selectOption({ value: option.selector }, { timeout: ACTION_TIMEOUT_MS });
       return;
     }
