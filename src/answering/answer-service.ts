@@ -27,8 +27,12 @@ function describeSource(answer: Answer): string {
       return 'an answer saved from an earlier run';
     case 'human':
       return 'you';
-    case 'guess':
-      return 'a guess, since no rule, saved answer, or AI could answer it';
+    case 'guess': {
+      if (answer.provider === undefined) return 'a plain guess, since no rule, saved answer, or AI could answer it';
+      const model = answer.model ? ` (${answer.model})` : '';
+      const confidence = answer.confidence === undefined ? '' : `, confidence ${answer.confidence}`;
+      return `the best guess of ${answer.provider}${model}${confidence}, as it was not sure`;
+    }
     case 'ai': {
       const model = answer.model ? ` (${answer.model})` : '';
       const confidence = answer.confidence === undefined ? '' : `, confidence ${answer.confidence}`;
