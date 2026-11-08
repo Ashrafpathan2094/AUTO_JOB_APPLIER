@@ -161,8 +161,8 @@ export function qaSection(detail, { onFlag }) {
 }
 
 const FURTHEST = [
-  [/reject|not shortlisted|not selected|declined/i, 'close', 'danger'],
-  [/\boffer\b|\bhired\b|interview|shortlist|contact/i, 'star', 'ok'],
+  [/reject|not shortlisted|not selected|not accepted|declined/i, 'close', 'danger'],
+  [/\boffer\b|\bhired\b|interview|shortlist|contact|\baccepted\b/i, 'star', 'ok'],
   [/viewed/i, 'visibility', 'info'],
 ];
 

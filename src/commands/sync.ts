@@ -37,29 +37,47 @@ export async function runSync(config: Config, log: Logger, site: PortalId = 'nau
   if (!siteInfo(site).syncs) throw new Error(`${siteInfo(site).name} has no sync.`);
   warnIfHeadless(config.run.headless, log);
   const dataDir = config.run.dataDir;
-  const userDataDir = site === 'indeed' ? indeedPaths(dataDir).userDataDir : site === 'wellfound' ? wellfoundPaths(dataDir).userDataDir : naukriPaths(dataDir).userDataDir;
-  const { context, page } = await launchNaukri({ userDataDir, headless: config.run.headless });
+  const { context, page } = await launchNaukri({ userDataDir: syncProfileDir(site, dataDir), headless: config.run.headless });
   try {
     let ask = options.waitForEnter;
     if (ask === undefined) {
       const prompt = createTerminalPrompt();
       ask = (message) => waitForEnter(message, prompt);
     }
-    if (site === 'indeed') {
-      const checks: CheckCounter = { seen: 0 };
-      await ensureIndeedLogin(page, { domain: config.indeed.domain, waitForEnter: ask, log, checks });
-      const deps = indeedSyncDeps(dataDir, log);
-      return await syncIndeed(page, deps, { domain: config.indeed.domain, checks, waitForEnter: ask });
+    // One branch per site, and no fallback: a site added later does not compile here until its own sync is written.
+    switch (site) {
+      case 'naukri':
+        await ensureLoggedIn(page, { email: config.naukri.email, password: config.naukri.password, waitForEnter: ask, log });
+        return await syncNaukri(page, { ...naukriSyncStores(dataDir, log), log });
+      case 'indeed': {
+        const checks: CheckCounter = { seen: 0 };
+        await ensureIndeedLogin(page, { domain: config.indeed.domain, waitForEnter: ask, log, checks });
+        return await syncIndeed(page, indeedSyncDeps(dataDir, log), { domain: config.indeed.domain, checks, waitForEnter: ask });
+      }
+      case 'wellfound': {
+        const checks: CheckCounter = { seen: 0 };
+        await ensureWellfoundLogin(page, { waitForEnter: ask, log, checks });
+        return await syncWellfound(page, wellfoundSyncDeps(dataDir, log), { checks, waitForEnter: ask });
+      }
+      default: {
+        const unbuilt: never = site;
+        throw new Error(`no sync is built for ${String(unbuilt)}`);
+      }
     }
-    if (site === 'wellfound') {
-      const checks: CheckCounter = { seen: 0 };
-      await ensureWellfoundLogin(page, { waitForEnter: ask, log, checks });
-      return await syncWellfound(page, wellfoundSyncDeps(dataDir, log), { checks, waitForEnter: ask });
-    }
-    await ensureLoggedIn(page, { email: config.naukri.email, password: config.naukri.password, waitForEnter: ask, log });
-    return await syncNaukri(page, { ...naukriSyncStores(dataDir, log), log });
   } finally {
     await context.close();
+  }
+}
+
+/** The saved browser profile a site's sync opens, the one its runs use. */
+function syncProfileDir(site: PortalId, dataDir: string): string {
+  switch (site) {
+    case 'naukri':
+      return naukriPaths(dataDir).userDataDir;
+    case 'indeed':
+      return indeedPaths(dataDir).userDataDir;
+    case 'wellfound':
+      return wellfoundPaths(dataDir).userDataDir;
   }
 }
 

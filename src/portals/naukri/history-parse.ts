@@ -1,4 +1,5 @@
 import { booleanOf, findByKey, httpsUrlOf, idOf, isRecord, numberOf, textOf } from '../../core/json-fields';
+import { isEmployerAction } from '../../core/status-words';
 import type { NaukriStatusEntry, NaukriStatusSnapshot, PerformanceSnapshot } from '../../core/types';
 
 // Readers for the replies of Naukri's account API (see NAUKRI_API). They take the parsed JSON and never throw: a field that
@@ -201,11 +202,9 @@ export function newestStatus(statuses: NaukriStatusEntry[]): NaukriStatusEntry |
 }
 
 /** The statuses that only say the application went in. Any other status is a recruiter doing something with it. */
-const NO_RECRUITER_ACTION = new Set(['applied', 'application sent', 'application submitted', 'submitted']);
-
-/** True when an application has a status beyond going in, such as viewed or shortlisted. */
+/** True when an application has a status beyond going in and waiting, such as viewed, shortlisted, or rejected (isEmployerAction). */
 export function hasRecruiterAction(statuses: NaukriStatusEntry[]): boolean {
-  return statuses.some((entry) => !NO_RECRUITER_ACTION.has(entry.value.trim().toLowerCase()));
+  return statuses.some((entry) => isEmployerAction(entry.value));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

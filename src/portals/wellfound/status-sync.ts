@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
+import { isEmployerAction } from '../../core/status-words';
 import type { NaukriStatusEntry, StatusSnapshot } from '../../core/types';
 import type { StatusStore } from '../../storage/naukri-status-store';
 import { SessionLostError } from '../indeed/page-state';
@@ -18,7 +19,7 @@ export interface WellfoundApplication {
   jobId: string;
   title: string;
   company: string;
-  /** Wellfound's status for it, in words ("Applied", "Archived"). */
+  /** Wellfound's status for it, in words ("Pending", "Accepted", "Rejected"). */
   status: string;
   /** When it was made (the JobApplication's `createdAt`), when the page gives it. */
   appliedAt?: string;
@@ -42,6 +43,8 @@ export interface WellfoundSyncOptions {
   settleMs?: number;
   /** How long the list gets to arrive in the page's data. */
   waitMs?: number;
+  /** How long the list gets to show more after a scroll to its foot. Defaults to BEHAVIOUR.scrollWaitMs, as the jobs list's. */
+  scrollWaitMs?: number;
 }
 
 const NAVIGATION_TIMEOUT_MS = 30000;
@@ -55,11 +58,6 @@ const MAX_SCROLLS = 10;
  * its help article, help.wellfound.com/article/763-status-applications), or the words other sites use for it.
  */
 const JUST_SENT = /^(pending|applied|submitted|application (sent|submitted))$/i;
-/**
- * The statuses that do not say the employer did anything: waiting, put away or taken back, expired (Wellfound expires an
- * application the company does not act on in two weeks), or handled in the company's own system ("Status Updates Offsite").
- */
-const NO_EMPLOYER_ACTION = /^(pending|applied|submitted|application (sent|submitted)|archived|withdrawn|expired)$|offsite/i;
 
 /** The entry a reference names (`{ __ref: 'JobListing:501' }`), or the value itself when the page holds it inline. */
 function deref(data: ApolloData, value: unknown): Record<string, unknown> | undefined {
@@ -153,7 +151,7 @@ export async function recordWellfoundStatuses(applications: readonly WellfoundAp
   deps.log.debug(`wellfound: the applications page listed ${applications.length} applications, ${written} lines written`);
   const summary: SyncSummary = {
     applications: applications.length,
-    recruiterActions: applications.filter((application) => !NO_EMPLOYER_ACTION.test(application.status)).length,
+    recruiterActions: applications.filter((application) => isEmployerAction(application.status)).length,
     changed,
     performance: false,
   };
@@ -167,18 +165,25 @@ export async function recordWellfoundStatuses(applications: readonly WellfoundAp
   return summary;
 }
 
-/** Every application the page lists: its data once the list has arrived, then again after each scroll to its foot that shows more. */
-async function readAllApplications(page: Page, settleMs: number, waitMs: number, log: Logger): Promise<WellfoundApplication[]> {
-  const deadline = Date.now() + waitMs;
-  let applications = applicationsFrom(await readApollo(page));
-  while (applications.length === 0 && Date.now() < deadline) {
+/**
+ * Every application the page lists: its data once the list has arrived (looked for every half second, for `waits.list` at
+ * most), then again after each scroll to its foot, each scroll's new entries waited for as the jobs list's are (up to
+ * `waits.scroll`). The first scroll that brings none in that time ends it.
+ */
+async function readAllApplications(page: Page, waits: { list: number; scroll: number }, log: Logger): Promise<WellfoundApplication[]> {
+  const read = async (): Promise<WellfoundApplication[]> => applicationsFrom(await readApollo(page));
+  let applications = await read();
+  for (let waited = 0; applications.length === 0 && waited < waits.list; waited += LIST_POLL_MS) {
     await page.waitForTimeout(LIST_POLL_MS);
-    applications = applicationsFrom(await readApollo(page));
+    applications = await read();
   }
   for (let round = 1; round <= MAX_SCROLLS && applications.length > 0; round += 1) {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
-    await page.waitForTimeout(settleMs);
-    const more = applicationsFrom(await readApollo(page));
+    let more = applications;
+    for (let waited = 0; more.length <= applications.length && waited < waits.scroll; waited += LIST_POLL_MS) {
+      await page.waitForTimeout(LIST_POLL_MS);
+      more = await read();
+    }
     if (more.length <= applications.length) break;
     log.debug(`wellfound: the applications page showed more after scroll ${round}`);
     applications = more;
@@ -197,21 +202,30 @@ function pathOf(page: Page): string {
 
 /**
  * Reads Wellfound's applications page and records what it says about each application (`wellfound-status.jsonl`). Only the
- * page's own data is read, and nothing on it is clicked. A sign-in page is a lost session (thrown); a check is handed to the
- * owner. A browser sent anywhere else reads nothing and writes nothing.
+ * page's own data is read, and nothing on it is clicked. A sign-in page is a lost session (thrown), before and after a check
+ * is handed to the owner, so a sign-in page with a check's box on it is still a login. A browser sent anywhere else reads
+ * nothing and writes nothing. A list that shows nothing after earlier syncs read applications fails, recording nothing.
  */
 export async function syncWellfound(page: Page, deps: WellfoundSyncDeps, options: WellfoundSyncOptions): Promise<SyncSummary> {
-  const settleMs = options.settleMs ?? BEHAVIOUR.settleMs;
   await page.goto(WELLFOUND_URLS.applications, { waitUntil: 'domcontentloaded', timeout: NAVIGATION_TIMEOUT_MS });
-  await page.waitForTimeout(settleMs);
+  await page.waitForTimeout(options.settleMs ?? BEHAVIOUR.settleMs);
+  if (TEXT.loginPath.test(pathOf(page))) throw new SessionLostError('login', { site: 'wellfound' });
   await passCheck(page, { checks: options.checks, waitForEnter: options.waitForEnter, log: deps.log });
   if (TEXT.loginPath.test(pathOf(page))) throw new SessionLostError('login', { site: 'wellfound' });
   if (!isWellfoundUrl(page.url()) || !pathOf(page).startsWith(new URL(WELLFOUND_URLS.applications).pathname)) {
     deps.log.warn(`wellfound: the applications page did not open (the browser is on ${pathOf(page) || 'another page'}); no status was read`);
     return { applications: 0, recruiterActions: 0, changed: [], performance: false };
   }
-  const applications = await readAllApplications(page, settleMs, options.waitMs ?? LIST_WAIT_MS, deps.log);
+  const applications = await readAllApplications(page, { list: options.waitMs ?? LIST_WAIT_MS, scroll: options.scrollWaitMs ?? BEHAVIOUR.scrollWaitMs }, deps.log);
   if (applications.length === 0) {
+    // Earlier syncs read applications, so an empty list is a page that did not load in time or that changed (or every
+    // application archived on Wellfound), not news: nothing is recorded, and the last sync time stays as it was.
+    const known = (await deps.statuses.latestByJob()).size;
+    if (known > 0) {
+      throw new Error(
+        `Wellfound's applications page showed no application, though earlier syncs read ${known}: it may not have loaded in time, or it changed (or every application was archived on Wellfound). Nothing was recorded`,
+      );
+    }
     deps.log.warn('wellfound: no application could be read from the applications page; if you have applied on Wellfound, the page may have changed');
   }
   return recordWellfoundStatuses(applications, deps);

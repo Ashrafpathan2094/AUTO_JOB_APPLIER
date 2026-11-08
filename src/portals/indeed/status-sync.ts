@@ -4,6 +4,7 @@ import type { Page } from 'playwright';
 import { redact, stripHtml } from '../../core/captures';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
+import { isEmployerAction } from '../../core/status-words';
 import type { NaukriStatusEntry, StatusSnapshot } from '../../core/types';
 import type { StatusStore } from '../../storage/naukri-status-store';
 import type { SyncSummary } from '../portal';
@@ -34,8 +35,6 @@ export interface IndeedSyncOptions {
 }
 
 const NAVIGATION_TIMEOUT_MS = 30000;
-/** The statuses that only say the application went in. Any other is the employer doing something with it. */
-const NO_EMPLOYER_ACTION = /^(applied|application (sent|submitted)|submitted)$/i;
 /** A control that shows more of the list. Nothing else on the page is ever clicked. */
 const SHOW_MORE = /^(show|load|see) more\b/i;
 
@@ -122,7 +121,7 @@ export async function syncIndeed(page: Page, deps: IndeedSyncDeps, options: Inde
   deps.log.debug(`indeed: My jobs listed ${entries.length} applications, ${written} lines written`);
   const summary: SyncSummary = {
     applications: entries.length,
-    recruiterActions: entries.filter((entry) => !NO_EMPLOYER_ACTION.test(entry.status)).length,
+    recruiterActions: entries.filter((entry) => isEmployerAction(entry.status)).length,
     changed,
     performance: false,
   };
