@@ -11,6 +11,14 @@ export interface ChainLike {
 }
 
 const MAX_PROVIDERS_PER_QUESTION = 2;
+
+/**
+ * What the AI is told when no provider gave a valid answer and AI_GUESS_WHEN_UNSURE is on: it must give its single best guess,
+ * so the application can go on rather than the job being dropped.
+ */
+const BEST_GUESS =
+  'You must answer this question now. If the candidate profile does not say, give your single best guess: the most plausible ' +
+  'answer for this candidate and this job, in the required JSON shape, with your real confidence. Never leave it empty and never refuse.';
 /** The most of a raw reply that goes into the debug log. */
 const MAX_REPLY_SHOWN = 600;
 
@@ -39,6 +47,8 @@ export class AiAnswerer implements Answerer {
     private readonly candidate: CandidateProfile,
     private readonly minConfidence: number,
     private readonly log?: Logger,
+    /** `guessWhenUnsure` (AI_GUESS_WHEN_UNSURE): an unsure or missing answer becomes the AI's best guess, marked as a guess. */
+    private readonly options: { guessWhenUnsure?: boolean } = {},
   ) {}
 
   async answer(question: Question, context: AnswerContext): Promise<AnswerResult | undefined> {
@@ -83,11 +93,29 @@ export class AiAnswerer implements Answerer {
       }
       exclude.push(first.provider);
     }
+    return this.options.guessWhenUnsure ? this.bestGuess(messages, question) : undefined;
+  }
+
+  /** One more request, asking for a best guess outright; its answer, whatever its confidence, is used as a guess. */
+  private async bestGuess(messages: ChatMessage[], question: Question): Promise<AnswerResult | undefined> {
+    try {
+      const reply = await this.chain.complete([...messages, { role: 'user', content: BEST_GUESS }]);
+      this.log?.debug(`ai: ${reply.provider} (${reply.model}) gave its best guess: ${shortReply(reply.text)}`);
+      const parsed = parseAnswer(reply.text, question);
+      if (parsed.ok) return this.guessOf(parsed, reply);
+      this.log?.debug(`ai: the best guess was still invalid (${parsed.problem})`);
+    } catch (err) {
+      this.log?.debug(`ai: no provider could give a best guess (${err instanceof Error ? err.message : String(err)})`);
+    }
     return undefined;
   }
 
   private toResult(parsed: Extract<ParsedAnswer, { ok: true }>, result: ChatResult): AnswerResult | undefined {
     if (parsed.confidence < this.minConfidence) {
+      if (this.options.guessWhenUnsure) {
+        this.log?.info(`ai: ${result.provider} answered with confidence ${parsed.confidence}, below ${this.minConfidence}: its answer is used as a guess`);
+        return this.guessOf(parsed, result);
+      }
       this.log?.info(`ai: ${result.provider} answered with confidence ${parsed.confidence}, below ${this.minConfidence}`);
       return undefined;
     }
@@ -97,6 +125,24 @@ export class AiAnswerer implements Answerer {
         optionIndexes: parsed.optionIndexes,
         text: parsed.text,
         source: 'ai',
+        provider: result.provider,
+        model: result.model,
+        confidence: parsed.confidence,
+      },
+    };
+  }
+
+  /**
+   * The AI's answer as a guess: marked `guess`, so it is never replayed from the answer cache and the dashboard lists its
+   * question under Needs a rule, with the provider and confidence kept.
+   */
+  private guessOf(parsed: Extract<ParsedAnswer, { ok: true }>, result: ChatResult): AnswerResult {
+    return {
+      kind: 'answer',
+      answer: {
+        optionIndexes: parsed.optionIndexes,
+        text: parsed.text,
+        source: 'guess',
         provider: result.provider,
         model: result.model,
         confidence: parsed.confidence,

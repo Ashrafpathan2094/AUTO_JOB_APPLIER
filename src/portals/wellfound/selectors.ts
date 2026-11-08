@@ -68,6 +68,11 @@ export const TEXT = {
   submit: /^apply$/i,
   /** The results count over the list (seen 2026-11-07: "126 results"). */
   results: /^([\d,]+)\s+results?$/i,
+  /**
+   * The label of the list's sort control (seen 2026-11-08): "Sort by:" beside a button reading the order shown, which opens
+   * one `li > button` per order, each its name and a line about it ("Most recentSee most recent jobs first").
+   */
+  sortLabel: /^\s*Sort by:\s*$/i,
   /** A check page by its title (hypothesis: none was seen on Wellfound). */
   checkTitle: /just a moment|verify you are|attention required|captcha|access denied/i,
   /** A check in the address path. */
@@ -82,6 +87,13 @@ export const TEXT = {
    * form's Apply still there, is a refusal; any other alert after Apply ("Sending...") is watched past.
    */
   refusal: /could ?n['o]?t|unable|failed|error|try again|went wrong|required|too (long|short)|limit|no longer|not accepting/i,
+} as const;
+
+/** Each WELLFOUND_SORT as the sort control names it (seen 2026-11-08). Wellfound does not keep the choice across loads. */
+export const SORT_NAMES = {
+  most_recent: 'Most recent',
+  recommended: 'Recommended',
+  last_active: 'Last Active',
 } as const;
 
 /** Live regions, where a status message or a toast shows. */

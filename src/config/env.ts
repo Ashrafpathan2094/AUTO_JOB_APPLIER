@@ -14,6 +14,10 @@ export const KNOWN_PROVIDER_BASE_URLS: Readonly<Record<string, string>> = {
   nvidia: 'https://integrate.api.nvidia.com/v1',
 };
 
+/** The orders Wellfound's jobs list offers under "Sort by" (seen 2026-11-08): Recommended, Most recent, Last Active. */
+export const WELLFOUND_SORTS = ['most_recent', 'recommended', 'last_active'] as const;
+export type WellfoundSort = (typeof WELLFOUND_SORTS)[number];
+
 export interface AiProviderConfig {
   name: string;
   baseUrl: string;
@@ -69,6 +73,11 @@ export interface Config {
   wellfound: {
     /** How many loads of the jobs list are read, the first and each scroll for more (about 14 startups each). */
     maxPages: number;
+    /**
+     * The jobs list's "Sort by" (WELLFOUND_SORT): Most recent unless the owner names another (the owner's decision,
+     * 2026-11-08). Wellfound does not keep the choice, so the tool picks it each time the list loads.
+     */
+    sort: WellfoundSort;
     jobAgeDays?: number;
     /** A job asking more years than this is left out; unset, the owner's own years are used. */
     maxYearsRequired?: number;
@@ -111,6 +120,12 @@ export interface Config {
   ai: {
     providers: AiProviderConfig[];
     minConfidence: number;
+    /**
+     * Whether a question the AI is not sure of (below minConfidence) or cannot answer validly takes the AI's best guess, so
+     * the application goes on (AI_GUESS_WHEN_UNSURE, on by default: the owner's decision, 2026-11-08). With no AI provider
+     * answering at all, the plain guess answers instead, whatever GUESS_UNKNOWN_ANSWERS says.
+     */
+    guessWhenUnsure: boolean;
     timeoutMs: number;
     /** The most tokens a reply may use, the thinking of a reasoning model included. */
     maxTokens: number;
@@ -227,6 +242,11 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     INDEED_STEP_DELAY_MAX_MS: intOr(8000),
     INDEED_CAPTCHA_WAIT_SECONDS: intOr(300),
     WELLFOUND_MAX_PAGES: intOr(10, 1),
+    // "Most recent", "most-recent", and "most_recent" all read as most_recent.
+    WELLFOUND_SORT: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase().replace(/[\s-]+/g, '_') : undefined),
+      z.enum(WELLFOUND_SORTS).default('most_recent'),
+    ),
     WELLFOUND_JOB_AGE_DAYS: optionalInt(),
     WELLFOUND_MAX_YEARS_REQUIRED: optionalInt(),
     WELLFOUND_JOB_TYPES: csv,
@@ -258,6 +278,7 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
       'must list at least one provider, or be "none" to turn the AI tier off',
     ),
     AI_MIN_CONFIDENCE: z.preprocess(blankToUndefined, z.coerce.number().min(0).max(1).default(0.6)),
+    AI_GUESS_WHEN_UNSURE: boolOr(true),
     AI_TIMEOUT_MS: intOr(30000),
     AI_MAX_TOKENS: intOr(1024, 64),
     AI_BASE_COOLDOWN_SECONDS: intOr(60),
@@ -323,6 +344,7 @@ const DEFAULT_WELLFOUND_JOB_TYPES = ['full-time', 'contract'];
 function wellfoundSettings(e: ParsedEnv): Config['wellfound'] {
   return {
     maxPages: e.WELLFOUND_MAX_PAGES,
+    sort: e.WELLFOUND_SORT,
     jobAgeDays: e.WELLFOUND_JOB_AGE_DAYS,
     maxYearsRequired: e.WELLFOUND_MAX_YEARS_REQUIRED,
     jobTypes: e.WELLFOUND_JOB_TYPES.length > 0 ? e.WELLFOUND_JOB_TYPES : DEFAULT_WELLFOUND_JOB_TYPES,
@@ -446,6 +468,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     ai: {
       providers,
       minConfidence: e.AI_MIN_CONFIDENCE,
+      guessWhenUnsure: e.AI_GUESS_WHEN_UNSURE,
       timeoutMs: e.AI_TIMEOUT_MS,
       maxTokens: e.AI_MAX_TOKENS,
       baseCooldownSeconds: e.AI_BASE_COOLDOWN_SECONDS,

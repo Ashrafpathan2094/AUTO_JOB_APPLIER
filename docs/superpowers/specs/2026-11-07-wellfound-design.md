@@ -69,6 +69,10 @@ Live runs from a worktree pass the main data folder (`DATA_DIR`); every test app
   `WELLFOUND_MAX_APPLICATIONS_PER_DAY` (20; Wellfound's own limit is unknown), `WELLFOUND_MIN_DELAY_MS` and
   `WELLFOUND_MAX_DELAY_MS` (10000, 25000), `WELLFOUND_STEP_DELAY_MIN_MS` and `_MAX_MS` (3000, 8000, the pause before Learn more
   and before the form's Apply).
+- **Sort:** the list's "Sort by" is set to `WELLFOUND_SORT` (`most_recent`, the owner's decision of 2026-11-08; or
+  `recommended`, `last_active`) each time the list loads, since Wellfound keeps no choice: at the start, and again before a
+  list loaded anew mid-run (a popup by address, a new login) is scrolled back. A control that cannot be found leaves the
+  list in its own order, with a warning.
 - **Search:** wellfound.com/jobs, which opens on the account's saved search. The jobs are the list's rows in its order: each
   `/jobs/<id>-<slug>` link in a `StartupResult` card (its text the title, the card's h2 the company), with the page's Apollo data
   over it (`JobListingSearchResult`: type, places, `liveStartAt`, pay, `currentUserApplied`; the company from the
