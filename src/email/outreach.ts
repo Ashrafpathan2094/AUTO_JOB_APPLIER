@@ -11,6 +11,8 @@ import type { ResumePdf } from './resume-pdf';
 /** What sends one message: nodemailer's transporter, or a stand-in in checks. */
 export interface MailTransport {
   sendMail(message: SendMailOptions): Promise<{ messageId?: string }>;
+  /** Connects and logs in without sending (nodemailer's verify), so a bad password is found before any email. */
+  verify?(): Promise<unknown>;
 }
 
 /** What writes one email: the EmailWriter, or a stand-in. `unavailable` says why no AI provider could answer. */
@@ -155,16 +157,36 @@ export class EmailOutreach {
   /** Starts sending every ticked draft (and every one Gmail refused before), paced and capped. An error says why it cannot start. */
   async startSending(): Promise<{ started: true } | { error: string }> {
     if (this.current.state !== 'idle') return { error: 'emails are being written or sent already' };
-    const from = this.deps.sender();
-    if ('error' in from) return { error: from.error };
-    const resume = await this.deps.resume();
-    if (!resume.ok) return { error: resume.problem };
-    const queue = [...(await this.deps.outbox.latest()).values()].filter((entry) => SENDABLE.has(entry.status));
-    if (queue.length === 0) return { error: 'no emails to send: press Write emails first, or tick the ones to send' };
-    this.stopRequested = false;
-    this.current = { state: 'sending', done: 0, total: queue.length, message: `sending ${queue.length} email${queue.length === 1 ? '' : 's'}` };
-    void this.sendAll(queue, from, resume).catch((err) => this.finish(`sending stopped: ${describeFailure(err)}`));
-    return { started: true };
+    // Taken at once, before anything is awaited, so a second press (another tab) cannot start a second round.
+    const before = this.current;
+    this.current = { state: 'sending', done: 0, total: 0, message: 'checking Gmail' };
+    const refuse = (error: string): { error: string } => {
+      this.current = before;
+      return { error };
+    };
+    try {
+      const from = this.deps.sender();
+      if ('error' in from) return refuse(from.error);
+      const resume = await this.deps.resume();
+      if (!resume.ok) return refuse(resume.problem);
+      const queue = [...(await this.deps.outbox.latest()).values()].filter((entry) => SENDABLE.has(entry.status));
+      if (queue.length === 0) return refuse('no emails to send: press Write emails first, or tick the ones to send');
+      // The login is tried before any email is touched: a wrong password or no connection changes nothing.
+      if (from.transport.verify) {
+        try {
+          await from.transport.verify();
+        } catch (err) {
+          const failure = failureOf(err);
+          return refuse(failure === 'address' ? `Gmail could not be used (${describeFailure(err)})` : FAILURE_TEXT[failure]);
+        }
+      }
+      this.stopRequested = false;
+      this.current = { state: 'sending', done: 0, total: queue.length, message: `sending ${queue.length} email${queue.length === 1 ? '' : 's'}` };
+      void this.sendAll(queue, from, resume).catch((err) => this.finish(`sending stopped: ${describeFailure(err)}`));
+      return { started: true };
+    } catch (err) {
+      return refuse(`sending could not start (${describeFailure(err)})`);
+    }
   }
 
   private async sendAll(queue: OutboxEntry[], from: { sender: Sender; transport: MailTransport }, resume: Extract<ResumePdf, { ok: true }>): Promise<void> {
@@ -190,6 +212,13 @@ export class EmailOutreach {
         this.current = { ...this.current, done: this.current.done + 1 };
       } catch (err) {
         const failure = failureOf(err);
+        if (failure === 'connection') {
+          // The login worked at the start, so a connection lost now may have been lost after Gmail took the email: it may have
+          // gone out, so it is never sent again (a lost chance beats a second email to the same person).
+          await this.deps.outbox.put({ ...entry, status: 'unknown', error: `the connection to Gmail was lost while sending; it may have gone out (${describeFailure(err)})` }, this.now());
+          this.deps.log.warn(`emails: ${FAILURE_TEXT.connection} (${describeFailure(err)}); that email may have gone out, so it reads as unknown`);
+          return this.finish(`${FAILURE_TEXT.connection}; the email being sent may have gone out, so it reads as unknown and is not sent again`);
+        }
         if (failure !== 'address') {
           // Nothing went out, and it is not this email's doing: it stays as it was, for the next Send all.
           await this.deps.outbox.put({ ...entry, status: entry.status }, this.now());
