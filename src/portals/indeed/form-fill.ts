@@ -113,6 +113,35 @@ async function chooseOption(page: Page, selector: string): Promise<void> {
   await input.check({ force: true, timeout: ACTION_TIMEOUT_MS });
 }
 
+/** How often a list's choice is looked at while it takes the option. */
+const LIST_POLL_MS = 200;
+
+/** Whether the list shows the option as chosen: the item marked selected, or the box showing the option's text. */
+async function listShows(box: Locator, item: Locator, option: FormOption): Promise<boolean> {
+  if ((await item.getAttribute('aria-selected', { timeout: PROBE_TIMEOUT_MS }).catch(() => null)) === 'true') return true;
+  const shown = (await box.innerText({ timeout: PROBE_TIMEOUT_MS }).catch(() => '')).replace(/\s+/g, ' ').trim();
+  return shown !== '' && shown === option.text;
+}
+
+/**
+ * Chooses an option of a list that opens from a box (FormField.widget `listbox`): the box is pressed, then the option in the
+ * list it opens, as a person would. Nothing is pressed when the option is chosen already (a second press can clear it), and
+ * the choice is read back: a list that did not take it throws, so the miss is not taken for the site refusing the answer.
+ */
+async function chooseListOption(page: Page, box: Locator, option: FormOption): Promise<void> {
+  const item = page.locator(option.selector).first();
+  if (await listShows(box, item, option)) return;
+  if (!(await item.isVisible().catch(() => false))) await box.click({ timeout: ACTION_TIMEOUT_MS });
+  await item.waitFor({ state: 'visible', timeout: ACTION_TIMEOUT_MS });
+  await item.click({ timeout: ACTION_TIMEOUT_MS });
+  const deadline = Date.now() + ACTION_TIMEOUT_MS;
+  for (;;) {
+    if (await listShows(box, item, option)) return;
+    if (Date.now() >= deadline) throw new Error(`the list did not take the option "${option.text}"`);
+    await page.waitForTimeout(LIST_POLL_MS);
+  }
+}
+
 /** Fills one field with an answer. Throws with a one-line reason when the answer does not fit the field. */
 export async function fillField(page: Page, field: FormField, answer: Answer): Promise<void> {
   const control = () => page.locator(field.selector).first();
@@ -128,6 +157,10 @@ export async function fillField(page: Page, field: FormField, answer: Answer): P
     }
     case 'select': {
       const [option] = chosenOptions(field, answer);
+      if (field.widget === 'listbox') {
+        await chooseListOption(page, control(), option);
+        return;
+      }
       await control().selectOption({ value: option.selector }, { timeout: ACTION_TIMEOUT_MS });
       return;
     }

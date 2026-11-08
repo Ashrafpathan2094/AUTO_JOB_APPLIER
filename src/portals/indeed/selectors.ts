@@ -104,8 +104,10 @@ export const SELECTORS = {
 
 export const TEXT = {
   // Buttons of the form, matched against the whole button text, trimmed. Continue, Submit your application, and Apply anyway
-  // were seen 2026-11-06; Review your application is a hypothesis.
-  continueButton: /^continue$/i,
+  // were seen 2026-11-06; Review your application is a hypothesis. "Continue applying" is the button of the step after Apply
+  // anyway (seen 2026-11-08: .../questions-module/supporting-info, "Help Indeed learn more about why you're applying", with an
+  // optional "Reason for applying" box), which the walker could not move past, so those jobs ended with no outcome.
+  continueButton: /^continue( applying)?$/i,
   submitButton: /^submit( your)? application$/i,
   reviewButton: /^review( your)? application$/i,
   applyAnyway: /^apply anyway$/i,

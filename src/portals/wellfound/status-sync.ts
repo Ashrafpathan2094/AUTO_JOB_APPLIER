@@ -125,8 +125,9 @@ function firstStatuses(application: WellfoundApplication, syncedAt: string): Nau
 }
 
 /**
- * Records what Wellfound says about each application (`wellfound-status.jsonl`): a line for an application only when its status
- * changed since its newest line, so the file is a change log, each new status dated by the sync that first saw it.
+ * Records what Wellfound says about each application (`wellfound-status.jsonl`): a line for an application only when its status,
+ * or its title or company, changed since its newest line (the store decides), so the file is a change log, each new status dated
+ * by the sync that first saw it.
  */
 export async function recordWellfoundStatuses(applications: readonly WellfoundApplication[], deps: WellfoundSyncDeps): Promise<SyncSummary> {
   const syncedAt = (deps.now?.() ?? new Date()).toISOString();

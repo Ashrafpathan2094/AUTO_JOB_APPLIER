@@ -20,11 +20,14 @@ function sameMatching(a: NaukriStatusSnapshot['matching'], b: NaukriStatusSnapsh
 
 /**
  * True when `next` says nothing the newest line `current` does not: the same statuses, openness, score, applicant count,
- * match rating, and match details. Anything else about an application (its title, its activity note) is not worth a line of
- * its own.
+ * match rating, match details, title, and company. A title or company that changed gets a line too, so names read wrongly
+ * once are put right by the next sync (Indeed's My jobs names carried a screen-reader note until 2026-11-08). Anything else
+ * about an application (its activity note) is not worth a line of its own.
  */
 function sameState(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): boolean {
   return (
+    current.title === next.title &&
+    current.company === next.company &&
     sameStatuses(current.statuses, next.statuses) &&
     current.isOpen === next.isOpen &&
     current.arsScore === next.arsScore &&
@@ -32,6 +35,20 @@ function sameState(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): b
     current.matchScore === next.matchScore &&
     sameMatching(current.matching, next.matching)
   );
+}
+
+/** Names a sync writes when the page held none to read: Indeed's My jobs reader gives these two, Wellfound's an empty one. */
+const PLACEHOLDER_NAMES: ReadonlySet<string> = new Set(['', 'untitled job', 'unknown']);
+/** A name that says nothing: a placeholder, or no text at all (an old or hand-edited line without one). */
+const isPlaceholderName = (name: unknown): boolean => typeof name !== 'string' || PLACEHOLDER_NAMES.has(name.trim().toLowerCase());
+
+/** `next` with the newest line's title or company kept wherever `next` read only a placeholder: a bad read never replaces a good name. */
+function withKnownNames(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): NaukriStatusSnapshot {
+  return {
+    ...next,
+    ...(isPlaceholderName(next.title) && !isPlaceholderName(current.title) ? { title: current.title } : {}),
+    ...(isPlaceholderName(next.company) && !isPlaceholderName(current.company) ? { company: current.company } : {}),
+  };
 }
 
 /** Only lines the store can compare: a job id and a list of status entries. */
@@ -60,14 +77,16 @@ export class StatusStore {
   ) {}
 
   /**
-   * Writes the snapshot unless it says what the newest line for its job already says (see `sameState`). Resolves with
-   * whether a line was written. The file is read afresh each time, so the answer holds even when another process has added
+   * Writes the snapshot, with the newest line's title and company kept wherever it read only a placeholder (see
+   * `withKnownNames`), unless it then says what that newest line already says (see `sameState`). Resolves with whether a line
+   * was written. The file is read afresh each time, so the answer holds even when another process has added
    * lines since the store was made.
    */
   async append(snapshot: NaukriStatusSnapshot): Promise<boolean> {
     const newest = newestByJob(await this.read(false)).get(snapshot.jobId);
-    if (newest && sameState(newest, snapshot)) return false;
-    await appendJsonl(this.path, snapshot);
+    const named = newest ? withKnownNames(newest, snapshot) : snapshot;
+    if (newest && sameState(newest, named)) return false;
+    await appendJsonl(this.path, named);
     return true;
   }
 
