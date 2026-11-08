@@ -37,8 +37,8 @@ export function findChrome(): string | undefined {
  * Playwright's locale, which reaches the page but not its workers and sends a bare `en-IN` as Accept-Language, both of
  * which sites read as automation. With the switches the page, its workers, and the header agree (`en-IN,en;q=0.9`), as in
  * any Chrome set to Indian English. `--lang` puts Chrome's menus in its nearest English, en-GB, which pages also get for
- * dates and numbers they format themselves: day-first dates, and 100,000 rather than India's 1,00,000. Neither switch is
- * written into the profile: a later start without them shows the profile's own languages again.
+ * dates and numbers they format themselves: day-first dates, and 100,000 rather than India's 1,00,000. A profile that has
+ * languages of its own shows them again on a later start without the switches (seen with the saved profiles' en-US,en).
  */
 export const BROWSER_LANGUAGE_ARGS = ['--lang=en-IN', '--accept-lang=en-IN,en'] as const;
 

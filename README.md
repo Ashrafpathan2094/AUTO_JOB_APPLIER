@@ -7,7 +7,7 @@ It applies on Naukri, on Indeed (Indeed's "Easily apply" jobs, whose form is on 
 ## What you need
 
 - A Windows, macOS, or Linux computer with a screen. The tool drives a visible browser window, because Naukri refuses hidden ones.
-- Google Chrome, from google.com/chrome. The tool opens the Chrome installed on the computer, in a maximized window, rather than a browser of its own, and keeps the signs that a program drives it out of the sites' sight (see The browser window).
+- Google Chrome, from google.com/chrome. The tool opens the Chrome installed on the computer, in a maximized window, rather than a browser of its own, and keeps the main signs that a program drives it out of the sites' sight (see The browser window).
 - Node.js 22 or newer, from nodejs.org. To check, run `node --version`. It should print v22 or higher.
 - Git, from git-scm.com, to download the project. To check, run `git --version`.
 - A Naukri account with an up-to-date profile and resume. The tool applies with the resume your Naukri profile holds. It uploads nothing.
