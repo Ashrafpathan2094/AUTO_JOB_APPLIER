@@ -15,8 +15,17 @@ const STATUS = {
   skipped: { label: 'Left out', tone: 'muted' },
   sending: { label: 'Sending', tone: 'info' },
   sent: { label: 'Sent', tone: 'ok' },
-  failed: { label: 'Gmail refused it', tone: 'danger' },
+  failed: { label: 'Refused for now', tone: 'warning' },
+  rejected: { label: 'Address refused', tone: 'danger' },
   unknown: { label: 'Unknown', tone: 'warning' },
+};
+
+/** Why a tick cannot be changed, by status; a status not listed can be ticked in or out. */
+const LOCKED = {
+  sent: 'Already sent',
+  unknown: 'It may have gone out, so it is never sent again',
+  sending: 'Being sent now',
+  rejected: 'Gmail refused this address for good, so it is never sent',
 };
 
 /** Mounts the panel into `root`. */
@@ -63,10 +72,16 @@ export function mountOutreach(root, ctx) {
 
   function draftItem(d) {
     const meta = STATUS[d.status] ?? { label: d.status, tone: 'muted' };
-    const locked = d.status === 'sent' || d.status === 'unknown' || d.status === 'sending';
-    const tick = el('input', { type: 'checkbox', class: 'outreach__tick', 'aria-label': 'Send to ' + d.address, title: locked ? 'Already sent, or may have been' : 'Send this email' });
-    tick.checked = d.status === 'draft' || d.status === 'failed' || locked;
-    tick.disabled = locked || data?.status.state === 'sending';
+    const locked = LOCKED[d.status];
+    const sending = data?.status.state === 'sending';
+    const tick = el('input', {
+      type: 'checkbox',
+      class: 'outreach__tick',
+      'aria-label': 'Send to ' + d.address,
+      title: locked ?? (sending ? 'Press Stop to change which emails go' : 'Send this email'),
+    });
+    tick.checked = d.status === 'draft' || d.status === 'failed' || (locked !== undefined && d.status !== 'rejected');
+    tick.disabled = locked !== undefined || sending;
     tick.addEventListener('change', () => act('/api/emails/draft', { address: d.address, send: tick.checked }));
     const job = [d.title, d.company ? 'at ' + d.company : ''].filter(Boolean).join(' ');
     const when = d.sentAt ? 'Sent ' + relativeTime(d.sentAt) : d.writtenAt ? 'Written ' + relativeTime(d.writtenAt) : '';
@@ -92,7 +107,7 @@ export function mountOutreach(root, ctx) {
     const sendable = counts.draft + counts.failed;
     const ready = s.gmail && s.resume.ok;
     setup.replaceChildren(
-      setupItem(s.gmail, s.gmail ? `Gmail: sending from ${s.address}.` : 'Gmail: not set. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD to .env (see the README), then press Write emails or reload.'),
+      setupItem(s.gmail, s.gmail ? `Gmail: sending from ${s.address}.` : 'Gmail: not set. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD to .env (see the README), then reload this page.'),
       setupItem(s.resume.ok, s.resume.ok ? `Resume: ${s.resume.filename} goes with every email.` : `Resume: ${s.resume.problem}.`),
       setupItem(s.sentToday < s.maxPerDay, `Today: ${number(s.sentToday)} of ${number(s.maxPerDay)} sent.`),
       setupItem(counts.waiting === 0, counts.waiting === 0 ? 'Every address has an email written.' : `${plural(counts.waiting, 'address has', 'addresses have')} no email written yet.`),

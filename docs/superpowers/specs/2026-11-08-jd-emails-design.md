@@ -54,8 +54,11 @@ A panel over the list:
 3. **Send me a test:** sends the first draft to the owner's own Gmail, marked as a test, with the attachment; it records
    nothing for the recipient.
 4. **Send all:** after a confirmation, sends every ticked draft, paced, until the drafts or today's limit run out; **Stop**
-   ends it after the email being sent. A failed send (Gmail refused it) is tried again on the next Send all; a refused login
-   stops at once with what to check.
+   ends it after the email being sent. An address Gmail refuses for now (a 4xx reply to it) is tried again on the next Send
+   all; one it refuses for good (a 5xx reply to it), or a value that is not one plain address, is never tried again. A
+   refused login, Gmail's sending limit, Gmail blocking the message itself, or no connection stops the round with the
+   emails as they were. A connection lost mid-send marks that email unknown (it may have gone out): it is never sent again,
+   counts toward the day's limit, and stops the round. Unticking waits for the round to end (press Stop).
 
 ## Constraints
 

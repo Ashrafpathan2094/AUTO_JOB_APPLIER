@@ -1,11 +1,14 @@
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { parse as parseDotenv } from 'dotenv';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
-import { resumeCandidate, yamlCandidate } from '../ai/prompt';
+import { resumeCandidate, yamlCandidate, type CandidateProfile } from '../ai/prompt';
 import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
 import { ProviderStateStore } from '../ai/provider-state';
 import { ConfigError, loadConfig, type Config, type ConfigOptions } from '../config/env';
-import { loadProfile, renderProfileForPrompt } from '../config/profile';
+import { loadProfile, renderProfileForPrompt, type Profile } from '../config/profile';
 import { loadResumeText } from '../config/resume';
+import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
 import type { PortalId } from '../core/types';
@@ -16,9 +19,31 @@ import type { JdContactsStore } from '../storage/jd-contacts-store';
 import { JdTextStore } from '../storage/jd-text-store';
 import { gmailTransport } from './compose';
 import { EmailWriter } from './email-writer';
-import { EmailOutreach, type MailTransport, type OutreachStatus } from './outreach';
+import { EmailOutreach, sentOnDay, type MailTransport, type OutreachStatus } from './outreach';
 import { recipientsFrom } from './recipients';
 import { findResumePdf } from './resume-pdf';
+
+/** A line that names the owner or says how to reach them or their pages: a name, profile link, or contact line, by its label. */
+const IDENTITY_LINE = /^\s*(-\s*)?(full\s*name|name|linkedin|github|gitlab|portfolio|web\s*site|blog|e-?mail|phone|mobile|contact|address)\b\s*[:=-]/i;
+/** A link, with its scheme or without (`github.com/someone`): an email has none, so the AI is given none. */
+const LINK = /\b(?:https?:\/\/|www\.)\S+|\b(?:linkedin|github|gitlab|behance|dribbble|medium)\.com\/\S*/gi;
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The resume or profile text an email is written from, without what names the owner or points to them: lines labelled as a
+ * name, profile link, or contact; the owner's name wherever it shows (`ownName`, in any case and spacing, as a resume's top
+ * line has it); links; and any address or number left. The email states none of these (the signature adds the name and
+ * number), so the AI is not given them.
+ */
+export function emailCandidateText(text: string, ownName?: string): string {
+  const words = ownName?.trim().split(/\s+/).filter((word) => word !== '') ?? [];
+  const name = words.length > 0 ? new RegExp(words.map(escapeRegExp).join('\\s+'), 'gi') : undefined;
+  const lines = text
+    .split(/\r?\n/)
+    .filter((line) => !IDENTITY_LINE.test(line))
+    .map((line) => (name === undefined ? line : line.replace(name, '')).replace(LINK, '').replace(/\s+$/, ''));
+  return redactContacts(lines.filter((line, i) => line.trim() !== '' || (i > 0 && lines[i - 1].trim() !== '')).join('\n')).trim();
+}
 
 /** One written email as the Emails page shows it. */
 export interface DraftView {
@@ -74,7 +99,7 @@ export interface OutreachServiceOptions {
   log: Logger;
 }
 
-const STATUSES: OutboxStatus[] = ['draft', 'skipped', 'sending', 'sent', 'failed', 'unknown'];
+const STATUSES: OutboxStatus[] = ['draft', 'skipped', 'sending', 'sent', 'failed', 'rejected', 'unknown'];
 
 const view = (entry: OutboxEntry): DraftView => ({
   address: entry.address,
@@ -130,12 +155,19 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       const chain = new ProviderChain(withAi.ai.providers, new OpenAiCompatibleClient(), new ProviderStateStore(join(dataDir, 'ai-state.json')), chainOptionsFromConfig(withAi.ai, log));
       await chain.init();
       const resume = loadResumeText(withAi.resumePath, log);
-      let candidate;
+      // The profile gives the owner's name, taken out of what the AI is given; it is the text itself when there is no resume.
+      let profile: Profile | undefined;
+      let profileProblem: unknown;
       try {
-        candidate = resume ? resumeCandidate(resume.text) : yamlCandidate(renderProfileForPrompt(loadProfile(withAi.profilePath)));
+        profile = loadProfile(withAi.profilePath);
       } catch (err) {
-        return { error: `neither the resume text nor the profile could be read (${describeFailure(err)})` };
+        profileProblem = err;
       }
+      const ownName = profile?.personal.fullName;
+      let candidate: CandidateProfile;
+      if (resume) candidate = resumeCandidate(emailCandidateText(resume.text, ownName));
+      else if (profile) candidate = yamlCandidate(emailCandidateText(renderProfileForPrompt(profile), ownName));
+      else return { error: `neither the resume text nor the profile could be read (${redactContacts(describeFailure(profileProblem))})` };
       const earlier = [...(await outbox.latest()).values()].map((entry) => entry.body);
       return new EmailWriter(chain, candidate, earlier, log);
     },
@@ -151,7 +183,7 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       } catch (err) {
         return { error: `the profile could not be read for the signature (${describeFailure(err)})` };
       }
-      // One transporter per address and password: a corrected password, read after a restart, gets a new one.
+      // One transporter per address and password: a password corrected in .env gets a new one, with no restart.
       const key = `${address}\u0000${appPassword}`;
       if (transport?.key !== key) transport = { key, value: gmailTransport(address, appPassword) };
       return { sender: { name: profile.personal.fullName, address, phone: profile.personal.phone }, transport: transport.value };
@@ -170,8 +202,7 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       const counts = { waiting: 0, ...Object.fromEntries(STATUSES.map((status) => [status, 0])) } as OutreachView['counts'];
       for (const entry of entries.values()) counts[entry.status] += 1;
       counts.waiting = waiting.filter((recipient) => !entries.has(recipient.address)).length;
-      const today = indiaDay(new Date().toISOString());
-      const sentToday = [...entries.values()].filter((entry) => (entry.status === 'sent' || entry.status === 'unknown') && indiaDay(entry.sentAt ?? entry.at ?? '') === today).length;
+      const sentToday = sentOnDay(entries.values(), indiaDay(new Date().toISOString()));
       return {
         setup: {
           gmail: Boolean(now.email.address && now.email.appPassword),
@@ -194,5 +225,24 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
   };
 }
 
-/** The dashboard's own settings loader, for the service to read .env again (loadConfig with the given options). */
-export const reloadDashboardConfig = (options: ConfigOptions): Config => loadConfig(options);
+const GMAIL_KEYS = ['GMAIL_ADDRESS', 'GMAIL_APP_PASSWORD'] as const;
+
+/**
+ * GMAIL_ADDRESS and GMAIL_APP_PASSWORD as .env holds them now. The values read at the dashboard's start stay in its
+ * environment, and reading .env again never replaces them, so these two are read from the file each time instead.
+ */
+function gmailLinesNow(path = resolve(process.cwd(), '.env')): Record<string, string> {
+  let parsed: Record<string, string>;
+  try {
+    parsed = parseDotenv(readFileSync(path));
+  } catch {
+    return {};
+  }
+  return Object.fromEntries(GMAIL_KEYS.filter((key) => parsed[key] !== undefined).map((key) => [key, parsed[key]]));
+}
+
+/**
+ * The dashboard's own settings loader, for the service to read .env again: loadConfig with the given options, the Gmail lines
+ * as the file holds them now (the file wins), so a Gmail address or app password added or corrected needs no restart.
+ */
+export const reloadDashboardConfig = (options: ConfigOptions): Config => loadConfig(options, { ...process.env, ...gmailLinesNow() });

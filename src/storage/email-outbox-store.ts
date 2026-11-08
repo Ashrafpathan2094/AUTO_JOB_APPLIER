@@ -4,10 +4,11 @@ import { appendJsonl, readJsonl } from './jsonl';
 
 /**
  * Where one address's email stands: written and waiting (`draft`), left out by the owner (`skipped`), being sent (`sending`),
- * `sent`, refused by Gmail (`failed`, tried again on the next Send all), or `unknown` (a send that was going when the dashboard
- * stopped: it may have gone out, so it is never sent again).
+ * `sent`, refused by Gmail for now (`failed`, tried again on the next Send all), refused for good (`rejected`: Gmail said the
+ * address cannot take mail, or it is not one plain address; never tried again), or `unknown` (the connection was lost while
+ * it was being sent, or the dashboard stopped then: it may have gone out, so it is never sent again).
  */
-export type OutboxStatus = 'draft' | 'skipped' | 'sending' | 'sent' | 'failed' | 'unknown';
+export type OutboxStatus = 'draft' | 'skipped' | 'sending' | 'sent' | 'failed' | 'rejected' | 'unknown';
 
 /** One address's email, as its latest line in the outbox says. */
 export interface OutboxEntry {

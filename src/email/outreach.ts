@@ -1,8 +1,10 @@
 import type { SendMailOptions } from 'nodemailer';
+import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
+import { isPlainAddress } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
 import { indiaDay } from '../portals/sites';
-import type { OutboxEntry, OutboxStore } from '../storage/email-outbox-store';
+import type { OutboxEntry, OutboxStatus, OutboxStore } from '../storage/email-outbox-store';
 import { composeEmail, type Sender } from './compose';
 import type { EmailRequest, EmailText } from './email-writer';
 import type { Recipient } from './recipients';
@@ -22,7 +24,7 @@ export interface WriterLike {
 }
 
 export interface OutreachDeps {
-  outbox: OutboxStore;
+  outbox: Pick<OutboxStore, 'latest' | 'put'>;
   /** The addresses that may be emailed now (recipientsFrom over the current files). */
   recipients: () => Promise<Recipient[]>;
   /** The writer, set up when Write emails is pressed (the AI needs its settings); an error says what is missing. */
@@ -53,26 +55,86 @@ export interface OutreachStatus {
   nextAt?: string;
 }
 
-/** How a failed send reads: the login refused, Gmail's daily limit, Gmail out of reach, or this address alone. */
-type SendFailure = 'login' | 'limit' | 'connection' | 'address';
+/**
+ * How a failed send reads, from nodemailer's error (its `code`, the system's `originalCode`, `timeoutType`, the SMTP
+ * `command` it failed at, and Gmail's `responseCode`):
+ * - `login`: Gmail refused the login;
+ * - `limit`: Gmail takes no more from the account for now (its daily limit, or too many too fast);
+ * - `not_connected`: the connection never opened (the host not found, refused, or a connect, greeting, or TLS timeout), so
+ *   nothing went out;
+ * - `connection`: the connection was lost after it opened, so the email may have gone out;
+ * - `blocked`: Gmail refused the email itself, not the address (its content, the attachment, the sender);
+ * - `rejected`: Gmail refused the address for good (a 5xx reply to it), or it is no address at all;
+ * - `address`: Gmail refused the address for now (a 4xx reply to it), or anything else: tried again on the next Send all.
+ */
+type SendFailure = 'login' | 'limit' | 'not_connected' | 'connection' | 'blocked' | 'rejected' | 'address';
+
+/** System codes only a connection that never opened gives: the host was not found, or it refused to connect. */
+const NEVER_CONNECTED_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+/** nodemailer's timeouts that end a connection before anything is sent: connecting, Gmail's greeting, the TLS upgrade. */
+const NEVER_CONNECTED_TIMEOUTS: ReadonlySet<string> = new Set(['CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'UPGRADE_TIMEOUT']);
+/**
+ * Codes for a connection lost or timed out at any point (nodemailer gives ESOCKET and ECONNECTION mid-send too, so they say
+ * nothing about whether Gmail took the email).
+ */
+const LOST_CODES: ReadonlySet<string> = new Set(['ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'EPROTOCOL', 'ECONNRESET', 'EPIPE']);
+
+/** A 5xx reply is for good; 503 (commands out of order) is nodemailer's one exception, as its `permanent` flag has it. */
+const forGood = (reply: number): boolean => reply >= 500 && reply < 600 && reply !== 503;
 
 function failureOf(err: unknown): SendFailure {
-  const e = err as { code?: string; responseCode?: number; message?: string };
-  const text = String(e?.message ?? '');
-  if (e?.code === 'EAUTH' || e?.responseCode === 535 || /username and password not accepted|application-specific password|5\.7\.8|5\.7\.9/i.test(text)) return 'login';
-  if (/5\.4\.5|4\.7\.0|sending limit|daily user sending|quota/i.test(text) || e?.responseCode === 421) return 'limit';
-  if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET'].includes(e?.code ?? '')) return 'connection';
+  const e = (err ?? {}) as { code?: unknown; originalCode?: unknown; timeoutType?: unknown; responseCode?: unknown; command?: unknown; message?: unknown };
+  const code = typeof e.code === 'string' ? e.code : '';
+  const originalCode = typeof e.originalCode === 'string' ? e.originalCode : '';
+  const reply = typeof e.responseCode === 'number' ? e.responseCode : 0;
+  const text = String(e.message ?? '');
+  if (code === 'EAUTH' || reply === 535 || /username and password not accepted|application-specific password|5\.7\.8|5\.7\.9/i.test(text)) return 'login';
+  if (reply === 421 || /5\.4\.5|4\.7\.0|sending limit|daily user sending|quota/i.test(text)) return 'limit';
+  if (code === 'EDNS' || code === 'ETLS' || NEVER_CONNECTED_CODES.has(originalCode) || NEVER_CONNECTED_CODES.has(code) || NEVER_CONNECTED_TIMEOUTS.has(String(e.timeoutType ?? ''))) {
+    return 'not_connected';
+  }
+  // Gmail answered with a refusal, so it did not take the email. A reply to the address (RCPT TO) is about that address
+  // alone; one to the sender or the message (MAIL FROM, DATA) would come again for every email.
+  if (reply >= 400) {
+    if (e.command === 'RCPT TO') return forGood(reply) ? 'rejected' : 'address';
+    return forGood(reply) ? 'blocked' : 'address';
+  }
+  // nodemailer refused the address itself before sending anything.
+  if (code === 'EENVELOPE' && e.command === 'API') return 'rejected';
+  if (code === 'EMESSAGE' || code === 'ESTREAM') return 'blocked';
+  if (LOST_CODES.has(code) || LOST_CODES.has(originalCode)) return 'connection';
   return 'address';
 }
 
-const FAILURE_TEXT: Record<Exclude<SendFailure, 'address'>, string> = {
+const UNREACHABLE = 'Gmail could not be reached: check the internet connection, then press Send all again';
+
+/** The round's message for each failure that stops it with nothing sent. */
+const FAILURE_TEXT: Record<'login' | 'limit' | 'not_connected' | 'blocked', string> = {
   login: 'Gmail refused the login: check GMAIL_ADDRESS and GMAIL_APP_PASSWORD in .env (an app password, made with 2-Step Verification on)',
-  limit: "Gmail says the account's sending limit is reached: send the rest in a day",
-  connection: 'Gmail could not be reached: check the internet connection, then press Send all again',
+  limit: 'Gmail is taking no more emails from this account for now (its daily limit, or too many too fast): the rest wait as they were, send them later or tomorrow',
+  not_connected: UNREACHABLE,
+  blocked: "Gmail blocked the email itself (its words, the resume attached, or the account, not the address), so sending stopped with the emails as they were: Gmail's reason is in the log",
 };
 
-/** Statuses that may be sent: a draft, or one Gmail refused before (tried again). */
-const SENDABLE: ReadonlySet<OutboxEntry['status']> = new Set(['draft', 'failed']);
+/** A failure's message outside a round (the login check, a test): the round's own words where they fit. */
+function failureText(failure: SendFailure, err: unknown, what: string): string {
+  if (failure === 'login' || failure === 'limit') return FAILURE_TEXT[failure];
+  if (failure === 'not_connected' || failure === 'connection') return UNREACHABLE;
+  return `Gmail refused ${what} (${describeFailure(err)})`;
+}
+
+/** Statuses that may be sent: a draft, or one Gmail refused for now (tried again). */
+const SENDABLE: ReadonlySet<OutboxStatus> = new Set(['draft', 'failed']);
+
+/** Statuses the daily limit counts: sent, may have gone out, or going. */
+const WENT_OUT: ReadonlySet<OutboxStatus> = new Set(['sent', 'unknown', 'sending']);
+
+/** How many emails went out, or may have, on India's `day`, as the daily limit counts them. */
+export function sentOnDay(entries: Iterable<OutboxEntry>, day: string): number {
+  let count = 0;
+  for (const entry of entries) if (WENT_OUT.has(entry.status) && indiaDay(entry.sentAt ?? entry.at ?? '') === day) count += 1;
+  return count;
+}
 
 /**
  * The Emails page's jobs (design: The Emails page): writing one email per address, sending them paced and capped, a test to the
@@ -123,7 +185,7 @@ export class EmailOutreach {
     let left = 0;
     for (const recipient of todo) {
       if (this.stopRequested) return this.finish(`stopped: ${this.current.done} written`);
-      const text = await this.deps.writer === undefined ? undefined : await writer.write({ job: { title: recipient.title, company: recipient.company }, description: recipient.description });
+      const text = await writer.write({ job: { title: recipient.title, company: recipient.company }, description: recipient.description });
       if (text === undefined) {
         if (writer.unavailable !== undefined) return this.finish(`no AI provider could write the emails (${describeFailure(writer.unavailable)}): try again later`);
         left += 1;
@@ -154,12 +216,14 @@ export class EmailOutreach {
     return this.finish(`wrote ${written} email${written === 1 ? '' : 's'}${left > 0 ? `; ${left} could not be written, press Write emails again later` : ''}`);
   }
 
-  /** Starts sending every ticked draft (and every one Gmail refused before), paced and capped. An error says why it cannot start. */
+  /** Starts sending every ticked draft (and every one Gmail refused for now), paced and capped. An error says why it cannot start. */
   async startSending(): Promise<{ started: true } | { error: string }> {
     if (this.current.state !== 'idle') return { error: 'emails are being written or sent already' };
-    // Taken at once, before anything is awaited, so a second press (another tab) cannot start a second round.
+    // Taken at once, before anything is awaited, so a second press (another tab) cannot start a second round; a Stop pressed
+    // from here on, while Gmail's login is checked too, ends the round before its first email.
     const before = this.current;
     this.current = { state: 'sending', done: 0, total: 0, message: 'checking Gmail' };
+    this.stopRequested = false;
     const refuse = (error: string): { error: string } => {
       this.current = before;
       return { error };
@@ -176,13 +240,15 @@ export class EmailOutreach {
         try {
           await from.transport.verify();
         } catch (err) {
-          const failure = failureOf(err);
-          return refuse(failure === 'address' ? `Gmail could not be used (${describeFailure(err)})` : FAILURE_TEXT[failure]);
+          this.deps.log.warn(`emails: Gmail could not be used (${redactContacts(describeFailure(err))})`);
+          return refuse(failureText(failureOf(err), err, 'the login'));
         }
       }
-      this.stopRequested = false;
       this.current = { state: 'sending', done: 0, total: queue.length, message: `sending ${queue.length} email${queue.length === 1 ? '' : 's'}` };
-      void this.sendAll(queue, from, resume).catch((err) => this.finish(`sending stopped: ${describeFailure(err)}`));
+      void this.sendAll(queue, from, resume).catch((err) => {
+        this.deps.log.warn(`emails: sending stopped (${redactContacts(describeFailure(err))})`);
+        this.finish(`sending stopped: ${describeFailure(err)}`);
+      });
       return { started: true };
     } catch (err) {
       return refuse(`sending could not start (${describeFailure(err)})`);
@@ -192,7 +258,7 @@ export class EmailOutreach {
   private async sendAll(queue: OutboxEntry[], from: { sender: Sender; transport: MailTransport }, resume: Extract<ResumePdf, { ok: true }>): Promise<void> {
     for (let i = 0; i < queue.length; i += 1) {
       if (this.stopRequested) return this.finish(`stopped: ${this.current.done} sent`);
-      if ((await this.sentToday()) >= this.deps.maxPerDay) {
+      if (sentOnDay((await this.deps.outbox.latest()).values(), indiaDay(this.now().toISOString())) >= this.deps.maxPerDay) {
         return this.finish(`today's limit of ${this.deps.maxPerDay} emails is reached: ${this.current.done} sent now, the rest wait for tomorrow`);
       }
       if (i > 0) {
@@ -202,36 +268,65 @@ export class EmailOutreach {
         this.current = { ...this.current, nextAt: undefined };
         if (this.stopRequested) return this.finish(`stopped: ${this.current.done} sent`);
       }
-      // The owner may have unticked it, or a test may have run, since the queue was read.
+      // A test may have run since the queue was read (unticking waits for the round to end).
       const entry = (await this.deps.outbox.latest()).get(queue[i].address);
       if (entry === undefined || !SENDABLE.has(entry.status)) continue;
+      if (!isPlainAddress(entry.address)) {
+        // Written before addresses were checked this way: a mail program could read it as two recipients, so it never goes.
+        await this.deps.outbox.put({ ...entry, status: 'rejected', error: 'this is not one plain email address, so it is never sent' }, this.now());
+        this.deps.log.warn('emails: one written email is not to one plain address, so it is never sent');
+        continue;
+      }
       await this.deps.outbox.put({ ...entry, status: 'sending', error: undefined }, this.now());
+      let info: { messageId?: string };
       try {
-        const info = await from.transport.sendMail(composeEmail(entry, from.sender, resume));
-        await this.deps.outbox.put({ ...entry, status: 'sent', error: undefined, sentAt: this.now().toISOString(), messageId: info.messageId }, this.now());
-        this.current = { ...this.current, done: this.current.done + 1 };
+        info = await from.transport.sendMail(composeEmail(entry, from.sender, resume));
       } catch (err) {
-        const failure = failureOf(err);
-        if (failure === 'connection') {
-          // The login worked at the start, so a connection lost now may have been lost after Gmail took the email: it may have
-          // gone out, so it is never sent again (a lost chance beats a second email to the same person).
-          await this.deps.outbox.put({ ...entry, status: 'unknown', error: `the connection to Gmail was lost while sending; it may have gone out (${describeFailure(err)})` }, this.now());
-          this.deps.log.warn(`emails: ${FAILURE_TEXT.connection} (${describeFailure(err)}); that email may have gone out, so it reads as unknown`);
-          return this.finish(`${FAILURE_TEXT.connection}; the email being sent may have gone out, so it reads as unknown and is not sent again`);
-        }
-        if (failure !== 'address') {
-          // Nothing went out, and it is not this email's doing: it stays as it was, for the next Send all.
-          await this.deps.outbox.put({ ...entry, status: entry.status }, this.now());
-          this.deps.log.warn(`emails: ${FAILURE_TEXT[failure]} (${describeFailure(err)})`);
-          return this.finish(FAILURE_TEXT[failure]);
-        }
-        await this.deps.outbox.put({ ...entry, status: 'failed', error: describeFailure(err) }, this.now());
-        this.deps.log.warn(`emails: Gmail refused one email (${describeFailure(err)}); it is tried again on the next Send all`);
+        const stopped = await this.afterFailure(entry, err);
+        if (stopped !== undefined) return this.finish(stopped);
+        continue;
+      }
+      // Gmail took it, so it is sent whatever happens next. A record that cannot be written leaves the email at sending, which
+      // reads as may-have-gone-out (never sent again, and unknown after a restart), and the round stops so nothing more goes
+      // out unrecorded.
+      this.current = { ...this.current, done: this.current.done + 1 };
+      try {
+        await this.deps.outbox.put({ ...entry, status: 'sent', error: undefined, sentAt: this.now().toISOString(), messageId: info.messageId }, this.now());
+      } catch (err) {
+        this.deps.log.error(`emails: an email went out but could not be recorded as sent (${redactContacts(describeFailure(err))}); it is never sent again, and sending stopped`);
+        return this.finish(`an email went out but could not be recorded (${describeFailure(err)}), so sending stopped; it is never sent again`);
       }
     }
     const sent = this.current.done;
     this.deps.log.info(`emails: sent ${sent} email${sent === 1 ? '' : 's'}`);
     return this.finish(`sent ${sent} email${sent === 1 ? '' : 's'}`);
+  }
+
+  /** Records a send Gmail did not take, and says how the round goes on: its closing message when it stops, else undefined. */
+  private async afterFailure(entry: OutboxEntry, err: unknown): Promise<string | undefined> {
+    const failure = failureOf(err);
+    const reason = redactContacts(describeFailure(err));
+    switch (failure) {
+      case 'connection':
+        // The login worked at the start, so a connection lost now may have been lost after Gmail took the email: it may have
+        // gone out, so it is never sent again (a lost chance beats a second email to the same person).
+        await this.deps.outbox.put({ ...entry, status: 'unknown', error: `the connection to Gmail was lost while sending; it may have gone out (${describeFailure(err)})` }, this.now());
+        this.deps.log.warn(`emails: ${UNREACHABLE} (${reason}); the email being sent may have gone out, so it reads as unknown`);
+        return `${UNREACHABLE}; the email being sent may have gone out, so it reads as unknown and is not sent again`;
+      case 'rejected':
+        await this.deps.outbox.put({ ...entry, status: 'rejected', error: describeFailure(err) }, this.now());
+        this.deps.log.warn(`emails: Gmail refused one address for good (${reason}); it is never tried again`);
+        return undefined;
+      case 'address':
+        await this.deps.outbox.put({ ...entry, status: 'failed', error: describeFailure(err) }, this.now());
+        this.deps.log.warn(`emails: Gmail refused one email for now (${reason}); it is tried again on the next Send all`);
+        return undefined;
+      default:
+        // Nothing went out, and it is not this email's doing: it goes back as it was, for the next Send all.
+        await this.deps.outbox.put({ ...entry }, this.now());
+        this.deps.log.warn(`emails: ${FAILURE_TEXT[failure]} (${reason})`);
+        return FAILURE_TEXT[failure];
+    }
   }
 
   /** Sends one written email to the owner's own address, marked as a test; nothing is recorded for its recipient. */
@@ -247,29 +342,22 @@ export class EmailOutreach {
     try {
       await from.transport.sendMail(composeEmail(entry, from.sender, resume, { test: true }));
     } catch (err) {
-      const failure = failureOf(err);
-      return { error: failure === 'address' ? `Gmail refused the test (${describeFailure(err)})` : FAILURE_TEXT[failure] };
+      return { error: failureText(failureOf(err), err, 'the test') };
     }
     return { sentTo: from.sender.address };
   }
 
-  /** Ticks a written email in (`send`) or out. One that was sent, or may have been, cannot be changed. */
+  /** Ticks a written email in (`send`) or out. One that was sent, may have been, or was refused for good cannot be changed. */
   async setSend(address: string, send: boolean): Promise<{ ok: true } | { error: string }> {
+    // The round reads each email just before sending it; a change made then could land after that read and be lost.
+    if (this.current.state === 'sending') return { error: 'emails are being sent: press Stop first, then change which ones go' };
     const entry = (await this.deps.outbox.latest()).get(address.toLowerCase());
     if (entry === undefined) return { error: 'no email is written for that address' };
+    if (entry.status === 'rejected') return { error: 'Gmail refused that address for good, so it is never sent' };
     if (!(SENDABLE.has(entry.status) || entry.status === 'skipped')) return { error: 'that email was sent, or may have been, so it cannot be changed' };
     const status = send ? (entry.status === 'skipped' ? 'draft' : entry.status) : 'skipped';
     if (status !== entry.status) await this.deps.outbox.put({ ...entry, status }, this.now());
     return { ok: true };
-  }
-
-  private async sentToday(): Promise<number> {
-    const today = indiaDay(this.now().toISOString());
-    let count = 0;
-    for (const entry of (await this.deps.outbox.latest()).values()) {
-      if ((entry.status === 'sent' || entry.status === 'unknown') && indiaDay(entry.sentAt ?? entry.at ?? '') === today) count += 1;
-    }
-    return count;
   }
 
   /** The default wait between two sends, in half-second steps so Stop ends it at once. */

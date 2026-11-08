@@ -28,9 +28,13 @@ const MAX_WORDS = 230;
 
 const normalize = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
 
+/** Markdown a plain-text email shows as it is: bold or italics by doubled stars or underscores, or a `#` heading line. */
+const MARKDOWN = /\*\*|__|^\s*#{1,6}\s/m;
+
 /**
  * Why an email cannot be used, or undefined when it can (design: Writing): a subject too short, too long, or over two lines; a
- * body too short or too long; template brackets, a contact detail, or a link anywhere; or the same body as an earlier email.
+ * body too short or too long; template brackets, markdown, a contact detail, or a link anywhere; or the same body as an
+ * earlier email.
  */
 export function emailProblem(subject: string, body: string, earlier: ReadonlySet<string>): string | undefined {
   const s = subject.trim();
@@ -43,32 +47,46 @@ export function emailProblem(subject: string, body: string, earlier: ReadonlySet
   if (words < MIN_WORDS) return `has a body of ${words} words, fewer than ${MIN_WORDS}`;
   if (words > MAX_WORDS) return `has a body of ${words} words, more than ${MAX_WORDS}`;
   if (/[[\]{}<>]/.test(`${s} ${b}`)) return 'has brackets, braces, or angle brackets, as a template would';
+  if (MARKDOWN.test(s) || MARKDOWN.test(b)) return 'has markdown (double stars or underscores, or a # heading) in a plain-text email';
   if (hasContactDetails(`${s}\n${b}`)) return 'has an email address or a phone number';
   if (/https?:\/\/|www\./i.test(`${s} ${b}`)) return 'has a link';
   if (earlier.has(normalize(b))) return 'is the same as an earlier email';
   return undefined;
 }
 
-/** A closing line ("Best regards,", "Thanks,") a body may end with: the tool adds its own sign-off and signature. */
-const SIGN_OFF = /^(best( regards| wishes)?|kind regards|warm(est)? regards|regards|sincerely|yours (sincerely|truly|faithfully)|thanks( and regards| again)?|thank you|many thanks|cheers),?$/i;
+/** A closing line ("Best regards,", "Thanks & Regards,") a body may end with: the tool adds its own sign-off and signature. */
+const SIGN_OFF =
+  /^(with )?(best( regards| wishes)?|kind regards|warm(est)? regards|regards|sincerely|yours (sincerely|truly|faithfully)|thanks( (and|&) regards| again)?|thank you|many thanks|cheers),?$/i;
 /** How far from the end a sign-off is looked for: it and the name lines under it are cut. */
 const SIGN_OFF_WINDOW = 4;
 
+/** A "Subject:" or "Body:" label as a reply may write it: plain, bold, italic, or after a markdown heading or quote mark. */
+const label = (name: string): RegExp => new RegExp(`^[\\s#>*_]*${name}[\\s*_]*:[\\s*_]*`, 'i');
+const SUBJECT_LABEL = label('subject');
+const BODY_LABEL = label('body');
+/** Markdown emphasis around a whole line. */
+const unwrap = (line: string): string => line.trim().replace(/^[*_]+|[*_]+$/g, '').trim();
+
 /**
- * A reply's subject and body: the "Subject:" line and what follows it, without code fences or labels, the paragraphs kept, and
- * a sign-off near the end cut with the lines under it. No "Subject:" line gives an empty subject, which fails the checks.
+ * A reply's subject and body: the "Subject:" line and what follows it, without code fences, labels (markdown ones too), or
+ * emphasis around the subject, the paragraphs kept, and a sign-off near the end cut with the lines under it. No "Subject:"
+ * line gives an empty subject, which fails the checks.
  */
 export function parseEmailReply(reply: string): { subject: string; body: string } {
   const text = reply.trim().replace(/^```[a-z]*\s*|\s*```$/gi, '').trim();
   const lines = text.split(/\r?\n/);
-  const at = lines.findIndex((line) => /^\s*\**subject\**\s*:/i.test(line));
-  const subject = at < 0 ? '' : lines[at].replace(/^\s*\**subject\**\s*:\s*/i, '').replace(/^["“]|["”]$/g, '').trim();
+  const at = lines.findIndex((line) => SUBJECT_LABEL.test(line));
+  const subject = at < 0 ? '' : unwrap(lines[at].replace(SUBJECT_LABEL, '')).replace(/^["“]|["”]$/g, '').trim();
   let body = (at < 0 ? lines : lines.slice(at + 1)).map((line) => line.replace(/\s+$/, ''));
-  if (body.length > 0 && /^\s*body\s*:\s*$/i.test(body[0])) body = body.slice(1);
+  while (body.length > 0 && body[0].trim() === '') body.shift();
+  if (body.length > 0 && BODY_LABEL.test(body[0])) {
+    const rest = body[0].replace(BODY_LABEL, '').trim();
+    body = rest === '' ? body.slice(1) : [rest, ...body.slice(1)];
+  }
   while (body.length > 0 && body[0].trim() === '') body.shift();
   while (body.length > 0 && body[body.length - 1].trim() === '') body.pop();
   for (let i = body.length - 1; i >= Math.max(0, body.length - SIGN_OFF_WINDOW); i -= 1) {
-    if (SIGN_OFF.test(body[i].trim())) {
+    if (SIGN_OFF.test(unwrap(body[i]))) {
       body = body.slice(0, i);
       break;
     }
@@ -89,12 +107,15 @@ const SYSTEM_PROMPT = [
   'Reply in this form: a first line "Subject: " with the subject, an empty line, then the body.',
 ].join(' ');
 
+/** The job as the prompt and the log name it, without any contact detail a title or company name might hold. */
+const jobName = (request: EmailRequest): string => redactContacts(`${request.job.title} at ${request.job.company}`);
+
 function emailMessages(candidate: CandidateProfile, request: EmailRequest): ChatMessage[] {
   const user = [
     candidate.label,
     candidate.text.trim(),
     '',
-    `Job: ${request.job.title} at ${request.job.company}`,
+    `Job: ${jobName(request)}`,
     '',
     'Job description:',
     redactContacts(request.description).slice(0, MAX_DESCRIPTION_CHARS).trim() || '(none given: write from the title and company)',
@@ -138,7 +159,7 @@ export class EmailWriter {
     } catch (err) {
       if (err instanceof AllProvidersExhausted) {
         this.noProvider = err.message;
-        this.log?.debug(`email: no AI provider could write the email for ${request.job.title} at ${request.job.company} (${err.message})`);
+        this.log?.debug(`email: no AI provider could write the email for ${jobName(request)} (${err.message})`);
         return undefined;
       }
       throw err;
@@ -162,7 +183,7 @@ export class EmailWriter {
       problem = emailProblem(email.subject, email.body, this.earlier);
     }
     if (problem !== undefined) {
-      this.log?.info(`email: the email for ${request.job.title} at ${request.job.company} still ${problem}, so it is left for a later press`);
+      this.log?.info(`email: the email for ${jobName(request)} still ${problem}, so it is left for a later press`);
       return undefined;
     }
     this.earlier.add(normalize(email.body));
