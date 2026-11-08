@@ -14,7 +14,7 @@ import { captureScreenshot } from '../naukri/apply';
 import { excerptOf } from '../naukri/job-details';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, type ApplyOutcome, type QaPair } from '../portal';
 import { awaitSubmitOutcome, capturePopup, closePopup, openJobPopup, outcomeBefore, popupJobId, pressSubmit, readJobRecord, readPopup, type JobRecord } from './popup';
-import { BEHAVIOUR, WELLFOUND_HOST } from './selectors';
+import { BEHAVIOUR, TEXT, WELLFOUND_HOST } from './selectors';
 import { isCheckPage, passCheck } from './session';
 
 /** Why the run stops when Wellfound's popup shows the box for the second time in a run. */
@@ -172,7 +172,7 @@ async function applyInPopup(page: Page, job: JobRef, options: WellfoundApplyOpti
     how = await openJobPopup(page, job, slug);
   }
   if (!isWellfoundUrl(page.url())) return { status: 'skipped', reason: 'redirected_off_site', qa: [], job };
-  if (/^\/(login|users\/sign_in)/.test(new URL(page.url()).pathname)) throw new SessionLostError('login', { site: 'wellfound' });
+  if (TEXT.loginPath.test(new URL(page.url()).pathname)) throw new SessionLostError('login', { site: 'wellfound' });
   if (how === undefined) return failed("unknown_step: the job's popup did not open", 'no-popup');
   await page.waitForTimeout(options.settleMs ?? BEHAVIOUR.settleMs);
 

@@ -64,7 +64,16 @@ of the pages are in `data/wellfound/study/` (recon-* and phase0-*). No check (Cl
 
 - `https://wellfound.com/jobs/applications` ("Job Applications | Wellfound"): `JobApplication` entries (`id`, `modelId`,
   `userInterestedAt`, `createdAt`, `startup`, `jobListing`, `archived`, `status`) with their `JobListing` (`id`, `title`,
-  `aiAssessmentRequired`, `currentUserCompletedRequiredAiAssessment`). Status words seen: "Applied", "Archived". Five applications.
+  `aiAssessmentRequired`, `currentUserCompletedRequiredAiAssessment`). Five applications.
+- Read again 2026-11-08 (13 applications): "Applied" and "Archived" are the page's two tabs, not statuses. The `status`
+  values are `PENDING`, `ACCEPTED`, and `REJECTED`; the page shows "Pending" and "Accepted" beside an application. Every
+  `archived` was false (the Applied tab). `createdAt` and `userInterestedAt` are seconds since 1970, and `createdAt` was 4
+  to 5 minutes after the tool's own Send on each of its 8 applications: the end of the five-minute hold of section 6, when
+  the application went out. Wellfound's help article (help.wellfound.com/article/763-status-applications) names four
+  statuses: Accepted ("The company has accepted the application and wants to continue with the screening process"), Not
+  Accepted ("The company has decided not to include you in the screening process"), Pending ("The company has not made a
+  decision"; an application no one acts on expires after two weeks), and Status Updates Offsite (the company manages
+  applicants in its own system).
 
 ## 6. The panel as the tool met it, and what follows Send (2026-11-07)
 

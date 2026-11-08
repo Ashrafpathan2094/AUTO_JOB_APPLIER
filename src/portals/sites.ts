@@ -15,8 +15,8 @@ export interface SiteInfo {
 export const SITES: readonly SiteInfo[] = [
   { id: 'naukri', name: 'Naukri', short: 'N', defaultDailyCap: 50, syncs: true },
   { id: 'indeed', name: 'Indeed', short: 'In', defaultDailyCap: 25, syncs: true },
-  // Wellfound's limit on applications is unknown, so its cap starts low; its applications page is not synced yet.
-  { id: 'wellfound', name: 'Wellfound', short: 'W', defaultDailyCap: 20, syncs: false },
+  // Wellfound's limit on applications is unknown, so its cap starts low.
+  { id: 'wellfound', name: 'Wellfound', short: 'W', defaultDailyCap: 20, syncs: true },
 ];
 
 /** True only for the ids in SITES. */

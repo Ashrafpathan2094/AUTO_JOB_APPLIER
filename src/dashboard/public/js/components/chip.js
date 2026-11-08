@@ -40,17 +40,17 @@ const STAGE_TONES = {
 export const stageLabel = (stage) => STAGE_LABELS[stage] ?? String(stage);
 export const stageTone = (stage) => STAGE_TONES[stage] ?? 'neutral';
 
-const REJECTED = /reject|not shortlisted|not selected|declined/i;
+const REJECTED = /reject|not shortlisted|not selected|not accepted|declined/i;
 
 /**
- * The tone of a site's status text, read the way the API reads it: a rejection first, then an offer or a hire, interview,
- * shortlist, and viewed.
+ * The tone of a site's status text, read the way the API reads it (aggregate.ts classifyStatus): a rejection first ("Not
+ * accepted" among them), then an offer or a hire, interview, shortlist or contact or Wellfound's Accepted, and viewed.
  */
 export function statusTone(text) {
   if (typeof text !== 'string' || text === '') return 'neutral';
   if (REJECTED.test(text)) return 'danger';
   if (/\bclosed\b/i.test(text)) return 'neutral';
-  if (/\boffer\b|\bhired\b|interview|shortlist|contact/i.test(text)) return 'ok';
+  if (/\boffer\b|\bhired\b|interview|shortlist|contact|\baccepted\b/i.test(text)) return 'ok';
   if (/viewed/i.test(text)) return 'info';
   return 'neutral';
 }

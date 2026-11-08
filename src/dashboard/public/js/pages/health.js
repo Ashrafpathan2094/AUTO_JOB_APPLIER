@@ -164,6 +164,7 @@ const COMMANDS = [
   [['npm run apply:all'], 'Starts every site\u2019s run at once, each in a window of its own.'],
   [['npm run sync'], 'Reads the status of each application and your profile figures from Naukri.'],
   [['npm run sync:indeed'], 'Reads the status of each Indeed application from Indeed\u2019s My jobs page.'],
+  [['npm run sync:wellfound'], 'Reads the status of each Wellfound application from Wellfound\u2019s applications page.'],
   [['npm run check-login', 'npm run check-login:indeed', 'npm run check-login:wellfound'], 'Checks the site\u2019s saved login, and lets you log in in the window when there is none.'],
   [['npm run browser', 'npm run browser:indeed', 'npm run browser:wellfound'], 'Opens Chrome on the site\u2019s saved profile with nothing driving it, for you to use. Not while that site\u2019s run or sync is going.'],
   [['npm run test-ai'], 'Sends one sample question to your AI providers and shows the reply.'],

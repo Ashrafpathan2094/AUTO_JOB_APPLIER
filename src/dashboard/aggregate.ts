@@ -130,12 +130,14 @@ const RANK: Record<Reached, number> = { none: 0, applied: 1, viewed: 2, shortlis
 /** The funnel, from the first step to the last. */
 export const FUNNEL_STAGES = ['applied', 'viewed', 'shortlisted', 'interview', 'offer'] as const;
 
-// Naukri's words and Indeed's (Application viewed, Not selected by employer, Interviewing, Offer received, Hired).
-const REJECTED = /reject|not shortlisted|not selected|declined/i;
+// Naukri's words, Indeed's (Application viewed, Not selected by employer, Interviewing, Offer received, Hired), and
+// Wellfound's (Pending, Accepted: "the company has accepted the application and wants to continue with the screening
+// process", Not Accepted, Rejected; help.wellfound.com/article/763-status-applications).
+const REJECTED = /reject|not shortlisted|not selected|not accepted|declined/i;
 const CLOSED = /\bclosed\b/i;
 const OFFER = /\boffer\b|\bhired\b/i;
 const INTERVIEW = /interview/i;
-const SHORTLISTED = /shortlist|contact/i;
+const SHORTLISTED = /shortlist|contact|\baccepted\b/i;
 const VIEWED = /viewed/i;
 
 type StatusClass = 'rejected' | 'closed' | 'offer' | 'interview' | 'shortlisted' | 'viewed' | 'other';

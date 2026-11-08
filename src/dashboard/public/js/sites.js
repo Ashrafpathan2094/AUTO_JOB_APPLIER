@@ -9,7 +9,7 @@ import { emit, setKnownSites } from './state.js';
 const FALLBACK = [
   { id: 'naukri', name: 'Naukri', short: 'N', syncs: true },
   { id: 'indeed', name: 'Indeed', short: 'In', syncs: true },
-  { id: 'wellfound', name: 'Wellfound', short: 'W', syncs: false },
+  { id: 'wellfound', name: 'Wellfound', short: 'W', syncs: true },
 ];
 
 let list = FALLBACK;
