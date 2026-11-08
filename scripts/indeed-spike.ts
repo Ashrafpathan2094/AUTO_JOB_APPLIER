@@ -5,6 +5,7 @@ import type { BrowserContext, Page } from 'playwright';
 import { loadConfig } from '../src/config/env';
 import { redact, stripHtml } from '../src/core/captures';
 import { describeShape } from '../src/core/json-fields';
+import { withNameHelper } from '../src/core/page-callback';
 import { stripTerminalControls } from '../src/core/terminal-text';
 import { launchNaukri } from '../src/portals/naukri/session';
 
@@ -112,7 +113,7 @@ type Mosaic = { mosaic?: { providerData?: Record<string, unknown> } };
 
 /** What a result page holds: card counts under a few selectors, the job keys, the Easily-apply marks, and the next-page link. */
 async function searchSummary(page: Page): Promise<Record<string, unknown>> {
-  const inPage = await page.evaluate(() => {
+  const inPage = await page.evaluate(withNameHelper(() => {
     const classesOf = (el: Element) => el.getAttribute('class') ?? '';
     const leaf = (el: Element) => el.children.length === 0;
     const all = Array.from(document.querySelectorAll('*'));
@@ -150,14 +151,14 @@ async function searchSummary(page: Page): Promise<Record<string, unknown>> {
       inlineScripts: inlineScripts.slice(0, 15),
       mosaicProviders: Object.keys(mosaic?.providerData ?? {}),
     };
-  });
+  }));
   const jobcards = await page.evaluate(() => (window as unknown as Mosaic).mosaic?.providerData?.['mosaic-provider-jobcards']);
   return { url: page.url(), ...inPage, jobcardsShape: describeShape(jobcards, 5) };
 }
 
 /** The apply buttons and links of a job page, and any "applied" marker. Links keep their host only. */
 async function jobSummary(page: Page): Promise<Record<string, unknown>> {
-  const inPage = await page.evaluate(() => {
+  const inPage = await page.evaluate(withNameHelper(() => {
     const classesOf = (el: Element) => el.getAttribute('class') ?? '';
     const text = (el: Element) => (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 80);
     const hostOf = (el: Element) => {
@@ -176,7 +177,7 @@ async function jobSummary(page: Page): Promise<Record<string, unknown>> {
       .filter((el) => el.children.length === 0 && /\bapplied\b/i.test(el.textContent ?? ''))
       .map((el) => ({ tag: el.tagName.toLowerCase(), classes: classesOf(el), testId: el.getAttribute('data-testid'), text: text(el) }));
     return { title: document.title, h1: Array.from(document.querySelectorAll('h1')).map(text), applyControls: applyControls.slice(0, 30), appliedMarks: appliedMarks.slice(0, 30) };
-  });
+  }));
   return { url: page.url(), ...inPage };
 }
 
@@ -202,7 +203,7 @@ interface FormStep {
 
 /** One form step: its address path, headings, every input with its label and required mark, every button, and any error texts. */
 async function formStepSummary(page: Page): Promise<FormStep> {
-  return page.evaluate(() => {
+  return page.evaluate(withNameHelper(() => {
     const text = (el: Element | null) => (el?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 160);
     const labelOf = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) => {
       const byFor = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
@@ -250,7 +251,7 @@ async function formStepSummary(page: Page): Promise<FormStep> {
       errors: Array.from(new Set(errors)).slice(0, 12),
     };
     return step;
-  });
+  }));
 }
 
 function stepKey(step: FormStep): string {

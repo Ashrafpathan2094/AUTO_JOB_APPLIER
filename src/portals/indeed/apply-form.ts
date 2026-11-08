@@ -9,7 +9,7 @@ import type { Logger } from '../../core/logger';
 import { normalizeText } from '../../core/question-key';
 import type { Answer, JobRef, Question, QuestionAnswerer } from '../../core/types';
 import type { QaPair } from '../portal';
-import { fillField, pressApplyAnyway, pressContinue, pressSubmit, profileValueFor, readSubmitState, stepSignature, waitForBoxTicked } from './form-fill';
+import { fillField, pressApplyAnyway, pressContinue, pressSubmit, profileValueFor, readSubmitState, stepSignature, waitForBoxTicked, type SubmitState } from './form-fill';
 import { describeStep, questionOf, readFormStep, type FormField, type FormStep } from './form-read';
 import { isApplySuccessVisible, isCheckPage, isIndeedUrl, isLoginPage, SessionLostError } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
@@ -108,6 +108,13 @@ export interface FormOptions {
 }
 
 const PHONE_MESSAGE = 'Indeed asks you to verify your phone number. Do it in the browser window.';
+/** What a dry run says it saw on the review step, where a live run would press Submit. */
+const DRY_RUN_SUBMIT_SEEN: Record<SubmitState, string> = {
+  enabled: `Submit is enabled, no "I'm not a robot" box`,
+  box: `Indeed shows its "I'm not a robot" box above Submit`,
+  disabled: 'Submit stays disabled, with no box in sight',
+  missing: 'no Submit button in sight',
+};
 const CHANGE_POLL_MS = 250;
 const MAX_SHOWN = 100;
 /** How long, after Submit, the page gets to show how the application ended before the outcome counts as unknown. */
@@ -488,7 +495,11 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
       }
       case 'review': {
         if (options.dryRun) {
-          options.log?.info(`indeed: dry run, stopping at the review step of job ${options.job.id} without submitting`);
+          // Submit and the box are only looked at, never pressed, so a dry run tells whether a live one would meet the box. A
+          // form that closes while it is looked at still ends the job as a dry run, not an error.
+          const state = await readSubmitState(page, options.submitEnableMs ?? BEHAVIOUR.submitEnableMs).catch((): SubmitState => 'missing');
+          const seen = DRY_RUN_SUBMIT_SEEN[state];
+          options.log?.info(`indeed: dry run, stopping at the review step of job ${options.job.id} without submitting (${seen})`);
           return result('dry_run');
         }
         if (!progress.pressed) {
