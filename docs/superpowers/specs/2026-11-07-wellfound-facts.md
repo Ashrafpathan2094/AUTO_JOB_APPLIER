@@ -123,5 +123,11 @@ tool's launcher, in which only Learn more and Escape were pressed.
   part, and Share and Save, with no "About the job" and no form (seen on the first dry run over the list, 25 seconds waited).
 - The first dry run over the list (cap 3) read 14 jobs from the first load and left out 9 (4 older than the job age, 5 of other
   job types); the popups took about 2.7 seconds to show.
+- The list's "Sort by" (seen 2026-11-08): a `span` reading "Sort by:" beside a `button` showing the order now
+  ("Recommended" on every load), which opens a list of three `li > button`, each the order's name and a line about it:
+  Recommended ("See jobs best suited to your..."), Most recent ("See most recent jobs first"), Last Active ("See jobs who
+  engaged most rec..."). Picking Most recent changes the list (its first jobs differ) but not the address (`/jobs`, no query),
+  and Wellfound does not keep it: loading /jobs again shows Recommended. The saved search (`SavedSearch`: `id`, `name`,
+  `isAlertActive`, `filterConfiguration`) holds no sort.
 - Not seen yet: what follows the form's Apply (the tool reads the record's `currentUserHeldApplication`, an Undo button, or a
   status message as sent, from what the job page showed in section 6).

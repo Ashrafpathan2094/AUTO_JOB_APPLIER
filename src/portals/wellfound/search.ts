@@ -1,9 +1,9 @@
 import type { Page } from 'playwright';
-import type { Config } from '../../config/env';
+import type { Config, WellfoundSort } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef } from '../../core/types';
 import { entriesOf, readApollo, refId, type ApolloData } from './apollo';
-import { BEHAVIOUR, SELECTORS, TEXT, WELLFOUND_URLS } from './selectors';
+import { BEHAVIOUR, SELECTORS, SORT_NAMES, TEXT, WELLFOUND_URLS } from './selectors';
 
 /** One job as the jobs list shows it: its card's row, with what the page's data says about it (facts section 2). */
 export interface WellfoundListing {
@@ -234,6 +234,55 @@ async function restoreDepth(page: Page, reached: number, waitMs: number): Promis
   return true;
 }
 
+const firstLine = (text: string): string => text.split('\n')[0].replace(/\s+/g, ' ').trim();
+const firstJobLink = (page: Page): Promise<string> =>
+  page
+    .locator(`${SELECTORS.startupCard} a[href*="/jobs/"]`)
+    .first()
+    .getAttribute('href', { timeout: 1000 })
+    .then((href) => href ?? '')
+    .catch(() => '');
+
+/**
+ * Puts the jobs list in the order asked for (WELLFOUND_SORT) with its "Sort by" control (seen 2026-11-08): the button showing
+ * the order now, then the order's own button in the list it opens. Wellfound keeps no choice across loads, so this runs after
+ * every load of the list. `kept` when the list was in that order already, `changed` when it was picked (the list then starts
+ * again from its first startups), `missing` when the control or the order could not be found (the list keeps its order).
+ * Presses nothing else.
+ */
+export async function ensureSort(page: Page, sort: WellfoundSort, waitMs: number, settleMs: number): Promise<'kept' | 'changed' | 'missing'> {
+  const wanted = SORT_NAMES[sort].toLowerCase();
+  const control = page.locator('span', { hasText: TEXT.sortLabel }).first().locator('xpath=..');
+  const toggle = control.locator('button').first();
+  if ((await toggle.count().catch(() => 0)) === 0) return 'missing';
+  const current = firstLine(await toggle.innerText({ timeout: 2000 }).catch(() => '')).toLowerCase();
+  if (current === wanted) return 'kept';
+  const before = await firstJobLink(page);
+  await toggle.click({ timeout: 10000 });
+  const option = control
+    .locator('li button')
+    .filter({ visible: true })
+    .filter({ hasText: new RegExp(`^\\s*${SORT_NAMES[sort].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i') })
+    .first();
+  if (!(await option.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false))) {
+    await page.keyboard.press('Escape').catch(() => {});
+    return 'missing';
+  }
+  await option.click({ timeout: 10000 });
+  // The list draws again in the new order: wait for the control to name it and the first job to change (it may not, if the
+  // same job leads both orders, so the wait has an end), then for the cards.
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline && !page.isClosed()) {
+    const named = firstLine(await toggle.innerText({ timeout: 1000 }).catch(() => '')).toLowerCase() === wanted;
+    const moved = (await firstJobLink(page)) !== before && (await cardCount(page)) > 0;
+    if (named && moved) break;
+    await page.waitForTimeout(250);
+  }
+  await page.locator(SELECTORS.startupCard).first().waitFor({ state: 'visible', timeout: waitMs }).catch(() => {});
+  await page.waitForTimeout(settleMs);
+  return 'changed';
+}
+
 /**
  * Wellfound's jobs, from its jobs list (spec section 6): the account's saved search as wellfound.com/jobs shows it, each job
  * once, in the list's order. Jobs applied to already, by Wellfound's word or the applications page, are passed over, and the
@@ -243,9 +292,12 @@ async function restoreDepth(page: Page, reached: number, waitMs: number): Promis
  */
 export async function* searchWellfound(
   page: Page,
-  settings: Pick<Config['wellfound'], 'maxPages' | 'jobAgeDays' | 'jobTypes' | 'remotePlaces'>,
+  settings: Pick<Config['wellfound'], 'maxPages' | 'jobAgeDays' | 'jobTypes' | 'remotePlaces'> & Partial<Pick<Config['wellfound'], 'sort'>>,
   options: SearchOptions,
 ): AsyncGenerator<JobRef> {
+  const settle = options.settleMs ?? BEHAVIOUR.settleMs;
+  // The order asked for; left out (checks), the list keeps the order it shows.
+  const sorted = async (waitMs: number): Promise<'kept' | 'changed' | 'missing'> => (settings.sort === undefined ? 'kept' : ensureSort(page, settings.sort, waitMs, settle));
   const rules: LeaveOutRules = { jobAgeDays: settings.jobAgeDays, jobTypes: settings.jobTypes, remotePlaces: settings.remotePlaces };
   const seen = new Set<string>();
   const leftOut = new Map<LeaveOut, number>();
@@ -257,6 +309,11 @@ export async function* searchWellfound(
     shown = await openJobsList(page, options);
     if (shown !== 'listed') return;
     const waitMs = options.scrollWaitMs ?? BEHAVIOUR.scrollWaitMs;
+    if (settings.sort !== undefined) {
+      const how = await sorted(waitMs);
+      if (how === 'changed') options.log.info(`wellfound: sorted the jobs list by ${SORT_NAMES[settings.sort]}`);
+      if (how === 'missing') options.log.warn(`wellfound: the jobs list's "Sort by" did not offer ${SORT_NAMES[settings.sort]}, so the list keeps the order it shows`);
+    }
     for (let load = 1; ; load += 1) {
       reached = Math.max(reached, await cardCount(page));
       const listings = mergeListings(await readListedJobs(page), await readApollo(page));
@@ -276,7 +333,9 @@ export async function* searchWellfound(
         yield toJobRef(listing);
       }
       if (load >= settings.maxPages) break;
-      // An apply that loaded the list again left only its first startups: back to where it was, without counting those loads.
+      // An apply that loaded the list again left only its first startups, in Wellfound's own order: the order is picked again,
+      // then the list is scrolled back to where it was, without counting those loads.
+      await sorted(waitMs);
       if (await restoreDepth(page, reached, waitMs)) options.log.info('wellfound: the jobs list was loaded again, so it was scrolled back to where it was');
       if (!(await loadMore(page, waitMs))) break;
     }
