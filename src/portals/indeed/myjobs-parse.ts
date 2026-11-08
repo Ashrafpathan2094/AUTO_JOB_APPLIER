@@ -54,6 +54,9 @@ function statusOf(texts: string[]): string {
   return 'Applied';
 }
 
+/** The note a job link carries for screen readers (seen 2026-11-08: "job description opens in a new window"). */
+const SCREEN_READER_NOTE = /\s*(\(?\s*(job description )?opens in a new (window|tab)\s*\)?)\s*/gi;
+
 /** Text read from the page: terminal controls stripped, whitespace collapsed, cut short. */
 function clean(text: string): string {
   return stripTerminalControls(text).replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT_CHARS);
@@ -93,6 +96,26 @@ export async function readMyJobsPage(page: Page): Promise<MyJobsEntry[]> {
           }
           return keys;
         };
+        // Text only a screen reader gets is left out: each job link carries a hidden "job description opens in a new window"
+        // (seen 2026-11-08: a span positioned absolutely, 1 by 1 pixel, clipped to nothing), which read as part of the
+        // title and as the company.
+        const hidden = (el: Element): boolean => {
+          const style = getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || style.clip === 'rect(0px, 0px, 0px, 0px)') return true;
+          const box = el.getBoundingClientRect();
+          return style.position === 'absolute' && box.width <= 1 && box.height <= 1;
+        };
+        const shownText = (root: Element): string => {
+          let text = '';
+          const walk = (node: Node): void => {
+            for (const child of Array.from(node.childNodes)) {
+              if (child.nodeType === Node.TEXT_NODE) text += child.textContent ?? '';
+              else if (child instanceof Element && !hidden(child)) walk(child);
+            }
+          };
+          walk(root);
+          return text;
+        };
         const seen = new Set<string>();
         const entries: Array<{ jobKey: string; title: string; texts: string[] }> = [];
         for (const anchor of anchors) {
@@ -108,10 +131,10 @@ export async function readMyJobsPage(page: Page): Promise<MyJobsEntry[]> {
             card = parent;
           }
           const texts = Array.from(card.querySelectorAll('*'))
-            .filter((el) => el.children.length === 0)
+            .filter((el) => el.children.length === 0 && !hidden(el))
             .map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim())
             .filter((text) => text !== '' && text.length <= 120);
-          const title = ((anchor.textContent ?? '').trim() || anchor.getAttribute('aria-label') || '').replace(/\s+/g, ' ');
+          const title = (shownText(anchor).trim() || anchor.getAttribute('aria-label') || '').replace(/\s+/g, ' ');
           entries.push({ jobKey, title, texts });
         }
         return entries;
@@ -122,9 +145,10 @@ export async function readMyJobsPage(page: Page): Promise<MyJobsEntry[]> {
 
   const DATE_LIKE = /\b(ago|today|yesterday|applied on|on \w+ \d|\d{1,2} \w{3}|\w{3} \d{1,2}|\d{4})\b/i;
   return (raw as RawEntry[]).map((entry) => {
-    const title = clean(entry.title) || 'Untitled job';
+    // The screen-reader note is also taken off here, in case a link's label carries it where the page's style did not hide it.
+    const title = clean(entry.title.replace(SCREEN_READER_NOTE, ' ')) || 'Untitled job';
     // The title is the link's own text: a job called "Interview Coordinator" must not be read as a status.
-    const texts = entry.texts.map(clean).filter((text) => text !== '' && text !== title);
+    const texts = entry.texts.map(clean).filter((text) => text !== '' && text !== title && !new RegExp(SCREEN_READER_NOTE.source, 'i').test(text));
     const status = statusOf(texts);
     // Only the card's status and the exact status words are passed over: a company called "Offer Solutions" is a company.
     const isStatus = (text: string) => text === status || KNOWN_STATUSES.some((known) => text.toLowerCase() === known.toLowerCase());

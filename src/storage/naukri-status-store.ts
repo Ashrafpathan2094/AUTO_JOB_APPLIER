@@ -20,11 +20,14 @@ function sameMatching(a: NaukriStatusSnapshot['matching'], b: NaukriStatusSnapsh
 
 /**
  * True when `next` says nothing the newest line `current` does not: the same statuses, openness, score, applicant count,
- * match rating, and match details. Anything else about an application (its title, its activity note) is not worth a line of
- * its own.
+ * match rating, match details, title, and company. A title or company that changed gets a line too, so names read wrongly
+ * once are put right by the next sync (Indeed's My jobs names carried a screen-reader note until 2026-11-08). Anything else
+ * about an application (its activity note) is not worth a line of its own.
  */
 function sameState(current: NaukriStatusSnapshot, next: NaukriStatusSnapshot): boolean {
   return (
+    current.title === next.title &&
+    current.company === next.company &&
     sameStatuses(current.statuses, next.statuses) &&
     current.isOpen === next.isOpen &&
     current.arsScore === next.arsScore &&
