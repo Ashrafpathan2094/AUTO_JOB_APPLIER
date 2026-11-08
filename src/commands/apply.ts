@@ -74,14 +74,17 @@ export function buildAnswerTiers(deps: {
   const { config, profile, resume, chain, cache, prompt, log, out } = deps;
   const tiers: Answerer[] = [new RuleAnswerer(profile.defaultAnswers), cache];
   if (config.ai.providers.length > 0) {
-    tiers.push(new AiAnswerer(chain, candidateFor(profile, resume), config.ai.minConfidence, log));
+    tiers.push(new AiAnswerer(chain, candidateFor(profile, resume), config.ai.minConfidence, log, { guessWhenUnsure: config.ai.guessWhenUnsure }));
+    if (config.ai.guessWhenUnsure) log.info('a question the AI is not sure of gets its best guess, and the job goes on (AI_GUESS_WHEN_UNSURE=false turns this off)');
   } else {
     log.info(
       `AI answers are off (AI_PROVIDERS=none): questions are answered from the profile rules and the answer cache, and anything else is ${config.run.guessUnknownAnswers ? 'guessed' : 'left to you'}.`,
     );
   }
-  if (config.run.guessUnknownAnswers) {
-    log.info('a question nothing else can answer gets a guess: a random option, or "Yes" in a text box (GUESS_UNKNOWN_ANSWERS=false asks you instead)');
+  // With AI_GUESS_WHEN_UNSURE on, no job is dropped for a question: when no AI provider answers at all, the plain guess does,
+  // whatever GUESS_UNKNOWN_ANSWERS says.
+  if (config.run.guessUnknownAnswers || config.ai.guessWhenUnsure) {
+    log.info('a question nothing else can answer gets a plain guess: a random option, or "Yes" in a text box');
     tiers.push(new GuessAnswerer(resume?.totalYears ?? profile.experience.totalYears));
   } else {
     tiers.push(new HumanAnswerer(prompt, config.run.pauseOnUnknownQuestion, out));

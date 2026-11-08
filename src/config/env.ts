@@ -120,6 +120,12 @@ export interface Config {
   ai: {
     providers: AiProviderConfig[];
     minConfidence: number;
+    /**
+     * Whether a question the AI is not sure of (below minConfidence) or cannot answer validly takes the AI's best guess, so
+     * the application goes on (AI_GUESS_WHEN_UNSURE, on by default: the owner's decision, 2026-11-08). With no AI provider
+     * answering at all, the plain guess answers instead, whatever GUESS_UNKNOWN_ANSWERS says.
+     */
+    guessWhenUnsure: boolean;
     timeoutMs: number;
     /** The most tokens a reply may use, the thinking of a reasoning model included. */
     maxTokens: number;
@@ -259,6 +265,7 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
       'must list at least one provider, or be "none" to turn the AI tier off',
     ),
     AI_MIN_CONFIDENCE: z.preprocess(blankToUndefined, z.coerce.number().min(0).max(1).default(0.6)),
+    AI_GUESS_WHEN_UNSURE: boolOr(true),
     AI_TIMEOUT_MS: intOr(30000),
     AI_MAX_TOKENS: intOr(1024, 64),
     AI_BASE_COOLDOWN_SECONDS: intOr(60),
@@ -440,6 +447,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     ai: {
       providers,
       minConfidence: e.AI_MIN_CONFIDENCE,
+      guessWhenUnsure: e.AI_GUESS_WHEN_UNSURE,
       timeoutMs: e.AI_TIMEOUT_MS,
       maxTokens: e.AI_MAX_TOKENS,
       baseCooldownSeconds: e.AI_BASE_COOLDOWN_SECONDS,
