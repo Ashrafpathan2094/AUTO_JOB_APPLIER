@@ -1,4 +1,5 @@
 import type { Page } from 'playwright';
+import { withNameHelper } from '../../core/page-callback';
 import { stripTerminalControls } from '../../core/terminal-text';
 
 /** One application as the Applied tab of My jobs lists it. */
@@ -71,10 +72,11 @@ interface RawEntry {
  * the title. Nothing on the page is clicked. A page that cannot be read gives an empty list.
  */
 export async function readMyJobsPage(page: Page): Promise<MyJobsEntry[]> {
-  // The callback below runs in the browser. Keep named functions out of it: tsx rewrites them with a helper the page lacks.
+  // The callback below runs in the browser. Its named functions are rewritten by tsx with a __name helper the page lacks,
+  // so withNameHelper gives the callback its own.
   const raw = await page
     .evaluate(
-      (arg) => {
+      withNameHelper((arg) => {
         const keyOf = (anchor: HTMLAnchorElement): string => {
           try {
             return new URL(anchor.getAttribute('href') ?? '', location.href).searchParams.get('jk') ?? '';
@@ -113,7 +115,7 @@ export async function readMyJobsPage(page: Page): Promise<MyJobsEntry[]> {
           entries.push({ jobKey, title, texts });
         }
         return entries;
-      },
+      }),
       { maxDepth: MAX_CARD_DEPTH },
     )
     .catch(() => [] as RawEntry[]);

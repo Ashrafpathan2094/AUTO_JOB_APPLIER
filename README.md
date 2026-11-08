@@ -255,6 +255,8 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | `Invalid profile:` and a list | Each line names a field in `profile/profile.yaml`. Fix it and run the command again. |
 | "Access Denied" | Naukri refused a hidden browser. Set `HEADLESS=false`. |
 | `Chromium distribution 'chrome' is not found` | Google Chrome is not installed. Install it from google.com/chrome, or run `npx playwright install chrome`. |
+| `warning: Playwright is installed as "playwright", not "rebrowser-playwright"` | The installed packages are older than the project, usually after `git pull` without `npm install`. Run `npm install`. Until then the runs work, but sites can notice that a program drives the browser (see The browser window). |
+| `[rebrowser-patches] could not look up the page's context id without touching the page` | The rebrowser build of Playwright could not find a page's scripts its usual way, most likely after a Chrome update, and used a way pages can notice. The run goes on. The fix is a newer rebrowser build in `package.json`, then `npm install`. |
 | Google says `This browser or app may not be secure` | Google refuses a sign-in to a Google account in a browser it takes for one a program drives. The tool's windows keep the signs of that out of sight (see The browser window), but Google can still refuse. The tool never needs a Google login: log in to Naukri with your email and password or a one-time code, not with "Continue with Google". To sign in to Google in the saved browser, run `npm run browser`, which opens Chrome with nothing driving it, and sign in there. |
 | `Log in to Naukri in the browser window.` during a run | The saved login ended. Log in in that window and press Enter in the terminal. |
 | `Naukri is showing a captcha. Solve it in the browser window.` | Solve it in the window, then press Enter in the terminal. |
@@ -425,15 +427,15 @@ Each run is for one site. Naukri, Indeed, and Wellfound can run at the same time
 
 ## The browser window
 
-Every run, sync, and login check opens the Google Chrome installed on the computer, maximized, on the site's saved profile, in the light theme, on India time, offering sites Indian English (`en-IN`) first. A program drives that window, and Chrome as Playwright normally starts it shows sites as much: it says so in `navigator.webdriver`, its DevTools connection can be noticed by a page's scripts, and it runs with switches no everyday Chrome has. The tool keeps all of that out of the sites' sight:
+Every run, sync, and login check opens the Google Chrome installed on the computer, maximized, on the site's saved profile, in the light theme, on India time, offering sites Indian English (`en-IN`) first. A program drives that window, and Chrome as Playwright normally starts it shows sites as much: it says so in `navigator.webdriver`, its DevTools connection can be noticed by a page's scripts, and it runs with switches no everyday Chrome has. The tool keeps the main signs out of the sites' sight:
 
-- `navigator.webdriver` reads `false`, as in any Chrome, in pages, their frames, and their workers.
-- Playwright is installed as the rebrowser build (`rebrowser-playwright`, under the name `playwright`, see `package.json`), which drives Chrome without the DevTools calls that pages can detect.
-- Chrome blocks popups that open without a click, rate-limits history updates, and loads extensions and its own components, as it does for you. An extension you add to a saved profile in `npm run browser` therefore loads in the runs too.
-- The page, its workers, and the `Accept-Language` header all say `en-IN,en`, from Chrome's own language switches, as in a Chrome set to Indian English.
-- No bar under the address bar says anything about the browser.
+- `navigator.webdriver` reads `false`, as in any Chrome, in pages and their frames.
+- Playwright is installed as the rebrowser build (`rebrowser-playwright`, under the name `playwright`, see `package.json`), which drives Chrome without the DevTools calls that pages can detect. If the terminal says `Playwright is installed as "playwright"`, run `npm install`.
+- Chrome blocks popups that open without a click, rate-limits history updates, and loads extensions and its own components (Google's speech voices among them), as it does for you. An extension you add to a saved profile in `npm run browser` therefore loads in the runs too.
+- The page and its workers say `en-IN,en`, and the `Accept-Language` header `en-IN,en;q=0.9`, from Chrome's own language switches, as in a Chrome set to Indian English. Chrome's menus, and the dates and numbers a page formats by itself, follow British English (Chrome has no Indian English of its own), so a page shows 100,000 where Indian English would show 1,00,000.
+- No bar under the address bar says anything about the browser. The window opens with one tab, the run's own.
 
-None of this changes what the tool does on a site: it still never solves or ticks a check itself. Bot checks also weigh how fast and how often a visitor acts, which is why the runs pause between steps and keep to their limits. `HEADLESS=true` gives itself away regardless: a hidden Chrome names itself `HeadlessChrome`. `npm run browser` opens the same profile with nothing driving it, for anything that refuses the runs' window.
+Some signs remain. The tool reads some pages by running its own code in them, which a site that watches its own page code closely can notice; the page always thinks it has the focus, even with the window behind others; and timers keep full speed in the background. Bot checks also weigh how fast and how often a visitor acts, which is why the runs pause between steps and keep to their limits. None of this changes what the tool does on a site: it still never solves or ticks a check itself. `HEADLESS=true` gives itself away regardless: a hidden Chrome names itself `HeadlessChrome`. `npm run browser` opens the same profile with nothing driving it, for anything that refuses the runs' window.
 
 ## During a run
 

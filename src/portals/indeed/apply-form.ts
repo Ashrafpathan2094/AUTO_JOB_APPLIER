@@ -495,8 +495,10 @@ export async function runApplyForm(page: Page, options: FormOptions): Promise<Fo
       }
       case 'review': {
         if (options.dryRun) {
-          // Submit and the box are only looked at, never pressed, so a dry run tells whether a live one would meet the box.
-          const seen = DRY_RUN_SUBMIT_SEEN[await readSubmitState(page, options.submitEnableMs ?? BEHAVIOUR.submitEnableMs)];
+          // Submit and the box are only looked at, never pressed, so a dry run tells whether a live one would meet the box. A
+          // form that closes while it is looked at still ends the job as a dry run, not an error.
+          const state = await readSubmitState(page, options.submitEnableMs ?? BEHAVIOUR.submitEnableMs).catch((): SubmitState => 'missing');
+          const seen = DRY_RUN_SUBMIT_SEEN[state];
           options.log?.info(`indeed: dry run, stopping at the review step of job ${options.job.id} without submitting (${seen})`);
           return result('dry_run');
         }

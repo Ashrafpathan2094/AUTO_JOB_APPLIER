@@ -1,4 +1,5 @@
 import type { Page } from 'playwright';
+import { withNameHelper } from '../../core/page-callback';
 import { questionKey } from '../../core/question-key';
 import { stripTerminalControls } from '../../core/terminal-text';
 import type { Question, QuestionType } from '../../core/types';
@@ -78,10 +79,11 @@ const EMPTY_STEP: RawStep = { headings: [], fields: [], buttons: [], alerts: [] 
  * read gives an empty step.
  */
 async function readRawStep(page: Page, root = ''): Promise<RawStep> {
-  // The callback below runs in the browser. Keep named functions out of it: tsx rewrites them with a helper the page lacks.
+  // The callback below runs in the browser. Its named functions are rewritten by tsx with a __name helper the page lacks,
+  // so withNameHelper gives the callback its own.
   const read = await page
     .evaluate(
-      (arg) => {
+      withNameHelper((arg) => {
         const MAX = arg.maxChars;
         const requiredMark = new RegExp(arg.requiredMark.source, arg.requiredMark.flags);
         const optionalMark = new RegExp(arg.optionalMark.source, arg.optionalMark.flags);
@@ -338,7 +340,7 @@ async function readRawStep(page: Page, root = ''): Promise<RawStep> {
           arg.maxAlerts,
         );
         return { headings, fields, buttons, alerts };
-      },
+      }),
       {
         root,
         maxChars: MAX_TEXT_CHARS,

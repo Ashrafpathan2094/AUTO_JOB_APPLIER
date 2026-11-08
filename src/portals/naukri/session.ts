@@ -1,5 +1,5 @@
 import { chromium, type BrowserContext, type Page } from 'playwright';
-import { BROWSER_CONTEXT_OPTIONS, BROWSER_LAUNCH_OPTIONS } from '../../core/browser';
+import { BROWSER_CONTEXT_OPTIONS, BROWSER_LAUNCH_OPTIONS, playwrightBuild, STEALTH_PLAYWRIGHT_BUILD } from '../../core/browser';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import { FatalPortalError } from '../portal';
@@ -24,9 +24,23 @@ const PROBE_TIMEOUT_MS = 15000;
 /** How long the header gets to settle before its marker is read, when no search reply answered. */
 const MARKER_SETTLE_MS = 1500;
 
-/** Defines tsx's __name helper (see launchNaukri) in top-level pages, unless it is there already. */
-const INIT_SCRIPT =
-  "if (window.top === window && !('__name' in globalThis)) Object.defineProperty(globalThis, '__name', { value: (f) => f, writable: true, configurable: true });";
+/** Set once the installed Playwright build has been checked, so the warning shows once per process. */
+let buildChecked = false;
+
+/**
+ * Warns, once, when `playwright` is not the rebrowser build package.json names (after a pull without `npm install`, say):
+ * the runs still work and keep their switches, but pages can then notice Playwright's DevTools calls.
+ */
+function warnIfNotStealthBuild(): void {
+  if (buildChecked) return;
+  buildChecked = true;
+  const build = playwrightBuild();
+  if (build !== STEALTH_PLAYWRIGHT_BUILD) {
+    console.warn(
+      `warning: Playwright is installed as "${build}", not "${STEALTH_PLAYWRIGHT_BUILD}", so sites can notice that a program drives the browser. Run npm install in the project folder.`,
+    );
+  }
+}
 
 /**
  * The options for Playwright's persistent context: the browser every launch opens (core/browser), over the saved profile.
@@ -42,13 +56,15 @@ export function naukriLaunchOptions(options: SessionOptions): NonNullable<Parame
 }
 
 export async function launchNaukri(options: SessionOptions): Promise<{ context: BrowserContext; page: Page }> {
+  warnIfNotStealthBuild();
   const context = await chromium.launchPersistentContext(options.userDataDir, naukriLaunchOptions(options));
   try {
-    // tsx wraps named functions with a __name helper that page scripts do not have; a string, as tsx would rewrite a function.
-    // The callbacks that need it (Indeed's form and My jobs readers) run only in top-level pages, so frames such as a check's
-    // never get it, and it is not enumerable, so it does not show among a page's own globals.
-    await context.addInitScript({ content: INIT_SCRIPT });
-    const page = context.pages()[0] ?? (await context.newPage());
+    // Chrome puts its "unsupported command-line flag" bar (for the switch that hides navigator.webdriver, see core/browser)
+    // on the tab it starts with, and on no other. So the run works in a tab of its own, and the tabs Chrome started with
+    // are closed, which leaves one tab in the window with no bar.
+    const startup = context.pages();
+    const page = await context.newPage();
+    for (const tab of startup) await tab.close().catch(() => undefined);
     return { context, page };
   } catch (error) {
     await context.close().catch(() => undefined);
