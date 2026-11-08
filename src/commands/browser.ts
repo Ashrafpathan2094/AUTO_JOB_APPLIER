@@ -7,6 +7,7 @@ import { BROWSER_LANGUAGE_ARGS, findChrome } from '../core/browser';
 import { stripTerminalControls } from '../core/terminal-text';
 import { NAUKRI_URLS } from '../portals/naukri/selectors';
 import { browserProfileDir } from '../portals/sites';
+import { sleep } from '../runner/delays';
 
 /** A Chrome that ends sooner than this handed its page to a Chrome already open on the profile and went away. */
 const HANDED_OFF_MS = 3000;
@@ -47,17 +48,20 @@ export async function openBrowser(deps: BrowserDeps): Promise<number> {
     { stdio: 'ignore' },
   );
   await once(child, 'spawn');
-  const started = Date.now();
-  deps.out(
-    `Chrome is open on the saved ${site.label} profile, as a normal browser. Whatever you log in to there is kept for the runs. Close the window to finish.`,
-  );
-  const [code] = (await once(child, 'exit')) as [number | null, NodeJS.Signals | null];
-  if (Date.now() - started < HANDED_OFF_MS) {
+  const exited = once(child, 'exit') as Promise<[number | null, NodeJS.Signals | null]>;
+  // Only a Chrome still open after the hand-off window is reported open: one that handed its page to a Chrome already open
+  // on the profile ends within it, and saying "open" first would contradict the next line.
+  const handedOff = await Promise.race([exited.then(() => true), sleep(HANDED_OFF_MS).then(() => false)]);
+  if (handedOff) {
     deps.out(
       'Chrome closed at once. When the saved browser is already open, from a run, a sync, or another window, it takes the page instead. Close that one first and run this again.',
     );
     return 1;
   }
+  deps.out(
+    `Chrome is open on the saved ${site.label} profile, as a normal browser. Whatever you log in to there is kept for the runs. Close the window to finish.`,
+  );
+  const [code] = await exited;
   return code ?? 0;
 }
 
