@@ -366,9 +366,12 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
           log.warn(`${siteName}: ${stopped}, so no more company-site jobs are opened in this run`);
           break;
         }
-        failedInARow = outcome.result === 'failed' ? failedInARow + 1 : 0;
+        // A changed page shows no button, or opens nothing, on every job. A press that opened the company's page shows the page
+        // works, whatever the site then made of that one job (Naukri not listing it, say), so it does not count.
+        const pageTrouble = (outcome.result === 'failed' || outcome.result === 'no_button') && outcome.companyUrl === undefined;
+        failedInARow = pageTrouble ? failedInARow + 1 : 0;
         if (failedInARow >= OPEN_FAILURES_IN_A_ROW_TO_STOP) {
-          stopped = `${failedInARow} company-site opens failed in a row; ${siteName}'s page may have changed`;
+          stopped = `${failedInARow} company-site opens in a row found no button or failed; ${siteName}'s page may have changed`;
           log.warn(`${siteName}: ${stopped}, so no more company-site jobs are opened in this run`);
           break;
         }
@@ -431,6 +434,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       `run ${runId}: ${siteName}, ${site.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, daily limit ${dailyCap} with ${madeToday()} made today${markedToday > 0 ? ` (${markedToday} of them company-site jobs opened)` : ''}, ${applied.size} jobs already applied or left with an unknown outcome${byHand > 0 ? ` (${byHand} of them applied by you by hand)` : ''}`,
     );
     let leftOutRecorded = 0;
+    // Reposts of openings the owner marked applied by hand, passed over unrecorded: counted on one line at the end.
+    let repostsOfHandApplied = 0;
     // The company-site jobs the search left out, recorded once each as skipped, so the Skipped page lists them with their link.
     // They are not counted as skipped in the run's numbers: those count them as left out, as before. Each, recorded now or in an
     // earlier run, is kept to be opened on its site once the run's jobs are done.
@@ -470,6 +475,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       }
       // A repost of an opening the owner marked applied on the Skipped page, which shows the opening as one row.
       if (handOpenings.has(jobGroupKey(portal.id, job.title, job.company))) {
+        repostsOfHandApplied += 1;
         log.debug(`skip ${job.id}: a posting of the same opening is marked applied by you`);
         continue;
       }
@@ -618,6 +624,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     if (leftOutRecorded > 0) {
       const jobs = leftOutRecorded === 1 ? 'job that applies' : 'jobs that apply';
       log.info(`recorded ${leftOutRecorded} new ${jobs} on the company site, for the dashboard's Skipped page`);
+    }
+    if (repostsOfHandApplied > 0) {
+      const postings = repostsOfHandApplied === 1 ? 'posting was' : 'postings were';
+      log.info(`${repostsOfHandApplied} ${postings} passed over: a posting of the same opening (title and company) is marked applied by you on the Skipped page`);
     }
     // Only once the run has run its course (the search ran out, or the run's cap or the day's limit was reached): never after
     // Ctrl+C, a stop request, the caller's stop, refusals or failures in a row, or a dry run that submitted.

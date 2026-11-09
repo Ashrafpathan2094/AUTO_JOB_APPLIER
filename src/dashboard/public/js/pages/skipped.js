@@ -90,7 +90,7 @@ const OPEN_RESULTS = {
   },
   failed: {
     short: 'Opening did not work',
-    text: (site, when, detail) => `The tool could not open the company's site${when}${detail ? ' (' + detail + ')' : ''}. A later run may try again.`,
+    text: (site, when, detail) => `Opening the company's site from ${site}'s own button did not work as it should${when}${detail ? ' (' + detail + ')' : ''}. A later run may try again.`,
   },
 };
 
@@ -198,7 +198,14 @@ function linkCell(row) {
     const what = row.postings > 1 ? 'the newest of its ' + row.postings + ' postings' : 'the job';
     let where = '';
     if (row.reasonKey === 'external_apply') {
-      where = companyPage ? '; its page may show only Applied now, so use Company to apply on the company\'s own page' : ", then use its button for the company's site";
+      // Once the site took the tool's press (Naukri lists the job as applied), its page shows only Applied, without the button.
+      if (row.companySiteOpen && row.companySiteOpen.result === 'marked') {
+        where = companyPage
+          ? "; its page shows only Applied now, so use Company to apply on the company's own page"
+          : "; its page shows only Applied now and no address of the company's page was kept, so look for the job on the company's own careers site";
+      } else {
+        where = ", then use its button for the company's site";
+      }
     }
     links.push(
       el('a', { class: 'btn btn--sm', href: row.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open ' + what + ' on ' + siteName(row.portal) + ' in a new tab' + where }, [

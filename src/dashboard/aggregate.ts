@@ -533,7 +533,8 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
     const pressedByTool =
       botKind === 'skipped' &&
       reasonKey(record?.reason) === 'external_apply' &&
-      companySiteOpens.some((open) => PRESSED_RESULTS.has(open.result));
+      // A failed open that kept the company's page's address pressed the button too (Naukri refused it, or did not list it then).
+      companySiteOpens.some((open) => PRESSED_RESULTS.has(open.result) || (open.result === 'failed' && typeof open.companyUrl === 'string'));
     const kind: RowKind =
       botKind === 'application' || botKind === 'unknown' ? botKind : snapshot && !pressedByTool ? 'site_only' : (botKind ?? 'skipped');
     const botRow = kind !== 'site_only' && record !== undefined;
