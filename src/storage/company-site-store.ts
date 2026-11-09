@@ -19,6 +19,9 @@ export type CompanySiteResult = 'marked' | 'opened' | 'already_applied' | 'no_bu
 
 export const COMPANY_SITE_RESULTS: readonly CompanySiteResult[] = ['marked', 'opened', 'already_applied', 'no_button', 'failed'];
 
+/** The longest company-page address kept (`CompanySiteOpen.companyUrl`); a longer one is not kept at all, never cut short. */
+export const COMPANY_URL_MAX_CHARS = 2000;
+
 /** One company-site job opened on its site, a line of `data/company-site-opens.jsonl`. */
 export interface CompanySiteOpen {
   /** `<site>:<jobId>`, the id of the job's records. */
@@ -30,6 +33,13 @@ export interface CompanySiteOpen {
   result: CompanySiteResult;
   /** What went wrong, for `failed`; what the page showed, for `no_button`. */
   detail?: string;
+  /**
+   * The address of the company's page the press opened, as the tab it opened in reported it once loaded (the tab's own address;
+   * nothing is read from any page). Kept only when it is an https address off the job site, of at most COMPANY_URL_MAX_CHARS
+   * characters. Once pressed, Naukri's job page shows only its Applied mark and no longer links to the company's page (seen
+   * 2026-11-08), so this is the owner's way back to it. Left out when no such page opened, and on lines written before it was kept.
+   */
+  companyUrl?: string;
   runId: string;
   at: string;
 }
@@ -48,6 +58,7 @@ function isOpen(value: unknown): value is CompanySiteOpen {
     typeof line.groupKey === 'string' &&
     typeof line.result === 'string' &&
     RESULTS.has(line.result) &&
+    (line.companyUrl === undefined || typeof line.companyUrl === 'string') &&
     typeof line.runId === 'string' &&
     typeof line.at === 'string'
   );

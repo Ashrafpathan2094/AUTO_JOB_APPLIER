@@ -128,7 +128,7 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
       lastSync: lastSyncOf(data.snapshots, performance, await lastSyncFiles(deps)),
       // Over every site's records, whatever site is shown: the runs going and today's counts are facts about the tool.
       runsInProgress: runsInProgressOf(runs, states, dataset.records, now),
-      today: todayBySite(dataset.records, dailyCaps(deps), now),
+      today: todayBySite(dataset.records, data.companySiteOpens, dailyCaps(deps), now),
     }),
   );
 }

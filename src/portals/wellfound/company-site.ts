@@ -6,7 +6,7 @@ import { pressCompanySiteControl, watchTabs } from '../naukri/company-site';
 import { FatalPortalError, type CompanySiteOutcome } from '../portal';
 import { isWellfoundUrl } from './apply';
 import { closePopup, openJobPopup, popupJobId, readJobRecord, type JobRecord } from './popup';
-import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
+import { BEHAVIOUR, SELECTORS, TEXT, WELLFOUND_HOST } from './selectors';
 import { isCheckPage } from './session';
 
 /** The most links of a popup that are looked at for the one to the company's site. */
@@ -51,31 +51,44 @@ function webAddress(href: string | null | undefined, base?: string): URL | undef
   }
 }
 
+/**
+ * Whether an address is on Wellfound's own host (wellfound.com or one of its subdomains), by its hostname alone, whatever its
+ * scheme: the company's page is any page off it. An address that does not parse is not on it.
+ */
+function onWellfoundHost(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return host === WELLFOUND_HOST || host.endsWith(`.${WELLFOUND_HOST}`);
+}
+
+/** An address's origin and path, its query string and fragment left aside, for matching a link with `offsiteListingUrl`. */
+const originAndPath = (url: URL): string => `${url.origin}${url.pathname}`;
+
 /** A value for a CSS attribute selector, in double quotes, with quotes, backslashes, and line breaks escaped. */
 const cssString = (value: string): string =>
   `"${value.replace(/["\\]/g, '\\$&').replace(/[\n\r\f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `)}"`;
 
 /**
- * The popup's visible link to the company's site: one whose address is the record's `offsiteListingUrl`, else the first on its
- * host (unless that host is Wellfound's own, where only the address itself will do). Only http and https links count. The
- * link is found again by its exact href, so the one pressed is the one read. Undefined when the popup shows none.
+ * The popup's visible link to the company's site: one whose address is the record's `offsiteListingUrl`, origin and path alike
+ * (the query string and fragment left aside). No other link will do, not even one on the same host, until a real company-site
+ * popup has been seen. Only http and https links count. The link is found again by its exact href, so the one pressed is the
+ * one read. Undefined when the popup shows none.
  */
 async function companySiteLink(page: Page, target: URL): Promise<Locator | undefined> {
   const links = page.locator(`${SELECTORS.popup} a[href]`).filter({ visible: true });
   const count = Math.min(await links.count().catch(() => 0), MAX_LINKS);
-  const found: Array<{ href: string; address: URL }> = [];
+  const wanted = originAndPath(target);
   for (let i = 0; i < count; i += 1) {
     const href = await links.nth(i).getAttribute('href', { timeout: LABEL_TIMEOUT_MS }).catch(() => null);
     const address = webAddress(href, page.url());
-    if (href !== null && address !== undefined) found.push({ href, address });
+    if (href === null || address === undefined || originAndPath(address) !== wanted) continue;
+    return page.locator(`${SELECTORS.popup} a[href=${cssString(href)}]`).filter({ visible: true }).first();
   }
-  const host = target.hostname.toLowerCase();
-  const sameHostWillDo = !isWellfoundUrl(target.href);
-  const chosen =
-    found.find((link) => link.address.href === target.href) ??
-    (sameHostWillDo ? found.find((link) => link.address.hostname.toLowerCase() === host) : undefined);
-  if (chosen === undefined) return undefined;
-  return page.locator(`${SELECTORS.popup} a[href=${cssString(chosen.href)}]`).filter({ visible: true }).first();
+  return undefined;
 }
 
 /** The popup's title, its h1, on one line; '' when none shows. */
@@ -106,13 +119,13 @@ async function openPopup(page: Page, job: JobRef, options: WellfoundCompanySiteO
 /**
  * Opens one company-site job on Wellfound (spec 2026-11-08, section 2.3; not seen on a real job yet). The job's popup is opened
  * and its record read: `already_applied` when it says applied (or held in Wellfound's Undo window); `no_button` when the posting
- * is closed, when it has no `offsiteListingUrl`, or when the popup shows no visible link whose address is that one or on its
- * host. Otherwise that link is pressed, after the step pause, and the company's page that opens is closed once it loads. The
- * popup is then opened again from its address, so that its record is the server's word and not the one the page held: `marked`
- * when it now says applied, else `opened` (`failed` when the press opened no page). Nothing else in the popup is pressed or
- * filled. A check or a sign-in page ends in `failed` with `stopOpens` (after the press: `opened` with `stopOpens`), and the page
- * is left in front of the owner. Any failure but a fatal portal error comes back as `failed`, with one line saying what went
- * wrong.
+ * is closed, when it has no `offsiteListingUrl` (or one on Wellfound's own host), or when the popup shows no visible link to
+ * that very address. Otherwise that link is pressed, after the step pause, and the company's page that opens is closed once it
+ * loads, its address kept as `companyUrl`. The popup is then opened again from its address, so that its record is the server's
+ * word and not the one the page held: `marked` when it now says applied, else `opened` (`failed` when the press opened no
+ * page). Nothing else in the popup is pressed or filled. A check or a sign-in page ends in `failed` with `stopOpens` (after the
+ * press: `opened` with `stopOpens`), and the page is left in front of the owner. Any failure but a fatal portal error comes
+ * back as `failed`, with one line saying what went wrong.
  */
 export async function openWellfoundCompanySite(page: Page, job: JobRef, options: WellfoundCompanySiteOptions = {}): Promise<CompanySiteOutcome> {
   // The link was built from the jobs list's data, and is checked before the browser is pointed at it.
@@ -128,18 +141,22 @@ export async function openWellfoundCompanySite(page: Page, job: JobRef, options:
     if (record.offsiteUrl === undefined) return { result: 'no_button', detail: 'the job applies on Wellfound itself' };
     const target = webAddress(record.offsiteUrl);
     if (target === undefined) return { result: 'no_button', detail: "the record's company-site address is not a web address" };
+    if (onWellfoundHost(target.href)) return { result: 'no_button', detail: "the record's company-site address is on Wellfound itself" };
     const link = await companySiteLink(page, target);
     if (link === undefined) return { result: 'no_button', detail: 'the popup shows no link to the company site' };
 
     await options.pace?.();
-    const opened = await pressCompanySiteControl(page, link, isWellfoundUrl);
+    const press = await pressCompanySiteControl(page, link, onWellfoundHost);
+    const companyUrl = press.url === undefined ? {} : { companyUrl: press.url };
     // A blank page first, so the popup is loaded from its address and its record comes from the server afresh.
     await page.goto('about:blank').catch(() => {});
     const again = await openPopup(page, job, options);
-    if ('record' in again && (again.record.applied || again.record.held)) return { result: 'marked' };
+    if ('record' in again && (again.record.applied || again.record.held)) return { result: 'marked', ...companyUrl };
     const stop = 'outcome' in again && again.outcome.stopOpens === true ? again.outcome : undefined;
-    if (opened === 'none') return { result: 'failed', detail: 'pressing the link to the company site opened no page', ...(stop ? { stopOpens: true } : {}) };
-    return { result: 'opened', ...(stop ? { detail: stop.detail, stopOpens: true } : {}) };
+    if (press.opened === 'none') {
+      return { result: 'failed', detail: 'pressing the link to the company site opened no page', ...(stop ? { stopOpens: true } : {}) };
+    }
+    return { result: 'opened', ...companyUrl, ...(stop ? { detail: stop.detail, stopOpens: true } : {}) };
   } catch (err) {
     if (err instanceof FatalPortalError) throw err;
     return { result: 'failed', detail: describeFailure(err) };
@@ -147,7 +164,7 @@ export async function openWellfoundCompanySite(page: Page, job: JobRef, options:
     await tabs.close();
     // The page is left on Wellfound with the popup closed (a check or a sign-in page stays in front of the owner), or blank
     // when it is on another site's page.
-    if (isWellfoundUrl(page.url())) await closePopup(page, options.log).catch(() => {});
+    if (onWellfoundHost(page.url())) await closePopup(page, options.log).catch(() => {});
     else await page.goto('about:blank').catch(() => {});
   }
 }

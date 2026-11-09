@@ -101,6 +101,7 @@ const timeOrLowest = (iso: string | null): number => {
   const time = iso === null ? Number.NaN : timeOf(iso);
   return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
 };
+const byNumber = (a: number, b: number): number => (a < b ? -1 : a > b ? 1 : 0);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Kinds and stages
@@ -109,7 +110,8 @@ const timeOrLowest = (iso: string | null): number => {
  * What a row is. An `application` was submitted. An `unknown` failed after its Apply click, so it may have gone through. A
  * `site_only` is an application the site lists that the tool did not make (only Naukri lists any today; the kind's old name,
  * `naukri_only`, is still read from links). A `failed` or `skipped` job is an attempt that did not submit anything; a
- * company-site job whose site the tool opened stays `skipped` though the site lists it (see buildDataset).
+ * company-site job whose button for the company's site the tool pressed stays `skipped` though the site lists it (see
+ * buildDataset).
  */
 export type RowKind = 'application' | 'unknown' | 'site_only' | 'failed' | 'skipped';
 export const ROW_KINDS: readonly RowKind[] = ['application', 'unknown', 'site_only', 'failed', 'skipped'];
@@ -329,8 +331,8 @@ export interface JobEntry {
   /** Every Naukri snapshot of the job, oldest first. */
   snapshots: StatusSnapshot[];
   annotation?: MergedAnnotation;
-  /** The newest time a run opened the job's company site through the job site's own button, when one has. */
-  companySiteOpen?: CompanySiteOpen;
+  /** Every time a run opened the job's company site through the job site's own button, oldest first; empty when none has. */
+  companySiteOpens: CompanySiteOpen[];
 }
 
 /** What the records of one request add up to. */
@@ -457,21 +459,29 @@ function rowBlockedBy(record: ApplicationRecord | undefined): Row['blockedBy'] {
 
 const jobKey = (portal: string, jobId: string): string => `${portal}:${jobId}`;
 
-/** The newest company-site open of each job, by application id: the latest time, the later line on a tie. */
-function newestOpenById(opens: readonly CompanySiteOpen[]): Map<string, CompanySiteOpen> {
-  const newest = new Map<string, CompanySiteOpen>();
+/** Every company-site open of each job, by application id, oldest first: by time, then in the order made. */
+function opensById(opens: readonly CompanySiteOpen[]): Map<string, CompanySiteOpen[]> {
+  const byId = new Map<string, CompanySiteOpen[]>();
   for (const open of opens) {
-    const known = newest.get(open.applicationId);
-    if (known === undefined || timeOrLowest(open.at) >= timeOrLowest(known.at)) newest.set(open.applicationId, open);
+    const list = byId.get(open.applicationId);
+    if (list === undefined) byId.set(open.applicationId, [open]);
+    else list.push(open);
   }
-  return newest;
+  for (const list of byId.values()) list.sort((a, b) => byNumber(timeOrLowest(a.at), timeOrLowest(b.at)));
+  return byId;
 }
+
+/**
+ * The results of an open in which the tool pressed the job site's own button and the company's page opened. An open that found
+ * the job applied already, found no button, or failed pressed nothing.
+ */
+const PRESSED_RESULTS: ReadonlySet<CompanySiteResult> = new Set<CompanySiteResult>(['marked', 'opened']);
 
 /**
  * Makes one row for every job the tool or Naukri knows. The tool's newest record stands for a job. A job whose newest record is
  * an application or an unknown outcome is a row of that kind; a job Naukri lists that the tool did not apply to (no record of
- * those kinds) is `site_only`, except a company-site job whose site the tool opened (below); the rest are attempts, `failed`
- * or `skipped`.
+ * those kinds) is `site_only`, except a company-site job whose button for the company's site the tool pressed (below); the
+ * rest are attempts, `failed` or `skipped`.
  */
 export function buildDataset(data: DashboardData, options: { now: Date; timeZone?: string }): Dataset {
   const dayKey = dayKeyOf(options.timeZone);
@@ -496,7 +506,7 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
     list.push(record);
     qaByApplication.set(record.applicationId, list);
   }
-  const opens = newestOpenById(data.companySiteOpens);
+  const opens = opensById(data.companySiteOpens);
 
   const rows: Row[] = [];
   const byId = new Map<string, JobEntry>();
@@ -514,14 +524,18 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
     const portal = (record?.portal ?? snapshot?.portal ?? 'naukri') as PortalId;
     const id = record?.id ?? jobKey(portal, jobId);
     const annotation = data.annotations.get(annotationKey(portal, jobId));
-    const companySiteOpen = opens.get(id);
+    const companySiteOpens = opens.get(id) ?? [];
     const botKind = record ? kindOfRecord(record) : undefined;
-    // A company-site job whose site the tool opened, through the job site's own button, stays a skip when the site then lists
-    // it: the site lists it because of that press (Naukri counts it as an application), not because the owner applied. One the
-    // owner applied to by hand, with no open, is `site_only` as any other.
-    const openedByTool = companySiteOpen !== undefined && botKind === 'skipped' && reasonKey(record?.reason) === 'external_apply';
+    // A company-site job whose button for the company's site the tool pressed, in any open of it, stays a skip when the site then
+    // lists it: the site lists it because of that press (Naukri counts it as an application), not because the owner applied. An
+    // open that pressed nothing (the job was applied already, had no button, or the open failed) does not count, so a job the
+    // owner applied to through that button by hand is `site_only` as any other.
+    const pressedByTool =
+      botKind === 'skipped' &&
+      reasonKey(record?.reason) === 'external_apply' &&
+      companySiteOpens.some((open) => PRESSED_RESULTS.has(open.result));
     const kind: RowKind =
-      botKind === 'application' || botKind === 'unknown' ? botKind : snapshot && !openedByTool ? 'site_only' : (botKind ?? 'skipped');
+      botKind === 'application' || botKind === 'unknown' ? botKind : snapshot && !pressedByTool ? 'site_only' : (botKind ?? 'skipped');
     const botRow = kind !== 'site_only' && record !== undefined;
 
     // Naukri's status times, as ISO text in UTC from here on: the stage rules, the order, and everything returned use these.
@@ -584,7 +598,7 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
       job: rowJob(record?.job, snapshot?.logoUrl),
     };
     rows.push(row);
-    byId.set(id, { row, attempts, record, snapshots, annotation, companySiteOpen });
+    byId.set(id, { row, attempts, record, snapshots, annotation, companySiteOpens });
   }
 
   const flagged = new Set<string>();
@@ -1138,8 +1152,12 @@ export interface Overview {
   runInProgress: RunInProgress | null;
   /** Each site's run in progress, from its own run-in-progress file. `runInProgress` stays Naukri's. */
   runsInProgress: Array<RunInProgress & { site: PortalId }>;
-  /** Today's live applications and unknown outcomes against each site's daily cap, by India's calendar, whatever the range or the site shown. */
-  today: Array<{ site: PortalId; made: number; cap: number }>;
+  /**
+   * Today's count against each site's daily cap, by India's calendar, whatever the range or the site shown: live applications,
+   * unknown outcomes, and the company-site jobs the site took as applications when the tool pressed its button (`marked`, also
+   * counted in `made`), as a run counts toward its daily limit (see todayBySite).
+   */
+  today: Array<{ site: PortalId; made: number; marked: number; cap: number }>;
   /**
    * Skipped jobs still left for the owner to apply to, all time, counted as the Skipped page lists them, one per opening: the
    * number beside Skipped in the sidebar.
@@ -1213,10 +1231,15 @@ function periodKpi(counts: ReadonlyMap<string, number>, range: Range, undated = 
   };
 }
 
-/** Every recruiter action as an event: each status beyond Applied or Application Sent, with the day it is dated. */
+/**
+ * Every recruiter action on an application as an event: each status beyond Applied or Application Sent, with the day it is
+ * dated. Only the kinds the figures count are read, so a company-site job the tool pressed the button of, which its site lists
+ * but which is a skip (see buildDataset), is not among them.
+ */
 function recruiterActionDays(dataset: Dataset): Array<{ day: string; row: Row; value: string; at: string }> {
   const actions: Array<{ day: string; row: Row; value: string; at: string }> = [];
   for (const row of dataset.rows) {
+    if (!TRACKED.has(row.kind)) continue;
     for (const status of row.status?.history ?? []) {
       if (!hasRecruiterAction([status as NaukriStatusEntry]) || Number.isNaN(timeOf(status.at))) continue;
       actions.push({ day: dataset.dayKey(status.at), row, value: status.value, at: status.at });
@@ -1230,8 +1253,8 @@ function recruiterActionDays(dataset: Dataset): Array<{ day: string; row: Row; v
  * An application counts once. Naukri can date all of an application's statuses to the same second, so counting every status
  * says nothing; counting applications agrees with Naukri's own figure and with the last sync's. On a row with no date of its
  * own, a first action dated with its first status was there when a sync first listed it, so it has no day either: it is
- * counted in `undated`. Only applications count: a company-site job whose site the tool opened is listed by its site, and so
- * has statuses, but it is a skip (see buildDataset).
+ * counted in `undated`. Only applications count: a company-site job whose button for the company's site the tool pressed is
+ * listed by its site, and so has statuses, but it is a skip (see buildDataset).
  */
 function firstRecruiterActionDays(dataset: Dataset): { days: string[]; undated: number } {
   const days: string[] = [];
@@ -1340,17 +1363,23 @@ export function runsInProgressOf(
 }
 
 /**
- * Today's live applications and unknown outcomes against each site's daily cap, by India's calendar, counted by the very
- * function a run seeds its daily limit from (`countAppliedByDay`): the newest record of each job, an application or a failure
- * after the Apply click, outside a dry run. So the "today" shown is the count the next run starts from.
+ * Today's count against each site's daily cap, by India's calendar, made as a run makes the count it starts its daily limit
+ * from: the live applications and unknown outcomes (`countAppliedByDay`: the newest record of each job, an application or a
+ * failure after the Apply click, outside a dry run), and every open of that site's company-site jobs that the site took as an
+ * application (`marked`: Naukri counts each press of its button toward its 50 a day). So the "today" shown is the count the
+ * next run starts from. `marked` says how many of `made` are such opens.
  */
 export function todayBySite(
   records: readonly ApplicationRecord[],
+  opens: readonly CompanySiteOpen[],
   caps: ReadonlyArray<{ site: PortalId; cap: number }>,
   now: Date,
-): Array<{ site: PortalId; made: number; cap: number }> {
+): Array<{ site: PortalId; made: number; marked: number; cap: number }> {
   const today = indiaDay(now.toISOString());
-  return caps.map(({ site, cap }) => ({ site, made: countAppliedByDay(records, site, indiaDay).get(today) ?? 0, cap }));
+  return caps.map(({ site, cap }) => {
+    const marked = opens.filter((open) => open.portal === site && open.result === 'marked' && indiaDay(open.at) === today).length;
+    return { site, made: (countAppliedByDay(records, site, indiaDay).get(today) ?? 0) + marked, marked, cap };
+  });
 }
 
 /** A site's name for a line of text; an id no site backs is shown as it is. */
@@ -1438,7 +1467,7 @@ export function attentionItems(
 
 const ACTIVITY_LIMIT = 30;
 
-/** The newest 30 happenings: applications made, Naukri status changes, and runs finished. */
+/** The newest 30 happenings: applications made, the sites' status changes of applications, and runs finished. */
 export function activityItems(dataset: Dataset, runs: readonly RunEvent[]): ActivityItem[] {
   const items: ActivityItem[] = [];
   for (const row of dataset.rows) {
@@ -1481,12 +1510,12 @@ export interface OverviewInput {
   providers: ProviderStateFile;
   lastSync: LastSync | null;
   /**
-   * Each site's run in progress and today's count against its cap, worked out over every site's records (see
-   * `runsInProgressOf`, `todayBySite`). The legacy `runInProgress` is Naukri's entry here, so it too is the same whatever site
-   * the dataset was narrowed to.
+   * Each site's run in progress and today's count against its cap, worked out over every site's records and company-site opens
+   * (see `runsInProgressOf`, `todayBySite`). The legacy `runInProgress` is Naukri's entry here, so it too is the same whatever
+   * site the dataset was narrowed to.
    */
   runsInProgress: Array<RunInProgress & { site: PortalId }>;
-  today: Array<{ site: PortalId; made: number; cap: number }>;
+  today: Array<{ site: PortalId; made: number; marked: number; cap: number }>;
 }
 
 /** Naukri's run in progress, without its site: what `Overview.runInProgress` has always held. */
@@ -1611,6 +1640,8 @@ const MAX_SKIPPED_PLACES = 10;
 
 /** A time the tool opened a job's company site through the job site's own button, as the Skipped page shows it. */
 export interface CompanySiteOpenView {
+  /** The row id of the posting opened: on a row of several postings, not always the one the row stands for. */
+  id: string;
   /**
    * What came of it (see CompanySiteResult): the site now lists the job as applied (`marked`), or does not (`opened`), or
    * already did, so nothing was pressed (`already_applied`); or the open did not work (`no_button`, `failed`).
@@ -1658,6 +1689,12 @@ export interface SkippedJob {
   placeCount: number;
   /** The newest time the tool opened the company site of any of the postings (company-site-opens.jsonl), or null. */
   companySiteOpen: CompanySiteOpenView | null;
+  /**
+   * The company's own page for the job, an https address, as it opened when the tool pressed the job site's button, and when:
+   * the newest such page among the postings' opens, or null when none was kept. Once Naukri lists the job as applied, its page
+   * has no button for the company's site any more, so this is the way there.
+   */
+  companyPage: { url: string; at: string } | null;
 }
 
 export type SkippedState = 'pending' | 'applied';
@@ -1700,7 +1737,19 @@ function isoOrNull(value: unknown): string | null {
 function openView(open: CompanySiteOpen | undefined): CompanySiteOpenView | null {
   if (open === undefined) return null;
   const detail = redactedOrNull(open.detail);
-  return { result: open.result, at: open.at, detail: detail === null ? null : shorten(detail) };
+  return { id: open.applicationId, result: open.result, at: open.at, detail: detail === null ? null : shorten(detail) };
+}
+
+/**
+ * The company's page of the newest of some opens (oldest first) that kept one. Only an https address is passed on: a line written
+ * before the page was kept has none, and anything else is treated as none.
+ */
+function companyPageOf(opens: readonly CompanySiteOpen[]): SkippedJob['companyPage'] {
+  for (let index = opens.length - 1; index >= 0; index -= 1) {
+    const url = httpsUrl(opens[index].companyUrl);
+    if (url !== null) return { url, at: opens[index].at };
+  }
+  return null;
 }
 
 /** One posting as the Skipped page lists it, alone, or undefined when its newest record is not a skip the page lists. */
@@ -1741,7 +1790,8 @@ function skippedPostingOf(entry: JobEntry): SkippedJob | undefined {
     postingIds: [entry.row.id],
     places: location === null ? [] : [location],
     placeCount: location === null ? 0 : 1,
-    companySiteOpen: openView(entry.companySiteOpen),
+    companySiteOpen: openView(entry.companySiteOpens.at(-1)),
+    companyPage: companyPageOf(entry.companySiteOpens),
   };
 }
 
@@ -1753,8 +1803,6 @@ function openingKeyOf(posting: SkippedJob): string {
   if (posting.title === '' || posting.company === '') return `posting:${posting.id}`;
   return `${jobGroupKey(posting.portal, posting.title, posting.company)}|${posting.reasonKey}`;
 }
-
-const byNumber = (a: number, b: number): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The values that are there, in order. */
 const present = <T>(values: ReadonlyArray<T | null>): T[] => values.filter((value): value is T => value !== null);
@@ -1786,6 +1834,7 @@ function openingRow(postings: readonly SkippedJob[]): SkippedJob {
     places: [...places.values()].slice(0, MAX_SKIPPED_PLACES),
     placeCount: places.size,
     companySiteOpen: newestOf(present(ordered.map((posting) => posting.companySiteOpen)), (open) => open.at),
+    companyPage: newestOf(present(ordered.map((posting) => posting.companyPage)), (page) => page.at),
   };
 }
 

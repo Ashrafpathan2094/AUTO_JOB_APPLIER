@@ -154,9 +154,9 @@ export class NaukriPortal implements Portal {
   /**
    * Opens one company-site job on Naukri (company-site.ts): presses its "Apply on company site", which Naukri counts as an
    * application, and closes the company's page. A lost session or a captcha is handed to the person once and the job is opened
-   * again, as `apply` does; a second loss leaves it `failed` for a later run. When the session cannot be put right, the open
-   * fails with `stopOpens`, since every later one would meet the same wall. A press made before the session went shows as
-   * Applied on the second try, so that try's `already_applied` is reported as `marked`, the press being the tool's. A fatal
+   * again, as `apply` does; a second loss leaves it `failed`, its opening unsettled. When the session cannot be put right, the
+   * open fails with `stopOpens`, since every later one would meet the same wall. A press made before the session went shows
+   * as Applied on the second try, so that try's `already_applied` is reported as `marked`, the press being the tool's. A fatal
    * portal error, such as Naukri refusing the browser, reaches the runner.
    */
   async openCompanySite(job: JobRef, _run: ApplyRunContext): Promise<CompanySiteOutcome> {
@@ -185,7 +185,7 @@ export class NaukriPortal implements Portal {
       return pressedEarlier && again.result === 'already_applied' ? { result: 'marked' } : again;
     } catch (err) {
       if (!(err instanceof SessionLostError)) throw err;
-      this.deps.log.warn(`naukri: lost the session again while opening job ${job.id} on its company site (${err.kind}), leaving it for a later run`);
+      this.deps.log.warn(`naukri: lost the session again while opening job ${job.id} on its company site (${err.kind}), so it is not opened in this run`);
       return { result: 'failed', detail: lost(pressedEarlier || err.submitAttempted) };
     }
   }

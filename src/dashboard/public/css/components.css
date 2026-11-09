@@ -1278,6 +1278,13 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
+/* Two links side by side in one cell: a job's page on its site, and the company's own page. */
+.cell__links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .job {
   display: flex;
   align-items: center;

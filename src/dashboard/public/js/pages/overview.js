@@ -182,11 +182,17 @@ function skeletonView() {
   ]);
 }
 
-/** "Naukri 50 of 50 today, Indeed 3 of 25": today's live applications against each site's daily limit, whatever the range or site shown. */
+/**
+ * "Naukri 50 of 50 today, Indeed 3 of 25": today's count against each site's daily limit, as a run counts it, whatever the range
+ * or site shown. A company-site job the site took as an application when the tool pressed its button counts too.
+ */
 function todayLine(today) {
   if (!Array.isArray(today) || today.length === 0) return null;
   const text = today.map((entry) => `${siteName(entry.site)} ${number(entry.made)} of ${number(entry.cap)}`).join(', ') + ' today';
-  return el('p', { class: 'page-note today-line', title: "Live applications made today against each site's daily limit, India time. Not limited by the date range or the site switch.", text });
+  const marked = today.filter((entry) => entry.marked > 0).map((entry) => `${siteName(entry.site)} ${number(entry.marked)}`);
+  const pressed = marked.length > 0 ? ` Of these, company-site jobs the site took as applications when the tool pressed its button: ${marked.join(', ')}.` : '';
+  const title = `Live applications made today against each site's daily limit, India time, counted as a run counts them: a company-site job the site lists as applied once the tool pressed its button counts too.${pressed} Not limited by the date range or the site switch.`;
+  return el('p', { class: 'page-note today-line', title, text });
 }
 
 export function mount(root, ctx) {

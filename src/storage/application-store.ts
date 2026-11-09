@@ -56,7 +56,10 @@ export class ApplicationStore {
     return counts;
   }
 
-  /** The daily counts a run starts its daily limit from (see `countAppliedByDay`), over every record in the file. */
+  /**
+   * The applications part of the daily counts a run starts its daily limit from (see `countAppliedByDay`), over every record in
+   * the file. The run adds its site's company-site opens that the site took as applications (`marked`).
+   */
   async appliedCountsByDay(portal: PortalId, dayOf: (iso: string) => string): Promise<Map<string, number>> {
     return countAppliedByDay(await this.readAll(), portal, dayOf);
   }
@@ -65,8 +68,9 @@ export class ApplicationStore {
 /**
  * How many jobs of a site have been applied to, or left unknown after their Apply click, on each day: `dayOf` turns a record's
  * finish time into its day, by the site's own calendar. The newest record of each job (the last in the file) counts, so a job
- * is counted once, and a dry run submits nothing, so its records do not count. A run seeds its daily limit from this, and the
- * dashboard's "today" count is this, so the two always agree.
+ * is counted once, and a dry run submits nothing, so its records do not count. A run seeds its daily limit from this plus its
+ * site's `marked` company-site opens of the day (a press of the site's button that the site took as an application), and the
+ * dashboard's "today" count (dashboard/aggregate.ts todayBySite) adds the same opens, so the two always agree.
  */
 export function countAppliedByDay(records: readonly ApplicationRecord[], portal: PortalId, dayOf: (iso: string) => string): Map<string, number> {
   const latest = new Map<string, ApplicationRecord>();

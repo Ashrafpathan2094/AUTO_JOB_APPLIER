@@ -190,13 +190,32 @@ function skippedCell(row) {
 }
 
 function linkCell(row) {
-  if (!row.url) return muted(NO_VALUE, { title: 'No link was recorded for this job.' });
-  const what = row.postings > 1 ? 'the newest of its ' + row.postings + ' postings' : 'the job';
-  const where = row.reasonKey === 'external_apply' ? ", then use its button for the company's site" : '';
-  return el('a', { class: 'btn btn--sm', href: row.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open ' + what + ' on ' + siteName(row.portal) + ' in a new tab' + where }, [
-    icon('external'),
-    el('span', { text: 'Open' }),
-  ]);
+  // The company's own page, kept when the tool pressed the job site's button: once Naukri lists the job as applied, its page has
+  // no button for the company's site any more, so this link is the way there.
+  const companyPage = row.companyPage && /^https:\/\//i.test(row.companyPage.url) ? row.companyPage : null;
+  const links = [];
+  if (row.url) {
+    const what = row.postings > 1 ? 'the newest of its ' + row.postings + ' postings' : 'the job';
+    let where = '';
+    if (row.reasonKey === 'external_apply') {
+      where = companyPage ? '; its page may show only Applied now, so use Company to apply on the company\'s own page' : ", then use its button for the company's site";
+    }
+    links.push(
+      el('a', { class: 'btn btn--sm', href: row.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open ' + what + ' on ' + siteName(row.portal) + ' in a new tab' + where }, [
+        icon('external'),
+        el('span', { text: 'Open' }),
+      ]),
+    );
+  }
+  if (companyPage) {
+    const title =
+      "The company's own page for this job, as it opened when the tool pressed " + siteName(row.portal) + "'s button " + exactTime(companyPage.at) + '. Apply there, then mark the job applied here.';
+    links.push(
+      el('a', { class: 'btn btn--sm', href: companyPage.url, target: '_blank', rel: 'noopener noreferrer', title }, [icon('external'), el('span', { text: 'Company' })]),
+    );
+  }
+  if (links.length === 0) return muted(NO_VALUE, { title: 'No link was recorded for this job.' });
+  return links.length === 1 ? links[0] : el('span', { class: 'cell__links' }, links);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the page
@@ -355,7 +374,7 @@ export function mount(root, ctx) {
     { key: 'posted', label: 'Posted', width: 96, optional: true, priority: 30, sort: 'postedAt', render: (row) => timeCell(row.postedAt, 'Posted') },
     { key: 'reason', label: 'Why skipped', width: 168, render: reasonCell },
     { key: 'skipped', label: 'Skipped', width: 96, optional: true, priority: 60, sort: 'skippedAt', render: skippedCell },
-    { key: 'link', label: 'Link', width: 84, render: linkCell },
+    { key: 'link', label: 'Link', width: 112, render: linkCell },
     { key: 'action', label: 'Applied?', width: 196, render: actionCell, skeleton: () => skeleton({ width: 96, height: 24 }) },
   ];
 

@@ -5,8 +5,8 @@ import type { JobRef } from '../../core/types';
 import { pressCompanySiteControl, watchTabs } from '../naukri/company-site';
 import { FatalPortalError, type CompanySiteOutcome } from '../portal';
 import { confirmAppliedAfterReload } from './apply';
-import { detectJobPageState, firstVisible, isCheckPage, isIndeedUrl, isLoginPage } from './page-state';
-import { INDEED_HOSTS, SELECTORS, TEXT } from './selectors';
+import { detectJobPageState, firstVisible, isCheckPage, isIndeedHost, isIndeedUrl, isLoginPage } from './page-state';
+import { INDEED_HOSTS, SELECTORS } from './selectors';
 
 const NAVIGATION_TIMEOUT_MS = 30000;
 /** How long the job page gets to show one of its markers before it is read as it is. */
@@ -41,33 +41,33 @@ function linkTarget(href: string | null, base: string): URL | undefined {
 
 /**
  * The control to press on a company-site job's page: Apply on company site (SELECTORS.companySiteApply, seen 2026-11-08 as a
- * link to Indeed's /applystart that opens a new tab), else an Apply now that reads so or whose link leaves Indeed, as
- * detectJobPageState judged the page. A control whose link goes to Indeed's own application form is never taken, whatever it
- * reads. Undefined when none shows.
+ * link to Indeed's /applystart that opens a new tab), unless its link goes to Indeed's own application form. Else Apply now,
+ * but only as a link (never a button) to an https address off Indeed: what it reads is not trusted, since a wrong reading would
+ * open Indeed's own form. Undefined when neither shows.
  */
 async function companySiteControl(page: Page, domain: string): Promise<Locator | undefined> {
-  for (const selector of [SELECTORS.companySiteApply, SELECTORS.applyNow]) {
-    const control = firstVisible(page.locator(selector));
-    if ((await control.count().catch(() => 0)) === 0) continue;
-    const href = await control.getAttribute('href', { timeout: LABEL_TIMEOUT_MS }).catch(() => null);
-    const target = linkTarget(href, page.url());
-    if (target?.hostname.toLowerCase() === INDEED_HOSTS.apply) continue;
-    if (selector === SELECTORS.companySiteApply) return control;
-    const label = (await control.innerText({ timeout: LABEL_TIMEOUT_MS }).catch(() => '')).trim();
-    const leavesIndeed = href !== null && (target === undefined || !isIndeedUrl(target.href, domain));
-    if (TEXT.companySite.test(label) || leavesIndeed) return control;
+  const companySite = firstVisible(page.locator(SELECTORS.companySiteApply));
+  if ((await companySite.count().catch(() => 0)) > 0) {
+    const target = linkTarget(await companySite.getAttribute('href', { timeout: LABEL_TIMEOUT_MS }).catch(() => null), page.url());
+    if (target?.hostname.toLowerCase() !== INDEED_HOSTS.apply) return companySite;
   }
-  return undefined;
+  const applyNow = firstVisible(page.locator(SELECTORS.applyNow));
+  if ((await applyNow.count().catch(() => 0)) === 0) return undefined;
+  // Runs in the browser: no named functions here (tsx rewrites them with a helper the page lacks).
+  const tag = await applyNow.evaluate((el) => el.tagName.toLowerCase(), undefined, { timeout: LABEL_TIMEOUT_MS }).catch(() => '');
+  if (tag !== 'a') return undefined;
+  const target = linkTarget(await applyNow.getAttribute('href', { timeout: LABEL_TIMEOUT_MS }).catch(() => null), page.url());
+  return target !== undefined && target.protocol === 'https:' && !isIndeedHost(target.hostname, domain) ? applyNow : undefined;
 }
 
 /**
  * Opens one company-site job on Indeed (spec 2026-11-08, sections 1 and 2.3). The job page is loaded: a sign-in page or a check
  * ends in `failed` with `stopOpens` (the page is left in front of the owner, and nothing is waited for); `already_applied` when
  * the page reads so; `no_button` when it offers no company-site control. Otherwise that control is pressed, after the step
- * pause, and the company's page that opens is closed once it loads. Indeed logs the press but does not mark the job applied
- * (seen 2026-11-08), so the job is `opened`, or `marked` should the page read Applied after a reload, and `failed` when the
- * press opened no page. Indeed's own application form is never opened. Any failure but a fatal portal error comes back as
- * `failed`, with one line saying what went wrong.
+ * pause, and the company's page that opens is closed once it loads, its address kept as `companyUrl`. Indeed logs the press but
+ * does not mark the job applied (seen 2026-11-08), so the job is `opened`, or `marked` should the page read Applied after a
+ * reload, and `failed` when the press opened no page. Indeed's own application form is never opened. Any failure but a fatal
+ * portal error comes back as `failed`, with one line saying what went wrong.
  */
 export async function openIndeedCompanySite(page: Page, job: JobRef, options: IndeedCompanySiteOptions): Promise<CompanySiteOutcome> {
   // The link came from a results page, so it is checked before the browser is pointed at it.
@@ -94,11 +94,12 @@ export async function openIndeedCompanySite(page: Page, job: JobRef, options: In
     if (control === undefined) return { result: 'no_button', detail: 'the job page shows no company-site control' };
 
     await options.pace?.();
-    const opened = await pressCompanySiteControl(page, control, (url) => isIndeedUrl(url, options.domain));
+    const press = await pressCompanySiteControl(page, control, (url) => isIndeedUrl(url, options.domain));
+    const companyUrl = press.url === undefined ? {} : { companyUrl: press.url };
     const reload = { domain: options.domain, log: options.log, navigationTimeoutMs: options.navigationTimeoutMs };
-    if (await confirmAppliedAfterReload(page, job, reload)) return { result: 'marked' };
-    if (opened === 'none') return { result: 'failed', detail: 'pressing the company-site control opened no page' };
-    return { result: 'opened' };
+    if (await confirmAppliedAfterReload(page, job, reload)) return { result: 'marked', ...companyUrl };
+    if (press.opened === 'none') return { result: 'failed', detail: 'pressing the company-site control opened no page' };
+    return { result: 'opened', ...companyUrl };
   } catch (err) {
     if (err instanceof FatalPortalError) {
       keepPage = true;
