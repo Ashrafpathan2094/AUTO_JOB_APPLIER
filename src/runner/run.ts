@@ -1,11 +1,13 @@
 import { siteRunSettings, type Config } from '../config/env';
 import { describeFailure } from '../core/failure-text';
 import { descriptionText, extractContacts } from '../core/jd-contacts';
+import { jobGroupKey } from '../core/job-group';
 import type { Logger } from '../core/logger';
 import type { ApplicationRecord, JobRef, PortalId, Question, QuestionAnswerer, RunCounts, RunEvent } from '../core/types';
-import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome, type Portal } from '../portals/portal';
+import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome, type CompanySiteOutcome, type Portal } from '../portals/portal';
 import { indiaDay, siteInfo } from '../portals/sites';
 import type { ApplicationStore } from '../storage/application-store';
+import { COMPANY_SITE_RESULTS, type CompanySiteOpen, type CompanySiteResult, type CompanySiteStore } from '../storage/company-site-store';
 import type { JdContactsStore } from '../storage/jd-contacts-store';
 import type { JdTextStore } from '../storage/jd-text-store';
 import type { QaStore } from '../storage/qa-store';
@@ -17,7 +19,11 @@ export interface RunDeps {
   config: Config;
   portal: Portal;
   answer: QuestionAnswerer;
-  applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany' | 'appliedCountsByDay' | 'recordedIds'>;
+  /**
+   * The ledger. `readAll` finds the openings of the jobs the owner applied to by hand (none of whose postings is applied to or
+   * opened), and the company of each job whose company-site open the site took as an application.
+   */
+  applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany' | 'appliedCountsByDay' | 'recordedIds' | 'readAll'>;
   /** Jobs the owner marked on the dashboard as applied to by hand, by job id: the run never applies to them. */
   appliedByHand?: ReadonlySet<string>;
   qaStore: Pick<QaStore, 'append'>;
@@ -50,6 +56,12 @@ export interface RunDeps {
   jdContacts?: Pick<JdContactsStore, 'record'>;
   /** Where the full text of a description holding an email address is kept, for the Emails page's emails. */
   jdTexts?: Pick<JdTextStore, 'record'>;
+  /**
+   * Where each company-site job the run opens on its own site is kept (`company-site-opens.jsonl`; spec 2026-11-08, section
+   * 2.4). This site's opens that the site took as applications (`marked`) count toward its daily limit, as applications do. Left
+   * out, no job is opened and no open is counted.
+   */
+  companySites?: Pick<CompanySiteStore, 'readAll' | 'append'>;
 }
 
 export interface RunSummary {
@@ -144,6 +156,37 @@ function runCounts(summary: RunSummary, skippedByReason: ReadonlyMap<string, num
   };
 }
 
+/**
+ * The results that settle an opening: its site was opened, or showed the job applied already. An opening with an open that
+ * ended so is never opened again; one that ended `failed` or `no_button` stays unsettled, and a later run whose search meets
+ * it again opens it again.
+ */
+const SETTLED_RESULTS: ReadonlySet<CompanySiteResult> = new Set<CompanySiteResult>(['marked', 'opened', 'already_applied']);
+
+/** Company-site opens failed in a row that end a run's opens: a page that changed would fail every one, a pause and a load each. */
+const OPEN_FAILURES_IN_A_ROW_TO_STOP = 3;
+
+/** A company's name as the per-company limit counts it: trimmed, in lower case. */
+const companyKey = (company: string): string => company.trim().toLowerCase();
+
+/**
+ * The openings (core/job-group) of the jobs of one site the owner marked on the dashboard as applied to by hand, by their records
+ * in the ledger: no posting of such an opening is opened on its site.
+ */
+function openingsAppliedByHand(records: readonly ApplicationRecord[], portal: PortalId, byHand: ReadonlySet<string>): Set<string> {
+  const keys = new Set<string>();
+  for (const record of records) {
+    if (record.portal === portal && byHand.has(record.job.id)) keys.add(jobGroupKey(portal, record.job.title, record.job.company));
+  }
+  return keys;
+}
+
+/** Opens counted by result, in the store's order of results, such as "marked 3, no_button 1"; "none" when there were none. */
+function openCounts(counts: ReadonlyMap<CompanySiteResult, number>): string {
+  const parts = COMPANY_SITE_RESULTS.filter((result) => (counts.get(result) ?? 0) > 0).map((result) => `${result} ${counts.get(result)}`);
+  return parts.length > 0 ? parts.join(', ') : 'none';
+}
+
 /** Writing the run's record is bookkeeping: a failure is logged and never stops the run or hides what ended it. */
 async function recordRunEvent(deps: Pick<RunDeps, 'runs' | 'log'>, event: RunEvent): Promise<void> {
   try {
@@ -189,10 +232,164 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     log.warn(`run ${runId}: ${reason}`);
     return true;
   };
+  // Set when the loop ends at the run's cap or the day's limit: like the search running out, that is the run running its
+  // course, after which the company-site jobs are opened. After any other stop none of them is opened.
+  let endedAtLimit = false;
+  /** True, with the reason recorded, once the run's cap or the day's limit is reached. */
+  const atLimit = (): boolean => {
+    if (countedTowardCap >= cap) summary.stoppedBecause = 'cap reached';
+    else if (madeToday() >= dailyCap) summary.stoppedBecause = dailyLimitReason();
+    else return false;
+    endedAtLimit = true;
+    return true;
+  };
+  // The company-site jobs met in this run, one per opening (core/job-group), the first posting seen of each: once the run's
+  // jobs are done, each is opened on its own site (openCompanySiteJobs).
+  const companySiteJobs = new Map<string, JobRef>();
+  // Company-site postings the site's exclusions leave out: never opened, since on Naukri an open is an application, and a
+  // company follow. A later posting of the same opening that is not excluded can still be kept.
+  let excludedFromOpens = 0;
+  const keepCompanySiteJob = (job: JobRef): void => {
+    if (exclusionReason(job, site.excludeTitleKeywords, site.excludeCompanies, site.requireTitleKeywords) !== undefined) {
+      excludedFromOpens += 1;
+      return;
+    }
+    const key = jobGroupKey(portal.id, job.title, job.company);
+    if (!companySiteJobs.has(key)) companySiteJobs.set(key, job);
+  };
+  // The openings (core/job-group) any posting of which the owner marked applied by hand, found at the start of the run: none of
+  // their postings is applied to or opened on its site.
+  let handOpenings: ReadonlySet<string> = new Set<string>();
+
+  /**
+   * Opens the company-site jobs met in this run on their own site (spec 2026-11-08, section 2.4), after the run's last job so
+   * that applications come first. Each kept job is opened unless its opening is settled (an open of any of its postings, in an
+   * earlier run, came out `marked`, `opened`, or `already_applied`; this run keeps one posting per opening), the owner marked
+   * any posting of the opening applied by hand, or the job was applied to (or left with an unknown outcome). Nothing is opened
+   * in a dry run (one line says how many would be), for a site OPEN_COMPANY_SITE_JOBS leaves out, or by a portal that cannot.
+   * Each open waits the site's pause between jobs first; the opens stop at the day's limit (a `marked` open counts toward it),
+   * on Ctrl+C or the caller's stop, and on an open that asks them to. They count toward no cap and no failure count. Every open
+   * is recorded and logged on one line, and one line counts them by result. A FatalPortalError is logged and thrown, so the run
+   * ends with it as it would mid-run.
+   */
+  const openCompanySiteJobs = async (applied: ReadonlySet<string>, earlierOpens: readonly CompanySiteOpen[]): Promise<void> => {
+    const store = deps.companySites;
+    const open = portal.openCompanySite?.bind(portal);
+    if (!store || !open) return;
+    if (!config.run.openCompanySiteJobs.includes(portal.id)) {
+      if (companySiteJobs.size > 0) log.debug(`company-site jobs are not opened on ${siteName}: OPEN_COMPANY_SITE_JOBS leaves it out`);
+      return;
+    }
+    if (excludedFromOpens > 0) {
+      log.info(`${excludedFromOpens} company-site posting${excludedFromOpens === 1 ? ' is' : 's are'} not opened on ${siteName}: your exclusions leave ${excludedFromOpens === 1 ? 'it' : 'them'} out`);
+    }
+    const settled = new Set(earlierOpens.filter((earlier) => SETTLED_RESULTS.has(earlier.result)).map((earlier) => earlier.groupKey));
+    const due = [...companySiteJobs].filter(([key, job]) => !settled.has(key) && !handOpenings.has(key) && !applied.has(job.id));
+    const jobs = (count: number): string => `${count} company-site job${count === 1 ? '' : 's'}`;
+    if (site.dryRun) {
+      log.info(`dry run: would open ${jobs(due.length)} on ${siteName} (OPEN_COMPANY_SITE_JOBS)`);
+      return;
+    }
+    if (due.length === 0) return;
+
+    const counts = new Map<CompanySiteResult, number>();
+    // Set once the first open is under way: from then on one line closes the opens, however they end.
+    let started = false;
+    let stopped: string | undefined;
+    let failedInARow = 0;
+    let atCompanyLimit = 0;
+    const stopAsked = (): boolean => {
+      if (deps.shouldStop?.()) {
+        stopped = 'interrupted';
+        // The run's own reason (its cap, say) stays, and says the opens were cut short too.
+        summary.stoppedBecause = summary.stoppedBecause ? `${summary.stoppedBecause}; company-site opens interrupted` : 'interrupted';
+        return true;
+      }
+      if (!stoppedByCaller()) return false;
+      stopped = summary.stoppedBecause;
+      return true;
+    };
+    try {
+      for (const [index, [groupKey, job]] of due.entries()) {
+        if (madeToday() >= dailyCap) {
+          stopped = `${siteName} daily limit of ${dailyCap} reached`;
+          log.info(
+            `${stopped} (${madeToday()} made today, India time): the ${jobs(due.length - index)} left are not opened in this run; a later run opens them if its search meets them again`,
+          );
+          break;
+        }
+        // On Naukri an open the site takes is an application to that company, so the company limit holds for opens too.
+        if ((perCompany.get(companyKey(job.company)) ?? 0) >= companyCap) {
+          atCompanyLimit += 1;
+          log.debug(`company-site job ${job.id} is not opened: ${job.company} is at MAX_APPLICATIONS_PER_COMPANY (${companyCap})`);
+          continue;
+        }
+        if (stopAsked()) break;
+        if (!started) log.info(`opening ${jobs(due.length)} on ${siteName}, one per opening (OPEN_COMPANY_SITE_JOBS)`);
+        started = true;
+        await wait(randomDelayMs(site.minDelayMs, site.maxDelayMs));
+        if (stopAsked()) break;
+
+        let outcome: CompanySiteOutcome;
+        try {
+          outcome = await open(job, { runId, ...(deps.shouldStop ? { shouldStop: deps.shouldStop } : {}) });
+        } catch (err) {
+          if (err instanceof FatalPortalError) {
+            stopped = describeFailure(err);
+            log.error(`run ${runId}: no more company-site jobs are opened, and the run ends: ${stopped}`);
+            throw err;
+          }
+          outcome = { result: 'failed', detail: `unexpected error: ${describeFailure(err)}` };
+        }
+        const at = now().toISOString();
+        await store.append({
+          applicationId: `${portal.id}:${job.id}`,
+          portal: portal.id,
+          jobId: job.id,
+          groupKey,
+          result: outcome.result,
+          ...(outcome.detail ? { detail: outcome.detail } : {}),
+          ...(outcome.companyUrl ? { companyUrl: outcome.companyUrl } : {}),
+          runId,
+          at,
+        });
+        counts.set(outcome.result, (counts.get(outcome.result) ?? 0) + 1);
+        // The site took the open as an application (Naukri does), so it counts toward the day's limit and the company's.
+        if (outcome.result === 'marked') {
+          const day = indiaDay(at);
+          perDay.set(day, (perDay.get(day) ?? 0) + 1);
+          perCompany.set(companyKey(job.company), (perCompany.get(companyKey(job.company)) ?? 0) + 1);
+        }
+        log.info(`company site ${outcome.result}: ${job.title} at ${job.company} (${job.id})${outcome.detail ? ` (${outcome.detail})` : ''}`);
+        if (outcome.stopOpens) {
+          stopped = outcome.detail ?? `${siteName} needs you`;
+          log.warn(`${siteName}: ${stopped}, so no more company-site jobs are opened in this run`);
+          break;
+        }
+        // A changed page shows no button, or opens nothing, on every job. A press that opened the company's page shows the page
+        // works, whatever the site then made of that one job (Naukri not listing it, say), so it does not count.
+        const pageTrouble = (outcome.result === 'failed' || outcome.result === 'no_button') && outcome.companyUrl === undefined;
+        failedInARow = pageTrouble ? failedInARow + 1 : 0;
+        if (failedInARow >= OPEN_FAILURES_IN_A_ROW_TO_STOP) {
+          stopped = `${failedInARow} company-site opens in a row found no button or failed; ${siteName}'s page may have changed`;
+          log.warn(`${siteName}: ${stopped}, so no more company-site jobs are opened in this run`);
+          break;
+        }
+      }
+    } finally {
+      if (atCompanyLimit > 0) {
+        log.info(`${atCompanyLimit} company-site job${atCompanyLimit === 1 ? ' is' : 's are'} not opened on ${siteName}: ${atCompanyLimit === 1 ? 'its company is' : 'their companies are'} at MAX_APPLICATIONS_PER_COMPANY (${companyCap})`);
+      }
+      if (started) {
+        const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+        log.info(`run ${runId}: company-site opens on ${siteName}: ${total} (${openCounts(counts)})${stopped ? `, stopped: ${stopped}` : ''}`);
+      }
+    }
+  };
 
   await recordRunEvent(deps, runEvent(config, portal.id, runId, 'started', now()));
   const heartbeat = startHeartbeat({ path: deps.runStatePath, runId, now, log });
-  // When the loop ended, so the run's length does not include whatever is done after it.
+  // When the run's own work ended (its jobs, then the company-site opens), so its length does not include the step after it.
   let endedAt: Date | undefined;
   let failure: string | undefined;
 
@@ -209,14 +406,42 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     const recorded = await deps.applications.recordedIds(portal.id);
     for (const [company, count] of await deps.applications.appliedCountsByCompany(portal.id)) perCompany.set(company, count);
     for (const [day, count] of await deps.applications.appliedCountsByDay(portal.id, indiaDay)) perDay.set(day, count);
+    // This site's company-site opens so far. Those the site took as applications (`marked`: Naukri counts each toward its 50 a
+    // day) count toward the daily limit as applications do; the rest say which openings need no open again.
+    const earlierOpens = ((await deps.companySites?.readAll()) ?? []).filter((earlier) => earlier.portal === portal.id);
+    let markedToday = 0;
+    for (const earlier of earlierOpens) {
+      if (earlier.result !== 'marked') continue;
+      const day = indiaDay(earlier.at);
+      perDay.set(day, (perDay.get(day) ?? 0) + 1);
+      if (day === indiaDay(now().toISOString())) markedToday += 1;
+    }
+    // The ledger is read whole only when needed: for the openings the owner marked applied by hand, and for the company of each
+    // `marked` open, which counts toward MAX_APPLICATIONS_PER_COMPANY as an application to that company does.
+    const markedOpens = earlierOpens.filter((earlier) => earlier.result === 'marked');
+    const handIds = deps.appliedByHand ?? new Set<string>();
+    if (handIds.size > 0 || markedOpens.length > 0) {
+      const records = await deps.applications.readAll();
+      handOpenings = openingsAppliedByHand(records, portal.id, handIds);
+      const companyOf = new Map<string, string>();
+      for (const record of records) if (record.portal === portal.id) companyOf.set(record.job.id, record.job.company);
+      for (const earlier of markedOpens) {
+        const company = companyOf.get(earlier.jobId);
+        if (company !== undefined) perCompany.set(companyKey(company), (perCompany.get(companyKey(company)) ?? 0) + 1);
+      }
+    }
     log.info(
-      `run ${runId}: ${siteName}, ${site.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, daily limit ${dailyCap} with ${madeToday()} made today, ${applied.size} jobs already applied or left with an unknown outcome${byHand > 0 ? ` (${byHand} of them applied by you by hand)` : ''}`,
+      `run ${runId}: ${siteName}, ${site.dryRun ? 'DRY RUN' : 'live'}, cap ${cap}, daily limit ${dailyCap} with ${madeToday()} made today${markedToday > 0 ? ` (${markedToday} of them company-site jobs opened)` : ''}, ${applied.size} jobs already applied or left with an unknown outcome${byHand > 0 ? ` (${byHand} of them applied by you by hand)` : ''}`,
     );
     let leftOutRecorded = 0;
+    // Reposts of openings the owner marked applied by hand, passed over unrecorded: counted on one line at the end.
+    let repostsOfHandApplied = 0;
     // The company-site jobs the search left out, recorded once each as skipped, so the Skipped page lists them with their link.
-    // They are not counted as skipped in the run's numbers: those count them as left out, as before.
+    // They are not counted as skipped in the run's numbers: those count them as left out, as before. Each, recorded now or in an
+    // earlier run, is kept to be opened on its site once the run's jobs are done.
     const recordLeftOut = async (): Promise<void> => {
       for (const job of portal.takeLeftOut?.() ?? []) {
+        keepCompanySiteJob(job);
         if (recorded.has(job.id) || applied.has(job.id)) continue;
         recorded.add(job.id);
         const at = now().toISOString();
@@ -238,14 +463,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     await portal.ensureLoggedIn();
     for await (const job of portal.search(site.filters)) {
       await recordLeftOut();
-      if (countedTowardCap >= cap) {
-        summary.stoppedBecause = 'cap reached';
-        break;
-      }
-      if (madeToday() >= dailyCap) {
-        summary.stoppedBecause = dailyLimitReason();
-        break;
-      }
+      if (atLimit()) break;
       if (deps.shouldStop?.()) {
         summary.stoppedBecause = 'interrupted';
         break;
@@ -255,11 +473,17 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         log.debug(`skip ${job.id}: applied, or left with an unknown outcome, in an earlier run`);
         continue;
       }
+      // A repost of an opening the owner marked applied on the Skipped page, which shows the opening as one row.
+      if (handOpenings.has(jobGroupKey(portal.id, job.title, job.company))) {
+        repostsOfHandApplied += 1;
+        log.debug(`skip ${job.id}: a posting of the same opening is marked applied by you`);
+        continue;
+      }
 
-      const companyKey = job.company.trim().toLowerCase();
+      const jobCompany = companyKey(job.company);
       const excluded =
         exclusionReason(job, site.excludeTitleKeywords, site.excludeCompanies, site.requireTitleKeywords) ??
-        ((perCompany.get(companyKey) ?? 0) >= companyCap ? `company_cap:${companyCap}` : undefined);
+        ((perCompany.get(jobCompany) ?? 0) >= companyCap ? `company_cap:${companyCap}` : undefined);
       const startedAt = now().toISOString();
       let outcome: ApplyOutcome;
       if (excluded) {
@@ -296,6 +520,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       };
       await deps.applications.append(record);
       recorded.add(job.id);
+      // A job whose page sends the applicant to the company's own site is opened there once the run's jobs are done, as a job
+      // the search left out is.
+      if (outcome.status === 'skipped' && outcome.reason === EXTERNAL_APPLY_REASON) keepCompanySiteJob(outcome.job ?? job);
       for (const pair of outcome.qa) {
         const { question, answer } = pair;
         await deps.qaStore.append({ applicationId, runId, question, answer, at: finishedAt, ...(pair.rejected ? { rejected: true } : {}) });
@@ -336,7 +563,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       if (outcome.status === 'applied' || (outcome.status === 'failed' && unknownAfterApply)) applied.add(job.id);
       if (outcome.status === 'applied' || dryRunSkip || unknownAfterApply) {
         countedTowardCap += 1;
-        perCompany.set(companyKey, (perCompany.get(companyKey) ?? 0) + 1);
+        perCompany.set(jobCompany, (perCompany.get(jobCompany) ?? 0) + 1);
         const day = indiaDay(finishedAt);
         perDay.set(day, (perDay.get(day) ?? 0) + 1);
       }
@@ -385,14 +612,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         summary.stoppedBecause = outcome.stopReason ?? 'stopped by user';
         break;
       }
-      if (countedTowardCap >= cap) {
-        summary.stoppedBecause = 'cap reached';
-        break;
-      }
-      if (madeToday() >= dailyCap) {
-        summary.stoppedBecause = dailyLimitReason();
-        break;
-      }
+      if (atLimit()) break;
       if (deps.shouldStop?.()) {
         summary.stoppedBecause = 'interrupted';
         break;
@@ -405,6 +625,13 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       const jobs = leftOutRecorded === 1 ? 'job that applies' : 'jobs that apply';
       log.info(`recorded ${leftOutRecorded} new ${jobs} on the company site, for the dashboard's Skipped page`);
     }
+    if (repostsOfHandApplied > 0) {
+      const postings = repostsOfHandApplied === 1 ? 'posting was' : 'postings were';
+      log.info(`${repostsOfHandApplied} ${postings} passed over: a posting of the same opening (title and company) is marked applied by you on the Skipped page`);
+    }
+    // Only once the run has run its course (the search ran out, or the run's cap or the day's limit was reached): never after
+    // Ctrl+C, a stop request, the caller's stop, refusals or failures in a row, or a dry run that submitted.
+    if (summary.stoppedBecause === undefined || endedAtLimit) await openCompanySiteJobs(applied, earlierOpens);
     endedAt = now();
     if (deps.afterRun) {
       try {
@@ -425,7 +652,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       await recordRunEvent(deps, {
         ...runEvent(config, portal.id, runId, 'finished', endedAt ?? now()),
         counts: runCounts(summary, skippedByReason, portal, log),
-        stoppedBecause: summary.stoppedBecause ?? failure,
+        // An error ends the run whatever the loop's own end was: one met during the company-site opens comes after the loop
+        // stopped at its cap, say, and the line must name the error.
+        stoppedBecause: failure ?? summary.stoppedBecause,
       });
       // Last, so the state file is there until the run's end is on record: a run without it and without an end line has died.
       await heartbeat.stop();

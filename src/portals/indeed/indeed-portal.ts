@@ -8,9 +8,10 @@ import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
 import { randomDelayMs, sleep } from '../../runner/delays';
 import { StatusStore, statusFileName } from '../../storage/naukri-status-store';
-import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal, type SyncSummary } from '../portal';
+import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type CompanySiteOutcome, type Portal, type SyncSummary } from '../portal';
 import { browserProfileDir } from '../sites';
 import { applyToJob, confirmAppliedAfterReload, type ApplyOptions } from './apply';
+import { openIndeedCompanySite } from './company-site';
 import { isIndeedUrl, SessionLostError } from './page-state';
 import { searchJobs } from './search';
 import { ensureLoggedIn, launchIndeed, passCheck, type CheckCounter } from './session';
@@ -194,6 +195,23 @@ export class IndeedPortal implements Portal {
       this.deps.log.warn(`indeed: lost the session again on job ${job.id} (${err.kind}), giving up on it`);
       return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: [] }, pressedEarlier || err.submitAttempted);
     }
+  }
+
+  /**
+   * Opens one company-site job on Indeed (company-site.ts): presses its "Apply on company site" and closes the company's page.
+   * Indeed logs the press but does not mark the job applied (seen 2026-11-08). A sign-in page or a check is not handed to the
+   * person here: the open fails with `stopOpens`, and the runner opens no more jobs in this run. Tabs an earlier job left open
+   * are closed first.
+   */
+  async openCompanySite(job: JobRef, _run: ApplyRunContext): Promise<CompanySiteOutcome> {
+    const page = this.requirePage();
+    await this.closeStrayPages();
+    return openIndeedCompanySite(page, job, {
+      domain: this.domain,
+      log: this.deps.log,
+      // The same pause as before Apply now (INDEED_STEP_DELAY_*), so the press does not follow the page's load at once.
+      pace: () => sleep(randomDelayMs(this.deps.config.indeed.stepDelayMinMs, this.deps.config.indeed.stepDelayMaxMs)),
+    });
   }
 
   /**

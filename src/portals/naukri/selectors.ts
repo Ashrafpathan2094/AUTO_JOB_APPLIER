@@ -123,7 +123,10 @@ export const SELECTORS = {
    * only has the copy in the sticky header, inside a display:none container, while the visible slot shows "Continue with Google".
    */
   applyButton: '#apply-button, button.apply-button',
-  // Hypotheses: these three need an account to check.
+  /**
+   * The button of a job applied to on the company's own site: `#company-site-button`, a `button` reading "Apply on company site",
+   * seen 2026-11-08 on a company-site job's page. `button.company-site-button` is a hypothesis.
+   */
   externalApplyButton: '#company-site-button, button.company-site-button',
   /** span#already-applied.already-applied reading "Applied" replaces the Apply button once a job is applied to (confirmed 2026-10-30). */
   alreadyAppliedMarker: '#already-applied, .already-applied',

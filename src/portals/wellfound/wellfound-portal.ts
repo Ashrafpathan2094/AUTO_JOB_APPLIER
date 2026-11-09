@@ -10,10 +10,11 @@ import { randomDelayMs, sleep } from '../../runner/delays';
 import { StatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { SessionLostError } from '../indeed/page-state';
 import type { CheckCounter } from '../indeed/session';
-import type { ApplyOutcome, ApplyRunContext, Portal, SyncSummary } from '../portal';
+import type { ApplyOutcome, ApplyRunContext, CompanySiteOutcome, Portal, SyncSummary } from '../portal';
 import { browserProfileDir } from '../sites';
 import { applyToWellfoundJob } from './apply';
 import { readAppliedIds } from './applied';
+import { openWellfoundCompanySite } from './company-site';
 import { searchWellfound } from './search';
 import { ensureLoggedIn, isCheckPage, launchWellfound, passCheck } from './session';
 import { syncWellfound, type WellfoundSyncDeps } from './status-sync';
@@ -108,6 +109,19 @@ export class WellfoundPortal implements Portal {
       await ensureLoggedIn(this.requirePage(), { waitForEnter: this.deps.waitForEnter, log: this.deps.log, checks: this.checks });
       return attempt();
     }
+  }
+
+  /**
+   * Opens one company-site job on Wellfound (company-site.ts): its popup, and the popup's own link to the company's site, whose
+   * page is closed once it loads. A check or a sign-in page is not handed to the person here: the open fails with `stopOpens`,
+   * and the runner opens no more jobs in this run. A fatal portal error reaches the runner.
+   */
+  async openCompanySite(job: JobRef, _run: ApplyRunContext): Promise<CompanySiteOutcome> {
+    return openWellfoundCompanySite(this.requirePage(), job, {
+      log: this.deps.log,
+      // The pause before each press on Wellfound (WELLFOUND_STEP_DELAY_*): before Learn more, and before the link.
+      pace: () => sleep(randomDelayMs(this.deps.config.wellfound.stepDelayMinMs, this.deps.config.wellfound.stepDelayMaxMs)),
+    });
   }
 
   /**

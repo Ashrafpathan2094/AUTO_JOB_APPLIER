@@ -26,6 +26,7 @@ import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pau
 import { runApply } from '../runner/run';
 import { AnnotationStore, appliedByHandIds, flaggedAnswerPairs } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
+import { COMPANY_SITE_FILE, CompanySiteStore } from '../storage/company-site-store';
 import { QaStore } from '../storage/qa-store';
 import { JdContactsStore } from '../storage/jd-contacts-store';
 import { JdTextStore } from '../storage/jd-text-store';
@@ -146,6 +147,8 @@ export async function run(context: CommandContext): Promise<number | void> {
   const jdContacts = new JdContactsStore(join(dataDir, 'jd-contacts.jsonl'), log);
   // The whole of each description that holds an email address, for the emails the Emails page writes to those addresses.
   const jdTexts = new JdTextStore(join(dataDir, 'jd-texts.jsonl'), log);
+  // Each company-site job opened on its own site after the run's jobs (OPEN_COMPANY_SITE_JOBS), and what came of it.
+  const companySites = new CompanySiteStore(join(dataDir, COMPANY_SITE_FILE), log);
 
   const chain = new ProviderChain(
     config.ai.providers,
@@ -188,6 +191,7 @@ export async function run(context: CommandContext): Promise<number | void> {
     runStatePath: statePath,
     jdContacts,
     jdTexts,
+    companySites,
     log,
     appliedByHand,
     shouldStop: () => interrupted,

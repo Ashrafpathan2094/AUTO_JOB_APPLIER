@@ -6,9 +6,10 @@ import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
 import { ApplicationStore } from '../../storage/application-store';
 import { NaukriStatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { PerformanceStore } from '../../storage/performance-store';
-import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal, type SyncSummary } from '../portal';
+import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type CompanySiteOutcome, type Portal, type SyncSummary } from '../portal';
 import { browserProfileDir } from '../sites';
 import { applyToJob, describeFailure } from './apply';
+import { openNaukriCompanySite } from './company-site';
 import { syncNaukri, type SyncDeps } from './history';
 import { isNaukriJobUrl, SessionLostError } from './page-state';
 import { searchJobs } from './search';
@@ -147,6 +148,45 @@ export class NaukriPortal implements Portal {
       if (!(err instanceof SessionLostError)) throw err;
       this.deps.log.warn(`naukri: lost the session again on job ${job.id} (${err.kind}), giving up on it`);
       return withEarlierAttempt({ status: 'failed', reason: 'session_lost', qa: [] }, clickedEarlier || err.submitAttempted);
+    }
+  }
+
+  /**
+   * Opens one company-site job on Naukri (company-site.ts): presses its "Apply on company site", which Naukri counts as an
+   * application, and closes the company's page. A lost session or a captcha is handed to the person once and the job is opened
+   * again, as `apply` does; a second loss leaves it `failed`, its opening unsettled. When the session cannot be put right, the
+   * open fails with `stopOpens`, since every later one would meet the same wall. A press made before the session went shows
+   * as Applied on the second try, so that try's `already_applied` is reported as `marked`, the press being the tool's. A fatal
+   * portal error, such as Naukri refusing the browser, reaches the runner.
+   */
+  async openCompanySite(job: JobRef, _run: ApplyRunContext): Promise<CompanySiteOutcome> {
+    const page = this.requirePage();
+    const options = { log: this.deps.log };
+    // On a lost session, `submitAttempted` says the company-site button had been pressed before it went.
+    let pressedEarlier = false;
+    const lost = (pressed: boolean): string => (pressed ? 'session_lost after the press' : 'session_lost');
+    try {
+      return await openNaukriCompanySite(page, job, options);
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      pressedEarlier = err.submitAttempted;
+      this.deps.log.warn(`naukri: lost the session while opening job ${job.id} on its company site (${err.kind}), asking you to deal with it`);
+      try {
+        await this.restoreSession(err);
+      } catch (cause) {
+        if (cause instanceof FatalPortalError) throw cause;
+        this.deps.log.warn(`naukri: could not restore the session (${describeFailure(cause)}), opening no more company-site jobs`);
+        return { result: 'failed', detail: `${lost(pressedEarlier)}: ${describeFailure(cause)}`, stopOpens: true };
+      }
+    }
+
+    try {
+      const again = await openNaukriCompanySite(page, job, options);
+      return pressedEarlier && again.result === 'already_applied' ? { result: 'marked' } : again;
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      this.deps.log.warn(`naukri: lost the session again while opening job ${job.id} on its company site (${err.kind}), so it is not opened in this run`);
+      return { result: 'failed', detail: lost(pressedEarlier || err.submitAttempted) };
     }
   }
 

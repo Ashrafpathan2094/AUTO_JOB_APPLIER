@@ -2,6 +2,10 @@
 // owner can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. Only
 // that mark counts, never what a site says, since the owner may apply elsewhere. Dry runs are not listed: a live run applies to those
 // jobs itself. The date range limits which skips are shown.
+//
+// A site may list one job many times over, once per city or experience band, each under an id of its own. Such postings are one
+// row, which stands for the newest of them and says how many there are; Mark applied and Undo mark or clear every one. A row
+// also says when the tool opened the job's company site through the site's own button, and what came of it.
 
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, rangePhrase } from '../address.js';
@@ -27,6 +31,8 @@ const DEFAULT_PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 250;
 const SKELETON_ROWS = 10;
 const SHOWN_TAGS = 3;
+/** How many postings of a row are marked or cleared at once. The server makes its changes one at a time either way. */
+const SAVES_AT_ONCE = 4;
 const LEFT_QUOTE = '“';
 const RIGHT_QUOTE = '”';
 const quoted = (text) => LEFT_QUOTE + text + RIGHT_QUOTE;
@@ -60,6 +66,68 @@ const REASONS = {
 const reasonLabel = (key) => REASONS[key]?.label ?? key.replace(/_/g, ' ');
 const reasonText = (row) => REASONS[row.reasonKey]?.text(row.reasonDetail, row.portal) ?? 'Recorded as ' + quoted(row.reason) + '.';
 
+/**
+ * What came of the tool opening a job's company site through the job site's own button, in plain words: a short line for the
+ * cell and a sentence for its tooltip, given the site's name, when it happened (" on 8 Nov 2026, 3:20 pm", or nothing), and
+ * what went wrong.
+ */
+const OPEN_RESULTS = {
+  marked: {
+    short: 'Opened, listed as applied',
+    text: (site, when) => `The tool opened the company's site from ${site}'s own button${when}, so ${site} now lists the job as applied. Apply on the company's site yourself, then mark it applied here.`,
+  },
+  opened: {
+    short: 'Company site opened',
+    text: (site, when) => `The tool opened the company's site from ${site}'s own button${when}. ${site} does not list the job as applied after that.`,
+  },
+  already_applied: {
+    short: 'Already listed as applied',
+    text: (site, when) => `When the tool went to open the company's site${when}, ${site} already listed the job as applied, so it pressed nothing.`,
+  },
+  no_button: {
+    short: 'Opening did not work',
+    text: (site, when, detail) => `The tool went to open the company's site${when}, but the job's page on ${site} had no button for it${detail ? ' (' + detail + ')' : ''}. A later run may try again.`,
+  },
+  failed: {
+    short: 'Opening did not work',
+    text: (site, when, detail) => `Opening the company's site from ${site}'s own button did not work as it should${when}${detail ? ' (' + detail + ')' : ''}. A later run may try again.`,
+  },
+};
+
+/** The row id of every posting a row stands for. */
+const postingIdsOf = (row) => (Array.isArray(row.postingIds) && row.postingIds.length > 0 ? row.postingIds : [row.id]);
+
+/** "both postings" or "all 78 postings". */
+const allPostings = (count) => (count === 2 ? 'both postings' : 'all ' + number(count) + ' postings');
+
+/** The places of a row's postings as one line: "Bengaluru, Mumbai and 3 more", with semicolons between places that hold commas. */
+function placesText(row) {
+  const more = row.placeCount - row.places.length;
+  const separator = row.places.some((place) => place.includes(',')) ? '; ' : ', ';
+  return row.places.join(separator) + (more > 0 ? ' and ' + more + ' more' : '');
+}
+
+/** Runs `task` on every item, at most `limit` at a time. After a failure no new item starts, and the first failure is thrown. */
+async function eachLimited(items, limit, task) {
+  let next = 0;
+  let failed = false;
+  let failure;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const item = items[next];
+      next += 1;
+      try {
+        await task(item);
+      } catch (error) {
+        if (!failed) failure = error;
+        failed = true;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failed) throw failure;
+}
+
 const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
 const plainClick = (event) => event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
 
@@ -81,24 +149,80 @@ function timeCell(value, prefix) {
   return el('span', { class: 'cell__text', title: prefix + ' ' + exactTime(value), text: when });
 }
 
+/** Where the job is: for a job listed in several places, every place its postings name. */
+function locationCell(row) {
+  if (row.placeCount > 1) return textCell(placesText(row));
+  return textCell(row.location);
+}
+
+/** For a job its site lists more than once: how many times, with the places in its title. The company's name gives way to it. */
+function postingsChip(row) {
+  const where = row.placeCount > 0 ? ', in ' + placesText(row) : '';
+  const times = row.postings === 2 ? 'twice' : number(row.postings) + ' times';
+  const node = chip(number(row.postings) + ' postings', {
+    title: siteName(row.portal) + ' lists this job ' + times + ', each under an id of its own' + where + '. The row shows the newest; Mark applied and Undo act on ' + allPostings(row.postings) + '.',
+  });
+  node.style.flexShrink = '0';
+  return node;
+}
+
+/** A short line under the reason, when the tool opened the job's company site: what came of it, the whole story in its title. */
+function openLine(row) {
+  const open = row.companySiteOpen;
+  const words = open && Object.hasOwn(OPEN_RESULTS, open.result) ? OPEN_RESULTS[open.result] : undefined;
+  if (!words) return null;
+  const at = exactTime(open.at);
+  return el('span', { class: 'job__company', title: words.text(siteName(row.portal), at === '' ? '' : ' on ' + at, open.detail), text: words.short });
+}
+
 function reasonCell(row) {
-  return chip(reasonLabel(row.reasonKey), { tone: row.reasonKey === 'external_apply' ? 'info' : undefined, title: reasonText(row) });
+  const reason = chip(reasonLabel(row.reasonKey), { tone: row.reasonKey === 'external_apply' ? 'info' : undefined, title: reasonText(row) });
+  const open = openLine(row);
+  return open === null ? reason : el('div', { class: 'job__text' }, [reason, open]);
 }
 
 function skippedCell(row) {
   const when = relativeTime(row.skippedAt);
   if (when === NO_VALUE) return muted(NO_VALUE);
-  const times = row.timesSkipped > 1 ? ' (skipped ' + row.timesSkipped + ' times)' : '';
+  const over = row.postings > 1 ? ' over its ' + row.postings + ' postings' : '';
+  const times = row.timesSkipped > 1 ? ' (skipped ' + row.timesSkipped + ' times' + over + ')' : '';
   return el('span', { class: 'cell__text', title: 'Last skipped ' + exactTime(row.skippedAt) + times, text: when });
 }
 
 function linkCell(row) {
-  if (!row.url) return muted(NO_VALUE, { title: 'No link was recorded for this job.' });
-  const where = row.reasonKey === 'external_apply' ? ", then use its button for the company's site" : '';
-  return el('a', { class: 'btn btn--sm', href: row.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open the job on ' + siteName(row.portal) + ' in a new tab' + where }, [
-    icon('external'),
-    el('span', { text: 'Open' }),
-  ]);
+  // The company's own page, kept when the tool pressed the job site's button: once Naukri lists the job as applied, its page has
+  // no button for the company's site any more, so this link is the way there.
+  const companyPage = row.companyPage && /^https:\/\//i.test(row.companyPage.url) ? row.companyPage : null;
+  const links = [];
+  if (row.url) {
+    const what = row.postings > 1 ? 'the newest of its ' + row.postings + ' postings' : 'the job';
+    let where = '';
+    if (row.reasonKey === 'external_apply') {
+      // Once the site took the tool's press (Naukri lists the job as applied), its page shows only Applied, without the button.
+      if (row.companySiteOpen && row.companySiteOpen.result === 'marked') {
+        where = companyPage
+          ? "; its page shows only Applied now, so use Company to apply on the company's own page"
+          : "; its page shows only Applied now and no address of the company's page was kept, so look for the job on the company's own careers site";
+      } else {
+        where = ", then use its button for the company's site";
+      }
+    }
+    links.push(
+      el('a', { class: 'btn btn--sm', href: row.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open ' + what + ' on ' + siteName(row.portal) + ' in a new tab' + where }, [
+        icon('external'),
+        el('span', { text: 'Open' }),
+      ]),
+    );
+  }
+  if (companyPage) {
+    const title =
+      "The company's own page for this job, as it opened when the tool pressed " + siteName(row.portal) + "'s button " + exactTime(companyPage.at) + '. Apply there, then mark the job applied here.';
+    links.push(
+      el('a', { class: 'btn btn--sm', href: companyPage.url, target: '_blank', rel: 'noopener noreferrer', title }, [icon('external'), el('span', { text: 'Company' })]),
+    );
+  }
+  if (links.length === 0) return muted(NO_VALUE, { title: 'No link was recorded for this job.' });
+  return links.length === 1 ? links[0] : el('span', { class: 'cell__links' }, links);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the page
@@ -110,7 +234,8 @@ export function mount(root, ctx) {
   let loaded = false;
   let searchTimer = 0;
   let queryKey = null;
-  const saving = new Set();
+  /** The rows being marked or cleared, by row id, with how many of their postings are done. */
+  const saving = new Map();
 
   const address = bindAddress(ctx, {
     range: true,
@@ -154,44 +279,69 @@ export function mount(root, ctx) {
 
   // ------------------------------------------------------------------------------------------ marking a job applied
 
+  /** Draws a row again as the list now has it, when it is still shown. */
+  function redraw(id) {
+    const current = data.rows.find((candidate) => candidate.id === id);
+    if (current) table.updateRow(id, current);
+  }
+
+  // A row's mark is on each of its postings, so every one is marked or cleared: a row is applied while any posting is marked.
   async function setApplied(row, applied) {
     if (saving.has(row.id)) return;
-    saving.add(row.id);
+    const ids = postingIdsOf(row);
+    const progress = { done: 0, total: ids.length };
+    saving.set(row.id, progress);
     table.updateRow(row.id, row);
     try {
-      await saveAnnotation(row.id, { appliedByHand: applied });
-      const job = row.title + (row.company ? ' at ' + row.company : '');
+      await eachLimited(ids, SAVES_AT_ONCE, async (id) => {
+        await saveAnnotation(id, { appliedByHand: applied });
+        progress.done += 1;
+        if (ids.length > 1) redraw(row.id);
+      });
+      const job = row.title + (row.company ? ' at ' + row.company : '') + (ids.length > 1 ? ', ' + allPostings(ids.length) : '');
       toast({
         tone: applied ? 'ok' : 'info',
         title: applied ? 'Marked as applied' : 'Moved back to Pending',
-        message: applied ? job + '. The tool will not apply to it.' : job,
+        message: applied ? job + '. The tool will not apply to ' + (ids.length > 1 ? 'them.' : 'it.') : job,
       });
     } catch (error) {
-      toast({ tone: 'danger', title: 'Could not save', message: error.message });
+      const partly = progress.done > 0 ? ' ' + progress.done + ' of ' + ids.length + ' postings were saved.' : '';
+      toast({ tone: 'danger', title: 'Could not save', message: error.message + partly });
     } finally {
       saving.delete(row.id);
     }
     await load({ quiet: true });
   }
 
+  /** The button's text while a row is being saved: how far it has got, for a row of several postings. */
+  function savingText(row) {
+    const progress = saving.get(row.id);
+    return progress.total > 1 ? 'Saving ' + progress.done + '/' + progress.total + '…' : 'Saving…';
+  }
+
   function actionCell(row) {
     const busy = saving.has(row.id);
+    const all = row.postings > 1 ? ', ' + allPostings(row.postings) : '';
     if (row.applied === null) {
       return button({
-        text: busy ? 'Saving…' : 'Mark applied',
+        text: busy ? savingText(row) : 'Mark applied',
         iconName: 'check',
         small: true,
         disabled: busy,
-        label: 'Mark ' + (row.title || 'this job') + ' as applied',
-        title: 'You applied to this job yourself: move it to Applied, and the tool will never apply to it',
+        label: 'Mark ' + (row.title || 'this job') + ' as applied' + all,
+        title:
+          row.postings > 1
+            ? 'You applied to this job yourself: move it to Applied with ' + allPostings(row.postings) + ', and the tool will never apply to any of them'
+            : 'You applied to this job yourself: move it to Applied, and the tool will never apply to it',
         onClick: () => setApplied(row, true),
       });
     }
     const when = relativeTime(row.applied.at);
     return el('span', { class: 'cell' }, [
       chip('Applied by you', { tone: 'ok', iconName: 'check', title: 'You marked it applied ' + exactTime(row.applied.at) }),
-      when === NO_VALUE ? null : el('span', { class: 'cell__text muted', title: exactTime(row.applied.at), text: when }),
-      button({ text: busy ? 'Saving…' : 'Undo', small: true, disabled: busy, label: 'Move ' + (row.title || 'this job') + ' back to Pending', onClick: () => setApplied(row, false) }),
+      // While its postings are cleared, the button's progress takes the place of the time.
+      when === NO_VALUE || busy ? null : el('span', { class: 'cell__text muted', title: exactTime(row.applied.at), text: when }),
+      button({ text: busy ? savingText(row) : 'Undo', small: true, disabled: busy, label: 'Move ' + (row.title || 'this job') + ' back to Pending' + all, onClick: () => setApplied(row, false) }),
     ]);
   }
 
@@ -211,11 +361,12 @@ export function mount(root, ctx) {
       },
     });
     const tags = row.tags.slice(0, SHOWN_TAGS).join(', ') + (row.tags.length > SHOWN_TAGS ? ' and ' + (row.tags.length - SHOWN_TAGS) + ' more' : '');
+    const company = el('span', { class: 'job__company', title: row.company, text: row.company || NO_VALUE });
     return el('div', { class: 'job' }, [
       monogram(row.company),
       el('div', { class: 'job__text' }, [
         link,
-        el('span', { class: 'job__company', title: row.company, text: row.company || NO_VALUE }),
+        row.postings > 1 ? el('span', { class: 'cell' }, [company, postingsChip(row)]) : company,
         tags ? el('span', { class: 'job__company muted', title: row.tags.join(', '), text: tags }) : null,
       ]),
     ]);
@@ -224,13 +375,13 @@ export function mount(root, ctx) {
   const columns = [
     { key: 'site', label: 'Site', width: 52, render: (row) => siteChip(row.portal), skeleton: () => skeleton({ width: 28, height: 20, shape: 'pill' }) },
     { key: 'job', label: 'Job', min: 220, sort: 'title', render: jobCell, skeleton: jobSkeleton },
-    { key: 'location', label: 'Location', width: 150, optional: true, priority: 50, render: (row) => textCell(row.location) },
+    { key: 'location', label: 'Location', width: 150, optional: true, priority: 50, render: locationCell },
     { key: 'experience', label: 'Experience', width: 104, optional: true, priority: 40, render: (row) => textCell(row.experience) },
     { key: 'salary', label: 'Salary', width: 120, optional: true, priority: 20, render: (row) => textCell(row.salary) },
     { key: 'posted', label: 'Posted', width: 96, optional: true, priority: 30, sort: 'postedAt', render: (row) => timeCell(row.postedAt, 'Posted') },
     { key: 'reason', label: 'Why skipped', width: 168, render: reasonCell },
     { key: 'skipped', label: 'Skipped', width: 96, optional: true, priority: 60, sort: 'skippedAt', render: skippedCell },
-    { key: 'link', label: 'Link', width: 84, render: linkCell },
+    { key: 'link', label: 'Link', width: 112, render: linkCell },
     { key: 'action', label: 'Applied?', width: 196, render: actionCell, skeleton: () => skeleton({ width: 96, height: 24 }) },
   ];
 
@@ -298,7 +449,10 @@ export function mount(root, ctx) {
   const footerHost = el('div', { class: 'table-footer', hidden: true });
   root.replaceChildren(
     el('div', { class: 'apps' }, [
-      el('p', { class: 'page-note', text: "Jobs the tool skipped, and why. Open a job, apply on its page, then mark it applied: the tool will never apply to it. Dry runs are not listed, since a live run applies to those jobs itself." }),
+      el('p', {
+        class: 'page-note',
+        text: "Jobs the tool skipped, and why: one row for each job, however many times its site lists it. Open a job, apply on its page, then mark it applied: the tool will never apply to it. Dry runs are not listed, since a live run applies to those jobs itself.",
+      }),
       el('div', { class: 'toolbar' }, [stateRow, el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]), summary]),
       reasonHost,
       note,

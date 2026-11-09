@@ -8,6 +8,7 @@ import type {
   QuestionAnswerer,
   SearchFilters,
 } from '../core/types';
+import type { CompanySiteResult } from '../storage/company-site-store';
 
 /** The outcome reason recorded when a dry run stops before submitting. */
 export const DRY_RUN_REASON = 'dry_run';
@@ -69,6 +70,25 @@ export interface ApplyRunContext {
   shouldStop?: () => boolean;
 }
 
+/** What came of opening a company-site job on its own site (see `Portal.openCompanySite`). */
+export interface CompanySiteOutcome {
+  result: CompanySiteResult;
+  /** One line: what went wrong, for `failed`; what the page showed, for `no_button`. */
+  detail?: string;
+  /**
+   * The address of the company's page the press opened, as its tab reported it: an https address off the job site, of at most
+   * COMPANY_URL_MAX_CHARS characters (storage/company-site-store). The runner keeps it as the open's `companyUrl`.
+   */
+  companyUrl?: string;
+  /**
+   * Set when the site showed something only the owner can deal with, or that every later open would meet too (a check or a
+   * sign-in page on Indeed or Wellfound, a Naukri session that could not be put right, Naukri's error message after the press,
+   * as once its applications for the day are used up): the runner records this open and opens no more jobs in this run. It comes
+   * with `failed`, or with `opened` when the press was made before the page showed.
+   */
+  stopOpens?: boolean;
+}
+
 /** What a status sync found, for the line its caller prints. */
 export interface SyncSummary {
   /** Applications the portal lists for the account. */
@@ -95,6 +115,14 @@ export interface Portal {
    * runner can record them for the dashboard's Skipped page. Each job is handed over once.
    */
   takeLeftOut?(): JobRef[];
+  /**
+   * Opens a job that is applied to on the company's own site the way the site offers it (spec 2026-11-08, section 2.3): goes to
+   * the job, presses only the site's own company-site control, closes the company's page as soon as it has loaded (nothing in
+   * it is read, typed, or pressed; only its tab's address is kept), and says what came of it. It never applies to anything. An
+   * ordinary failure comes back as `failed` with a one-line detail and is never thrown; a FatalPortalError (the site refusing
+   * the browser) is thrown and ends the run. `stopOpens` asks the runner to open no more jobs in this run.
+   */
+  openCompanySite?(job: JobRef, run: ApplyRunContext): Promise<CompanySiteOutcome>;
   close(): Promise<void>;
   /**
    * Counts the portal kept while it ran, by name, read when the run ends. The runner records `leftOutCompanySite` (jobs the
