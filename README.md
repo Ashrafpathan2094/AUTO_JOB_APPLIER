@@ -521,7 +521,7 @@ The table starts with the last 30 days, and the label "Applied: Last 30 days" sa
 
 The details panel opens at the right of the table. It also opens from the Pipeline and Answers pages. Its header has the site's label, a star, and a link that opens the job on its site ("Open on Naukri", "Open on Indeed", "Open on Wellfound"). Press Esc to close it. It has four tabs:
 
-- Overview: when you applied, the stage, the run, the salary, experience, and work mode, the skills the job asks for (the ones in your profile are highlighted), and the job description. A Naukri application also shows the Naukri status, the match score and Naukri's rating of it, how many people applied, and the parts of your profile that matched. A failed application also has a link to its screenshot.
+- Overview: when you applied, the stage, the run, the salary, experience, and work mode, the skills the job asks for (the ones in your profile are highlighted), and the job description. A Naukri application also shows the Naukri status, the match score and Naukri's rating of it, how many people applied, and the parts of your profile that matched. A job the run scored (`AI_MATCH_JOBS`) also shows the AI's match: the score out of 100, its one-line reason, and what the resume meets and misses. A failed application also has a link to its screenshot.
 - Questions and answers: each question, the answer given, who gave it, and a Wrong button. See Flagging a wrong answer below.
 - Timeline: what the tool did and what the site reported, newest first.
 - Notes: your own entries. See Notes, tags, and follow-ups below.
@@ -555,6 +555,8 @@ The buttons under the tabs filter by reason, each with its count. The tab counts
 | No note written | Wellfound: no AI provider could write a note that passed its checks. Nothing was sent; a later run tries again. |
 | Asks more years | Wellfound: the job's popup asks more years of experience than `WELLFOUND_MAX_YEARS_REQUIRED`, or your own years when that is empty. Nothing was sent. |
 | Needs Wellfound's AI assessment | Wellfound asks for its own AI assessment before this job's application. The tool does not take it; nothing was sent. |
+| Low AI match | The AI scored your resume against the job description below `AI_MATCH_MIN_SCORE`; the tooltip holds the score and the reason, and the detail panel the full match. |
+| Not scored by the AI | No description was read, the AI gave no usable score, or no provider could score it; nothing was sent, and a later run tries again. |
 | You skipped it, or You stopped the run | You typed `s` or `q` at the terminal prompt, which only shows with `GUESS_UNKNOWN_ANSWERS=false` and `AI_GUESS_WHEN_UNSURE=false`. |
 
 Jobs the tool applied to in an earlier run, or left with an unknown outcome, are not skipped again and are not listed here. They are under Applications.

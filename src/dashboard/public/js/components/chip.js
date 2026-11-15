@@ -81,10 +81,10 @@ export function monogram(name, { large = false } = {}) {
   return el('span', { class: ['monogram', large && 'monogram--lg'], 'aria-hidden': 'true', text: initials(name) });
 }
 
-/** Naukri's own 0 to 100 match as a short bar and the number. */
-export function matchBar(score) {
+/** A 0 to 100 match as a short bar and the number: Naukri's own, unless `title` names another scorer. */
+export function matchBar(score, title = 'Naukri match score') {
   const value = Math.max(0, Math.min(100, score));
-  return el('span', { class: 'match', title: `Naukri match score: ${Math.round(value)} of 100` }, [
+  return el('span', { class: 'match', title: `${title}: ${Math.round(value)} of 100` }, [
     el('span', { class: 'match__track' }, el('span', { class: 'match__fill', style: { width: `${value}%` } })),
     el('span', { class: 'num', text: String(Math.round(value)) }),
   ]);

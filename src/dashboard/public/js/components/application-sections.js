@@ -84,7 +84,23 @@ function skillsBlock(job, profileSkills) {
   ];
 }
 
-/** The Overview tab: what the application is, how Naukri rates it, the skills against the profile, and the description. */
+/** The AI's match of the resume against the job, for a job the run scored: the score, its reason, and what the resume meets and misses. */
+function aiMatchSection(match) {
+  if (!match) return null;
+  const items = [
+    ...match.met.map((item) => chip(item, { tone: 'ok', iconName: 'check' })),
+    ...match.gaps.map((item) => chip(item, { iconName: 'close' })),
+  ];
+  return section(
+    'AI match',
+    matchBar(match.score, 'The AI\u2019s score of your resume against this job'),
+    el('p', { class: 'hint', text: match.summary }),
+    items.length > 0 ? el('div', { class: 'chips', style: { marginTop: '8px' } }, items) : null,
+    match.provider ? el('p', { class: 'hint' }, muted(`via ${match.provider}${match.model ? ` \u00b7 ${match.model}` : ''}`)) : null,
+  );
+}
+
+/** The Overview tab: what the application is, how Naukri rates it, the AI's match, the skills against the profile, and the description. */
 export function overviewSection(detail, profileSkills) {
   const { row, naukri, job } = detail;
   const parts = MATCH_PARTS.flatMap(([key, label]) => {
@@ -99,6 +115,7 @@ export function overviewSection(detail, profileSkills) {
     kindNote(row),
     section('At a glance', factsList(detail)),
     parts.length > 0 ? section('Where the profile matches', el('div', { class: 'chips' }, parts)) : null,
+    aiMatchSection(detail.match),
     section('Skills', skillsBlock(job, profileSkills)),
     section('Description', job.descriptionExcerpt ? el('p', { class: 'excerpt', text: job.descriptionExcerpt }) : muted('No description was captured.')),
     screenshot,
