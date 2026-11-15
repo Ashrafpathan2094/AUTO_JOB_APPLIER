@@ -54,9 +54,9 @@ export interface RunDeps {
   /**
    * The stored match of a job whose score, made from this run's resume text, is below AI_MATCH_MIN_SCORE; else undefined. Such
    * a job is skipped as low_match before its page is opened, with that match on its record, as an excluded job is skipped.
-   * Left out (AI_MATCH_JOBS off), no job is skipped so.
+   * Left out (AI_MATCH_JOBS off), no job is skipped so. The title and company are for the line it logs.
    */
-  knownLowMatch?: (job: Pick<JobRef, 'portal' | 'id'>) => JobMatch | undefined;
+  knownLowMatch?: (job: Pick<JobRef, 'portal' | 'id' | 'title' | 'company'>) => JobMatch | undefined;
   /**
    * The job's stored score made from this run's resume text (in this run or an earlier one), whatever its value; else
    * undefined. Recorded on an outcome the portal built without the match, as after a lost session once the job was scored.
@@ -654,7 +654,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       } else if (!skipReason && (match !== undefined || (outcome.status === 'skipped' && reasonKey(outcome.reason) === LOW_MATCH_REASON))) {
         unscoredInARow = 0;
       }
-      if (unscoredInARow >= UNSCORED_IN_A_ROW_TO_STOP) {
+      // A Ctrl+C or the caller's stop, already pending, ends the run below with its own reason, which says more than this one.
+      if (unscoredInARow >= UNSCORED_IN_A_ROW_TO_STOP && !(deps.shouldStop?.() || deps.stopReason?.() !== undefined)) {
         // The cause after the reason's colon, cut to one clean line as the failures' stop cuts its reason.
         const reason = outcome.reason ?? '';
         const last = describeFailure(reason.slice(reason.indexOf(':') + 1)) || 'no reason given';

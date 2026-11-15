@@ -247,10 +247,13 @@ export class JobMatcher {
       if (!(err instanceof AllProvidersExhausted)) throw err;
       const left = soonestCooldownMs(this.chain.snapshot(), this.now());
       if (left === undefined || left > MAX_COOLDOWN_WAIT_MS) throw err;
-      // Whole seconds, the figure the log gives, which also leaves a little room past the cooldown's end.
-      const seconds = Math.ceil(left / 1000);
-      this.log?.info(`match: every AI provider is cooling down, so the matcher waits ${seconds} seconds for the first to be back`);
-      if (!(await this.waitOut(seconds * 1000))) throw err;
+      // One slice past the cooldown's end: a timer can fire a millisecond early, and a retry made before a provider's
+      // cooldownUntil finds it still cooling down.
+      const waitMs = left + WAIT_SLICE_MS;
+      this.log?.info(
+        `match: the AI providers are cooling down or disabled, so the matcher waits ${Math.ceil(waitMs / 1000)} s for the first to be back`,
+      );
+      if (!(await this.waitOut(waitMs))) throw err;
       return await this.chain.complete(messages);
     }
   }

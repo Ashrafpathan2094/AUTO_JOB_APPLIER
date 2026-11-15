@@ -132,8 +132,10 @@ export async function run(context: CommandContext): Promise<number | void> {
     const store = new JobMatchStore(join(dataDir, JOB_MATCH_FILE), log);
     const known = await store.latestById();
     matching = runMatching({ matcher: () => matcher, store, known, minScore: config.ai.matchMinScore, resumeHash, log });
+    // Only this site's scores made from this resume text can be reused; the store keeps every site's, and the older texts'.
+    const reusable = [...known.values()].filter((line) => line.portal === context.portal && line.resumeHash === resumeHash).length;
     log.info(
-      `AI match is on: a job scoring below ${config.ai.matchMinScore} of 100 is skipped as low_match (AI_MATCH_MIN_SCORE); ${known.size} score(s) from earlier runs are reused`,
+      `AI match is on: a job scoring below ${config.ai.matchMinScore} of 100 is skipped as low_match (AI_MATCH_MIN_SCORE); ${reusable} score(s) from earlier runs are reused`,
     );
   }
   // Built before the other stores and the AI are set up, so a site that is not built yet is refused here. runApply closes the
