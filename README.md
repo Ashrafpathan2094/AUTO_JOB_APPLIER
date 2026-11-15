@@ -335,6 +335,34 @@ AI is optional. The tool tries your profile and your saved answers first, and as
 
 Keep your keys private. Never paste a key into a chat, an issue, or a screenshot. If a key ends up in one of those places, regenerate it at the provider and put the new one in `.env`.
 
+## AI match
+
+With `AI_MATCH_JOBS=true`, the AI reads each job's description against your resume text before the tool applies, and the tool applies only to a job that scores at or above `AI_MATCH_MIN_SCORE`. The check comes after the site's own checks (exclusions, the company limit, jobs already applied to), so a job that was going to be skipped anyway costs nothing:
+
+- Naukri: before the Apply click.
+- Indeed: before Apply now, so a skipped job opens no form.
+- Wellfound: in the job's popup, before any field is filled, so a skipped job costs no note and no answer.
+
+A job that sends you to the company's own site is skipped as `external_apply` before this check and is never scored. On Indeed, a job whose form sends you to the company's site only after Apply now is scored first, because the page did not say so.
+
+The AI scores from 0 to 100 on this scale:
+
+- 85 to 100: the resume meets every must-have (role, core skills, years) and most of the nice-to-haves.
+- 70 to 84: the must-haves are met, with small gaps.
+- 50 to 69: the right role and several core skills, but one must-have is missing: the years asked, a core skill, or a required qualification.
+- 30 to 49: the same field, but a different role or stack.
+- 0 to 29: a different field.
+
+The default of 60 keeps every job where your resume fits the role and most of its must-haves, and drops jobs in another field, another role, or missing a hard requirement. Choose 70 if you want only jobs whose must-haves are all met.
+
+To pick a threshold, do a dry run with the flag on (`DRY_RUN=true AI_MATCH_JOBS=true`, and a small cap such as `MAX_APPLICATIONS_PER_RUN=3`). A dry run scores and records exactly as a live run does: the log has one line per job, such as `match 72 of 100 for <title> at <company> (groq): <one sentence>`, and the Skipped page shows the score and the AI's reason for each job below the threshold. Raise or lower `AI_MATCH_MIN_SCORE` until it keeps the jobs you would have wanted.
+
+- What goes to the AI is the resume text it always reads, plus the job's title, company, and description. The description has its email addresses, phone numbers, and other contact details replaced first.
+- The cost is one request to your AI providers for each job that reaches the apply step. Jobs your exclusions, the company limit, or the applied list leave out, and company-site jobs, cost none. The requests share each provider's free quota with the answers, and a job skipped as `low_match` does not count toward `MAX_APPLICATIONS_PER_RUN`, so a run can score every job its search reaches. Keep `NAUKRI_MAX_PAGES=1` (or the other sites' page limit) on a first run so the requests stay few.
+- Each score is kept in `data/job-matches.jsonl` and reused on later runs, so a job is not scored twice. A score is reused until your resume text changes (a short hash of the text is stored with each score), and it is compared with `AI_MATCH_MIN_SCORE` each time it is read, so you can change the threshold without scoring again. A job whose stored score is below the threshold is skipped before its page is opened.
+- The links and email addresses in a low-match job's description still reach the Links and Emails pages.
+- `npm run test-match -- path/to/job.txt` scores your resume against a description you saved in a text file, without opening a browser, and prints the score for the current threshold. Use it to try a threshold on one description.
+
 ## All settings
 
 Every line of `.env`. A line that is left out, or left empty, takes its default.
@@ -460,6 +488,7 @@ Some signs remain. The tool reads some pages by running its own code in them, wh
   - Each press waits the site's pause first, as between applications. Three failed presses in a row stop them for the run. A run stopped by Ctrl+C, a stop, or an error presses none, and a dry run presses nothing and says how many it would have pressed. A job not pressed is left for a later run whose search meets it again.
   - Every press is kept in `data/company-site-opens.jsonl`.
 - A job you marked as applied on the Skipped page is never applied to by the tool.
+ With `AI_MATCH_JOBS=true`, a job scoring below `AI_MATCH_MIN_SCORE` is skipped as `low_match` with its score. A job that cannot be scored is skipped as `match_unscored` and left for a later run: the site gave no description, the AI gave no usable reply, or no AI provider could score it. Three unscored jobs in a row stop the run, because the site's description may have moved or the model gives no usable reply. When no AI provider can score at all, the run waits out a cooldown of up to 90 seconds if one ends in that time and otherwise stops, as it does when no provider can write Wellfound's notes. A low-match job's description still feeds the Links and Emails pages, as every job's does.
 - At most `MAX_APPLICATIONS_PER_COMPANY` applications (default 2) go to one company across all your runs (the record file is counted at start-up); that company's other postings are skipped as `company_cap`.
 - Naukri takes at most 50 applications a day from one account, and the ones you make by hand count too. After the 50th, every Apply, in the tool or in your own browser, gets "There was an error while processing your request, please try again later" until midnight, India time. So a run stops with `daily limit of 50 reached` once the record file shows `NAUKRI_MAX_APPLICATIONS_PER_DAY` applications (default 50) for the day, counting the company-site jobs the tool opened on Naukri that day (see `OPEN_COMPANY_SITE_JOBS`), since Naukri counts those too. If Naukri refuses two applications in a row anyway, for example because you applied to some jobs by hand that day, the run stops and says so. One refusal alone can be that job's own trouble, so the run goes on after it. A refused job is marked failed as `apply_refused`. Nothing was sent, so a later run tries it again.
 - `NAUKRI_REQUIRE_TITLE_KEYWORDS` (optional) keeps a broad search on your stack: a job whose title contains none of those words is skipped as `excluded_title_missing`.

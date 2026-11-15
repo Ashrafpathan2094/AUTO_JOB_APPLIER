@@ -116,6 +116,8 @@ anything is clicked or filled:
   one (`detailed`).
 - **Indeed** (`src/portals/indeed/apply.ts`, `applyOnPage`): after `readDescriptionHtml` and `detectJobPageState` says
   `can_apply`, before the pace and the Apply now click, so a skipped job opens no form.
+  On Indeed a job whose form sends the applicant to the company's site only after Apply now is scored first, since the
+  page did not say so, and ends as `external_apply` with its score on the record.
 - **Wellfound** (`src/portals/wellfound/apply.ts`, `applyInPopup`): after the record is read and the checks for applied,
   closed, company-site, too senior, AI assessment, the check's box, and the missing form, before any field is filled, so
   a skipped job costs no note and no answer. The description is the record's text (or its markup as plain text), as the
@@ -163,9 +165,9 @@ Records and counting:
   summary: "The AI scored your resume against the job description at 42 of 100, below AI_MATCH_MIN_SCORE. <summary>") and
   "Not scored by the AI" (`match_unscored`; its detail says why). The chips take their place in the reason filter as every
   reason does.
-- **Application details, Overview tab:** an "AI match" fact under At a glance when the record has one: the score as the
-  bar the Naukri match uses (`matchBar`, given a title that names the AI), the summary, and the gaps and the met
-  requirements as chips. Rows with no match show nothing new.
+- **Application details, Overview tab:** an "AI match" section after "Where the profile matches" when the record has
+  one: the score as the bar the Naukri match uses (`matchBar`, given a title that names the AI), the summary, and the
+  gaps and the met requirements as chips. Rows with no match show nothing new.
 - The Health page's data files list gets `job-matches.jsonl`.
 - Not changed: the Applications table's Match column stays Naukri's own score (section 10).
 
