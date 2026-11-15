@@ -41,7 +41,7 @@ One request to the AI provider chain the runs already use (free tiers, in order,
 the note and email requests (`src/answering/note-writer.ts`, `src/email/email-writer.ts`):
 
 - **What the AI reads:** the owner's candidate text as the AI always reads it (the filled resume text with contact details
-  removed, or the profile YAML without email and phone, `candidateFor` in `src/commands/apply.ts`); the job's title and
+  removed, or the profile YAML without email and phone, `candidateFor` in `src/ai/prompt.ts`); the job's title and
   company; what the site gave about the job that bears on fit: the experience asked (`experienceText` or `experience`),
   the key skills (Naukri's `skills`), the role, industry, and functional area (Naukri), the minimum years (Wellfound's
   `yearsExperienceMin`); and the description as plain text (`descriptionText` in `src/core/jd-contacts.ts`), contact
