@@ -59,6 +59,8 @@ export class WellfoundPortal implements Portal {
   private page?: Page;
   /** How many checks Wellfound has shown in this run: a second one ends the run. */
   private readonly checks: CheckCounter = { seen: 0 };
+  /** Jobs in a row whose form Wellfound had disabled: a second one in a row ends the run (apply.ts FORM_DISABLED_STOP). */
+  private readonly formDisabled = { inARow: 0 };
   /** The jobs Wellfound's applications page lists, read once per run. */
   private applied: ReadonlySet<string> = new Set();
 
@@ -96,6 +98,7 @@ export class WellfoundPortal implements Portal {
         maxYearsRequired: this.deps.config.wellfound.maxYearsRequired ?? this.deps.resume?.totalYears ?? this.deps.profile.experience.totalYears,
         dryRun: siteRunSettings(this.deps.config, 'wellfound').dryRun,
         checks: this.checks,
+        formDisabled: this.formDisabled,
         waitForEnter: this.deps.waitForEnter,
         captureDir: this.paths.captureDir,
         screenshotDir: this.paths.screenshotDir,

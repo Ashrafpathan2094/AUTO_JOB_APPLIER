@@ -85,8 +85,12 @@ Create a key with one or more of these services, and paste it into `.env` on its
 | Groq | Sign in at console.groq.com and create an API key. | `AI_GROQ_API_KEY` and `AI_GROQ_MODEL` |
 | Gemini | Sign in at aistudio.google.com and create an API key. | `AI_GEMINI_API_KEY` and `AI_GEMINI_MODEL` |
 | OpenRouter | Sign in at openrouter.ai and create a key. | `AI_OPENROUTER_API_KEY` and `AI_OPENROUTER_MODEL` |
+| Cloudflare Workers AI | Sign up at dash.cloudflare.com, open Workers AI, and choose Use REST API. Create a Workers AI API token there, and copy the Account ID shown on the same page. | `AI_CLOUDFLARE_API_KEY` (the token), `AI_CLOUDFLARE_ACCOUNT_ID`, and `AI_CLOUDFLARE_MODEL` |
+| NVIDIA NIM | Sign in at build.nvidia.com, verify your phone number when it asks, and generate an API key. | `AI_NVIDIA_API_KEY` and `AI_NVIDIA_MODEL` |
 
-Then list the services you have keys for in `AI_PROVIDERS`, in the order to try them, for example `AI_PROVIDERS=groq,gemini`. When one reaches its free limit, the next one answers. Every service you list needs its key and model, or the tool stops with a configuration error. With no key at all, set `AI_PROVIDERS=none`. AI answers, further down, has more detail.
+None of these five asks for a card. As of November 2026, Cerebras, Mistral, and Hugging Face need a card or bought credits before their keys answer, and GitHub Models was retired on 2026-07-30.
+
+Then list the services you have keys for in `AI_PROVIDERS`, in the order to try them, for example `AI_PROVIDERS=groq,gemini`. When one reaches its free limit, the next one answers. Every service you list needs its key and model (Cloudflare also its account ID), or the tool stops with a configuration error. With no key at all, set `AI_PROVIDERS=none`. AI answers, further down, has more detail.
 
 Never paste a key anywhere but `.env`: not into a chat, an issue, or a screenshot. `.env` is never committed.
 
@@ -201,6 +205,7 @@ What the tool does in the popup:
 | A name, email, or phone box | Filled from `profile/profile.yaml`, never by the AI or a guess, and not kept with the answers. With nothing there for a required one, the job fails as an unanswered question. |
 | A required file | The job is skipped as "Needs a document". The tool uploads nothing. |
 | An "I'm not a robot" box or another check | The job is left unsent and a later run tries it again; a second check in the same run stops the run. The tool never ticks or solves a check. |
+| A form Wellfound has turned off: its boxes disabled, often beside a notice that links to "update your profile" | Looked for before any box is filled and before the AI is asked anything. Nothing is sent, and the job is skipped as `form_disabled`, for a later run. The log says so in one line, and, when the notice shows, that Wellfound asks you to complete your Wellfound profile. A second such job in a row stops the run, since the rest would very likely be turned off too. Complete your profile at wellfound.com/profile/edit, then run again. |
 | Every box it typed in | Read back before anything is sent. A box that cut an answer short (its length limit) or holds something else fails the job as `unknown_step`, and nothing is sent. |
 | Apply, at the foot of the form | A dry run closes the popup instead. A live run presses the form's own Apply, never the popup's other Apply buttons, and then only watches. Wellfound holds the application for five minutes, with an Undo button, before it sends it, and only then lists it on its applications page. The tool takes that hold as the sign the application is in, and never presses Undo (press it yourself within the five minutes to take an application back). Anything else in 30 seconds is an unknown outcome, counted toward the limits and never tried again. The popup is then closed and the run goes on down the list. |
 
@@ -319,8 +324,9 @@ AI is optional. The tool tries your profile and your saved answers first, and as
 
   Groq's limits page, console.groq.com/settings/limits, lists the models your account can use. Set `AI_GROQ_MODEL` to one of them.
 - To run without AI, set `AI_PROVIDERS=none`. Each question that your profile and saved answers cannot settle then gets a guess, as described under During a run, or goes to the terminal prompt when `GUESS_UNKNOWN_ANSWERS=false`. Only the AI writes Wellfound's texts, so a Wellfound run then stops at the first job that asks for one.
-- A provider name the tool does not know also needs `AI_<NAME>_BASE_URL`, the provider's API address.
+- The tool knows the address of groq, gemini, openrouter, nvidia, cerebras, mistral, and huggingface, and builds cloudflare's from `AI_CLOUDFLARE_ACCOUNT_ID`. Any other provider name also needs `AI_<NAME>_BASE_URL`, the provider's API address.
 - `AI_MAX_TOKENS` (default 1024) limits how long one AI reply can be, counted in tokens, which are small pieces of text. Some models think before they answer, and the thinking counts toward the limit. If `npm run test-ai` reports that a reply was cut off before any answer, raise it.
+- `npm run test-ai` also prints how many tokens the prompt had and how many of them the provider took from its cache, for example `Prompt tokens: 412, cached: 384`. Groq caches the start of the prompts to its gpt-oss models by itself, and cached tokens do not count toward its rate limits, so run test-ai twice: cached tokens on the second run show the cache at work. The first run usually prints `cached: not reported`, because Groq leaves the count out when nothing came from its cache. Groq caches nothing shorter than a minimum of 128 to 1024 tokens, depending on the model, so test-ai's short prompt can show no cached tokens even when a run's longer prompts are cached; with `LOG_LEVEL=debug`, the log shows the same two counts for every AI reply.
 - Model names change, and a provider may offer your account only some of its models. The names below are the ones in `.env.example`. Confirm a name on the provider's own page before you use it.
 
 | Provider | Key setting | Model setting |
@@ -328,10 +334,15 @@ AI is optional. The tool tries your profile and your saved answers first, and as
 | groq | `AI_GROQ_API_KEY` | `AI_GROQ_MODEL=openai/gpt-oss-120b` |
 | gemini | `AI_GEMINI_API_KEY` | `AI_GEMINI_MODEL=gemini-3.5-flash-lite` |
 | openrouter | `AI_OPENROUTER_API_KEY` | `AI_OPENROUTER_MODEL=openrouter/free` |
+| cloudflare | `AI_CLOUDFLARE_API_KEY`, with `AI_CLOUDFLARE_ACCOUNT_ID` | `AI_CLOUDFLARE_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast` |
+| nvidia | `AI_NVIDIA_API_KEY` | `AI_NVIDIA_MODEL=meta/llama-3.3-70b-instruct` |
 | cerebras | `AI_CEREBRAS_API_KEY` | `AI_CEREBRAS_MODEL=qwen-3.8-27b` |
 
 - Gemini: a new key from Google AI Studio starts with `AQ.`, not `AIza`.
-- Cerebras: its key works only after you add a payment method to your Cerebras account. Until then, leave `cerebras` out of `AI_PROVIDERS`.
+- Cloudflare: its address names your account, so set `AI_CLOUDFLARE_ACCOUNT_ID` to the Account ID on Workers AI's Use REST API page, and the key to a Workers AI API token made on that page. The free plan gives 10,000 "neurons" a day, Cloudflare's own measure of use, counted again from midnight UTC; a bigger model uses more of them for each answer. Its models are listed at developers.cloudflare.com/workers-ai/models.
+- NVIDIA: build.nvidia.com asks for no card, but asks you to verify your phone number before it makes a key. Its models are listed at build.nvidia.com/models.
+- Cerebras, Mistral, and Hugging Face: as of November 2026, each needs a card or bought credits before its key answers (Cerebras: a payment method on your account). Until you add one, leave `cerebras`, `mistral`, and `huggingface` out of `AI_PROVIDERS`.
+- GitHub Models was retired on 2026-07-30. If `AI_PROVIDERS` still lists `github`, the tool stops with a configuration error that says so: remove it.
 
 Keep your keys private. Never paste a key into a chat, an issue, or a screenshot. If a key ends up in one of those places, regenerate it at the provider and put the new one in `.env`.
 
@@ -419,7 +430,8 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `LOG_LEVEL` | info | `debug` adds detail, such as the question part of each AI prompt. `warn` and `error` show less. |
 | `AI_PROVIDERS` | groq | The AI services to try, in order, or `none`. |
 | `AI_<NAME>_API_KEY`, `AI_<NAME>_MODEL` | none | The key and model of each listed service, for example `AI_GROQ_API_KEY` and `AI_GROQ_MODEL`. |
-| `AI_<NAME>_BASE_URL` | known for groq, gemini, openrouter, and cerebras | The web address of a service the tool does not know. |
+| `AI_<NAME>_BASE_URL` | known for groq, gemini, openrouter, nvidia, cerebras, mistral, and huggingface; built from `AI_CLOUDFLARE_ACCOUNT_ID` for cloudflare | The web address of a service the tool does not know. |
+| `AI_CLOUDFLARE_ACCOUNT_ID` | none | Your Cloudflare account ID, needed when `AI_PROVIDERS` lists `cloudflare`: Cloudflare's address names your account. `AI_CLOUDFLARE_BASE_URL`, a full address, takes its place when set. |
 | `AI_MIN_CONFIDENCE` | 0.6 | An AI answer less sure than this is not trusted: it is used as a guess (with `AI_GUESS_WHEN_UNSURE=true`) or not at all. |
 | `AI_GUESS_WHEN_UNSURE` | true | `true` uses the AI's best guess when it is not sure of an answer or cannot give a valid one, and applies anyway, so no job is dropped for a question; with no AI provider answering, the plain guess answers, whatever `GUESS_UNKNOWN_ANSWERS` says. `false` drops an unsure AI answer, as before. |
 | `AI_MATCH_JOBS` | false | `true` scores each job's description against your resume, 0 to 100, before applying, and skips a job scoring below `AI_MATCH_MIN_SCORE` as `low_match`. Needs an AI provider in `AI_PROVIDERS`. A dry run scores too, so run one first. |
@@ -442,14 +454,14 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | --- | --- |
 | `npm run check-login` | Opens the browser so you can log in to Naukri once. The login is saved for later runs. No AI keys are needed. |
 | `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which can refuse the tool's own windows. It offers sites Indian English, as the runs do. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser:indeed` and `npm run browser:wellfound` open Indeed's and Wellfound's own saved profiles the same way. No AI keys are needed. |
-| `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
+| `npm run test-ai` | Sends one sample question to your AI providers and shows the reply, and the prompt's tokens and how many of them came from the provider's cache (see AI answers). |
 | `npm run test-match -- path/to/job.txt` | Scores your resume text against a job description in a text file, without a browser, and says whether a run would apply at the current `AI_MATCH_MIN_SCORE`. The first line of the file is the title, with ` at <company>` after it when you have one; the rest is the description. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. The same as `npm run apply:naukri`. |
 | `npm run apply:naukri`, `npm run apply:indeed`, `npm run apply:wellfound` | One run for one site. A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. See Applying on Indeed and Applying on Wellfound. |
 | `npm run apply:all` | Starts every site's run at once, each in a window of its own. See Running every site at once. |
 | `npm run check-login:indeed`, `npm run check-login:wellfound` | Opens the site's own saved profile and checks its login, asking you to log in in the window when there is none. |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
-| `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |
+| `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Employer reached out, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |
 | `npm run sync:wellfound` | Pulls Wellfound's status for every application from its applications page: Pending (the company has not decided; Wellfound lets an application expire after two weeks without one), Accepted (the company wants to go on with screening), or Rejected (what Wellfound's help calls Not Accepted: the company decided not to include you). Wellfound gives the time each application went out, so an application counts on that day; a later status is dated by the sync that first saw it. Nothing on the page is clicked, and applications you archived on Wellfound (its Archived tab) are not read. Runs by itself at the end of each live `apply:wellfound` unless `SYNC_AFTER_RUN=false`. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
@@ -584,6 +596,7 @@ The buttons under the tabs filter by reason, each with its count. The tab counts
 | No note written | Wellfound: no AI provider could write a note that passed its checks. Nothing was sent; a later run tries again. |
 | Asks more years | Wellfound: the job's popup asks more years of experience than `WELLFOUND_MAX_YEARS_REQUIRED`, or your own years when that is empty. Nothing was sent. |
 | Needs Wellfound's AI assessment | Wellfound asks for its own AI assessment before this job's application. The tool does not take it; nothing was sent. |
+| Wellfound disabled the form | Wellfound turned the job's form off, its boxes disabled, often until your Wellfound profile is complete (the popup then links to "update your profile"). Nothing was sent; a later run tries again. |
 | Low AI match | The AI scored your resume against the job description below `AI_MATCH_MIN_SCORE`; the tooltip holds the score and the reason, and the detail panel the full match. |
 | Not scored by the AI | No description was read, the AI gave no usable score, or no provider could score it; nothing was sent, and a later run tries again. |
 | You skipped it, or You stopped the run | You typed `s` or `q` at the terminal prompt, which only shows with `GUESS_UNKNOWN_ANSWERS=false` and `AI_GUESS_WHEN_UNSURE=false`. |
@@ -633,7 +646,7 @@ A stage says where an application stands.
 | --- | --- |
 | Applied | The application went in. The site has reported nothing more yet. |
 | Viewed | Naukri says a recruiter viewed your application or resume, or Indeed says "Application viewed". |
-| Shortlisted | Naukri says you were shortlisted or contacted. |
+| Shortlisted | Naukri says you were shortlisted or contacted, or Indeed says "Employer reached out". |
 | Interview | Indeed says "Interviewing", or you set this stage yourself. |
 | Offer | Indeed says "Offer received" or "Hired", or you set this stage yourself. |
 | Rejected | Naukri says you were rejected or not shortlisted, or Indeed says "Not selected by employer". You can also set it yourself. |

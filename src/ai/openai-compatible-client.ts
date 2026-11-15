@@ -1,5 +1,5 @@
 import type { AiProviderConfig } from '../config/env';
-import { ProviderError, type ChatClient, type ChatMessage, type ChatOptions, type ProviderErrorKind } from './types';
+import { ProviderError, type ChatClient, type ChatMessage, type ChatOptions, type ChatReply, type PromptUsage, type ProviderErrorKind } from './types';
 
 export function classifyHttpError(status: number, body: string): ProviderErrorKind {
   if (status === 429) return 'rate_limited';
@@ -41,7 +41,12 @@ const DEFAULT_MAX_TOKENS = 1024;
 
 interface ChatCompletionResponse {
   choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }>;
-  usage?: { completion_tokens?: unknown; completion_tokens_details?: { reasoning_tokens?: unknown } };
+  usage?: {
+    prompt_tokens?: unknown;
+    prompt_tokens_details?: { cached_tokens?: unknown };
+    completion_tokens?: unknown;
+    completion_tokens_details?: { reasoning_tokens?: unknown };
+  };
 }
 
 /**
@@ -59,7 +64,16 @@ function replyText(content: unknown): string | undefined {
     .join('');
 }
 
-const tokenCount = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+/** A count of tokens from a reply: a finite number of zero or more, else undefined, since any provider may send it or not. */
+const tokenCount = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
+
+/** The prompt's token counts a reply carries (see PromptUsage), or undefined when it carries neither. Never throws. */
+function promptUsage(usage: ChatCompletionResponse['usage']): PromptUsage | undefined {
+  const promptTokens = tokenCount(usage?.prompt_tokens);
+  const cachedTokens = tokenCount(usage?.prompt_tokens_details?.cached_tokens);
+  if (promptTokens === undefined && cachedTokens === undefined) return undefined;
+  return { ...(promptTokens === undefined ? {} : { promptTokens }), ...(cachedTokens === undefined ? {} : { cachedTokens }) };
+}
 
 /** Why a reply that stopped at its token limit has no answer in it, with the counts the provider reported. */
 function cutOffMessage(usage: ChatCompletionResponse['usage']): string {
@@ -74,7 +88,7 @@ function cutOffMessage(usage: ChatCompletionResponse['usage']): string {
 export class OpenAiCompatibleClient implements ChatClient {
   constructor(private readonly fetchFn: typeof fetch = fetch) {}
 
-  async complete(provider: AiProviderConfig, messages: ChatMessage[], options: ChatOptions): Promise<string> {
+  async complete(provider: AiProviderConfig, messages: ChatMessage[], options: ChatOptions): Promise<ChatReply> {
     const url = `${provider.baseUrl.replace(/\/+$/, '')}/chat/completions`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.timeoutMs);
@@ -128,7 +142,8 @@ export class OpenAiCompatibleClient implements ChatClient {
         const message = choice?.finish_reason === 'length' ? cutOffMessage(json?.usage) : 'reply had no content';
         throw new ProviderError(provider.name, 'empty', message, response.status);
       }
-      return text;
+      const usage = promptUsage(json?.usage);
+      return usage === undefined ? { text } : { text, usage };
     } finally {
       clearTimeout(timer);
     }

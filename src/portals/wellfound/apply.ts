@@ -15,7 +15,20 @@ import { captureScreenshot } from '../naukri/apply';
 import { excerptOf } from '../naukri/job-details';
 import { skipForMatch } from '../match-gate';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, type ApplyOutcome, type QaPair } from '../portal';
-import { awaitSubmitOutcome, capturePopup, closePopup, openJobPopup, outcomeBefore, popupJobId, pressSubmit, readJobRecord, readPopup, type JobRecord } from './popup';
+import {
+  awaitSubmitOutcome,
+  capturePopup,
+  closePopup,
+  disabledFields,
+  openJobPopup,
+  outcomeBefore,
+  popupJobId,
+  pressSubmit,
+  readJobRecord,
+  readPopup,
+  showsProfileNotice,
+  type JobRecord,
+} from './popup';
 import { BEHAVIOUR, TEXT, WELLFOUND_HOST } from './selectors';
 import { isCheckPage, passCheck } from './session';
 
@@ -27,6 +40,21 @@ export const NO_NOTE_REASON = 'no_note';
 export const TOO_SENIOR_REASON = 'too_senior';
 /** The reason recorded for a job that asks for Wellfound's own AI assessment before applying: nothing was sent. */
 export const AI_ASSESSMENT_REASON = 'ai_assessment';
+/**
+ * The reason recorded for a job whose form Wellfound has turned off, its boxes disabled (often until the owner's Wellfound
+ * profile is complete): nothing was filled or sent, and a later run tries the job again.
+ */
+export const FORM_DISABLED_REASON = 'form_disabled';
+/**
+ * Why a run stops when Wellfound has disabled the forms of two jobs in a row: the rest would very likely be disabled too. The
+ * first wording is used when the popup showed its "update your profile" notice; the second when it showed none.
+ */
+export const FORM_DISABLED_STOP =
+  'Wellfound disabled the application form of two jobs in a row and asks you to complete your Wellfound profile. Complete it at wellfound.com/profile/edit, then run again.';
+export const FORM_DISABLED_STOP_NO_NOTICE =
+  'Wellfound disabled the application form of two jobs in a row. Open one of them on Wellfound to see why, then run again.';
+/** The pause before the boxes are looked at a second time, so a form still loading is not taken for one Wellfound turned off. */
+const DISABLED_RECHECK_MS = 1500;
 
 export interface WellfoundApplyOptions {
   answer: QuestionAnswerer;
@@ -39,6 +67,11 @@ export interface WellfoundApplyOptions {
   maxYearsRequired?: number;
   dryRun: boolean;
   checks: CheckCounter;
+  /**
+   * Jobs in a row whose form Wellfound had disabled, kept by the portal for the whole run: a second one in a row stops the run,
+   * and a job whose form is not disabled sets it back to 0.
+   */
+  formDisabled?: { inARow: number };
   waitForEnter: (message: string) => Promise<void>;
   captureDir: string;
   screenshotDir: string;
@@ -88,6 +121,13 @@ const NAME_LABEL = /^((full|first|last|your) )?name$|^surname$/i;
 const bareLabel = (label: string): string => label.replace(/[\s*:?]+$/, '').replace(/\s+/g, ' ').trim();
 const isContactField = (field: FormField): boolean =>
   field.kind === 'email' || field.kind === 'tel' || CONTACT_LABEL.test(bareLabel(field.label)) || NAME_LABEL.test(bareLabel(field.label));
+
+/**
+ * Whether applyInPopup's loop may type in or choose on a box: never a file box (nothing is uploaded), nor a name, email, or
+ * phone box the profile has nothing for (that one is left as it is, or fails the job as an unanswered question).
+ */
+const mayFill = (field: FormField, options: Pick<WellfoundApplyOptions, 'profile' | 'resume'>): boolean =>
+  field.kind !== 'file' && (!isContactField(field) || (profileValueFor(field, options.profile, options.resume) ?? '').trim() !== '');
 
 /** The boxes whose text is read back after filling; a choice, a date, or a number is the filler's to check. */
 const READ_BACK_KINDS: ReadonlySet<FormField['kind']> = new Set(['text', 'textarea', 'email', 'tel']);
@@ -218,6 +258,37 @@ async function applyInPopup(
     return { status: 'skipped', reason: CAPTCHA_BOX_REASON, qa, job, ...(repeated ? { stopRequested: true, stopReason: WELLFOUND_BOX_STOP } : {}) };
   }
   if (!popup.hasSubmit && popup.fields.length === 0) return leave(await failed('unknown_step: the popup has no application form', 'no-form'));
+
+  // Wellfound can turn a job's form off, every box in it disabled, beside a notice linking to "update your profile" (seen
+  // 2026-11-07 on five jobs, each of which failed as unknown_step on a box that could not be filled). Before anything is
+  // filled, scored, or written, such a form skips the job instead: nothing is sent, and a later run tries it again. The form
+  // counts as turned off only when every box the loop below would fill is disabled, or some are and the notice shows, and still
+  // so a moment later: a form with one box that opens after an earlier answer, or one still loading, goes through the loop.
+  const fillable = popup.fields.filter((field) => mayFill(field, options));
+  const turnedOff = async (): Promise<{ disabled: number; notice: boolean } | undefined> => {
+    const disabled = (await disabledFields(page, fillable)).length;
+    if (disabled === 0) return undefined;
+    const notice = await showsProfileNotice(page);
+    return disabled === fillable.length || notice ? { disabled, notice } : undefined;
+  };
+  let off = await turnedOff();
+  if (off) {
+    await page.waitForTimeout(DISABLED_RECHECK_MS);
+    off = await turnedOff();
+  }
+  if (off) {
+    options.log?.warn(
+      `wellfound: Wellfound has disabled the form of job ${job.id} (${off.disabled} of ${fillable.length} boxes), so nothing was filled or sent; a later run tries it again` +
+        (off.notice ? '. Wellfound asks you to complete your Wellfound profile: its notice in the popup links to "update your profile"' : ''),
+    );
+    // A copy of the popup, so the first real case shows what the notice says and where it links (its selector is a guess).
+    await capturePopup(page, options.captureDir, job.id, 'form-disabled', options.log);
+    // A second disabled form in a row means very likely every job's is: the run stops, saying what to do.
+    const inARow = options.formDisabled ? (options.formDisabled.inARow += 1) : 1;
+    const stop = inARow >= 2 ? { stopRequested: true, stopReason: off.notice ? FORM_DISABLED_STOP : FORM_DISABLED_STOP_NO_NOTICE } : {};
+    return leave({ status: 'skipped', reason: FORM_DISABLED_REASON, qa, job, ...stop });
+  }
+  if (options.formDisabled) options.formDisabled.inARow = 0;
 
   const description = read.text ?? (read.html === undefined ? '' : plainText(read.html));
 

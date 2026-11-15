@@ -178,6 +178,36 @@ export async function readPopup(page: Page): Promise<PopupRead> {
 }
 
 /**
+ * Whether the page has turned a box off. A group of choices is disabled when every one of its options is: the group is found
+ * by its fieldset (or first input), and Playwright reads a fieldset as disabled only through aria-disabled, so its inputs are
+ * asked instead. A box that is gone counts as not disabled, and filling it then fails as it always did.
+ */
+async function isFieldDisabled(page: Page, field: FormField): Promise<boolean> {
+  const disabled = (selector: string) => page.locator(selector).first().isDisabled({ timeout: 2000 }).catch(() => false);
+  if ((field.kind === 'radio' || field.kind === 'checkbox') && field.options !== undefined && field.options.length > 0) {
+    for (const option of field.options) if (!(await disabled(option.selector))) return false;
+    return true;
+  }
+  return disabled(field.selector);
+}
+
+/**
+ * The boxes among `fields` that the page has disabled, as Wellfound does to every box of a form it turns off (TEXT.updateProfile).
+ * Only each box's state is read, never its value.
+ */
+export async function disabledFields(page: Page, fields: readonly FormField[]): Promise<FormField[]> {
+  const found: FormField[] = [];
+  for (const field of fields) if (await isFieldDisabled(page, field)) found.push(field);
+  return found;
+}
+
+/** Whether the popup shows a link reading "update your profile" (TEXT.updateProfile), the notice beside a form Wellfound turned off. */
+export async function showsProfileNotice(page: Page): Promise<boolean> {
+  const links = page.locator(`${SELECTORS.popup} a, ${SELECTORS.popup} [role="link"]`).filter({ hasText: TEXT.updateProfile, visible: true });
+  return (await links.count().catch(() => 0)) > 0;
+}
+
+/**
  * Closes the popup: the focus taken out of its form first (a key pressed in a box can stay in the box), then Escape, then its
  * close button (seen 2026-11-07: either closes it and leaves the list as it was), and as a last resort the jobs list loaded
  * again, which the search then scrolls back through. True when it closed without that reload.

@@ -1,7 +1,7 @@
 import type { AiProviderConfig, Config } from '../config/env';
 import type { Logger } from '../core/logger';
 import { emptyProviderState, type ProviderStateEntry, type ProviderStateFile, type ProviderStatePersistence } from './provider-state';
-import { AllProvidersExhausted, ProviderError, type ChatClient, type ChatMessage, type ChatResult, type ProviderErrorKind } from './types';
+import { AllProvidersExhausted, ProviderError, type ChatClient, type ChatMessage, type ChatReply, type ChatResult, type ProviderErrorKind } from './types';
 
 export interface ProviderChainOptions {
   baseCooldownSeconds: number;
@@ -140,10 +140,10 @@ export class ProviderChain {
   private async attempt(provider: AiProviderConfig, messages: ChatMessage[], options: CompleteOptions): Promise<ChatResult> {
     const entry = this.entry(provider.name);
     entry.totals.calls += 1;
-    let text = '';
+    let reply: ChatReply = { text: '' };
     let failure: ProviderError | undefined;
     try {
-      text = await this.client.complete(provider, messages, {
+      reply = await this.client.complete(provider, messages, {
         timeoutMs: this.opts.timeoutMs,
         temperature: options.temperature,
         maxTokens: options.maxTokens ?? this.opts.maxTokens,
@@ -166,8 +166,12 @@ export class ProviderChain {
     entry.cooldownUntil = null;
     entry.lastSuccessAt = settledAt.toISOString();
     await this.persist();
-    this.opts.log?.debug(`ai: ${provider.name} answered`);
-    return { text, provider: provider.name, model: provider.model };
+    const { text, usage } = reply;
+    // The prompt's tokens, and how many came from the provider's cache, when the reply says: two runs of the same prompt show
+    // whether the provider caches its fixed start (src/ai/prompt.ts puts that first).
+    const counts = usage === undefined ? '' : ` (prompt tokens ${usage.promptTokens ?? 'not reported'}, cached ${usage.cachedTokens ?? 'not reported'})`;
+    this.opts.log?.debug(`ai: ${provider.name} answered${counts}`);
+    return { text, provider: provider.name, model: provider.model, ...(usage === undefined ? {} : { usage }) };
   }
 
   private async persist(): Promise<void> {
