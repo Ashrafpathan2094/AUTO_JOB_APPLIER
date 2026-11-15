@@ -394,6 +394,8 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `AI_<NAME>_BASE_URL` | known for groq, gemini, openrouter, and cerebras | The web address of a service the tool does not know. |
 | `AI_MIN_CONFIDENCE` | 0.6 | An AI answer less sure than this is not trusted: it is used as a guess (with `AI_GUESS_WHEN_UNSURE=true`) or not at all. |
 | `AI_GUESS_WHEN_UNSURE` | true | `true` uses the AI's best guess when it is not sure of an answer or cannot give a valid one, and applies anyway, so no job is dropped for a question; with no AI provider answering, the plain guess answers, whatever `GUESS_UNKNOWN_ANSWERS` says. `false` drops an unsure AI answer, as before. |
+| `AI_MATCH_JOBS` | false | `true` scores each job's description against your resume, 0 to 100, before applying, and skips a job scoring below `AI_MATCH_MIN_SCORE` as `low_match`. Needs an AI provider in `AI_PROVIDERS`. A dry run scores too, so run one first. |
+| `AI_MATCH_MIN_SCORE` | 60 | The lowest score, a whole number from 0 to 100, a job may get and still be applied to. 60 keeps the right role with most of its must-haves; use 70 only when you want every must-have met. |
 | `AI_TIMEOUT_MS` | 30000 | How long to wait for one AI answer, in milliseconds. |
 | `AI_MAX_TOKENS` | 1024 | The longest AI reply, in tokens. |
 | `AI_BASE_COOLDOWN_SECONDS`, `AI_MAX_COOLDOWN_SECONDS` | 60, 86400 | How long a service rests after a rate limit: doubling each time, up to the maximum. |
