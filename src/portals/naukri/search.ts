@@ -1,6 +1,7 @@
 import type { Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
 import { httpsUrlOf } from '../../core/json-fields';
+import type { NaukriSource } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef, SearchFilters } from '../../core/types';
 import { FatalPortalError } from '../portal';
@@ -265,15 +266,15 @@ async function nextNavigation(page: Page): Promise<void> {
  * browser, say) reaches the caller at once. Any other failure to load the page is logged and gives undefined, so the search
  * can go on with the next keyword, unless the page itself has been closed.
  */
-async function loadWithRecovery(page: Page, url: string, options: SearchOptions, where: string): Promise<JobRef[] | undefined> {
+async function loadWithRecovery(page: Page, loadOnce: () => Promise<JobRef[]>, options: SearchOptions, where: string): Promise<JobRef[] | undefined> {
   const load = async (): Promise<JobRef[] | undefined> => {
     try {
-      return await loadSearchPage(page, url, options);
+      return await loadOnce();
     } catch (err) {
       if (err instanceof SessionLostError || err instanceof FatalPortalError || page.isClosed()) throw err;
       // Started before the warning, so the error page's commit cannot slip past it.
       const settled = nextNavigation(page);
-      options.log?.warn(`naukri: could not load the results for ${where} (${describeFailure(err)}), going on with the next keyword`);
+      options.log?.warn(`naukri: could not load the results for ${where} (${describeFailure(err)}), going on with the rest of the search`);
       await settled;
       return undefined;
     }
@@ -295,7 +296,7 @@ export async function* searchJobs(page: Page, filters: SearchFilters, options: S
     for (let pageNo = 1; pageNo <= filters.maxPages; pageNo += 1) {
       const url = buildSearchUrl(keyword, filters, pageNo);
       options.log?.info(`naukri: searching "${keyword}" page ${pageNo}`);
-      const jobs = await loadWithRecovery(page, url, options, `"${keyword}" page ${pageNo}`);
+      const jobs = await loadWithRecovery(page, () => loadSearchPage(page, url, options), options, `"${keyword}" page ${pageNo}`);
       if (jobs === undefined) break;
       if (jobs.length === 0) {
         options.log?.info(`naukri: no results for "${keyword}" on page ${pageNo}`);
@@ -306,6 +307,124 @@ export async function* searchJobs(page: Page, filters: SearchFilters, options: S
         seen.add(job.id);
         yield job;
       }
+    }
+  }
+}
+
+/** How long a recommended-jobs or inbox page gets to send its own list reply. */
+const SOURCE_REPLY_MS = 20000;
+
+/** The JSON of the first 200 reply on Naukri's origin whose path passes `matches`, or undefined. Call before the navigation. */
+function readPageReply(page: Page, matches: (pathname: string) => boolean, timeoutMs: number): Promise<unknown> {
+  return page
+    .waitForResponse(
+      (response) => {
+        try {
+          const url = new URL(response.url());
+          return url.origin === NAUKRI_URLS.origin && response.status() === 200 && matches(url.pathname);
+        } catch {
+          return false;
+        }
+      },
+      { timeout: timeoutMs },
+    )
+    .then((response) => response.json() as Promise<unknown>)
+    .catch(() => undefined);
+}
+
+/** Opens one of Naukri's own pages and resolves with the list reply its scripts fetch, after the session checks a results page gets. */
+async function loadOwnPage(page: Page, address: string, matches: (pathname: string) => boolean): Promise<unknown> {
+  const reply = readPageReply(page, matches, SOURCE_REPLY_MS);
+  await page.goto(address, { waitUntil: 'domcontentloaded' });
+  if (isLoginRedirect(page.url())) throw new SessionLostError();
+  if (await isAccessDenied(page)) throw new AccessDeniedError();
+  if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
+  const body = await reply;
+  if (readLoginFlag(body) === false) throw new SessionLostError('login');
+  return body;
+}
+
+/**
+ * The jobs on the recommended-jobs page, from its own reply (`jobDetails[]`, the search reply's job fields, seen 2026-11-15).
+ * With `jobAgeDays` set, a job posted longer ago than that is left out, as the keyword search's filter would.
+ */
+export async function loadRecommendedJobs(page: Page, filters: Pick<SearchFilters, 'jobAgeDays'>, now: Date = new Date()): Promise<JobRef[]> {
+  const body = await loadOwnPage(page, NAUKRI_URLS.recommendedPage, (path) => path === NAUKRI_URLS.recommendedApiPath);
+  const jobs = body === undefined ? [] : parseSearchApiResponse(body);
+  if (filters.jobAgeDays === undefined) return jobs;
+  const oldest = now.getTime() - filters.jobAgeDays * 24 * 60 * 60 * 1000;
+  return jobs.filter((job) => job.postedAt === undefined || Date.parse(job.postedAt) >= oldest);
+}
+
+/**
+ * The jobs recruiters invited the account to apply to (NVites), from the inbox's own reply, leaving out those already applied
+ * to. Each invite names its job by `applyUrlData.jobId`, whose page is the ordinary job page `/job-listings-<id>` (seen
+ * 2026-11-15 on 9 invites). Only the job's id, title, place, and skills are taken: the recruiter's or consultancy's name and
+ * address are never read into the job, so the company stays a placeholder until the job's own page names it.
+ */
+export function parseInviteReply(body: unknown): JobRef[] {
+  const inbox = (body as { successResponse?: { inbox?: unknown } } | null)?.successResponse?.inbox;
+  if (!Array.isArray(inbox)) return [];
+  const jobs: JobRef[] = [];
+  for (const item of inbox as Array<Record<string, unknown> | null>) {
+    if (!item || item.isApplied === true) continue;
+    const details = item.jobDetails as Record<string, unknown> | undefined;
+    const data = details?.applyUrlData as { jobId?: unknown } | undefined;
+    const id = typeof data?.jobId === 'string' && /^\d{6,20}$/.test(data.jobId) ? data.jobId : undefined;
+    const title = typeof details?.jobTitle === 'string' ? details.jobTitle.trim() : '';
+    if (!id || !title) continue;
+    const when = typeof item.dateTime === 'string' ? Date.parse(item.dateTime) : NaN;
+    jobs.push({
+      portal: 'naukri',
+      id,
+      title,
+      company: 'Unknown',
+      url: `${NAUKRI_URLS.origin}/job-listings-${id}`,
+      location: typeof details?.jobLocation === 'string' && details.jobLocation.trim() ? details.jobLocation.trim() : undefined,
+      postedAt: Number.isNaN(when) ? undefined : new Date(when).toISOString(),
+      tags: splitTags(details?.jobKeySkills),
+    });
+  }
+  return jobs;
+}
+
+/** The invites in the inbox (see parseInviteReply). */
+export async function loadInviteJobs(page: Page): Promise<JobRef[]> {
+  const body = await loadOwnPage(page, NAUKRI_URLS.inboxPage, (path) => path.includes(NAUKRI_URLS.inboxApiMarker));
+  return body === undefined ? [] : parseInviteReply(body);
+}
+
+/** What each source is called in the log. */
+const SOURCE_NAMES: Record<NaukriSource, string> = { nvites: 'recruiter invites', recommended: 'recommended jobs', search: 'the keyword search' };
+
+/**
+ * The jobs of every source NAUKRI_SOURCES names, in its order: the recruiter invites, the recommended jobs, the keyword search.
+ * A job met in an earlier source is not handed over again. A source whose page cannot be read is logged and passed over, so the
+ * rest still run; a lost session is put right through `onSessionLost` once, as on a results page.
+ */
+export async function* searchSources(
+  page: Page,
+  filters: SearchFilters,
+  sources: readonly NaukriSource[],
+  options: SearchOptions & { now?: () => Date } = {},
+): AsyncGenerator<JobRef> {
+  const seen = new Set<string>();
+  for (const source of sources) {
+    if (source === 'search') {
+      for await (const job of searchJobs(page, filters, options)) {
+        if (seen.has(job.id)) continue;
+        seen.add(job.id);
+        yield job;
+      }
+      continue;
+    }
+    const loadOnce = source === 'nvites' ? () => loadInviteJobs(page) : () => loadRecommendedJobs(page, filters, (options.now ?? (() => new Date()))());
+    const jobs = (await loadWithRecovery(page, loadOnce, options, SOURCE_NAMES[source])) ?? [];
+    options.log?.info(`naukri: ${SOURCE_NAMES[source]}: ${jobs.length} job${jobs.length === 1 ? '' : 's'} to consider`);
+    for (const job of jobs) {
+      if (seen.has(job.id)) continue;
+      seen.add(job.id);
+      yield job;
     }
   }
 }

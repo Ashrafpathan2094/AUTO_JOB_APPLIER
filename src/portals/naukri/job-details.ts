@@ -129,7 +129,12 @@ export function enrichJobFromApi(job: JobRef, body: unknown): JobRef {
   const reportedId = idOf(details.jobId);
   if (reportedId !== undefined && reportedId !== job.id) return job;
 
+  // A job taken from a recruiter invite comes without its company (the invite names only the recruiter or the consultancy,
+  // which are never kept), so the page's own company name fills that placeholder; a known company is never replaced.
+  const placeholderCompany = job.company.trim() === '' || job.company === 'Unknown';
   const found: Partial<JobRef> = {
+    company: placeholderCompany ? textOf(isRecord(details.companyDetail) ? details.companyDetail.name : undefined) : undefined,
+    title: job.title.trim() === '' ? textOf(details.title) : undefined,
     skills: skillsOf(details.keySkills),
     salaryText: textOf(isRecord(details.salaryDetail) ? details.salaryDetail.label : undefined),
     experienceText: textOf(details.experienceText),

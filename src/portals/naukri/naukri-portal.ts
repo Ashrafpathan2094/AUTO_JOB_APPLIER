@@ -13,7 +13,7 @@ import { applyToJob, describeFailure } from './apply';
 import { openNaukriCompanySite } from './company-site';
 import { syncNaukri, type SyncDeps } from './history';
 import { isNaukriJobUrl, SessionLostError } from './page-state';
-import { searchJobs } from './search';
+import { searchSources } from './search';
 import { ensureLoggedIn, launchNaukri } from './session';
 
 const CAPTCHA_MESSAGE = 'Naukri is showing a captcha. Solve it in the browser window.';
@@ -98,7 +98,10 @@ export class NaukriPortal implements Portal {
 
   search(filters: SearchFilters): AsyncIterable<JobRef> {
     const page = this.requirePage();
-    return this.trustedJobs(searchJobs(page, filters, { log: this.deps.log, onSessionLost: (lost) => this.restoreSession(lost) }));
+    // NAUKRI_SOURCES: the recruiter invites and the recommended jobs before the keyword search, unless the line says otherwise.
+    return this.trustedJobs(
+      searchSources(page, filters, this.deps.config.naukri.sources, { log: this.deps.log, onSessionLost: (lost) => this.restoreSession(lost) }),
+    );
   }
 
   /**
