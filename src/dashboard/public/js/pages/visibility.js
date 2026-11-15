@@ -38,7 +38,7 @@ const fact = (label, value) => el('div', { class: 'fact' }, [el('dt', { text: la
 const code = (text) => el('code', { text });
 
 /**
- * The change since the previous sync, for every figure that has an earlier one. The percentage kept in the snapshot is not used
+ * The change since the previous reading (a sync, or the first profile refresh of a day), for every figure that has an earlier one. The percentage kept in the snapshot is not used
  * here: it is one figure whatever the window, so it says nothing about a period.
  */
 function syncDelta(value, previous, previousAt) {
@@ -47,9 +47,9 @@ function syncDelta(value, previous, previousAt) {
   const sign = delta.direction === 'up' ? '+' : delta.direction === 'down' ? '-' : '';
   return {
     direction: delta.direction,
-    text: sign + number(Math.abs(delta.change)) + ' vs the previous sync',
-    title: 'It was ' + number(previous) + ' at the previous sync (' + exactTime(previousAt) + ')',
-    sr: (delta.direction === 'flat' ? 'no change' : (delta.direction === 'up' ? 'up ' : 'down ') + number(Math.abs(delta.change))) + ' on the previous sync',
+    text: sign + number(Math.abs(delta.change)) + ' vs the previous reading',
+    title: 'It was ' + number(previous) + ' at the previous reading (' + exactTime(previousAt) + ')',
+    sr: (delta.direction === 'flat' ? 'no change' : (delta.direction === 'up' ? 'up ' : 'down ') + number(Math.abs(delta.change))) + ' on the previous reading',
   };
 }
 
