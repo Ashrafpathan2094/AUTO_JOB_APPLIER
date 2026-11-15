@@ -190,11 +190,17 @@ function keywordsCard({ latest, missingKeywords, profileSkills }, { showAll, tog
 
 // ---------------------------------------------------------------------------------------------------------------- profile refresh
 
-/** Naukri's profile refresh: the newest, when Naukri last recorded a change to the profile, and how many the last 7 days had. */
+/**
+ * Naukri's profile refresh: the newest, when Naukri last recorded a change to the profile, and how many the last 7 days had. With
+ * NAUKRI_REFRESH_HEADLINE=false a refresh only opens the profile, and the caption says so instead of what a refresh saves.
+ */
 function refreshCard(refresh) {
   const { last, visibility } = refresh;
-  const changed = visibility?.profileChangedAt ?? null;
+  const changed = visibility?.profileChangedAt?.value ?? null;
   const stale = refresh.warnings.includes('profile_stale');
+  const caption = refresh.headlineOff
+    ? "Your refreshes only open your profile (NAUKRI_REFRESH_HEADLINE=false), so Naukri's last-change time does not move. Recruiters can sort their search by how recently a profile changed. To change that, set NAUKRI_REFRESH_HEADLINE=true in .env."
+    : 'A refresh saves your resume headline with a full stop added or taken away, so Naukri records your profile as changed. Recruiters can sort their search by how recently a profile changed.';
   const body =
     last === null
       ? el('p', { class: 'page-note' }, ['No Naukri refresh has been recorded yet. Run ', code('npm run refresh'), ', or schedule it with ', code('npm run refresh:schedule'), '.'])
@@ -207,11 +213,7 @@ function refreshCard(refresh) {
           ]),
           last.detail ? el('p', { class: 'hint', text: sentence(last.detail) }) : null,
         ];
-  return card('Profile refresh', {
-    id: 'vis-refresh',
-    body,
-    caption: 'A refresh saves your resume headline with a full stop added or taken away, so Naukri records your profile as changed. Recruiters can sort their search by how recently a profile changed.',
-  });
+  return card('Profile refresh', { id: 'vis-refresh', body, caption });
 }
 
 /** "8 Nov to 14 Nov", or the one day. */
@@ -220,33 +222,36 @@ const spanText = (span) => (span.from === span.to ? formatDay(span.from) : forma
 /** One side of the comparison: the average a day, and over how many days. */
 const sideFact = (label, span) => fact(label, [number(span.average) + ' a day', ' ', muted('over ' + plural(span.days, 'day'))]);
 
-/** The change from before to since, a day, in words. */
-function changeText(before, since) {
-  const change = Math.round((since - before) * 10) / 10;
+/** The change from before to after, a day, in words. */
+function changeText(before, after) {
+  const change = Math.round((after - before) * 10) / 10;
   if (change === 0) return 'No change';
   return number(Math.abs(change)) + (change > 0 ? ' more a day' : ' fewer a day');
 }
 
-/** Naukri's daily search appearances before the first refresh that worked and since, once each side has enough days. */
+/**
+ * Naukri's daily search appearances before the day of the first refresh that worked and after it, once each side has enough
+ * days. The day of the refresh is on neither side.
+ */
 function beforeAfterCard(beforeAfter) {
   let body;
   if (beforeAfter === null) {
     body = muted('No Naukri refresh has worked yet, so there is nothing to compare.');
   } else if (!beforeAfter.enough) {
-    const { before, since } = beforeAfter;
+    const { before, after } = beforeAfter;
     body = el('p', {
       class: 'page-note',
-      text: 'Not enough days yet. Each side needs at least ' + MIN_COMPARED_DAYS + ' days with a figure: so far there ' + (before.days === 1 ? 'is ' : 'are ') + plural(before.days, 'day') + ' before the first refresh and ' + plural(since.days, 'day') + ' since.',
+      text: 'Not enough days yet. Each side needs at least ' + MIN_COMPARED_DAYS + ' days with a figure: so far there ' + (before.days === 1 ? 'is ' : 'are ') + plural(before.days, 'day') + ' before the day of the first refresh and ' + plural(after.days, 'day') + ' after it.',
     });
   } else {
-    const { before, since } = beforeAfter;
+    const { before, after } = beforeAfter;
     body = [
       el('dl', { class: 'facts' }, [
         sideFact('Search appearances before', before),
-        sideFact('Search appearances since', since),
-        fact('Change', changeText(before.average, since.average)),
+        sideFact('Search appearances after', after),
+        fact('Change', changeText(before.average, after.average)),
       ]),
-      el('p', { class: 'hint', text: 'Before: ' + spanText(before) + '. Since: ' + spanText(since) + '.' }),
+      el('p', { class: 'hint', text: 'Before: ' + spanText(before) + '. After: ' + spanText(after) + '.' }),
     ];
   }
   return card('Before and after the first refresh', {
@@ -254,7 +259,7 @@ function beforeAfterCard(beforeAfter) {
     aside: beforeAfter ? el('span', { title: 'The first Naukri refresh that worked: ' + exactTime(beforeAfter.firstAt), text: 'First refresh ' + formatDay(beforeAfter.firstDay) }) : null,
     body,
     caption:
-      "Naukri's own count of your search appearances per day, from the syncs and refreshes: up to 7 days before the day of your first Naukri refresh that worked, and every day since, that day included. Other things move the count too, such as the jobs you apply to and the day of the week.",
+      "Naukri's own count of your search appearances per day, from the syncs and refreshes: up to 7 days before the day of your first Naukri refresh that worked, and every day after it. That day counts on neither side, since Naukri's figures are whole days and the refresh came partway through it. Other things move the count too, such as the jobs you apply to and the day of the week.",
   });
 }
 
@@ -287,33 +292,37 @@ function refreshParts(data) {
 
 // ---------------------------------------------------------------------------------------------------------------- job skills
 
-/** The skills the jobs the tool met list most, each marked by whether your profile has it, as the searched words are. */
+/**
+ * The skills the job openings the tool met list most, each counted once per opening with its spellings taken together, and
+ * marked by whether your profile has it, as the searched words are.
+ */
 function jobSkillsCard({ jobSkills, profileSkills }) {
-  const { top, jobs, jobsWithSkills } = jobSkills;
-  const most = top[0]?.jobs || 1;
+  const { top, openings, openingsWithSkills } = jobSkills;
+  const most = top[0]?.openings || 1;
   const items = top.map((entry) => ({
     label: entry.inProfile
       ? chip(entry.skill, { tone: 'ok', iconName: 'check', title: 'in your profile' })
       : chip(entry.skill, { tone: 'warn', iconName: 'warning', title: 'not in your profile' }),
-    title: entry.skill + ': listed by ' + plural(entry.jobs, 'job'),
-    fraction: entry.jobs / most,
-    display: number(entry.jobs),
+    title: entry.skill + ': listed by ' + plural(entry.openings, 'opening'),
+    fraction: entry.openings / most,
+    display: number(entry.openings),
   }));
   const body =
     top.length === 0
-      ? muted('None of the jobs the tool met lists any skills yet.')
+      ? muted('None of the job openings the tool met lists any skills yet.')
       : [
           el('div', { class: 'chips keyword-legend' }, [chip('In your profile', { tone: 'ok', iconName: 'check' }), chip('Not in your profile', { tone: 'warn', iconName: 'warning' })]),
-          barList({ items, label: 'Skills the jobs ask for, with how many jobs list each', className: 'keyword-list' }),
+          barList({ items, label: 'Skills the job openings ask for, with how many openings list each', className: 'keyword-list' }),
           profileSkills.length === 0 ? el('p', { class: 'hint', text: 'Your profile lists no skills to compare with, or it could not be read, so every skill shows as not in your profile.' }) : null,
         ];
   return card('Skills the jobs ask for', {
     id: 'vis-job-skills',
-    aside: 'Top ' + top.length + ' \u00b7 ' + plural(jobs, 'job'),
+    aside: 'Top ' + top.length + ' \u00b7 ' + plural(openings, 'opening'),
     body,
     caption:
-      'The skills listed by the most jobs the tool met, on every site, from each job\u2019s skills and tags. Each counts once per job. ' +
-      plural(jobsWithSkills, 'job') + ' of ' + number(jobs) + (jobsWithSkills === 1 ? ' lists' : ' list') + ' skills. Add a skill to your profile only if it is true of you.',
+      'The skills listed by the most job openings the tool met, from the skills each job lists, and on Naukri from its search tags too. ' +
+      'A skill counts once per opening, however it is spelled and however many times the site listed the opening. ' +
+      plural(openingsWithSkills, 'opening') + ' of ' + number(openings) + (openingsWithSkills === 1 ? ' lists' : ' list') + ' skills. Add a skill to your profile only if it is true of you.',
   });
 }
 

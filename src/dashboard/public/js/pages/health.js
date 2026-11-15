@@ -167,25 +167,55 @@ const checkLogin = (site) => (site === 'naukri' ? 'npm run check-login' : 'npm r
 /** Whole days since a time, at least one. */
 const daysSince = (at) => Math.max(1, Math.floor((Date.now() - parseTime(at)) / 86_400_000));
 
-/** What a warning of the API (SiteRefresh.warnings) asks of you, as text and nodes. */
-function refreshWarning(warning, { site, visibility }) {
+/** A time in a sentence: "15 Nov, 09:30", with the exact time as its title. */
+const timeText = (at) => el('span', { title: exactTime(at), text: formatDateTime(at) });
+
+/**
+ * What a refresh that ran and did not work came to, with its own line, which may be the only place that says what to do (a
+ * headline at Naukri's length limit, say).
+ */
+function refreshProblem(site, judged) {
+  const when = ['The refresh of ', timeText(judged.at)];
+  const own = judged.detail ? ' ' + sentence(judged.detail) : '';
+  if (judged.result === 'check_shown') {
+    return [...when, ' stopped at a check.' + own + ' Run ', code(checkLogin(site)), ', pass the check in the window, then run ', code('npm run refresh:' + site), '.'];
+  }
+  if (judged.result === 'unchanged') return [...when, ' did not count.' + own];
+  return own ? [...when, ' failed.' + own] : [...when, ' failed. Run ', code('npm run refresh:' + site), ' to try again.'];
+}
+
+/**
+ * What a warning of the API (SiteRefresh.warnings) asks of you, as text and nodes. The ones about the refresh itself go by the
+ * newest refresh that ran (`judged`); one left for later learned nothing.
+ */
+function refreshWarning(warning, { site, judged, visibility, headlineOff }) {
   switch (warning) {
     case 'login_needed':
-      return ['The saved login has expired, so the last refresh did nothing. Run ', code(checkLogin(site)), ' and log in in the window.'];
-    case 'profile_stale':
-      return [
-        'Your profile last changed on Naukri ' + plural(daysSince(visibility.profileChangedAt), 'day') + ' ago. Recruiters can sort their search by how recently a profile changed. Run ',
-        code('npm run refresh'),
-        '.',
-      ];
+      return ['The refresh of ', timeText(judged.at), ' found the saved login expired. Run ', code(checkLogin(site)), ', log in in the window, then run ', code('npm run refresh:' + site), '.'];
+    case 'refresh_problem':
+      return refreshProblem(site, judged);
+    case 'profile_stale': {
+      const ago = plural(daysSince(visibility.profileChangedAt.value), 'day') + ' ago';
+      // With NAUKRI_REFRESH_HEADLINE=false a refresh only opens the profile, which does not move Naukri's last-change time.
+      if (headlineOff) {
+        return [
+          'Your profile last changed on Naukri ' + ago + ', and your refreshes only open it (NAUKRI_REFRESH_HEADLINE=false), which does not move that time. Recruiters can sort their search by how recently a profile changed. Set ',
+          code('NAUKRI_REFRESH_HEADLINE=true'),
+          ' in ',
+          code('.env'),
+          '.',
+        ];
+      }
+      return ['Your profile last changed on Naukri ' + ago + '. Recruiters can sort their search by how recently a profile changed. Run ', code('npm run refresh:naukri'), '.'];
+    }
     case 'employers_cannot_find':
       return ['Employers cannot find your resume. Turn on \u201cEmployers can find you\u201d in the Sourcing status on profile.indeed.com.'];
     case 'hidden_from_recruiters':
       return [
-        'Your job-search status' + (visibility?.jobSearchStatus ? ', ' + visibility.jobSearchStatus + ',' : '') + ' hides your profile from recruiters. Set it to Ready to interview or Open to offers on Wellfound.',
+        'Your job-search status' + (visibility.jobSearchStatus ? ', ' + visibility.jobSearchStatus.value + ',' : '') + ' hides your profile from recruiters. Set it to Ready to interview or Open to offers on Wellfound.',
       ];
     case 'profile_steps':
-      return ['Wellfound still asks for ' + plural(visibility.pendingProfileSteps, 'profile step') + '. Finish them on wellfound.com, so recruiters see a whole profile.'];
+      return ['Wellfound still asks for ' + plural(visibility.pendingProfileSteps.value, 'profile step') + '. Finish them on wellfound.com, so recruiters see a whole profile.'];
     default:
       return null;
   }
@@ -194,22 +224,27 @@ function refreshWarning(warning, { site, visibility }) {
 /** A fact the refresh read, in the warning colour when it is what a warning is about. */
 const toned = (text, warn) => el('span', { class: warn ? 'text-warn' : undefined, text });
 
-/** What the newest refresh that read them showed of the site's visibility. */
-function visibilityFacts({ site, visibility, warnings }) {
+/** " (read 9 Nov, 09:30)" after a status that the newest refresh that ran did not read itself, so an older reading says how old it is. */
+const readNote = (reading, judged) => (judged && reading.at !== judged.at ? muted(' (read ' + formatDateTime(reading.at) + ')', { title: exactTime(reading.at) }) : null);
+
+/** The site's profile, each fact from the newest refresh that read it. */
+function visibilityFacts({ site, judged, visibility, warnings }) {
   const notRead = () => muted('Not read yet');
   if (site === 'naukri') {
-    const changed = visibility?.profileChangedAt;
-    return [fact('Profile last changed', changed ? whenNode(changed, { className: warnings.includes('profile_stale') ? 'text-warn' : undefined }) : notRead())];
+    const changed = visibility.profileChangedAt;
+    return [fact('Profile last changed', changed ? whenNode(changed.value, { className: warnings.includes('profile_stale') ? 'text-warn' : undefined }) : notRead())];
   }
   if (site === 'indeed') {
-    return [fact('Sourcing status', visibility?.sourcingStatus ? toned(visibility.sourcingStatus, visibility.employersCanFindYou === false) : notRead())];
+    const status = visibility.sourcingStatus;
+    return [fact('Sourcing status', status ? [toned(status.value, visibility.employersCanFindYou?.value === false), readNote(status, judged)] : notRead())];
   }
   if (site === 'wellfound') {
-    const steps = visibility?.pendingProfileSteps;
+    const status = visibility.jobSearchStatus;
+    const steps = visibility.pendingProfileSteps;
     return [
-      fact('Job-search status', visibility?.jobSearchStatus ? toned(visibility.jobSearchStatus, visibility.visibleToRecruiters === false) : notRead()),
-      fact('Profile steps left', typeof steps === 'number' ? toned(number(steps), steps > 0) : notRead()),
-      fact('Last active, as Wellfound saw it', visibility?.lastActive ? whenNode(visibility.lastActive) : notRead()),
+      fact('Job-search status', status ? [toned(status.value, visibility.visibleToRecruiters?.value === false), readNote(status, judged)] : notRead()),
+      fact('Profile steps left', steps ? [toned(number(steps.value), steps.value > 0), readNote(steps, judged)] : notRead()),
+      fact('Last active, as Wellfound saw it', visibility.lastActive ? whenNode(visibility.lastActive.value) : notRead()),
     ];
   }
   return [];
@@ -217,7 +252,7 @@ function visibilityFacts({ site, visibility, warnings }) {
 
 /** One site's profile refresh: the newest, the newest that worked, the last 7 days, the profile's visibility, and what needs you. */
 function refreshBlock(refresh) {
-  const { site, last, visibility } = refresh;
+  const { site, last, judged } = refresh;
   const name = siteName(site);
   const heading = el('h3', { class: 'section__title' }, [siteChip(site), ' ', el('span', { text: name })]);
   if (last === null) {
@@ -227,9 +262,9 @@ function refreshBlock(refresh) {
       el('p', { class: 'hint' }, [code('npm run refresh:' + site), ' refreshes ' + name + ' alone.']),
     ]);
   }
-  // Facts read by an older refresh than the newest say when.
-  const readAt = visibility && visibility.at !== last.at ? visibility.at : null;
   const warnings = refresh.warnings.map((warning) => refreshWarning(warning, refresh)).filter(Boolean);
+  // The newest refresh's own line, unless a warning below already carries it.
+  const ownLine = last.detail && !(refresh.warnings.includes('refresh_problem') && judged?.at === last.at);
   return el('section', { class: 'site-block', 'aria-label': name + ' profile refresh' }, [
     heading,
     el('dl', { class: 'facts' }, [
@@ -239,8 +274,7 @@ function refreshBlock(refresh) {
       fact('Refreshes in the last 7 days', weekText(refresh.lastWeek)),
       ...visibilityFacts(refresh),
     ]),
-    last.detail ? el('p', { class: 'hint', text: sentence(last.detail) }) : null,
-    readAt ? el('p', { class: 'hint' }, ['The profile was last read by the refresh of ', whenNode(readAt), '.']) : null,
+    ownLine ? el('p', { class: 'hint', text: sentence(last.detail) }) : null,
     warnings.length > 0 ? el('div', { class: 'refresh-warnings' }, warnings.map((parts) => el('p', { class: 'callout' }, parts))) : null,
   ]);
 }
