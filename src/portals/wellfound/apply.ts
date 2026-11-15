@@ -45,9 +45,16 @@ export const AI_ASSESSMENT_REASON = 'ai_assessment';
  * profile is complete): nothing was filled or sent, and a later run tries the job again.
  */
 export const FORM_DISABLED_REASON = 'form_disabled';
-/** Why a run stops when Wellfound has disabled the forms of two jobs in a row: the rest would very likely be disabled too. */
+/**
+ * Why a run stops when Wellfound has disabled the forms of two jobs in a row: the rest would very likely be disabled too. The
+ * first wording is used when the popup showed its "update your profile" notice; the second when it showed none.
+ */
 export const FORM_DISABLED_STOP =
-  'Wellfound disabled the application form of two jobs in a row, which it does until your Wellfound profile is complete. Complete it at wellfound.com/profile/edit, then run again.';
+  'Wellfound disabled the application form of two jobs in a row and asks you to complete your Wellfound profile. Complete it at wellfound.com/profile/edit, then run again.';
+export const FORM_DISABLED_STOP_NO_NOTICE =
+  'Wellfound disabled the application form of two jobs in a row. Open one of them on Wellfound to see why, then run again.';
+/** The pause before the boxes are looked at a second time, so a form still loading is not taken for one Wellfound turned off. */
+const DISABLED_RECHECK_MS = 1500;
 
 export interface WellfoundApplyOptions {
   answer: QuestionAnswerer;
@@ -254,19 +261,32 @@ async function applyInPopup(
 
   // Wellfound can turn a job's form off, every box in it disabled, beside a notice linking to "update your profile" (seen
   // 2026-11-07 on five jobs, each of which failed as unknown_step on a box that could not be filled). Before anything is
-  // filled, scored, or written, a box the loop below would fill that is disabled skips the job instead: nothing is sent, and a
-  // later run tries it again.
+  // filled, scored, or written, such a form skips the job instead: nothing is sent, and a later run tries it again. The form
+  // counts as turned off only when every box the loop below would fill is disabled, or some are and the notice shows, and still
+  // so a moment later: a form with one box that opens after an earlier answer, or one still loading, goes through the loop.
   const fillable = popup.fields.filter((field) => mayFill(field, options));
-  const disabled = await disabledFields(page, fillable);
-  if (disabled.length > 0) {
-    const askProfile = await showsProfileNotice(page);
+  const turnedOff = async (): Promise<{ disabled: number; notice: boolean } | undefined> => {
+    const disabled = (await disabledFields(page, fillable)).length;
+    if (disabled === 0) return undefined;
+    const notice = await showsProfileNotice(page);
+    return disabled === fillable.length || notice ? { disabled, notice } : undefined;
+  };
+  let off = await turnedOff();
+  if (off) {
+    await page.waitForTimeout(DISABLED_RECHECK_MS);
+    off = await turnedOff();
+  }
+  if (off) {
     options.log?.warn(
-      `wellfound: Wellfound has disabled the form of job ${job.id} (${disabled.length} of ${fillable.length} boxes), so nothing was filled or sent; a later run tries it again` +
-        (askProfile ? '. Wellfound asks you to complete your Wellfound profile: its notice in the popup links to "update your profile"' : ''),
+      `wellfound: Wellfound has disabled the form of job ${job.id} (${off.disabled} of ${fillable.length} boxes), so nothing was filled or sent; a later run tries it again` +
+        (off.notice ? '. Wellfound asks you to complete your Wellfound profile: its notice in the popup links to "update your profile"' : ''),
     );
-    // A second disabled form in a row means the profile notice is very likely on every job: the run stops, saying what to do.
+    // A copy of the popup, so the first real case shows what the notice says and where it links (its selector is a guess).
+    await capturePopup(page, options.captureDir, job.id, 'form-disabled', options.log);
+    // A second disabled form in a row means very likely every job's is: the run stops, saying what to do.
     const inARow = options.formDisabled ? (options.formDisabled.inARow += 1) : 1;
-    return leave({ status: 'skipped', reason: FORM_DISABLED_REASON, qa, job, ...(inARow >= 2 ? { stopRequested: true, stopReason: FORM_DISABLED_STOP } : {}) });
+    const stop = inARow >= 2 ? { stopRequested: true, stopReason: off.notice ? FORM_DISABLED_STOP : FORM_DISABLED_STOP_NO_NOTICE } : {};
+    return leave({ status: 'skipped', reason: FORM_DISABLED_REASON, qa, job, ...stop });
   }
   if (options.formDisabled) options.formDisabled.inARow = 0;
 
