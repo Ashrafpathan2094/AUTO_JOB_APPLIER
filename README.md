@@ -85,8 +85,12 @@ Create a key with one or more of these services, and paste it into `.env` on its
 | Groq | Sign in at console.groq.com and create an API key. | `AI_GROQ_API_KEY` and `AI_GROQ_MODEL` |
 | Gemini | Sign in at aistudio.google.com and create an API key. | `AI_GEMINI_API_KEY` and `AI_GEMINI_MODEL` |
 | OpenRouter | Sign in at openrouter.ai and create a key. | `AI_OPENROUTER_API_KEY` and `AI_OPENROUTER_MODEL` |
+| Cloudflare Workers AI | Sign up at dash.cloudflare.com, open Workers AI, and choose Use REST API. Create a Workers AI API token there, and copy the Account ID shown on the same page. | `AI_CLOUDFLARE_API_KEY` (the token), `AI_CLOUDFLARE_ACCOUNT_ID`, and `AI_CLOUDFLARE_MODEL` |
+| NVIDIA NIM | Sign in at build.nvidia.com, verify your phone number when it asks, and generate an API key. | `AI_NVIDIA_API_KEY` and `AI_NVIDIA_MODEL` |
 
-Then list the services you have keys for in `AI_PROVIDERS`, in the order to try them, for example `AI_PROVIDERS=groq,gemini`. When one reaches its free limit, the next one answers. Every service you list needs its key and model, or the tool stops with a configuration error. With no key at all, set `AI_PROVIDERS=none`. AI answers, further down, has more detail.
+None of these five asks for a card. As of November 2026, Cerebras, Mistral, and Hugging Face need a card or bought credits before their keys answer, and GitHub Models was retired on 2026-07-30.
+
+Then list the services you have keys for in `AI_PROVIDERS`, in the order to try them, for example `AI_PROVIDERS=groq,gemini`. When one reaches its free limit, the next one answers. Every service you list needs its key and model (Cloudflare also its account ID), or the tool stops with a configuration error. With no key at all, set `AI_PROVIDERS=none`. AI answers, further down, has more detail.
 
 Never paste a key anywhere but `.env`: not into a chat, an issue, or a screenshot. `.env` is never committed.
 
@@ -319,7 +323,7 @@ AI is optional. The tool tries your profile and your saved answers first, and as
 
   Groq's limits page, console.groq.com/settings/limits, lists the models your account can use. Set `AI_GROQ_MODEL` to one of them.
 - To run without AI, set `AI_PROVIDERS=none`. Each question that your profile and saved answers cannot settle then gets a guess, as described under During a run, or goes to the terminal prompt when `GUESS_UNKNOWN_ANSWERS=false`. Only the AI writes Wellfound's texts, so a Wellfound run then stops at the first job that asks for one.
-- A provider name the tool does not know also needs `AI_<NAME>_BASE_URL`, the provider's API address.
+- The tool knows the address of groq, gemini, openrouter, nvidia, cerebras, mistral, and huggingface, and builds cloudflare's from `AI_CLOUDFLARE_ACCOUNT_ID`. Any other provider name also needs `AI_<NAME>_BASE_URL`, the provider's API address.
 - `AI_MAX_TOKENS` (default 1024) limits how long one AI reply can be, counted in tokens, which are small pieces of text. Some models think before they answer, and the thinking counts toward the limit. If `npm run test-ai` reports that a reply was cut off before any answer, raise it.
 - Model names change, and a provider may offer your account only some of its models. The names below are the ones in `.env.example`. Confirm a name on the provider's own page before you use it.
 
@@ -328,10 +332,15 @@ AI is optional. The tool tries your profile and your saved answers first, and as
 | groq | `AI_GROQ_API_KEY` | `AI_GROQ_MODEL=openai/gpt-oss-120b` |
 | gemini | `AI_GEMINI_API_KEY` | `AI_GEMINI_MODEL=gemini-3.5-flash-lite` |
 | openrouter | `AI_OPENROUTER_API_KEY` | `AI_OPENROUTER_MODEL=openrouter/free` |
+| cloudflare | `AI_CLOUDFLARE_API_KEY`, with `AI_CLOUDFLARE_ACCOUNT_ID` | `AI_CLOUDFLARE_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast` |
+| nvidia | `AI_NVIDIA_API_KEY` | `AI_NVIDIA_MODEL=meta/llama-3.3-70b-instruct` |
 | cerebras | `AI_CEREBRAS_API_KEY` | `AI_CEREBRAS_MODEL=qwen-3.8-27b` |
 
 - Gemini: a new key from Google AI Studio starts with `AQ.`, not `AIza`.
-- Cerebras: its key works only after you add a payment method to your Cerebras account. Until then, leave `cerebras` out of `AI_PROVIDERS`.
+- Cloudflare: its address names your account, so set `AI_CLOUDFLARE_ACCOUNT_ID` to the Account ID on Workers AI's Use REST API page, and the key to a Workers AI API token made on that page. The free plan gives 10,000 "neurons" a day, Cloudflare's own measure of use, counted again from midnight UTC; a bigger model uses more of them for each answer. Its models are listed at developers.cloudflare.com/workers-ai/models.
+- NVIDIA: build.nvidia.com asks for no card, but asks you to verify your phone number before it makes a key. Its models are listed at build.nvidia.com/models.
+- Cerebras, Mistral, and Hugging Face: as of November 2026, each needs a card or bought credits before its key answers (Cerebras: a payment method on your account). Until you add one, leave `cerebras`, `mistral`, and `huggingface` out of `AI_PROVIDERS`.
+- GitHub Models was retired on 2026-07-30. If `AI_PROVIDERS` still lists `github`, the tool stops with a configuration error that says so: remove it.
 
 Keep your keys private. Never paste a key into a chat, an issue, or a screenshot. If a key ends up in one of those places, regenerate it at the provider and put the new one in `.env`.
 
@@ -419,7 +428,8 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `LOG_LEVEL` | info | `debug` adds detail, such as the question part of each AI prompt. `warn` and `error` show less. |
 | `AI_PROVIDERS` | groq | The AI services to try, in order, or `none`. |
 | `AI_<NAME>_API_KEY`, `AI_<NAME>_MODEL` | none | The key and model of each listed service, for example `AI_GROQ_API_KEY` and `AI_GROQ_MODEL`. |
-| `AI_<NAME>_BASE_URL` | known for groq, gemini, openrouter, and cerebras | The web address of a service the tool does not know. |
+| `AI_<NAME>_BASE_URL` | known for groq, gemini, openrouter, nvidia, cerebras, mistral, and huggingface; built from `AI_CLOUDFLARE_ACCOUNT_ID` for cloudflare | The web address of a service the tool does not know. |
+| `AI_CLOUDFLARE_ACCOUNT_ID` | none | Your Cloudflare account ID, needed when `AI_PROVIDERS` lists `cloudflare`: Cloudflare's address names your account. `AI_CLOUDFLARE_BASE_URL`, a full address, takes its place when set. |
 | `AI_MIN_CONFIDENCE` | 0.6 | An AI answer less sure than this is not trusted: it is used as a guess (with `AI_GUESS_WHEN_UNSURE=true`) or not at all. |
 | `AI_GUESS_WHEN_UNSURE` | true | `true` uses the AI's best guess when it is not sure of an answer or cannot give a valid one, and applies anyway, so no job is dropped for a question; with no AI provider answering, the plain guess answers, whatever `GUESS_UNKNOWN_ANSWERS` says. `false` drops an unsure AI answer, as before. |
 | `AI_MATCH_JOBS` | false | `true` scores each job's description against your resume, 0 to 100, before applying, and skips a job scoring below `AI_MATCH_MIN_SCORE` as `low_match`. Needs an AI provider in `AI_PROVIDERS`. A dry run scores too, so run one first. |
