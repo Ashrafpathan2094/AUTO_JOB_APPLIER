@@ -217,6 +217,8 @@ export async function run(context: CommandContext): Promise<number | void> {
     shouldStop: () => interrupted,
     // A job whose stored score is below AI_MATCH_MIN_SCORE is skipped before its page is opened.
     knownLowMatch: matching?.knownLowMatch,
+    // The job's stored score, recorded on an outcome a portal built without it (after a lost session, say).
+    knownMatch: matching?.knownMatch,
     // No AI provider can write Wellfound's notes, or score jobs: every later job would be opened only to be skipped as no_note
     // or match_unscored. Whichever stop is set first is the run's.
     stopReason: () => notes.stopReason() ?? matching?.stopReason(),

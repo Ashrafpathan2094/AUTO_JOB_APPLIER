@@ -58,6 +58,12 @@ export interface RunDeps {
    */
   knownLowMatch?: (job: Pick<JobRef, 'portal' | 'id'>) => JobMatch | undefined;
   /**
+   * The job's stored score made from this run's resume text (in this run or an earlier one), whatever its value; else
+   * undefined. Recorded on an outcome the portal built without the match, as after a lost session once the job was scored.
+   * Left out (AI_MATCH_JOBS off), only the outcome's own match is recorded.
+   */
+  knownMatch?: (job: Pick<JobRef, 'portal' | 'id'>) => JobMatch | undefined;
+  /**
    * Called with each question whose answer the portal rejected, after its record is written. The apply command uses it
    * to drop that answer from the in-run answer cache, so the question is asked again instead of replayed.
    */
@@ -528,6 +534,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         }
       }
       const finishedAt = now().toISOString();
+      // The score the gate gave the job, the stored one it was skipped on before its page, or, for an outcome the portal built
+      // without it (after a lost session, say), the job's stored score.
+      const match = outcome.match ?? lowMatch ?? deps.knownMatch?.(job);
 
       const applicationId = `${portal.id}:${job.id}`;
       const record: ApplicationRecord = {
@@ -545,8 +554,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         screenshot: outcome.screenshot,
         submitAttempted: outcome.submitAttempted,
         blockedBy: outcome.blockedBy,
-        // The score the gate gave the job in this run, or the stored one it was skipped on before its page.
-        match: outcome.match ?? lowMatch,
+        match,
       };
       await deps.applications.append(record);
       recorded.add(job.id);
@@ -638,12 +646,12 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         refusedInARow = 0;
       }
 
-      // A job the gate could not score adds to its own count, which the failure and refusal counts never see. A job it scored
-      // (one whose outcome carries the match, or the site's low_match skip) resets it; a job skipped before its page on a stored
-      // score was not scored in this run and leaves it, as any other skip does.
+      // A job the gate could not score adds to its own count, which the failure and refusal counts never see. A job the portal
+      // took up that carries a match (its outcome's own, or the job's stored score), or the site's low_match skip, resets it. A
+      // job the runner skipped before its page (on a stored score, or excluded) leaves it, as any other skip does.
       if (outcome.status === 'skipped' && reasonKey(outcome.reason) === MATCH_UNSCORED_REASON) {
         unscoredInARow += 1;
-      } else if (outcome.match !== undefined || (!skipReason && outcome.status === 'skipped' && reasonKey(outcome.reason) === LOW_MATCH_REASON)) {
+      } else if (!skipReason && (match !== undefined || (outcome.status === 'skipped' && reasonKey(outcome.reason) === LOW_MATCH_REASON))) {
         unscoredInARow = 0;
       }
       if (unscoredInARow >= UNSCORED_IN_A_ROW_TO_STOP) {

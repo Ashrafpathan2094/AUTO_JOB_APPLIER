@@ -11,6 +11,11 @@ const NO_PROVIDER_REASON = 'no AI provider could score it';
 /** What a run hands the portals to score each job (AI_MATCH_JOBS), what the runner skips before a page, and why the run stops. */
 export interface RunMatching {
   matchJob: MatchJob;
+  /**
+   * The job's stored, fresh score (made from the run's resume text, in this run or an earlier one), whatever its value; else
+   * undefined. For the runner, which records it on an outcome a portal built without one, as after a lost session.
+   */
+  knownMatch: (job: Pick<JobRef, 'portal' | 'id'>) => JobMatch | undefined;
   /** A stored, fresh score below the threshold, for the runner to skip the job before its page is opened; else undefined. */
   knownLowMatch: (job: Pick<JobRef, 'portal' | 'id'>) => JobMatch | undefined;
   /** Why the run stops: set once no AI provider could score a job. */
@@ -58,6 +63,10 @@ export function runMatching(deps: {
     const line = known.get(keyOf(job));
     return line !== undefined && line.resumeHash === resumeHash ? line : undefined;
   };
+  const knownMatch = (job: Pick<JobRef, 'portal' | 'id'>): JobMatch | undefined => {
+    const stored = fresh(job);
+    return stored === undefined ? undefined : matchOf(stored);
+  };
   const verdictFor = (match: JobMatch): MatchVerdict => (match.score >= minScore ? { kind: 'apply', match } : { kind: 'skip', match });
   const unscored = (reason: string): MatchVerdict => ({ kind: 'unscored', reason });
 
@@ -99,9 +108,10 @@ export function runMatching(deps: {
       log.info(`match ${match.score} of 100 for ${name} (${match.provider}): ${match.summary}`);
       return verdictFor(match);
     },
+    knownMatch,
     knownLowMatch: (job) => {
-      const stored = fresh(job);
-      return stored !== undefined && stored.score < minScore ? matchOf(stored) : undefined;
+      const match = knownMatch(job);
+      return match !== undefined && match.score < minScore ? match : undefined;
     },
     stopReason: () => (why === undefined ? undefined : `no AI provider can score jobs (${why}), so the jobs are left for a later run`),
   };
