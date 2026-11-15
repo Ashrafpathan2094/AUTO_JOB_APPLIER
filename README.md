@@ -643,6 +643,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `ai-state.json`: the state of each AI provider.
   - `jd-contacts.jsonl`: the links and email addresses found in job descriptions, for the Links and Emails pages.
   - `jd-texts.jsonl`: the whole text of each job description that held an email address, for the emails written to it.
+  - `job-matches.jsonl`: the AI's score of your resume against each job it scored (`AI_MATCH_JOBS`), reused by later runs until your resume text changes.
   - `email-outbox.jsonl`: each email the Emails page wrote, left out, sent, or failed to send, by address.
   - `runs.jsonl`: two lines for each run, one when it starts and one when it ends, with the filters and limits it used, its counts, and why it stopped.
   - `run-state-naukri.json`, `run-state-indeed.json`, `run-state-wellfound.json`: written every 30 seconds while a run of that site is going, and removed when it ends. The dashboard uses them to show that a run is in progress, and a second run of the same site refuses to start while one is there.

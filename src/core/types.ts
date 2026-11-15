@@ -98,6 +98,24 @@ export interface BlockingQuestion {
   options?: string[];
 }
 
+/**
+ * How a resume fits a job, as the AI judged it from the job's description (AI_MATCH_JOBS). Every text has contact details replaced.
+ */
+export interface JobMatch {
+  /** A whole number from 0 (no fit) to 100 (a full fit). */
+  score: number;
+  /** One line, at most 300 characters, on how the resume fits the job. */
+  summary: string;
+  /** What the job asks for that the resume shows: at most 5 items, each at most 120 characters. */
+  met?: string[];
+  /** What the job asks for that the resume lacks: at most 5 items, each at most 120 characters. */
+  gaps?: string[];
+  /** The AI provider that scored it. */
+  provider: string;
+  /** The model that scored it. */
+  model: string;
+}
+
 export interface ApplicationRecord {
   id: string;
   runId: string;
@@ -114,6 +132,8 @@ export interface ApplicationRecord {
   submitAttempted?: boolean;
   /** On a job that failed as `unanswered_question`: the question it stopped at. Earlier records lack it. */
   blockedBy?: BlockingQuestion;
+  /** How the resume fits the job, when the run scored it (AI_MATCH_JOBS). Earlier records lack it. */
+  match?: JobMatch;
 }
 
 export interface QaRecord {
