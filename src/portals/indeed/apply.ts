@@ -4,8 +4,11 @@ import type { ResumeText } from '../../config/resume';
 import { safeFilePart } from '../../core/captures';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
-import type { JobRef, QuestionAnswerer } from '../../core/types';
+import { descriptionText } from '../../core/jd-contacts';
+import type { JobMatch, JobRef, QuestionAnswerer } from '../../core/types';
+import type { MatchJob } from '../../matching/job-matcher';
 import { captureScreenshot } from '../naukri/apply';
+import { skipForMatch } from '../match-gate';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
 import { captureStep, newFormProgress, runApplyForm, type FormResult } from './apply-form';
 import { readFormStep } from './form-read';
@@ -41,6 +44,8 @@ export interface ApplyOptions {
   onBox?: (page: Page) => Promise<void>;
   /** Whether the run has been asked to stop (Ctrl+C), so a wait for the box ends at once. */
   shouldStop?: () => boolean;
+  /** Scores the job against the resume before Apply now. Left undefined, no job is scored. */
+  matchJob?: MatchJob;
 }
 
 /**
@@ -153,12 +158,19 @@ async function waitForForm(page: Page, context: BrowserContext, jobUrl: string):
  * outcome follows, for the links and email addresses it holds (spec section 9).
  */
 export async function applyToJob(page: Page, context: BrowserContext, job: JobRef, options: ApplyOptions): Promise<ApplyOutcome> {
-  const read: { description?: string } = {};
+  const read: { description?: string; match?: JobMatch } = {};
   const outcome = await applyOnPage(page, context, job, options, read);
-  return read.description === undefined ? outcome : { ...outcome, description: { html: read.description } };
+  const withMatch = read.match === undefined ? outcome : { ...outcome, match: read.match };
+  return read.description === undefined ? withMatch : { ...withMatch, description: { html: read.description } };
 }
 
-async function applyOnPage(page: Page, context: BrowserContext, job: JobRef, options: ApplyOptions, read: { description?: string }): Promise<ApplyOutcome> {
+async function applyOnPage(
+  page: Page,
+  context: BrowserContext,
+  job: JobRef,
+  options: ApplyOptions,
+  read: { description?: string; match?: JobMatch },
+): Promise<ApplyOutcome> {
   const shotName = `indeed-${safeFilePart(options.runId)}-${safeFilePart(job.id)}.png`;
   const checkOptions = { waitForEnter: options.waitForEnter, log: options.log, checks: options.checks };
   let popup: Page | undefined;
@@ -178,6 +190,14 @@ async function applyOnPage(page: Page, context: BrowserContext, job: JobRef, opt
     read.description = await readDescriptionHtml(page);
     const state = await detectJobPageState(page, options.domain);
     if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job };
+
+    if (options.matchJob) {
+      const description = read.description === undefined ? '' : descriptionText({ html: read.description });
+      const verdict = await options.matchJob({ job, description, runId: options.runId });
+      const skip = skipForMatch(verdict, job);
+      if (skip) return skip;
+      if (verdict.kind === 'apply') read.match = verdict.match;
+    }
 
     await options.pace?.();
     const opening = waitForForm(page, context, page.url());

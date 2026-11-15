@@ -6,6 +6,7 @@ import type { ResumeText } from '../../config/resume';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
+import type { MatchJob } from '../../matching/job-matcher';
 import { randomDelayMs, sleep } from '../../runner/delays';
 import { StatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type CompanySiteOutcome, type Portal, type SyncSummary } from '../portal';
@@ -30,6 +31,8 @@ export interface IndeedPortalDeps {
   applyJob?: typeof applyToJob;
   /** Overrides the session check, as the session's LoginOptions.probe does. Tests use it; production leaves it undefined. */
   probe?: () => Promise<boolean>;
+  /** Scores a job before Apply now. Left undefined (AI_MATCH_JOBS off), no job is scored. */
+  matchJob?: MatchJob;
 }
 
 /**
@@ -147,6 +150,7 @@ export class IndeedPortal implements Portal {
       boxWaitMs: this.deps.config.run.headless ? 0 : this.deps.config.indeed.captchaWaitSeconds * 1000,
       boxAway: this.boxAway,
       shouldStop: run.shouldStop,
+      matchJob: this.deps.matchJob,
       onBox: async (formPage) => {
         await formPage.bringToFront().catch(() => {});
         process.stdout.write('\u0007');
