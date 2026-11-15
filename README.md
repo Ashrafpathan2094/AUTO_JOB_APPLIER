@@ -335,6 +335,34 @@ AI is optional. The tool tries your profile and your saved answers first, and as
 
 Keep your keys private. Never paste a key into a chat, an issue, or a screenshot. If a key ends up in one of those places, regenerate it at the provider and put the new one in `.env`.
 
+## AI match
+
+With `AI_MATCH_JOBS=true`, the AI reads each job's description against your resume text before the tool applies, and the tool applies only to a job that scores at or above `AI_MATCH_MIN_SCORE`. The check comes after the site's own checks (exclusions, the company limit, jobs already applied to), so a job that was going to be skipped anyway costs nothing:
+
+- Naukri: before the Apply click.
+- Indeed: before Apply now, so a skipped job opens no form.
+- Wellfound: in the job's popup, before any field is filled, so a skipped job costs no note and no answer.
+
+A job that sends you to the company's own site is skipped as `external_apply` before this check and is never scored. A live run still presses the job site's own "Apply on company site" once for each such opening, unscored, on the sites in `OPEN_COMPANY_SITE_JOBS`, and on Naukri each press is an application in its list. On Indeed, a job whose form sends you to the company's site only after Apply now is scored first, because the page did not say so.
+
+The AI scores from 0 to 100 on this scale:
+
+- 85 to 100: the resume meets every must-have (role, core skills, years) and most of the nice-to-haves.
+- 70 to 84: the must-haves are met, with small gaps.
+- 50 to 69: the right role and several core skills, but one must-have is missing: the years asked, a core skill, or a required qualification.
+- 30 to 49: the same field, but a different role or stack.
+- 0 to 29: a different field.
+
+The default of 60 keeps every job where your resume fits the role and most of its must-haves, and drops jobs in another field, another role, or missing a hard requirement. Choose 70 if you want only jobs whose must-haves are all met.
+
+To pick a threshold, do a dry run with the flag on (`DRY_RUN=true AI_MATCH_JOBS=true`, and a small cap on the site's own per-run line, such as `MAX_APPLICATIONS_PER_RUN=3`, `INDEED_MAX_APPLICATIONS_PER_RUN=3`, or `WELLFOUND_MAX_APPLICATIONS_PER_RUN=3`). A dry run scores and records exactly as a live run does: the log has one line per job, such as `match 72 of 100 for <title> at <company> (groq): <one sentence>`, and the Skipped page shows the score and the AI's reason for each job below the threshold. Raise or lower `AI_MATCH_MIN_SCORE` until it keeps the jobs you would have wanted.
+
+- What goes to the AI is the resume text it always reads, plus the job's title, company, and description. The description has its email addresses, phone numbers, and other contact details replaced first.
+- The cost is one request to your AI providers for each job that reaches the apply step. Jobs your exclusions, the company limit, or the applied list leave out, and company-site jobs, cost none. The requests share each provider's free quota with the answers, and a job skipped as `low_match` does not count toward the site's own per-run cap (`MAX_APPLICATIONS_PER_RUN`, `INDEED_MAX_APPLICATIONS_PER_RUN`, `WELLFOUND_MAX_APPLICATIONS_PER_RUN`), so a run can score every job its search reaches. Keep the site's page limit at 1 (`NAUKRI_MAX_PAGES`, `INDEED_MAX_PAGES`, `WELLFOUND_MAX_PAGES`) on a first run so the requests stay few.
+- Each score is kept in `data/job-matches.jsonl` and reused on later runs, so a job is not scored twice. A score is reused until your resume text changes (a short hash of the text is stored with each score), and it is compared with `AI_MATCH_MIN_SCORE` each time it is read, so you can change the threshold without scoring again. A job whose stored score is below the threshold is skipped before its page is opened.
+- The links and email addresses in a low-match job's description still reach the Links and Emails pages.
+- `npm run test-match -- path/to/job.txt` scores your resume against a description you saved in a text file, without opening a browser, and prints the score for the current threshold. Use it to try a threshold on one description.
+
 ## All settings
 
 Every line of `.env`. A line that is left out, or left empty, takes its default.
@@ -394,6 +422,8 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `AI_<NAME>_BASE_URL` | known for groq, gemini, openrouter, and cerebras | The web address of a service the tool does not know. |
 | `AI_MIN_CONFIDENCE` | 0.6 | An AI answer less sure than this is not trusted: it is used as a guess (with `AI_GUESS_WHEN_UNSURE=true`) or not at all. |
 | `AI_GUESS_WHEN_UNSURE` | true | `true` uses the AI's best guess when it is not sure of an answer or cannot give a valid one, and applies anyway, so no job is dropped for a question; with no AI provider answering, the plain guess answers, whatever `GUESS_UNKNOWN_ANSWERS` says. `false` drops an unsure AI answer, as before. |
+| `AI_MATCH_JOBS` | false | `true` scores each job's description against your resume, 0 to 100, before applying, and skips a job scoring below `AI_MATCH_MIN_SCORE` as `low_match`. Needs an AI provider in `AI_PROVIDERS`. A dry run scores too, so run one first. |
+| `AI_MATCH_MIN_SCORE` | 60 | The lowest score, a whole number from 0 to 100, a job may get and still be applied to. 60 keeps the right role with most of its must-haves; use 70 only when you want every must-have met. |
 | `AI_TIMEOUT_MS` | 30000 | How long to wait for one AI answer, in milliseconds. |
 | `AI_MAX_TOKENS` | 1024 | The longest AI reply, in tokens. |
 | `AI_BASE_COOLDOWN_SECONDS`, `AI_MAX_COOLDOWN_SECONDS` | 60, 86400 | How long a service rests after a rate limit: doubling each time, up to the maximum. |
@@ -413,6 +443,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `npm run check-login` | Opens the browser so you can log in to Naukri once. The login is saved for later runs. No AI keys are needed. |
 | `npm run browser` | Opens Chrome on the tool's saved Naukri profile as a normal browser, with nothing driving it, so you can use it yourself: look at a job or your profile, or sign in to Google, which can refuse the tool's own windows. It offers sites Indian English, as the runs do. Whatever you log in to there is kept for the runs. Close the window to finish. Do not start it while `apply` or `sync` is running, because they use the same saved browser. `npm run browser:indeed` and `npm run browser:wellfound` open Indeed's and Wellfound's own saved profiles the same way. No AI keys are needed. |
 | `npm run test-ai` | Sends one sample question to your AI providers and shows the reply. |
+| `npm run test-match -- path/to/job.txt` | Scores your resume text against a job description in a text file, without a browser, and says whether a run would apply at the current `AI_MATCH_MIN_SCORE`. The first line of the file is the title, with ` at <company>` after it when you have one; the rest is the description. |
 | `npm run apply` | Searches Naukri and applies to matching jobs, up to the limits in `.env`. The same as `npm run apply:naukri`. |
 | `npm run apply:naukri`, `npm run apply:indeed`, `npm run apply:wellfound` | One run for one site. A second run of a site that is already going is refused with a line that names the run. The long form is `npm run apply -- --portal indeed`. See Applying on Indeed and Applying on Wellfound. |
 | `npm run apply:all` | Starts every site's run at once, each in a window of its own. See Running every site at once. |
@@ -457,6 +488,7 @@ Some signs remain. The tool reads some pages by running its own code in them, wh
   - Each press waits the site's pause first, as between applications. Three failed presses in a row stop them for the run. A run stopped by Ctrl+C, a stop, or an error presses none, and a dry run presses nothing and says how many it would have pressed. A job not pressed is left for a later run whose search meets it again.
   - Every press is kept in `data/company-site-opens.jsonl`.
 - A job you marked as applied on the Skipped page is never applied to by the tool.
+- With `AI_MATCH_JOBS=true`, a job scoring below `AI_MATCH_MIN_SCORE` is skipped as `low_match` with its score. A job that cannot be scored is skipped as `match_unscored` and left for a later run: the site gave no description, the AI gave no usable reply, or no AI provider could score it. Three unscored jobs in a row stop the run, because the site's description may have moved or the model gives no usable reply. When no AI provider can score at all, the run waits out a cooldown of up to 90 seconds if one ends in that time and otherwise stops, as it does when no provider can write Wellfound's notes. A low-match job's description still feeds the Links and Emails pages, as every job's does.
 - At most `MAX_APPLICATIONS_PER_COMPANY` applications (default 2) go to one company across all your runs (the record file is counted at start-up); that company's other postings are skipped as `company_cap`.
 - Naukri takes at most 50 applications a day from one account, and the ones you make by hand count too. After the 50th, every Apply, in the tool or in your own browser, gets "There was an error while processing your request, please try again later" until midnight, India time. So a run stops with `daily limit of 50 reached` once the record file shows `NAUKRI_MAX_APPLICATIONS_PER_DAY` applications (default 50) for the day, counting the company-site jobs the tool opened on Naukri that day (see `OPEN_COMPANY_SITE_JOBS`), since Naukri counts those too. If Naukri refuses two applications in a row anyway, for example because you applied to some jobs by hand that day, the run stops and says so. One refusal alone can be that job's own trouble, so the run goes on after it. A refused job is marked failed as `apply_refused`. Nothing was sent, so a later run tries it again.
 - `NAUKRI_REQUIRE_TITLE_KEYWORDS` (optional) keeps a broad search on your stack: a job whose title contains none of those words is skipped as `excluded_title_missing`.
@@ -518,7 +550,7 @@ The table starts with the last 30 days, and the label "Applied: Last 30 days" sa
 
 The details panel opens at the right of the table. It also opens from the Pipeline and Answers pages. Its header has the site's label, a star, and a link that opens the job on its site ("Open on Naukri", "Open on Indeed", "Open on Wellfound"). Press Esc to close it. It has four tabs:
 
-- Overview: when you applied, the stage, the run, the salary, experience, and work mode, the skills the job asks for (the ones in your profile are highlighted), and the job description. A Naukri application also shows the Naukri status, the match score and Naukri's rating of it, how many people applied, and the parts of your profile that matched. A failed application also has a link to its screenshot.
+- Overview: when you applied, the stage, the run, the salary, experience, and work mode, the skills the job asks for (the ones in your profile are highlighted), and the job description. A Naukri application also shows the Naukri status, the match score and Naukri's rating of it, how many people applied, and the parts of your profile that matched. A job the run scored (`AI_MATCH_JOBS`) also shows the AI's match: the score out of 100, its one-line reason, and what the resume meets and misses. A failed application also has a link to its screenshot.
 - Questions and answers: each question, the answer given, who gave it, and a Wrong button. See Flagging a wrong answer below.
 - Timeline: what the tool did and what the site reported, newest first.
 - Notes: your own entries. See Notes, tags, and follow-ups below.
@@ -552,6 +584,8 @@ The buttons under the tabs filter by reason, each with its count. The tab counts
 | No note written | Wellfound: no AI provider could write a note that passed its checks. Nothing was sent; a later run tries again. |
 | Asks more years | Wellfound: the job's popup asks more years of experience than `WELLFOUND_MAX_YEARS_REQUIRED`, or your own years when that is empty. Nothing was sent. |
 | Needs Wellfound's AI assessment | Wellfound asks for its own AI assessment before this job's application. The tool does not take it; nothing was sent. |
+| Low AI match | The AI scored your resume against the job description below `AI_MATCH_MIN_SCORE`; the tooltip holds the score and the reason, and the detail panel the full match. |
+| Not scored by the AI | No description was read, the AI gave no usable score, or no provider could score it; nothing was sent, and a later run tries again. |
 | You skipped it, or You stopped the run | You typed `s` or `q` at the terminal prompt, which only shows with `GUESS_UNKNOWN_ANSWERS=false` and `AI_GUESS_WHEN_UNSURE=false`. |
 
 Jobs the tool applied to in an earlier run, or left with an unknown outcome, are not skipped again and are not listed here. They are under Applications.
@@ -641,6 +675,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `ai-state.json`: the state of each AI provider.
   - `jd-contacts.jsonl`: the links and email addresses found in job descriptions, for the Links and Emails pages.
   - `jd-texts.jsonl`: the whole text of each job description that held an email address, for the emails written to it.
+  - `job-matches.jsonl`: the AI's score of your resume against each job it scored (`AI_MATCH_JOBS`), reused by later runs until your resume text changes.
   - `email-outbox.jsonl`: each email the Emails page wrote, left out, sent, or failed to send, by address.
   - `runs.jsonl`: two lines for each run, one when it starts and one when it ends, with the filters and limits it used, its counts, and why it stopped.
   - `run-state-naukri.json`, `run-state-indeed.json`, `run-state-wellfound.json`: written every 30 seconds while a run of that site is going, and removed when it ends. The dashboard uses them to show that a run is in progress, and a second run of the same site refuses to start while one is there.

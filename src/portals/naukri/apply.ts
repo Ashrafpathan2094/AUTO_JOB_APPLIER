@@ -5,7 +5,10 @@ import { safeFilePart } from '../../core/captures';
 import { describeFailure } from '../../core/failure-text';
 import { describeKeys } from '../../core/json-fields';
 import type { Logger } from '../../core/logger';
-import type { JobRef, QuestionAnswerer } from '../../core/types';
+import { descriptionText } from '../../core/jd-contacts';
+import type { JobMatch, JobRef, QuestionAnswerer } from '../../core/types';
+import type { MatchJob } from '../../matching/job-matcher';
+import { skipForMatch } from '../match-gate';
 import { DRY_RUN_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
 import { descriptionHtmlOf, enrichJobFromApi, listenForJobReply, readJobReply } from './job-details';
 import {
@@ -47,6 +50,8 @@ export interface ApplyOptions {
    * `redirected_off_site` before anything on it is clicked. NaukriPortal sets it; tests that use local pages leave it off.
    */
   requireTrustedLanding?: boolean;
+  /** Scores the job against the resume before its Apply click. Left undefined, no job is scored. */
+  matchJob?: MatchJob;
 }
 
 export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutcome {
@@ -145,12 +150,18 @@ export async function captureScreenshot(page: Page, dir: string, fileName: strin
  * links and email addresses it holds (spec section 9).
  */
 export async function applyToJob(page: Page, job: JobRef, options: ApplyOptions): Promise<ApplyOutcome> {
-  const read: { description?: string } = {};
+  const read: { description?: string; match?: JobMatch } = {};
   const outcome = await applyOnPage(page, job, options, read);
-  return read.description === undefined ? outcome : { ...outcome, description: { html: read.description } };
+  const withMatch = read.match === undefined ? outcome : { ...outcome, match: read.match };
+  return read.description === undefined ? withMatch : { ...withMatch, description: { html: read.description } };
 }
 
-async function applyOnPage(page: Page, job: JobRef, options: ApplyOptions, read: { description?: string }): Promise<ApplyOutcome> {
+async function applyOnPage(
+  page: Page,
+  job: JobRef,
+  options: ApplyOptions,
+  read: { description?: string; match?: JobMatch },
+): Promise<ApplyOutcome> {
   const shotName = `${safeFilePart(options.runId)}-${safeFilePart(job.id)}.png`;
   let keepPage = false;
   // Set once the Apply click has gone through. From then on the job may have been submitted, whatever the page shows, so
@@ -192,6 +203,14 @@ async function applyOnPage(page: Page, job: JobRef, options: ApplyOptions, read:
 
     const state = await detectJobPageState(page);
     if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job: detailed };
+
+    if (options.matchJob) {
+      const description = read.description === undefined ? '' : descriptionText({ html: read.description });
+      const verdict = await options.matchJob({ job: detailed, description, runId: options.runId });
+      const skip = skipForMatch(verdict, detailed);
+      if (skip) return skip;
+      if (verdict.kind === 'apply') read.match = verdict.match;
+    }
 
     if (options.dryRun && BEHAVIOUR.applyClickSubmitsImmediately) {
       options.log?.info(`naukri: dry run, would click Apply on ${job.id}`);

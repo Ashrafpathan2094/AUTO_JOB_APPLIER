@@ -2,6 +2,7 @@ import type {
   Answer,
   ApplicationStatus,
   BlockingQuestion,
+  JobMatch,
   JobRef,
   PortalId,
   Question,
@@ -14,6 +15,10 @@ import type { CompanySiteResult } from '../storage/company-site-store';
 export const DRY_RUN_REASON = 'dry_run';
 /** The reason recorded for a job that is applied to on the company's own site, whether the search or the job page says so. */
 export const EXTERNAL_APPLY_REASON = 'external_apply';
+/** The reason recorded for a job whose description scored below AI_MATCH_MIN_SCORE against the resume, as `low_match:<score>`. */
+export const LOW_MATCH_REASON = 'low_match';
+/** The reason recorded for a job the match gate could not score, as `match_unscored: <why>`; a later run tries it again. */
+export const MATCH_UNSCORED_REASON = 'match_unscored';
 
 /** An error no login or retry can fix; the run stops and the message is shown as is. */
 export class FatalPortalError extends Error {
@@ -62,6 +67,8 @@ export interface ApplyOutcome {
   job?: JobRef;
   /** Set on a failure that came from a question no tier could answer: the question it stopped at. The runner records it. */
   blockedBy?: BlockingQuestion;
+  /** How the resume fits the job, when the gate scored it (AI_MATCH_JOBS); the runner records it. */
+  match?: JobMatch;
 }
 
 export interface ApplyRunContext {

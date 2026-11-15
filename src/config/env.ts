@@ -134,6 +134,13 @@ export interface Config {
      * answering at all, the plain guess answers instead, whatever GUESS_UNKNOWN_ANSWERS says.
      */
     guessWhenUnsure: boolean;
+    /**
+     * Whether each job's description is scored against the resume before applying, and a job below matchMinScore is skipped
+     * as low_match (AI_MATCH_JOBS, off by default; docs/superpowers/specs/2026-11-15-ai-jd-match-design.md). Needs an AI provider.
+     */
+    matchJobs: boolean;
+    /** The lowest score, 0 to 100, a job's description may get and still be applied to (AI_MATCH_MIN_SCORE, 60 by default; same spec). */
+    matchMinScore: number;
     timeoutMs: number;
     /** The most tokens a reply may use, the thinking of a reasoning model included. */
     maxTokens: number;
@@ -312,6 +319,8 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     ),
     AI_MIN_CONFIDENCE: z.preprocess(blankToUndefined, z.coerce.number().min(0).max(1).default(0.6)),
     AI_GUESS_WHEN_UNSURE: boolOr(true),
+    AI_MATCH_JOBS: boolOr(false),
+    AI_MATCH_MIN_SCORE: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).max(100).default(60)),
     AI_TIMEOUT_MS: intOr(30000),
     AI_MAX_TOKENS: intOr(1024, 64),
     AI_BASE_COOLDOWN_SECONDS: intOr(60),
@@ -422,6 +431,9 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     if (requireKeywords && site === 'indeed' && parsed.data.INDEED_KEYWORDS.length === 0) {
       problems.push('INDEED_KEYWORDS: must list at least one keyword (Indeed no longer takes NAUKRI_KEYWORDS)');
     }
+    if (requireAi && parsed.data.AI_MATCH_JOBS && requestedProviderNames(env.AI_PROVIDERS).length === 0) {
+      problems.push('AI_MATCH_JOBS=true needs an AI provider in AI_PROVIDERS');
+    }
     if (parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
     if (parsed.data.EMAIL_MIN_DELAY_MS > parsed.data.EMAIL_MAX_DELAY_MS) problems.push('EMAIL_MIN_DELAY_MS must not exceed EMAIL_MAX_DELAY_MS');
     if (parsed.data.GMAIL_ADDRESS !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parsed.data.GMAIL_ADDRESS)) problems.push('GMAIL_ADDRESS: must be an email address');
@@ -503,6 +515,8 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       providers,
       minConfidence: e.AI_MIN_CONFIDENCE,
       guessWhenUnsure: e.AI_GUESS_WHEN_UNSURE,
+      matchJobs: e.AI_MATCH_JOBS,
+      matchMinScore: e.AI_MATCH_MIN_SCORE,
       timeoutMs: e.AI_TIMEOUT_MS,
       maxTokens: e.AI_MAX_TOKENS,
       baseCooldownSeconds: e.AI_BASE_COOLDOWN_SECONDS,

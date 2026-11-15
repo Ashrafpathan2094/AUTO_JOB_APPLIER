@@ -40,7 +40,7 @@ const quoted = (text) => LEFT_QUOTE + text + RIGHT_QUOTE;
 /** A site's own settings line, as .env names it (NAUKRI_EXCLUDE_COMPANIES, INDEED_..., WELLFOUND_...): each site filters by its own. */
 const siteSetting = (site, name) => `${String(site).toUpperCase()}_${name}`;
 
-/** Why a job was skipped, in plain words: a short label for the chip and a sentence for its tooltip, given the detail and the job's site. */
+/** Why a job was skipped, in plain words: a short label for the chip and a sentence for its tooltip, given the detail, the job's site, and its row. */
 const REASONS = {
   external_apply: { label: 'Company site', text: () => "The job is applied to on the company's own site, which the tool does not do." },
   excluded_title: { label: 'Title word excluded', text: (detail, site) => `The title has ${quoted(detail ?? '')}, a word in ${siteSetting(site, 'EXCLUDE_TITLE_KEYWORDS')}.` },
@@ -58,13 +58,18 @@ const REASONS = {
   no_note: { label: 'No note written', text: () => 'No AI provider could write a note for this Wellfound job that passed its checks, so nothing was sent. A later run tries the job again.' },
   too_senior: { label: 'Asks more years', text: () => "The job's popup asks for more years of experience than WELLFOUND_MAX_YEARS_REQUIRED, or than your own years when that is empty, so nothing was sent." },
   ai_assessment: { label: "Needs Wellfound's AI assessment", text: () => "Wellfound asks for its own AI assessment before this job's application. The tool does not take it, so nothing was sent." },
+  low_match: {
+    label: 'Low AI match',
+    text: (detail, site, row) => `The AI scored your resume against the job description at ${detail} of 100, below AI_MATCH_MIN_SCORE.${row.match ? ' ' + row.match.summary : ''}`,
+  },
+  match_unscored: { label: 'Not scored by the AI', text: (detail) => `The AI could not score this job (${detail}), so nothing was sent. A later run tries it again.` },
   redirected_off_site: { label: 'Left the site', text: () => 'The job link led away from the job site, so the tool did not touch the page.' },
   untrusted_job_url: { label: 'Link not on the site', text: () => 'The job link was not an address on the job site, so the tool did not open it.' },
   skipped_by_user: { label: 'You skipped it', text: () => 'You typed s at the terminal when the tool asked you a question.' },
   stopped_by_user: { label: 'You stopped the run', text: () => 'You typed q at the terminal, which ended the run at this job.' },
 };
 const reasonLabel = (key) => REASONS[key]?.label ?? key.replace(/_/g, ' ');
-const reasonText = (row) => REASONS[row.reasonKey]?.text(row.reasonDetail, row.portal) ?? 'Recorded as ' + quoted(row.reason) + '.';
+const reasonText = (row) => REASONS[row.reasonKey]?.text(row.reasonDetail, row.portal, row) ?? 'Recorded as ' + quoted(row.reason) + '.';
 
 /**
  * What came of the tool opening a job's company site through the job site's own button, in plain words: a short line for the

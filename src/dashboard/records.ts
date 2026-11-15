@@ -17,6 +17,7 @@ import { runStatePath } from '../runner/heartbeat';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
 import { COMPANY_SITE_FILE, CompanySiteStore, type CompanySiteOpen } from '../storage/company-site-store';
+import { JOB_MATCH_FILE } from '../storage/job-match-store';
 import type { JdContactLine, JdContactsStore } from '../storage/jd-contacts-store';
 import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
@@ -327,6 +328,7 @@ export const DATA_FILES: readonly string[] = [
   'annotations.jsonl',
   'jd-contacts.jsonl',
   'jd-texts.jsonl',
+  JOB_MATCH_FILE,
   COMPANY_SITE_FILE,
   'email-outbox.jsonl',
   'ai-state.json',

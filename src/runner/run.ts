@@ -3,8 +3,18 @@ import { describeFailure } from '../core/failure-text';
 import { descriptionText, extractContacts } from '../core/jd-contacts';
 import { jobGroupKey } from '../core/job-group';
 import type { Logger } from '../core/logger';
-import type { ApplicationRecord, JobRef, PortalId, Question, QuestionAnswerer, RunCounts, RunEvent } from '../core/types';
-import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome, type CompanySiteOutcome, type Portal } from '../portals/portal';
+import type { ApplicationRecord, JobMatch, JobRef, PortalId, Question, QuestionAnswerer, RunCounts, RunEvent } from '../core/types';
+import { lowMatchReason } from '../portals/match-gate';
+import {
+  DRY_RUN_REASON,
+  EXTERNAL_APPLY_REASON,
+  FatalPortalError,
+  LOW_MATCH_REASON,
+  MATCH_UNSCORED_REASON,
+  type ApplyOutcome,
+  type CompanySiteOutcome,
+  type Portal,
+} from '../portals/portal';
 import { indiaDay, siteInfo } from '../portals/sites';
 import type { ApplicationStore } from '../storage/application-store';
 import { COMPANY_SITE_RESULTS, type CompanySiteOpen, type CompanySiteResult, type CompanySiteStore } from '../storage/company-site-store';
@@ -37,10 +47,22 @@ export interface RunDeps {
   shouldStop?: () => boolean;
   /**
    * Asked where shouldStop is, before and after each job: a reason to end the run there, or undefined to go on. The apply
-   * command gives one once no AI provider can write Wellfound's notes, which every later job would need too. The run logs the
-   * reason once and records it as why it stopped.
+   * command gives one once no AI provider can write Wellfound's notes, or score jobs (AI_MATCH_JOBS), which every later job
+   * would need too. The run logs the reason once and records it as why it stopped.
    */
   stopReason?: () => string | undefined;
+  /**
+   * The stored match of a job whose score, made from this run's resume text, is below AI_MATCH_MIN_SCORE; else undefined. Such
+   * a job is skipped as low_match before its page is opened, with that match on its record, as an excluded job is skipped.
+   * Left out (AI_MATCH_JOBS off), no job is skipped so. The title and company are for the line it logs.
+   */
+  knownLowMatch?: (job: Pick<JobRef, 'portal' | 'id' | 'title' | 'company'>) => JobMatch | undefined;
+  /**
+   * The job's stored score made from this run's resume text (in this run or an earlier one), whatever its value; else
+   * undefined. Recorded on an outcome the portal built without the match, as after a lost session once the job was scored.
+   * Left out (AI_MATCH_JOBS off), only the outcome's own match is recorded.
+   */
+  knownMatch?: (job: Pick<JobRef, 'portal' | 'id'>) => JobMatch | undefined;
   /**
    * Called with each question whose answer the portal rejected, after its record is written. The apply command uses it
    * to drop that answer from the in-run answer cache, so the question is asked again instead of replayed.
@@ -103,6 +125,13 @@ export function exclusionReason(
  * site refuses every application, as Naukri does once the day's limit is used up.
  */
 const REFUSALS_IN_A_ROW_TO_STOP = 2;
+
+/**
+ * Jobs in a row the match gate could not score (AI_MATCH_JOBS) that stop a run: a description that is never read means the
+ * site's page or reply has changed, and a model that never gives usable JSON would spend two requests and a page load on every
+ * job, applying to nothing.
+ */
+const UNSCORED_IN_A_ROW_TO_STOP = 3;
 
 /** The reason text before any colon, so `excluded_title:senior` counts with every other excluded title. */
 export function reasonKey(reason: string | undefined): string {
@@ -210,6 +239,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   let consecutiveFailures = 0;
   // Applications the site refused since the last one that went through (see REFUSALS_IN_A_ROW_TO_STOP).
   let refusedInARow = 0;
+  // Jobs the match gate could not score since the last one it scored (see UNSCORED_IN_A_ROW_TO_STOP).
+  let unscoredInARow = 0;
   // Applications per company across every run (seeded from the ledger below), so one employer's many postings cannot
   // take the whole cap, in this run or the next.
   const companyCap = config.run.maxApplicationsPerCompany;
@@ -484,10 +515,13 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       const excluded =
         exclusionReason(job, site.excludeTitleKeywords, site.excludeCompanies, site.requireTitleKeywords) ??
         ((perCompany.get(jobCompany) ?? 0) >= companyCap ? `company_cap:${companyCap}` : undefined);
+      // A job whose stored score is below AI_MATCH_MIN_SCORE is skipped as low_match before its page, as an excluded job is.
+      const lowMatch = excluded === undefined ? deps.knownLowMatch?.(job) : undefined;
+      const skipReason = excluded ?? (lowMatch && lowMatchReason(lowMatch.score));
       const startedAt = now().toISOString();
       let outcome: ApplyOutcome;
-      if (excluded) {
-        outcome = { status: 'skipped', reason: excluded, qa: [] };
+      if (skipReason) {
+        outcome = { status: 'skipped', reason: skipReason, qa: [] };
       } else {
         log.info(`applying: ${job.title} at ${job.company} (${job.id})`);
         try {
@@ -500,6 +534,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         }
       }
       const finishedAt = now().toISOString();
+      // The score the gate gave the job, the stored one it was skipped on before its page, or, for an outcome the portal built
+      // without it (after a lost session, say), the job's stored score.
+      const match = outcome.match ?? lowMatch ?? deps.knownMatch?.(job);
 
       const applicationId = `${portal.id}:${job.id}`;
       const record: ApplicationRecord = {
@@ -517,6 +554,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         screenshot: outcome.screenshot,
         submitAttempted: outcome.submitAttempted,
         blockedBy: outcome.blockedBy,
+        match,
       };
       await deps.applications.append(record);
       recorded.add(job.id);
@@ -608,6 +646,24 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         refusedInARow = 0;
       }
 
+      // A job the gate could not score adds to its own count, which the failure and refusal counts never see. A job the portal
+      // took up that carries a match (its outcome's own, or the job's stored score), or the site's low_match skip, resets it. A
+      // job the runner skipped before its page (on a stored score, or excluded) leaves it, as any other skip does.
+      if (outcome.status === 'skipped' && reasonKey(outcome.reason) === MATCH_UNSCORED_REASON) {
+        unscoredInARow += 1;
+      } else if (!skipReason && (match !== undefined || (outcome.status === 'skipped' && reasonKey(outcome.reason) === LOW_MATCH_REASON))) {
+        unscoredInARow = 0;
+      }
+      // A Ctrl+C or the caller's stop, already pending, ends the run below with its own reason, which says more than this one.
+      if (unscoredInARow >= UNSCORED_IN_A_ROW_TO_STOP && !(deps.shouldStop?.() || deps.stopReason?.() !== undefined)) {
+        // The cause after the reason's colon, cut to one clean line as the failures' stop cuts its reason.
+        const reason = outcome.reason ?? '';
+        const last = describeFailure(reason.slice(reason.indexOf(':') + 1)) || 'no reason given';
+        summary.stoppedBecause = `${unscoredInARow} jobs in a row could not be scored (last: ${last}): the site's description may have moved, or the AI gives no usable reply`;
+        log.error(`run ${runId}: ${summary.stoppedBecause}`);
+        break;
+      }
+
       if (outcome.stopRequested) {
         summary.stoppedBecause = outcome.stopReason ?? 'stopped by user';
         break;
@@ -618,7 +674,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         break;
       }
       if (stoppedByCaller()) break;
-      if (!excluded) await wait(randomDelayMs(site.minDelayMs, site.maxDelayMs));
+      if (!skipReason) await wait(randomDelayMs(site.minDelayMs, site.maxDelayMs));
     }
     await recordLeftOut();
     if (leftOutRecorded > 0) {

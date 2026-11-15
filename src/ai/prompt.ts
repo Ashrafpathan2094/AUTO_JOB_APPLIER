@@ -1,3 +1,5 @@
+import { renderProfileForPrompt, type Profile } from '../config/profile';
+import type { ResumeText } from '../config/resume';
 import { CHOICE_TYPES, type JobRef, type Question } from '../core/types';
 import type { ChatMessage } from './types';
 
@@ -27,6 +29,11 @@ export interface CandidateProfile {
 export const yamlCandidate = (yaml: string): CandidateProfile => ({ label: 'Candidate profile (YAML):', text: yaml });
 /** The owner's filled resume text, contact details removed (see config/resume.ts). */
 export const resumeCandidate = (text: string): CandidateProfile => ({ label: 'Candidate resume:', text });
+
+/** What the AI reads about the owner: the filled resume text (contacts removed) when there is one, else the profile. */
+export function candidateFor(profile: Profile, resume?: ResumeText): CandidateProfile {
+  return resume ? resumeCandidate(resume.text) : yamlCandidate(renderProfileForPrompt(profile));
+}
 
 export interface PromptInput {
   candidate: CandidateProfile;

@@ -308,6 +308,8 @@ export interface Row {
   sources: Record<AnswerSource, number>;
   /** The question the application stopped at, when it failed because no tier could answer one. */
   blockedBy: { text: string; type: string; options: string[] | null } | null;
+  /** The AI's score of the resume against the job, 0 to 100, and its one-line reason, when the run scored it (`AI_MATCH_JOBS`). */
+  match: { score: number; summary: string } | null;
   stage: Stage;
   reached: Reached;
   closed: boolean;
@@ -457,6 +459,17 @@ function rowBlockedBy(record: ApplicationRecord | undefined): Row['blockedBy'] {
   return { text: redactContacts(blocked.text), type: blocked.type, options: options.length > 0 ? options : null };
 }
 
+/** The AI's match of the record, or null: a record from before the match, or one whose match has no number or no summary. */
+function rowMatch(record: ApplicationRecord | undefined): Row['match'] {
+  const match: unknown = record?.match;
+  if (typeof match !== 'object' || match === null) return null;
+  const { score, summary } = match as Record<string, unknown>;
+  const value = numberOrNull(score);
+  const text = redactedOrNull(summary);
+  if (value === null || text === null) return null;
+  return { score: Math.round(Math.max(0, Math.min(100, value))), summary: text };
+}
+
 const jobKey = (portal: string, jobId: string): string => `${portal}:${jobId}`;
 
 /** Every company-site open of each job, by application id, oldest first: by time, then in the order made. */
@@ -570,6 +583,7 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
       questionsAsked: botRow && Number.isFinite(record.questionsAsked) ? Math.max(0, record.questionsAsked) : 0,
       sources: countSources(answers),
       blockedBy: botRow ? rowBlockedBy(record) : null,
+      match: botRow ? rowMatch(record) : null,
       stage,
       reached,
       closed,
@@ -881,6 +895,8 @@ export interface Detail {
   row: Row;
   job: JobView;
   naukri: NaukriView | null;
+  /** The AI's match in full, with what the resume meets and misses (at most 5 each) and who scored it; null as `row.match` is. */
+  match: { score: number; summary: string; met: string[]; gaps: string[]; provider: string | null; model: string | null } | null;
   qa: QaView[];
   timeline: TimelineItem[];
   run: RunInfo | null;
@@ -918,6 +934,19 @@ function jobView(entry: JobEntry): JobView {
     functionalArea: textOrNull(job?.functionalArea),
     descriptionExcerpt: redactedOrNull(job?.descriptionExcerpt),
     logoUrl: compact.logoUrl,
+  };
+}
+
+function matchView(entry: JobEntry): Detail['match'] {
+  // A row has a match only when its record has a usable one (rowMatch), so the record's match is an object here.
+  const match = entry.record?.match;
+  if (entry.row.match === null || match === undefined) return null;
+  return {
+    ...entry.row.match,
+    met: stringList(match.met, 5).map(redactContacts),
+    gaps: stringList(match.gaps, 5).map(redactContacts),
+    provider: textOrNull(match.provider),
+    model: textOrNull(match.model),
   };
 }
 
@@ -1052,6 +1081,7 @@ export function buildDetail(dataset: Dataset, id: string, runs: readonly RunEven
     row,
     job: jobView(entry),
     naukri: naukriView(entry),
+    match: matchView(entry),
     qa: answers.map((answer) => qaView(dataset, answer)),
     timeline: ordered,
     run: row.runId === null ? null : runInfoOf(row.runId, runs, dataset.records),
@@ -1672,6 +1702,8 @@ export interface SkippedJob {
   reason: string;
   reasonKey: string;
   reasonDetail: string | null;
+  /** The AI's score and its one-line reason, when the run scored the job (`low_match` among them), or null. */
+  match: { score: number; summary: string } | null;
   /** When the job was last skipped, how many times its postings were skipped across runs, all together, and in which run last. */
   skippedAt: string;
   timesSkipped: number;
@@ -1783,6 +1815,7 @@ function skippedPostingOf(entry: JobEntry): SkippedJob | undefined {
     reason,
     reasonKey,
     reasonDetail: colon === -1 ? null : textOrNull(reason.slice(colon + 1)),
+    match: entry.row.match,
     skippedAt: textOrNull(record.finishedAt) ?? textOrNull(record.startedAt) ?? '',
     timesSkipped: entry.attempts.filter((attempt) => attempt.status === 'skipped').length,
     runId: record.runId,

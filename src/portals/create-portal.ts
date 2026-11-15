@@ -4,6 +4,7 @@ import type { Profile } from '../config/profile';
 import type { ResumeText } from '../config/resume';
 import type { Logger } from '../core/logger';
 import type { PortalId } from '../core/types';
+import type { MatchJob } from '../matching/job-matcher';
 import { IndeedPortal } from './indeed/indeed-portal';
 import { NaukriPortal } from './naukri/naukri-portal';
 import type { Portal } from './portal';
@@ -22,6 +23,8 @@ export interface PortalDeps {
   resume?: ResumeText;
   /** Writes the note for an open question in Wellfound's panel. Only Wellfound's portal reads it. */
   writeNote?: WriteNote;
+  /** Scores a job before its Apply click (AI_MATCH_JOBS); left out, no job is scored. */
+  matchJob?: MatchJob;
 }
 
 /** The portal of one site. A site without a module says so. */

@@ -3,6 +3,7 @@ import type { BrowserContext, Page } from 'playwright';
 import type { Config } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
+import type { MatchJob } from '../../matching/job-matcher';
 import { ApplicationStore } from '../../storage/application-store';
 import { NaukriStatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { PerformanceStore } from '../../storage/performance-store';
@@ -28,6 +29,8 @@ export interface NaukriPortalDeps {
   probe?: () => Promise<boolean>;
   /** The stores a status sync reads and writes. Left undefined, they are the files in the data folder. */
   syncStores?: ReturnType<typeof naukriSyncStores>;
+  /** Scores a job before its Apply click. Left undefined (AI_MATCH_JOBS off), no job is scored. */
+  matchJob?: MatchJob;
 }
 
 /** Where the Naukri portal keeps its browser profile and failure screenshots. The login commands use the same profile. */
@@ -123,6 +126,7 @@ export class NaukriPortal implements Portal {
       log: this.deps.log,
       // The link is trusted, but a redirect can still land off naukri.com: such a page is skipped before any click.
       requireTrustedLanding: true,
+      matchJob: this.deps.matchJob,
     };
 
     let clickedEarlier = false;
