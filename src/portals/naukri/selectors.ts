@@ -49,7 +49,7 @@ export const NAUKRI_URLS = {
   recommendedApiPath: '/jobapi/v2/search/recom-jobs',
   /**
    * The inbox's list call, `POST .../template/ni-inboxusermails-svc-tmpl_v0`: `successResponse.inbox[]`, each a recruiter
-   * mail with `applyUrlData.jobId`, `jobDetails`, and `isApplied` (seen 2026-11-15).
+   * mail whose `jobDetails.applyUrlData.jobId` names its job, with `isApplied` on the mail itself (seen 2026-11-15).
    */
   inboxApiMarker: 'ni-inboxusermails-svc-tmpl',
 } as const;
@@ -59,6 +59,8 @@ export const NAUKRI_URLS = {
  * text box takes at most 250 characters and whose Save is the drawer's submit button. The drawer's Close leaves without saving.
  */
 export const PROFILE_SELECTORS = {
+  /** The headline as the profile page shows it, outside the drawer: what the drawer's box must hold when it opens. */
+  headlineShown: '#lazyResumeHead .widgetCont .prefill',
   headlineEdit: '#lazyResumeHead span.edit[aria-label="Edit resume headline"], span.edit[aria-label="Edit resume headline"]',
   headlineDrawer: '.resumeHeadlineEdit',
   headlineBox: '.resumeHeadlineEdit textarea#resumeHeadlineTxt, textarea#resumeHeadlineTxt',

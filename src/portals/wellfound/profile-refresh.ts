@@ -70,9 +70,12 @@ export async function refreshWellfoundProfile(page: Page, options: { log: Logger
     await Promise.race([lastActiveSeen, page.waitForTimeout(LAST_ACTIVE_WAIT_MS)]);
     const status = await page
       .evaluate((pattern) => {
-        const words = new RegExp(pattern, 'i');
+        // The status button's whole text ends with the status (an icon's name can come first, as in "openOpen to offers", seen
+        // 2026-11-15) and is short; a longer text that merely holds a status word, such as "Show closed jobs", is not it.
+        const words = new RegExp(`(?:${pattern})$`, 'i');
         for (const button of Array.from(document.querySelectorAll('button'))) {
-          const match = words.exec(button.textContent ?? '');
+          const text = (button.textContent ?? '').replace(/\s+/g, ' ').trim();
+          const match = text.length <= 40 ? words.exec(text) : null;
           if (match) return match[0];
         }
         return null;

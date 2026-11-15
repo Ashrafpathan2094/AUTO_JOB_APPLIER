@@ -5,8 +5,20 @@ import { minutesOfDay, type Config } from '../config/env';
 /** The name of the Windows scheduled task that runs `npm run refresh`. */
 export const REFRESH_TASK_NAME = 'Job Auto Applier profile refresh';
 
-/** A PowerShell string literal: single quotes, with any single quote inside doubled. */
-const psQuote = (text: string): string => `'${text.replace(/'/g, "''")}'`;
+/**
+ * A PowerShell string literal: single quotes, with every quote mark inside doubled. PowerShell ends a single-quoted string at
+ * the curly single quotes as well as the plain one, so those are doubled too.
+ */
+const psQuote = (text: string): string => `'${text.replace(/['‘’‚‛]/g, (mark) => mark + mark)}'`;
+
+/**
+ * Refuses a folder path cmd.exe cannot carry safely inside the task's command: a double quote would end the quoted path, and
+ * a percent sign would be read as a variable even inside quotes.
+ */
+function cmdSafe(path: string, what: string): string {
+  if (/["%]/.test(path)) throw new Error(`the ${what} path has a " or a % in it, which the scheduled command cannot carry; move it to a plainer folder`);
+  return path;
+}
 
 /**
  * The PowerShell that registers (or replaces) the scheduled task: `npm run refresh` in the project folder, its output added
@@ -18,8 +30,8 @@ export function scheduleScript(projectDir: string, config: Config): string {
   const { from, to, everyMinutes } = config.refresh.schedule;
   // One minute past the last start, so the run at `to` itself is inside the repetition.
   const durationMinutes = minutesOfDay(to) - minutesOfDay(from) + 1;
-  const log = resolve(projectDir, config.run.dataDir, 'refresh.log');
-  const command = `/c cd /d "${projectDir}" && npm run refresh >> "${log}" 2>&1`;
+  const log = cmdSafe(resolve(projectDir, config.run.dataDir, 'refresh.log'), 'refresh log');
+  const command = `/c cd /d "${cmdSafe(projectDir, 'project folder')}" && npm run refresh >> "${log}" 2>&1`;
   return [
     "$ErrorActionPreference = 'Stop'",
     `$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ${psQuote(command)} -WorkingDirectory ${psQuote(projectDir)}`,
@@ -57,9 +69,11 @@ export function runPowerShell(script: string): string {
 export function cronLines(projectDir: string, config: Config): string[] {
   const { from, to, everyMinutes } = config.refresh.schedule;
   const lines: string[] = [];
-  const log = resolve(projectDir, config.run.dataDir, 'refresh.log');
+  // Single quotes keep the shell from expanding $ and backticks in a path; a % starts a new line in crontab unless escaped.
+  const shellQuote = (text: string): string => `'${text.replace(/'/g, "'\\''")}'`.replace(/%/g, '\\%');
+  const log = shellQuote(resolve(projectDir, config.run.dataDir, 'refresh.log'));
   for (let at = minutesOfDay(from); at <= minutesOfDay(to); at += everyMinutes) {
-    lines.push(`${at % 60} ${Math.floor(at / 60)} * * * cd "${projectDir}" && npm run refresh >> "${log}" 2>&1`);
+    lines.push(`${at % 60} ${Math.floor(at / 60)} * * * cd ${shellQuote(projectDir)} && npm run refresh >> ${log} 2>&1`);
   }
   return lines;
 }

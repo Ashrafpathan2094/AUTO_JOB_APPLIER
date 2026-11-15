@@ -1,3 +1,4 @@
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
@@ -18,8 +19,28 @@ import { PerformanceStore } from '../storage/performance-store';
 import { createProfileRefreshStore, type ProfileRefreshRecord } from '../storage/profile-refresh-store';
 import { warnIfHeadless } from './headless-warning';
 
-/** A launch that fails because the saved browser profile is open in another Chrome (a run, a sync, or `npm run browser`). */
-const PROFILE_IN_USE = /already in use|ProcessSingleton|SingletonLock|profile.*in use|user data directory/i;
+/**
+ * A launch that fails because the saved browser profile is open in another Chrome (a run, a sync, or `npm run browser`). Seen
+ * on Windows on 2026-11-15: "Opening in existing browser session. This usually means that the profile is already in use by
+ * another instance of Chromium." The whole message is tested, not only its first line.
+ */
+const PROFILE_IN_USE = /already in use|existing browser session|ProcessSingleton|SingletonLock|profile.*in use/i;
+
+/**
+ * True when a Chrome holds the saved profile. On Windows, Chrome keeps the profile's `lockfile` open with no sharing while it
+ * runs: opening it fails with EBUSY then, and the file is gone once Chrome closes (both seen 2026-11-15). Elsewhere Chrome
+ * keeps no such file, and the launch's own error says so instead.
+ */
+async function profileInUse(userDataDir: string): Promise<boolean> {
+  try {
+    const handle = await open(join(userDataDir, 'lockfile'), 'r+');
+    await handle.close();
+    return false;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+  }
+}
 
 /** What a refresh needs from outside, so the command's own wiring is the only place that reaches the real browser and clock. */
 export interface RefreshDeps {
@@ -54,20 +75,21 @@ export async function refreshSite(site: PortalId, deps: RefreshDeps): Promise<Pr
   const beat = await readHeartbeat(runStatePath(dataDir, site));
   if (beat && isFresh(beat, now())) return notOpened(site, 'busy', `a ${name} run is going (${beat.runId}), so its browser is in use`, now);
 
+  const userDataDir = browserProfileDir(dataDir, site);
+  if (await profileInUse(userDataDir)) return notOpened(site, 'busy', `${name}'s saved browser is open elsewhere`, now);
   let opened: Awaited<ReturnType<typeof launchNaukri>>;
   try {
-    opened = await (deps.launch ?? launchNaukri)({ userDataDir: browserProfileDir(dataDir, site), headless: config.run.headless });
+    opened = await (deps.launch ?? launchNaukri)({ userDataDir, headless: config.run.headless });
   } catch (err) {
-    const text = describeFailure(err);
-    if (PROFILE_IN_USE.test(text)) return notOpened(site, 'busy', `${name}'s saved browser is open elsewhere`, now);
-    return notOpened(site, 'failed', `could not open the browser: ${text}`, now);
+    if (PROFILE_IN_USE.test(err instanceof Error ? err.message : String(err))) return notOpened(site, 'busy', `${name}'s saved browser is open elsewhere`, now);
+    return notOpened(site, 'failed', `could not open the browser: ${describeFailure(err)}`, now);
   }
   const { context, page } = opened;
   const record = (fields: Omit<ProfileRefreshRecord, 'at' | 'site'>): ProfileRefreshRecord => ({ at: now().toISOString(), site, ...fields });
   try {
     switch (site) {
       case 'naukri': {
-        const outcome = await refreshNaukriProfile(page, { changeHeadline: config.naukri.refreshHeadline, log });
+        const outcome = await refreshNaukriProfile(page, { changeHeadline: config.naukri.refreshHeadline, log, now });
         if (outcome.result !== 'failed') {
           try {
             outcome.facts.performanceRecorded = await performanceOncePerDay(page, deps, now);

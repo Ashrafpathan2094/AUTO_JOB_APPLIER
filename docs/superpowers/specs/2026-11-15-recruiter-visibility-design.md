@@ -22,7 +22,23 @@ Each run of `npm run refresh` covers the sites in `REFRESH_SITES` one after the 
 
 ## Naukri invites and recommended jobs
 
-`NAUKRI_SOURCES` (default `nvites,recommended,search`) sets where a Naukri run takes jobs from, in order: NVites (recruiter invites in the Naukri inbox, read from the inbox's own reply, `applyUrlData.jobId`), then the recommended-jobs page (its reply, `/jobapi/v2/search/recom-jobs`, has the same job fields as the search), then the keyword search. A job met twice is taken once. Every rule that applies to searched jobs (exclusions, the company limit, AI match, the daily limit) applies to these too. The recruiter's name, email, and the consultancy are never stored.
+`NAUKRI_SOURCES` (default `nvites,recommended,search`) sets where a Naukri run takes jobs from, in order: NVites (recruiter invites in the Naukri inbox, read from the inbox's own reply, `jobDetails.applyUrlData.jobId`, whose page is the ordinary `/job-listings-<id>`: seen on 9 invites), then the recommended-jobs page (its reply, `/jobapi/v2/search/recom-jobs`, has the same job fields as the search), then the keyword search. A job met twice is taken once. The recruiter's name, email, and the consultancy are never stored.
+
+An invite does not name the employer, and the runner checks the company exclusions, the company limit, and the openings marked applied by hand before it opens a job (review, 2026-11-15). So, while the invites are read, each invited job's page is opened once and its details reply (`jobDetails.companyDetail.name`) names the company; an invite whose page does not is left for a later run. Recommended jobs and invites keep to `NAUKRI_LOCATIONS` and `NAUKRI_EXPERIENCE_YEARS`, read from each job's place and experience range (a job naming neither is kept; common city aliases such as Bangalore and Bengaluru match), and recommended jobs to `NAUKRI_JOB_AGE_DAYS`; `NAUKRI_SALARY_MIN_LPA` stays the keyword search's alone, since most of these jobs show no salary.
+
+## Safeguards added after review
+
+- The refresh's daily performance snapshot is written with `source: 'refresh'`, and the dashboard does not count such a line as a sync.
+- A site whose saved browser is open elsewhere is `busy`: on Windows, Chrome holds the profile's `lockfile` (EBUSY) while it runs, so the refresh checks it before launching; a launch error saying the profile is "already in use" counts too.
+- The headline the profile page shows is read before the drawer opens, and the drawer's box must hold the same text, and then exactly the change just before Save: anything typed into the window while the refresh runs makes it save nothing.
+- A headline ending in more than one full stop, or already at the 250-character limit, is not changed; the record says how to fix it. The refresh counts only when Naukri's `mod_dt` moved, or, when the first reading was missed, reads no earlier than the refresh.
+
+## Not built
+
+- Indeed's "Ready to work": the owner's profile page showed no such control on 2026-11-15; only the Sourcing status is read.
+- Wellfound's Featured renewal: no Featured notice showed on 2026-11-15, so there was nothing to press or read.
+- Recruiter messages beyond NVites: Naukri's recruiter messages with a job are the NVites; other mails are not read.
+- A lock of its own for the refresh: an apply started during a refresh fails to open the browser and says so; the refresh takes 10 to 30 seconds a site.
 
 ## Calls made
 

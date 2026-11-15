@@ -206,6 +206,11 @@ export interface PerformanceSnapshot {
   /** When the sync ran, as ISO text. */
   syncedAt: string;
   /**
+   * `refresh` when the daily profile refresh (npm run refresh) wrote the line rather than a sync: the figures are the same, but
+   * no application's status was read, so the dashboard does not count the line as a sync. Absent on a sync's line.
+   */
+  source?: 'refresh';
+  /**
    * Times the profile came up in recruiters' searches over the last 7 days, and per day (the days sum to the total). Days are
    * labelled as Naukri gives them. `changePercent` is Naukri's percentageChange, one figure whatever `days` says (172 for 7, 30
    * and 90 days alike on 2026-10-31, with or without totalAppearances), kept as changePercent for the record and never shown as

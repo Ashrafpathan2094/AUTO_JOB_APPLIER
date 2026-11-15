@@ -192,7 +192,12 @@ const holdsNothing = (details: HistoryDescription): boolean =>
  * applications of the last 90 days match their jobs. Resolves with whether a snapshot was written. One is written only when
  * both appearance replies could be read; a part of the profile data that could not be read is left out of it, not zeroed.
  */
-async function recordPerformance(call: ApiCall, syncedAt: string, deps: Pick<SyncDeps, 'performance' | 'log'>): Promise<boolean> {
+async function recordPerformance(
+  call: ApiCall,
+  syncedAt: string,
+  deps: Pick<SyncDeps, 'performance' | 'log'>,
+  source?: PerformanceSnapshot['source'],
+): Promise<boolean> {
   const { log } = deps;
   // Both calls pass totalAppearances=1: without it Naukri leaves totalSearchAppearances and recruiterActions at 0.
   const week = await call(
@@ -239,6 +244,7 @@ async function recordPerformance(call: ApiCall, syncedAt: string, deps: Pick<Syn
   }
   const snapshot: PerformanceSnapshot = {
     syncedAt,
+    ...(source ? { source } : {}),
     searchAppearances7d: {
       total: searches7d,
       changePercent: weekly.changePercent,
@@ -269,7 +275,7 @@ export async function recordNaukriPerformance(page: Page, deps: Pick<SyncDeps, '
   await page.goto(NAUKRI_URLS.historyPage, { waitUntil: 'domcontentloaded' });
   if (isLoginRedirect(page.url())) throw new SessionLostError('login');
   if (await isAccessDenied(page)) throw new AccessDeniedError();
-  return recordPerformance(createCaller(page, deps.log, deps.minGapMs ?? DEFAULT_MIN_GAP_MS), syncedAt, deps);
+  return recordPerformance(createCaller(page, deps.log, deps.minGapMs ?? DEFAULT_MIN_GAP_MS), syncedAt, deps, 'refresh');
 }
 
 /**

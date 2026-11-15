@@ -1325,7 +1325,8 @@ export function lastSyncBySite(
     if (current === undefined || time > current.time) newest.set(site, { at, time });
   };
   for (const snapshot of snapshots) note(snapshot.portal, snapshot.syncedAt);
-  for (const line of performance) note('naukri', line.syncedAt);
+  // A profile refresh's daily figures are not a sync: they read no application's status.
+  for (const line of performance) if (line.source !== 'refresh') note('naukri', line.syncedAt);
   for (const [site, at] of Object.entries(extra) as Array<[PortalId, string | undefined]>) if (at !== undefined) note(site, at);
   return Object.fromEntries([...newest].map(([site, { at }]) => [site, at]));
 }
@@ -1340,7 +1341,9 @@ export function lastSyncOf(
   let latestTime = Number.NEGATIVE_INFINITY;
   // A site whose status lines are written only on a change names its last sync in a file of its own (`extra`).
   const extraTimes = Object.values(extra).filter((at): at is string => typeof at === 'string').map((syncedAt) => ({ syncedAt }));
-  for (const { syncedAt } of [...snapshots, ...performance, ...extraTimes]) {
+  // A profile refresh's daily figures are not a sync: they read no application's status.
+  const synced = performance.filter((line) => line.source !== 'refresh');
+  for (const { syncedAt } of [...snapshots, ...synced, ...extraTimes]) {
     const time = timeOf(syncedAt);
     if (!Number.isNaN(time) && time > latestTime) {
       latest = syncedAt;

@@ -514,8 +514,9 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
   if (parsed.success) {
     // A command that searches needs the keywords of the site it runs, from that site's own line. Wellfound has none: its
     // search is the saved search on wellfound.com/jobs.
-    if (requireKeywords && site === 'naukri' && parsed.data.NAUKRI_KEYWORDS.length === 0) {
-      problems.push('NAUKRI_KEYWORDS: must list at least one keyword');
+    // Without the keyword search among NAUKRI_SOURCES (invites and recommended jobs only), no keyword is needed.
+    if (requireKeywords && site === 'naukri' && parsed.data.NAUKRI_KEYWORDS.length === 0 && parsed.data.NAUKRI_SOURCES.includes('search')) {
+      problems.push('NAUKRI_KEYWORDS: must list at least one keyword (or leave search out of NAUKRI_SOURCES)');
     }
     if (requireKeywords && site === 'indeed' && parsed.data.INDEED_KEYWORDS.length === 0) {
       problems.push('INDEED_KEYWORDS: must list at least one keyword (Indeed no longer takes NAUKRI_KEYWORDS)');
@@ -523,8 +524,11 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     if (requireAi && parsed.data.AI_MATCH_JOBS && requestedProviderNames(env.AI_PROVIDERS).length === 0) {
       problems.push('AI_MATCH_JOBS=true needs an AI provider in AI_PROVIDERS');
     }
-    if (minutesOfDay(parsed.data.REFRESH_SCHEDULE_FROM) >= minutesOfDay(parsed.data.REFRESH_SCHEDULE_TO)) {
-      problems.push('REFRESH_SCHEDULE_TO: must be later in the day than REFRESH_SCHEDULE_FROM');
+    const windowMinutes = minutesOfDay(parsed.data.REFRESH_SCHEDULE_TO) - minutesOfDay(parsed.data.REFRESH_SCHEDULE_FROM);
+    if (windowMinutes <= 0) {
+      problems.push('REFRESH_SCHEDULE_TO: must be later in the same day than REFRESH_SCHEDULE_FROM (the schedule cannot cross midnight)');
+    } else if (parsed.data.REFRESH_SCHEDULE_EVERY_MINUTES > windowMinutes) {
+      problems.push(`REFRESH_SCHEDULE_EVERY_MINUTES: must not be more than the ${windowMinutes} minutes from REFRESH_SCHEDULE_FROM to REFRESH_SCHEDULE_TO`);
     }
     if (parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
     if (parsed.data.EMAIL_MIN_DELAY_MS > parsed.data.EMAIL_MAX_DELAY_MS) problems.push('EMAIL_MIN_DELAY_MS must not exceed EMAIL_MAX_DELAY_MS');
