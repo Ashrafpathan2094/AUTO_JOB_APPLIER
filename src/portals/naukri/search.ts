@@ -1,10 +1,12 @@
 import type { Page } from 'playwright';
 import { describeFailure } from '../../core/failure-text';
 import { httpsUrlOf } from '../../core/json-fields';
+import type { NaukriSource } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef, SearchFilters } from '../../core/types';
 import { FatalPortalError } from '../portal';
 import { AccessDeniedError, isAccessDenied, isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
+import { enrichJobFromApi, listenForJobReply, readJobReply } from './job-details';
 import { NAUKRI_URLS, SELECTORS, TEXT } from './selectors';
 
 export interface SearchOptions {
@@ -265,15 +267,15 @@ async function nextNavigation(page: Page): Promise<void> {
  * browser, say) reaches the caller at once. Any other failure to load the page is logged and gives undefined, so the search
  * can go on with the next keyword, unless the page itself has been closed.
  */
-async function loadWithRecovery(page: Page, url: string, options: SearchOptions, where: string): Promise<JobRef[] | undefined> {
+async function loadWithRecovery(page: Page, loadOnce: () => Promise<JobRef[]>, options: SearchOptions, where: string): Promise<JobRef[] | undefined> {
   const load = async (): Promise<JobRef[] | undefined> => {
     try {
-      return await loadSearchPage(page, url, options);
+      return await loadOnce();
     } catch (err) {
       if (err instanceof SessionLostError || err instanceof FatalPortalError || page.isClosed()) throw err;
       // Started before the warning, so the error page's commit cannot slip past it.
       const settled = nextNavigation(page);
-      options.log?.warn(`naukri: could not load the results for ${where} (${describeFailure(err)}), going on with the next keyword`);
+      options.log?.warn(`naukri: could not load the results for ${where} (${describeFailure(err)}), going on with the rest of the search`);
       await settled;
       return undefined;
     }
@@ -295,7 +297,7 @@ export async function* searchJobs(page: Page, filters: SearchFilters, options: S
     for (let pageNo = 1; pageNo <= filters.maxPages; pageNo += 1) {
       const url = buildSearchUrl(keyword, filters, pageNo);
       options.log?.info(`naukri: searching "${keyword}" page ${pageNo}`);
-      const jobs = await loadWithRecovery(page, url, options, `"${keyword}" page ${pageNo}`);
+      const jobs = await loadWithRecovery(page, () => loadSearchPage(page, url, options), options, `"${keyword}" page ${pageNo}`);
       if (jobs === undefined) break;
       if (jobs.length === 0) {
         options.log?.info(`naukri: no results for "${keyword}" on page ${pageNo}`);
@@ -306,6 +308,223 @@ export async function* searchJobs(page: Page, filters: SearchFilters, options: S
         seen.add(job.id);
         yield job;
       }
+    }
+  }
+}
+
+/** How long a recommended-jobs or inbox page gets to send its own list reply; reading its body gets as long again at most. */
+const SOURCE_REPLY_MS = 20000;
+/** The pause between two invited jobs' pages while their companies are read, as a person's browsing would have. */
+const INVITE_PAGE_GAP_MS = 1500;
+
+/** Resolves with what `promise` gives, or with undefined once `ms` have passed, whichever comes first. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The JSON of the first 200 reply on Naukri's origin whose path passes `matches`, or undefined. Both the wait and the reading of
+ * the body are bounded, since the body of a reply from a page that has gone is never delivered. Call it before the navigation.
+ */
+function readPageReply(page: Page, matches: (pathname: string) => boolean, timeoutMs: number): Promise<unknown> {
+  const read = page
+    .waitForResponse(
+      (response) => {
+        try {
+          const url = new URL(response.url());
+          return url.origin === NAUKRI_URLS.origin && response.status() === 200 && matches(url.pathname);
+        } catch {
+          return false;
+        }
+      },
+      { timeout: timeoutMs },
+    )
+    .then((response) => within(response.json() as Promise<unknown>, timeoutMs));
+  return read.catch(() => undefined);
+}
+
+/** Opens one of Naukri's own pages and resolves with the list reply its scripts fetch, after the session checks a results page gets. */
+async function loadOwnPage(page: Page, address: string, matches: (pathname: string) => boolean): Promise<unknown> {
+  const reply = readPageReply(page, matches, SOURCE_REPLY_MS);
+  await page.goto(address, { waitUntil: 'domcontentloaded' });
+  if (isLoginRedirect(page.url())) throw new SessionLostError();
+  if (await isAccessDenied(page)) throw new AccessDeniedError();
+  if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
+  const body = await reply;
+  if (readLoginFlag(body) === false) throw new SessionLostError('login');
+  return body;
+}
+
+/** Other names a city goes by, so a NAUKRI_LOCATIONS line with either finds the place Naukri names. */
+const CITY_ALIASES: Readonly<Record<string, string>> = {
+  bangalore: 'bengaluru',
+  bengaluru: 'bangalore',
+  gurgaon: 'gurugram',
+  gurugram: 'gurgaon',
+  bombay: 'mumbai',
+  mumbai: 'bombay',
+  madras: 'chennai',
+  chennai: 'madras',
+  calcutta: 'kolkata',
+  kolkata: 'calcutta',
+};
+
+/** The lowest and the highest years of an experience text such as "2-5 Yrs" or "2 - 5 years"; undefined when it holds no range. */
+export function experienceRange(text: string | undefined): { min: number; max: number } | undefined {
+  const match = /(\d+)\s*(?:-|to)\s*(\d+)/i.exec(text ?? '');
+  if (!match) return undefined;
+  const min = Number(match[1]);
+  const max = Number(match[2]);
+  return min <= max ? { min, max } : undefined;
+}
+
+/**
+ * Whether a recommended or invited job fits the search lines a results page would have applied: its place names one of
+ * NAUKRI_LOCATIONS (a city, or `remote` for a job done from home), and its experience range holds NAUKRI_EXPERIENCE_YEARS.
+ * A job that names no place, or no range, is kept: nothing says it does not fit. NAUKRI_SALARY_MIN_LPA is the keyword search's
+ * alone, since most jobs here show no salary.
+ */
+export function fitsSearchLines(job: JobRef, filters: Pick<SearchFilters, 'locations' | 'experienceYears'>): boolean {
+  const wanted = filters.locations.map((location) => location.trim().toLowerCase()).filter(Boolean);
+  if (wanted.length > 0 && job.location) {
+    const place = job.location.toLowerCase();
+    const remote = /remote|work from home|\bwfh\b/.test(place) || /remote|home/i.test(job.workMode ?? '');
+    const named = wanted.some((city) =>
+      city === 'remote' ? remote : place.includes(city) || (CITY_ALIASES[city] !== undefined && place.includes(CITY_ALIASES[city])),
+    );
+    if (!named) return false;
+  }
+  if (filters.experienceYears !== undefined) {
+    const range = experienceRange(job.experienceText ?? job.experience);
+    if (range && (filters.experienceYears < range.min || filters.experienceYears > range.max)) return false;
+  }
+  return true;
+}
+
+/**
+ * The jobs on the recommended-jobs page, from its own reply (`jobDetails[]`, the search reply's job fields, seen 2026-11-15),
+ * kept to NAUKRI_JOB_AGE_DAYS, NAUKRI_LOCATIONS, and NAUKRI_EXPERIENCE_YEARS as a results page would be.
+ */
+export async function loadRecommendedJobs(page: Page, filters: SearchFilters, options: SearchOptions & { now?: () => Date } = {}): Promise<JobRef[]> {
+  const body = await loadOwnPage(page, NAUKRI_URLS.recommendedPage, (path) => path === NAUKRI_URLS.recommendedApiPath);
+  if (body === undefined) {
+    options.log?.warn('naukri: the recommended-jobs page sent no list this time (Naukri may have changed it), so it is passed over');
+    return [];
+  }
+  const jobs = parseSearchApiResponse(body);
+  const oldest = filters.jobAgeDays === undefined ? undefined : (options.now ?? (() => new Date()))().getTime() - filters.jobAgeDays * 24 * 60 * 60 * 1000;
+  const kept = jobs.filter((job) => (oldest === undefined || job.postedAt === undefined || Date.parse(job.postedAt) >= oldest) && fitsSearchLines(job, filters));
+  if (kept.length < jobs.length) options.log?.info(`naukri: recommended jobs: ${jobs.length - kept.length} of ${jobs.length} left out by your job age, location, or experience lines`);
+  return kept;
+}
+
+/**
+ * The jobs recruiters invited the account to apply to (NVites), from the inbox's own reply, leaving out those already applied
+ * to. Each invite names its job by `jobDetails.applyUrlData.jobId`, whose page is the ordinary job page `/job-listings-<id>`
+ * (seen 2026-11-15 on 9 invites). Only the job's id, title, place, and skills are taken: the recruiter's or consultancy's name
+ * and address are never read into the job, so the company is a placeholder until the job's own page names it (nameInvitedJobs).
+ */
+export function parseInviteReply(body: unknown): JobRef[] {
+  const inbox = (body as { successResponse?: { inbox?: unknown } } | null)?.successResponse?.inbox;
+  if (!Array.isArray(inbox)) return [];
+  const jobs: JobRef[] = [];
+  for (const item of inbox as Array<Record<string, unknown> | null>) {
+    if (!item || item.isApplied === true) continue;
+    const details = item.jobDetails as Record<string, unknown> | undefined;
+    const data = details?.applyUrlData as { jobId?: unknown } | undefined;
+    // Naukri's ids are digit strings that can start with 0 (061126502093), so a number would have lost them: only text is taken.
+    const id = typeof data?.jobId === 'string' && /^\d{6,20}$/.test(data.jobId) ? data.jobId : undefined;
+    const title = typeof details?.jobTitle === 'string' ? details.jobTitle.trim() : '';
+    if (!id || !title) continue;
+    const when = typeof item.dateTime === 'string' ? Date.parse(item.dateTime) : NaN;
+    jobs.push({
+      portal: 'naukri',
+      id,
+      title,
+      company: 'Unknown',
+      url: `${NAUKRI_URLS.origin}/job-listings-${id}`,
+      location: typeof details?.jobLocation === 'string' && details.jobLocation.trim() ? details.jobLocation.trim() : undefined,
+      // The day the recruiter sent the invite; the job's own posting day is not in the invite.
+      postedAt: Number.isNaN(when) ? undefined : new Date(when).toISOString(),
+      tags: splitTags(details?.jobKeySkills),
+    });
+  }
+  return jobs;
+}
+
+/**
+ * Reads each invited job's own page, as the apply step would, for what the invite leaves out: its company, skills, and the
+ * experience it asks. The runner checks the company exclusions, the company limit, and the openings marked applied by hand
+ * against the company before it opens a job to apply, so an invite whose company cannot be read is left for a later run.
+ */
+async function nameInvitedJobs(page: Page, invites: JobRef[], options: SearchOptions): Promise<JobRef[]> {
+  const named: JobRef[] = [];
+  for (const invite of invites) {
+    const capture = listenForJobReply(page);
+    await page.goto(invite.url, { waitUntil: 'domcontentloaded' });
+    if (isLoginRedirect(page.url())) throw new SessionLostError();
+    if (await isAccessDenied(page)) throw new AccessDeniedError();
+    if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
+    const reply = await readJobReply(capture);
+    const job = reply === undefined ? invite : enrichJobFromApi(invite, reply);
+    if (job.company.trim() === '' || job.company === 'Unknown') {
+      options.log?.warn(`naukri: the page of invited job ${invite.id} did not name its company, so it is left for a later run`);
+    } else {
+      named.push(job);
+    }
+    await page.waitForTimeout(INVITE_PAGE_GAP_MS);
+  }
+  return named;
+}
+
+/** The invites in the inbox (parseInviteReply), each named from its own page, kept to NAUKRI_LOCATIONS and NAUKRI_EXPERIENCE_YEARS. */
+export async function loadInviteJobs(page: Page, filters: SearchFilters, options: SearchOptions = {}): Promise<JobRef[]> {
+  const body = await loadOwnPage(page, NAUKRI_URLS.inboxPage, (path) => path.includes(NAUKRI_URLS.inboxApiMarker));
+  if (body === undefined) {
+    options.log?.warn('naukri: the inbox sent no list of invites this time (Naukri may have changed it), so invites are passed over');
+    return [];
+  }
+  const named = await nameInvitedJobs(page, parseInviteReply(body), options);
+  const kept = named.filter((job) => fitsSearchLines(job, filters));
+  if (kept.length < named.length) options.log?.info(`naukri: recruiter invites: ${named.length - kept.length} of ${named.length} left out by your location or experience lines`);
+  return kept;
+}
+
+/** What each source is called in the log. */
+const SOURCE_NAMES: Record<NaukriSource, string> = { nvites: 'recruiter invites', recommended: 'recommended jobs', search: 'the keyword search' };
+
+/**
+ * The jobs of every source NAUKRI_SOURCES names, in its order: the recruiter invites, the recommended jobs, the keyword search.
+ * A job met in an earlier source is not handed over again. A source whose page cannot be read is logged and passed over, so the
+ * rest still run; a lost session is put right through `onSessionLost` once, as on a results page.
+ */
+export async function* searchSources(
+  page: Page,
+  filters: SearchFilters,
+  sources: readonly NaukriSource[],
+  options: SearchOptions & { now?: () => Date } = {},
+): AsyncGenerator<JobRef> {
+  const seen = new Set<string>();
+  for (const source of sources) {
+    if (source === 'search') {
+      for await (const job of searchJobs(page, filters, options)) {
+        if (seen.has(job.id)) continue;
+        seen.add(job.id);
+        yield job;
+      }
+      continue;
+    }
+    const loadOnce = source === 'nvites' ? () => loadInviteJobs(page, filters, options) : () => loadRecommendedJobs(page, filters, options);
+    const jobs = (await loadWithRecovery(page, loadOnce, options, SOURCE_NAMES[source])) ?? [];
+    options.log?.info(`naukri: ${SOURCE_NAMES[source]}: ${jobs.length} job${jobs.length === 1 ? '' : 's'} to consider`);
+    for (const job of jobs) {
+      if (seen.has(job.id)) continue;
+      seen.add(job.id);
+      yield job;
     }
   }
 }

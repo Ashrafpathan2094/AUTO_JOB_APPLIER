@@ -33,6 +33,39 @@ export const NAUKRI_URLS = {
    * origin, with the browser's session.
    */
   historyPage: 'https://www.naukri.com/myapply/historypage',
+  /** The profile page, where the profile refresh edits the resume headline (seen 2026-11-15). */
+  profilePage: 'https://www.naukri.com/mnjuser/profile',
+  /** The recommended-jobs page; its own call to `recommendedApiPath` lists the jobs (seen 2026-11-15). */
+  recommendedPage: 'https://www.naukri.com/mnjuser/recommendedjobs',
+  /** The inbox, whose NVites (recruiter invites) come from a call to a path containing `inboxApiMarker` (seen 2026-11-15). */
+  inboxPage: 'https://www.naukri.com/mnjuser/inbox',
+  /**
+   * The reply the profile page's own scripts fetch about the account (seen 2026-11-15, under v0 and v1): `dashBoard.mod_dt`
+   * is the profile's last change, India time as `YYYY-MM-DD HH:MM:SS.0`; `totalSearchAppearancesCount` and
+   * `profileViewCount` are the counters the page shows.
+   */
+  dashboardApiPathSuffix: '/users/self/dashboard',
+  /** `POST /jobapi/v2/search/recom-jobs`: `jobDetails[]` with the search reply's job fields (seen 2026-11-15). */
+  recommendedApiPath: '/jobapi/v2/search/recom-jobs',
+  /**
+   * The inbox's list call, `POST .../template/ni-inboxusermails-svc-tmpl_v0`: `successResponse.inbox[]`, each a recruiter
+   * mail whose `jobDetails.applyUrlData.jobId` names its job, with `isApplied` on the mail itself (seen 2026-11-15).
+   */
+  inboxApiMarker: 'ni-inboxusermails-svc-tmpl',
+} as const;
+
+/**
+ * The profile page's resume-headline widget and its edit drawer (seen 2026-11-15): the edit control opens the drawer, whose
+ * text box takes at most 250 characters and whose Save is the drawer's submit button. The drawer's Close leaves without saving.
+ */
+export const PROFILE_SELECTORS = {
+  /** The headline as the profile page shows it, outside the drawer: what the drawer's box must hold when it opens. */
+  headlineShown: '#lazyResumeHead .widgetCont .prefill',
+  headlineEdit: '#lazyResumeHead span.edit[aria-label="Edit resume headline"], span.edit[aria-label="Edit resume headline"]',
+  headlineDrawer: '.resumeHeadlineEdit',
+  headlineBox: '.resumeHeadlineEdit textarea#resumeHeadlineTxt, textarea#resumeHeadlineTxt',
+  headlineSave: '.resumeHeadlineEdit button[type="submit"]',
+  headlineClose: '.resumeHeadlineEdit .crossLayer [aria-label="Close"]',
 } as const;
 
 /**

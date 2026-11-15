@@ -30,6 +30,13 @@ const RETIRED_PROVIDERS: Readonly<Record<string, string>> = {
   github: 'GitHub Models was retired on 2026-07-30',
 };
 
+/**
+ * Where a Naukri run can take jobs from (NAUKRI_SOURCES): `nvites`, the recruiter invites in the Naukri inbox; `recommended`,
+ * the recommended-jobs page; `search`, the keyword search. A run takes them in the order the line names them.
+ */
+export const NAUKRI_SOURCES = ['nvites', 'recommended', 'search'] as const;
+export type NaukriSource = (typeof NAUKRI_SOURCES)[number];
+
 /** The orders Wellfound's jobs list offers under "Sort by" (seen 2026-11-08): Recommended, Most recent, Last Active. */
 export const WELLFOUND_SORTS = ['most_recent', 'recommended', 'last_active'] as const;
 export type WellfoundSort = (typeof WELLFOUND_SORTS)[number];
@@ -54,6 +61,16 @@ export interface Config {
     maxApplicationsPerDay: number;
     email?: string;
     password?: string;
+    /**
+     * Where a Naukri run takes its jobs from, in order (NAUKRI_SOURCES): the recruiter invites in the inbox, then the
+     * recommended jobs, then the keyword search, unless the line names fewer or another order. A job met twice is taken once.
+     */
+    sources: NaukriSource[];
+    /**
+     * Whether `npm run refresh` changes the resume headline (a full stop added at its end, or the one it added taken away), so
+     * Naukri marks the profile as updated (NAUKRI_REFRESH_HEADLINE). False only opens the profile and reads its figures.
+     */
+    refreshHeadline: boolean;
   };
   /**
    * Indeed's own lines (INDEED_*). Each site's search and filters are its own (the owner's decision, 2026-11-07): nothing is
@@ -139,6 +156,16 @@ export interface Config {
     openCompanySiteJobs: PortalId[];
     dataDir: string;
     logLevel: LogLevel;
+  };
+  /** The profile refresh (`npm run refresh`) and its schedule (`npm run refresh:schedule`). */
+  refresh: {
+    /** The sites `npm run refresh` covers when no site is named (REFRESH_SITES): all three unless the line names fewer. */
+    sites: PortalId[];
+    /**
+     * When the scheduled refresh runs each day (REFRESH_SCHEDULE_FROM, REFRESH_SCHEDULE_TO, as HH:MM on this computer's
+     * clock), and the minutes between two runs (REFRESH_SCHEDULE_EVERY_MINUTES).
+     */
+    schedule: { from: string; to: string; everyMinutes: number };
   };
   ai: {
     providers: AiProviderConfig[];
@@ -245,6 +272,62 @@ const companySiteOpens = z.preprocess(blankToUndefined, z.string().optional()).t
   return sites.length > 0 ? sites : [...DEFAULT_COMPANY_SITE_OPENS];
 });
 
+/**
+ * NAUKRI_SOURCES: source names, comma-separated, in any case, in the order a run takes them. Empty gives all three, invites
+ * first (the owner asked for invited jobs first, 2026-11-15). A name that is no source is a problem under the setting's name.
+ */
+const naukriSources = z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): NaukriSource[] => {
+  if (value === undefined) return [...NAUKRI_SOURCES];
+  const names = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const isSource = (name: string): name is NaukriSource => (NAUKRI_SOURCES as readonly string[]).includes(name);
+  const unknown = names.filter((name) => !isSource(name));
+  if (unknown.length > 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `unknown source${unknown.length === 1 ? '' : 's'} ${unknown.map((name) => `"${name}"`).join(', ')} (the sources are ${NAUKRI_SOURCES.join(', ')})`,
+    });
+    return z.NEVER;
+  }
+  const sources = [...new Set(names.filter(isSource))];
+  return sources.length > 0 ? sources : [...NAUKRI_SOURCES];
+});
+
+/** REFRESH_SITES: site ids, comma-separated, in any case. Empty gives every site. A name that is no site's id is a problem. */
+const refreshSites = z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): PortalId[] => {
+  const every = SITES.map((site) => site.id);
+  if (value === undefined) return every;
+  const names = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const unknown = names.filter((name) => !isSiteId(name));
+  if (unknown.length > 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `unknown site${unknown.length === 1 ? '' : 's'} ${unknown.map((name) => `"${name}"`).join(', ')} (the sites are ${every.join(', ')})`,
+    });
+    return z.NEVER;
+  }
+  const sites = [...new Set(names.filter(isSiteId))];
+  return sites.length > 0 ? sites : every;
+});
+
+/** A time of day as HH:MM on the 24-hour clock (07:30, 9:00, 21:15), given back as HH:MM with two digits each. */
+const clockTime = (def: string) =>
+  z.preprocess(blankToUndefined, z.string().default(def)).transform((value, ctx): string => {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+    const hours = match ? Number(match[1]) : NaN;
+    const minutes = match ? Number(match[2]) : NaN;
+    if (!(hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'must be a time of day as HH:MM, such as 09:00' });
+      return z.NEVER;
+    }
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+  });
+
+/** Minutes since midnight of an HH:MM time. */
+export function minutesOfDay(time: string): number {
+  const [hours, minutes] = time.split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
 /** The provider names AI_PROVIDERS asks for: the default list when blank, and none at all for `none`. */
 function requestedProviderNames(raw: string | undefined): string[] {
   const requested = blankToUndefined(raw);
@@ -278,6 +361,12 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     NAUKRI_MAX_APPLICATIONS_PER_DAY: intOr(50),
     NAUKRI_EMAIL: optionalString(),
     NAUKRI_PASSWORD: optionalString(),
+    NAUKRI_SOURCES: naukriSources,
+    NAUKRI_REFRESH_HEADLINE: boolOr(true),
+    REFRESH_SITES: refreshSites,
+    REFRESH_SCHEDULE_FROM: clockTime('09:00'),
+    REFRESH_SCHEDULE_TO: clockTime('12:00'),
+    REFRESH_SCHEDULE_EVERY_MINUTES: intOr(30, 5),
     INDEED_DOMAIN: stringOr('in.indeed.com'),
     INDEED_KEYWORDS: csv,
     INDEED_LOCATIONS: csv,
@@ -455,14 +544,21 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
   if (parsed.success) {
     // A command that searches needs the keywords of the site it runs, from that site's own line. Wellfound has none: its
     // search is the saved search on wellfound.com/jobs.
-    if (requireKeywords && site === 'naukri' && parsed.data.NAUKRI_KEYWORDS.length === 0) {
-      problems.push('NAUKRI_KEYWORDS: must list at least one keyword');
+    // Without the keyword search among NAUKRI_SOURCES (invites and recommended jobs only), no keyword is needed.
+    if (requireKeywords && site === 'naukri' && parsed.data.NAUKRI_KEYWORDS.length === 0 && parsed.data.NAUKRI_SOURCES.includes('search')) {
+      problems.push('NAUKRI_KEYWORDS: must list at least one keyword (or leave search out of NAUKRI_SOURCES)');
     }
     if (requireKeywords && site === 'indeed' && parsed.data.INDEED_KEYWORDS.length === 0) {
       problems.push('INDEED_KEYWORDS: must list at least one keyword (Indeed no longer takes NAUKRI_KEYWORDS)');
     }
     if (requireAi && parsed.data.AI_MATCH_JOBS && requestedProviderNames(env.AI_PROVIDERS).length === 0) {
       problems.push('AI_MATCH_JOBS=true needs an AI provider in AI_PROVIDERS');
+    }
+    const windowMinutes = minutesOfDay(parsed.data.REFRESH_SCHEDULE_TO) - minutesOfDay(parsed.data.REFRESH_SCHEDULE_FROM);
+    if (windowMinutes <= 0) {
+      problems.push('REFRESH_SCHEDULE_TO: must be later in the same day than REFRESH_SCHEDULE_FROM (the schedule cannot cross midnight)');
+    } else if (parsed.data.REFRESH_SCHEDULE_EVERY_MINUTES > windowMinutes) {
+      problems.push(`REFRESH_SCHEDULE_EVERY_MINUTES: must not be more than the ${windowMinutes} minutes from REFRESH_SCHEDULE_FROM to REFRESH_SCHEDULE_TO`);
     }
     if (parsed.data.MIN_DELAY_MS > parsed.data.MAX_DELAY_MS) problems.push('MIN_DELAY_MS must not exceed MAX_DELAY_MS');
     if (parsed.data.EMAIL_MIN_DELAY_MS > parsed.data.EMAIL_MAX_DELAY_MS) problems.push('EMAIL_MIN_DELAY_MS must not exceed EMAIL_MAX_DELAY_MS');
@@ -502,6 +598,8 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       maxApplicationsPerDay: e.NAUKRI_MAX_APPLICATIONS_PER_DAY,
       email: e.NAUKRI_EMAIL,
       password: e.NAUKRI_PASSWORD,
+      sources: e.NAUKRI_SOURCES,
+      refreshHeadline: e.NAUKRI_REFRESH_HEADLINE,
     },
     indeed: {
       domain: e.INDEED_DOMAIN,
@@ -540,6 +638,10 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       openCompanySiteJobs: e.OPEN_COMPANY_SITE_JOBS,
       dataDir: e.DATA_DIR,
       logLevel: e.LOG_LEVEL,
+    },
+    refresh: {
+      sites: e.REFRESH_SITES,
+      schedule: { from: e.REFRESH_SCHEDULE_FROM, to: e.REFRESH_SCHEDULE_TO, everyMinutes: e.REFRESH_SCHEDULE_EVERY_MINUTES },
     },
     ai: {
       providers,

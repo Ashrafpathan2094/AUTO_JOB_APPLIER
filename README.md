@@ -4,6 +4,8 @@ Applies to matching jobs on Naukri for you. It searches with the settings in `.e
 
 It applies on Naukri, on Indeed (Indeed's "Easily apply" jobs, whose form is on Indeed itself), and on Wellfound (from the jobs list your saved search shows, with a note the AI writes for each job). Each site runs on its own command, with its own search settings, and all three can run at the same time (`npm run apply:all`).
 
+It can also keep your profile fresh on all three sites, so recruiters who search the sites for people like you find you sooner (`npm run refresh`, on a schedule if you like). See Keeping your profiles fresh for recruiters.
+
 ## What you need
 
 - A Windows, macOS, or Linux computer with a screen. The tool drives a visible browser window, because Naukri refuses hidden ones.
@@ -153,6 +155,8 @@ npm run dashboard      # in a second terminal, to watch and review
 
 After a run, look at the dashboard's Answers page for questions the tool had to guess, and add rules for them to `profile/profile.yaml`. The Skipped page lists the jobs you can apply to yourself.
 
+To keep your profiles fresh for recruiters, run `npm run refresh:schedule` once: it refreshes them every 30 minutes each morning. See Keeping your profiles fresh for recruiters.
+
 ## Applying on Indeed
 
 Indeed works like Naukri, with its own saved login, its own settings (the `INDEED_*` lines), and its own limits. Its search and filters are its own: an `INDEED_*` line left empty stays empty and never takes the `NAUKRI_*` line of the same name, so set `INDEED_KEYWORDS` (required), `INDEED_LOCATIONS`, and Indeed's exclusions yourself. It applies only to "Easily apply" jobs, whose application form is on Indeed. It uses the resume on your Indeed profile and uploads nothing, so add a resume there first.
@@ -214,6 +218,32 @@ The tool waits a few seconds before Learn more and before Apply (`WELLFOUND_STEP
 ## Running every site at once
 
 `npm run apply:all` starts each site's run at the same time, each in a console window of its own titled with the site's name (on Windows; elsewhere it prints the three commands to run in three terminals). Each window is a full run with its own settings, limits, and prompts: a login or a check on one site is dealt with in that window while the others go on, and closing a window, or Ctrl+C in it, stops that site only. The windows take the settings of the terminal you started from, so `DRY_RUN=true npm run apply:all` makes all three dry. Each window stays open when its run ends, so you can read its summary. A site that is already running refuses in its own window. Watch them all on the dashboard.
+
+## Keeping your profiles fresh for recruiters
+
+Recruiters search the job sites' own candidate lists, and the sites rank and filter people by how recently they updated their profile or were last active. Naukri's help says recruiters are more likely to view recently updated profiles. `npm run refresh` keeps all three of your profiles fresh:
+
+| Site | What the refresh does |
+| --- | --- |
+| Naukri | Opens your profile, adds a full stop to the end of your resume headline, or takes away the one it added last time, and saves it, so Naukri records your profile as updated. Your headline reads the same either way. The refresh counts only when Naukri's own "profile last updated" time moves, and its line says so. The first refresh of each day also records how often your profile appeared in recruiters' searches, for the Visibility page. With `NAUKRI_REFRESH_HEADLINE=false` it only opens the profile. |
+| Indeed | Opens Indeed while you are logged in, which Indeed counts as recent activity when it matches job seekers to employers, and reads your Sourcing status: "Employers can find you" means employers can find your resume and invite you to apply. Nothing on Indeed is changed. |
+| Wellfound | Opens wellfound.com/jobs while you are logged in, which Wellfound records as your last activity, and reads your job-search status ("Open to offers" and "Ready to interview" show your profile to recruiters; "Closed" hides it) and how many profile steps Wellfound still asks for. Nothing on Wellfound is changed. |
+
+A browser window opens for each site, for about 10 to 30 seconds, and closes by itself. The refresh never waits for you: a site whose login has expired, or that shows a check, is left as it is, and its line names the command that puts it right (`npm run check-login`, `npm run check-login:indeed`, or `npm run check-login:wellfound`). A site whose run is going, or whose browser is open in `npm run browser`, is left for the next refresh. Every refresh is kept in `data/profile-refresh.jsonl`, and the dashboard shows them on the Health and Visibility pages.
+
+`npm run refresh:naukri`, `npm run refresh:indeed`, and `npm run refresh:wellfound` refresh one site. `REFRESH_SITES` names the sites `npm run refresh` covers. `DRY_RUN` does not apply here: the refresh applies to nothing, and on Naukri it saves only the headline's full stop.
+
+Each refresh brings its browser window to the front for a few seconds. If you type into it then, the refresh sees that the headline box holds something other than your headline and saves nothing, so a stray keystroke never reaches your profile. A headline that ends in more than one full stop, or one already at Naukri's 250-character limit, is not changed: the refresh says so, and you can shorten it.
+
+To refresh every morning without starting it yourself, run this once (Windows):
+
+```
+npm run refresh:schedule
+```
+
+It registers a task in Windows Task Scheduler, "Job Auto Applier profile refresh", that runs `npm run refresh` from this folder every 30 minutes from 09:00 to 12:00, every day (`REFRESH_SCHEDULE_EVERY_MINUTES`, `REFRESH_SCHEDULE_FROM`, `REFRESH_SCHEDULE_TO`; run the command again after changing them). It runs only while you are logged on to Windows, because the browser must be visible. A run missed while the computer was off or asleep starts as soon as it is on again. It runs on battery too, never two at once, and gives up on a run after 20 minutes. A console window and the browser windows show while it runs, and each run adds its lines to `data/refresh.log`. The schedule cannot cross midnight, and `REFRESH_SCHEDULE_EVERY_MINUTES` must fit between `REFRESH_SCHEDULE_FROM` and `REFRESH_SCHEDULE_TO`. `npm run refresh:unschedule` removes the task. On macOS or Linux, `npm run refresh:schedule` prints the cron lines to add instead.
+
+With the default schedule, each morning saves your Naukri headline seven times. If Naukri ever warns you about it, raise `REFRESH_SCHEDULE_EVERY_MINUTES` and run `npm run refresh:schedule` again.
 
 ## Emailing the addresses in job descriptions
 
@@ -279,6 +309,9 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | An Indeed job skipped as "No resume on Indeed" | Indeed had no resume chosen for the application. Add a resume to your Indeed profile. |
 | An Indeed job skipped as "Needs a document" | The employer asks for a file, such as a cover letter. The tool uploads nothing; apply by hand if you want the job. |
 | An Indeed job failed as `unknown_step: ...` | The form showed a step the tool does not know. A copy of it is in `data/indeed/captures/`. See When a site changes its pages. |
+| `npm run refresh` says `login needed` | That site's saved login has expired. Run the command the line names (`npm run check-login`, `npm run check-login:indeed`, or `npm run check-login:wellfound`), then refresh again. |
+| `npm run refresh` says `busy` | A run of that site was going, or its browser was open in `npm run browser`. The next refresh tries again. |
+| `npm run refresh` says `unchanged` | Naukri took the headline but kept its "profile last updated" time. Try again later; if it keeps happening, Naukri may have changed its profile page. |
 
 ## Setting this up with an AI assistant
 
@@ -389,6 +422,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `NAUKRI_EXCLUDE_TITLE_KEYWORDS` | none | Skip jobs whose title has one of these words. |
 | `NAUKRI_REQUIRE_TITLE_KEYWORDS` | none | When set, skip jobs whose title has none of these words. |
 | `NAUKRI_EXCLUDE_COMPANIES` | none | Skip jobs at companies whose name has one of these words. |
+| `NAUKRI_SOURCES` | `nvites,recommended,search` | Where a Naukri run takes its jobs from, in this order: `nvites` (the jobs recruiters invited you to apply to, from your Naukri inbox), `recommended` (Naukri's Recommended jobs page), and `search` (the keyword search). Leave one out to skip it. Invites and recommended jobs keep to `NAUKRI_LOCATIONS` and `NAUKRI_EXPERIENCE_YEARS`; `NAUKRI_SALARY_MIN_LPA` is the keyword search's alone. |
 | `NAUKRI_EMAIL`, `NAUKRI_PASSWORD` | none | Optional. The login step tries Naukri's login form with them once before it asks you. |
 | `INDEED_DOMAIN` | `in.indeed.com` | The Indeed site of your account. |
 | `INDEED_KEYWORDS` | none, required for Indeed | The job titles to search for on Indeed, separated by commas. Indeed's own: it never takes `NAUKRI_KEYWORDS`. |
@@ -426,6 +460,10 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `MAX_CONSECUTIVE_FAILURES` | 5 | A run stops after this many failed jobs in a row. |
 | `SYNC_AFTER_RUN` | true | A live run ends by syncing that site's statuses. |
 | `OPEN_COMPANY_SITE_JOBS` | naukri,wellfound | The sites on which a live run, after its applications, opens each company-site job it met and presses the site's own "Apply on company site" once per opening (see During a run). Your exclusions and `MAX_APPLICATIONS_PER_COMPANY` apply to these presses too. On Naukri each press is an application in its list and counts toward its 50 a day, Naukri then lists the job as applied, and Naukri follows the company. On Indeed the press does not mark the job applied (seen 2026-11-08), and Indeed may charge the employer for it, so Indeed is left out unless you add it. `none` turns it off for every site. |
+| `NAUKRI_REFRESH_HEADLINE` | true | `true` lets `npm run refresh` add a full stop to the end of your Naukri resume headline, or take away the one it added, so Naukri records your profile as updated. `false` only opens the profile and reads its figures. |
+| `REFRESH_SITES` | `naukri,indeed,wellfound` | The sites `npm run refresh` covers. |
+| `REFRESH_SCHEDULE_FROM`, `REFRESH_SCHEDULE_TO` | 09:00, 12:00 | The first and the last scheduled refresh of each day, on this computer's clock, as HH:MM. Run `npm run refresh:schedule` again after changing them. |
+| `REFRESH_SCHEDULE_EVERY_MINUTES` | 30 | The minutes between two scheduled refreshes, 5 or more. |
 | `DATA_DIR` | `./data` | Where the tool keeps its records and the saved login. |
 | `LOG_LEVEL` | info | `debug` adds detail, such as the question part of each AI prompt. `warn` and `error` show less. |
 | `AI_PROVIDERS` | groq | The AI services to try, in order, or `none`. |
@@ -464,6 +502,9 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Employer reached out, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |
 | `npm run sync:wellfound` | Pulls Wellfound's status for every application from its applications page: Pending (the company has not decided; Wellfound lets an application expire after two weeks without one), Accepted (the company wants to go on with screening), or Rejected (what Wellfound's help calls Not Accepted: the company decided not to include you). Wellfound gives the time each application went out, so an application counts on that day; a later status is dated by the sync that first saw it. Nothing on the page is clicked, and applications you archived on Wellfound (its Archived tab) are not read. Runs by itself at the end of each live `apply:wellfound` unless `SYNC_AFTER_RUN=false`. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
+| `npm run refresh` | Refreshes your profile on every site in `REFRESH_SITES`, so recruiters find you sooner. See Keeping your profiles fresh for recruiters. No AI keys are needed. |
+| `npm run refresh:naukri`, `npm run refresh:indeed`, `npm run refresh:wellfound` | Refreshes one site's profile. |
+| `npm run refresh:schedule`, `npm run refresh:unschedule` | Registers, or removes, the Windows task that runs `npm run refresh` every morning. |
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
 | `npm run spike:indeed` | Saves copies of Indeed's pages to `data/indeed/study/`, one step at a time (`-- login`, `-- search`, and so on), for the study of Indeed's pages. |
 
@@ -493,6 +534,7 @@ Some signs remain. The tool reads some pages by running its own code in them, wh
 - Ctrl+C finishes the current job, writes its record, and exits.
 - A live run ends with a sync of its site (see `npm run sync`, `npm run sync:indeed`, and `npm run sync:wellfound`) while the browser is still open, so the window stays open a few seconds longer. A dry run, a run you stop with Ctrl+C, a run that ends with an error, and `SYNC_AFTER_RUN=false` skip it. If the sync fails, your applications are already recorded. The log says the sync failed and names the command that runs it again.
 - A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.
+- A Naukri run takes its jobs from three places, in the order `NAUKRI_SOURCES` names them: the jobs recruiters invited you to apply to (NVites, in your Naukri inbox), the jobs on Naukri's Recommended jobs page, then the keyword search. A job met twice is taken once. Invites you have applied to already are left out. While the invites are read, each invited job's page is opened once for its company, which the invite does not name, so your company exclusions and the company limit apply to invites as to every job; an invite whose page does not name its company is left for a later run. The recommended jobs keep to `NAUKRI_JOB_AGE_DAYS`, and both keep to `NAUKRI_LOCATIONS` and `NAUKRI_EXPERIENCE_YEARS`, read from each job's own place and experience range (a job that names neither is kept); `NAUKRI_SALARY_MIN_LPA` applies to the keyword search alone. Everything else applies to them as to searched jobs: your title exclusions, AI match, and the daily limit. The log counts each source's jobs, for example `naukri: recruiter invites: 9 jobs to consider`.
 - Only jobs applied to on Naukri itself are tried. Naukri's search reply says which jobs send you to the company's own site, and those are left out before their pages are visited; any that slip through are skipped as `external_apply` on their page. Each such job is recorded once, the first time it is seen, so the dashboard's Skipped page lists it with its link and you can apply yourself.
 - Once a live run's applications are done, it also opens each company-site job it met on the job site itself and presses that site's own "Apply on company site" button once, then closes the company's page without touching it (`OPEN_COMPANY_SITE_JOBS`: Naukri and Wellfound unless you change it). Naukri then lists the job as applied, so its later searches show it as applied, and its job page shows only Applied from then on: the address of the company's page that opened is kept, and the Skipped page links to it, so you can still apply there. One posting is pressed per opening: Naukri lists one opening many times, once per city and experience band, and the tool counts them as one.
   - On Naukri each press is an application in Naukri's own list: it counts toward Naukri's 50 a day and toward `MAX_APPLICATIONS_PER_COMPANY`, and Naukri also follows the company for you. The presses come after the run's applications and stop at the day's limit, or when Naukri shows its refusal message; a company at its limit is passed over, and the rest go on. `MAX_APPLICATIONS_PER_RUN=0` still presses them.
@@ -550,7 +592,7 @@ The dashboard will not start a site's sync while a run of that site is going, be
 
 The six figures at the top cover the date range. They are Applications, Recruiter actions (applications a recruiter has acted on, for example by viewing them), Response rate, Shortlisted or further, Needs attention, and Follow-ups due. The first, second, and fourth show their change from the period before, except for All. Response rate is the share of applications that were viewed or went further, even if they were rejected later. Unknown outcomes are not counted in it. Needs attention and Follow-ups due count what is open now, whatever the date range is.
 
-Under the figures a short line says how many live applications went out today against each site's daily limit, India time, for example "Naukri 13 of 50, Indeed 0 of 25, Wellfound 2 of 20 today", whatever the date range or site shown. It counts the way a run does: each job once, by its newest record, an application or an Apply whose outcome is unknown, and no dry run, plus the company-site jobs the tool opened that the site now lists as applied (Naukri's). So it is the number the next run starts its daily limit from. Below that are a chart of applications and recruiter actions, the funnel from Applied to Offer, the stages of your applications, and the latest activity. The Needs attention list shows unknown outcomes, questions the tool stopped at, follow-ups that are due, an AI provider that is waiting out a rate limit, and a sync that is more than a day old or has never been run.
+Under the figures a short line says how many live applications went out today against each site's daily limit, India time, for example "Naukri 13 of 50, Indeed 0 of 25, Wellfound 2 of 20 today", whatever the date range or site shown. It counts the way a run does: each job once, by its newest record, an application or an Apply whose outcome is unknown, and no dry run, plus the company-site jobs the tool opened that the site now lists as applied (Naukri's). So it is the number the next run starts its daily limit from. Below that are a chart of applications and recruiter actions, the funnel from Applied to Offer, the stages of your applications, and the latest activity. The Needs attention list shows unknown outcomes, questions the tool stopped at, follow-ups that are due, an AI provider that is waiting out a rate limit, a sync that is more than a day old or has never been run, and a site whose profile refresh needs you: the newest refresh that ran (one left for later does not count) found the saved login expired, failed, stopped at a check, or saved the headline without Naukri counting it; Indeed says employers cannot find your resume; or your Wellfound job-search status hides your profile from recruiters. An item for a refresh that did not work carries the refresh's own line, which may be the only place that says what to do, such as shortening a headline that is at Naukri's length limit. A profile refresh item opens the Health page, which says what to do.
 
 ### Applications
 
@@ -632,11 +674,33 @@ One row for each run, newest first, with the site's label beside the run id. It 
 
 ### Visibility
 
-How your profile does on Naukri, from the last sync. The four figures at the top are search appearances over 7 days and over 90 days, recruiter actions on your profile over 90 days (views, downloads, and the like), and the match of your applications: the share that Naukri rates a high or complete match for the job. The first three show their change since the previous sync, for example "+12 vs the previous sync". The first sync has nothing earlier to compare with, so it says "no earlier figure". Charts show search appearances by day and by month, how Naukri rated the applications, and which parts of your profile matched. A list shows the words recruiters searched for, each marked as in your profile or not. Add a missing word to your profile only if it is true of you. The Sync button is on this page too. The date range does not apply here, and neither does the Site switch: this page is Naukri's, and Indeed and Wellfound have no profile performance data.
+How your profile does on Naukri, from the last sync. The four figures at the top are search appearances over 7 days and over 90 days, recruiter actions on your profile over 90 days (views, downloads, and the like), and the match of your applications: the share that Naukri rates a high or complete match for the job. The first three show their change since the previous reading, for example "+12 vs the previous reading": a reading is a sync, or the first `npm run refresh` of a day, which records the same figures. The first reading has nothing earlier to compare with, so it says "no earlier figure". Charts show search appearances by day and by month, how Naukri rated the applications, and which parts of your profile matched. A list shows the words recruiters searched for, each marked as in your profile or not. Add a missing word to your profile only if it is true of you.
+
+Profile refresh shows Naukri's side of `npm run refresh`: when the last refresh ended and what came of it, when Naukri last recorded a change to your profile, and how many refreshes the last 7 days had. Recruiters can sort their search by how recently a profile changed, and a refresh saves your resume headline with a full stop added or taken away so that Naukri records a change. With `NAUKRI_REFRESH_HEADLINE=false` a refresh only opens your profile, which does not move that time, and the card says to set it to `true` instead. A table lists the last 10 Naukri refreshes, newest first: when, what came of each, what was done to the headline, and the search appearances Naukri's profile page showed then.
+
+Before and after the first refresh compares your search appearances a day before your first Naukri refresh that worked with those after it. Before is up to 7 days before the day of that refresh; after is every day after it. That day itself counts on neither side, since Naukri's figures are whole days and the refresh came partway through it. Each average says how many days it covers, and each day's figure comes from the newest sync or refresh that has it. With fewer than 3 days on either side, it says there are not enough days yet. Other things move the count too, such as the jobs you apply to and the day of the week.
+
+Skills the jobs ask for counts the skills of every job opening the tool met, on every site, dry runs included: the skills a job lists, and on Naukri the tags of its search too (Indeed's tags are job types, such as Full-time, so they are left out). An opening counts once, however many times its site listed it, and a skill counts once per opening. Its spellings count as one skill, compared the way the searched words are compared with your profile (React.js and ReactJS are one), and it shows as most postings spell it. The 20 that the most openings list show with how many openings list each, marked as in your profile or not, the same way as the words recruiters searched for. Add a skill to your profile only if it is true of you.
+
+The Sync button is on this page too. The date range does not apply here, and neither does the Site switch: this page is Naukri's (only the skills the jobs ask for cover every site's jobs), and Indeed and Wellfound have no profile performance data.
 
 ### Health
 
-Whether the tool can do its work. It lists the AI providers as ready, cooling down, or not in use, with their number of calls, successes, rate limits, and failures. A block per site shows that site's search (for Wellfound, your saved search on wellfound.com/jobs), its limits, whether it is in dry run, whether its saved browser profile exists, and whether a run of it is going now. Each site's block also says when that site last synced and has its own Sync button. The page also shows the last sync of any site, the version and the data folder, the commands to know (each site's `apply`, `check-login`, and `browser`, `apply:all`, the syncs, `test-ai`, and `dashboard`), each data file with its size and number of lines, and the shared settings in use. The settings are the ones the dashboard read when it started, so restart the dashboard after you change `.env`. Keys and logins are never shown. The date range does not apply here.
+Whether the tool can do its work. It lists the AI providers as ready, cooling down, or not in use, with their number of calls, successes, rate limits, and failures. A block per site shows that site's search (for Wellfound, your saved search on wellfound.com/jobs), its limits, whether it is in dry run, whether its saved browser profile exists, and whether a run of it is going now. Each site's block also says when that site last synced and has its own Sync button.
+
+Profile refresh, under the sites, has a block per site for `npm run refresh`. It says when the last refresh ended and what came of it, when the last one that worked ended, and how many refreshes the last 7 days had, for example "8: 4 worked, 4 left for later". What came of it is Refreshed (Naukri recorded your profile as changed), Visited (the site was opened while you were logged in, which it counts as activity), Saved, not counted (the headline was saved, but Naukri kept its last-change time), Login expired, Stopped at a check, Left for later (a run of the site was going, or its saved browser was open elsewhere), or Failed, with the refresh's own line under it when it has one. Refreshed and Visited are the ones that worked. Then comes your profile as the refreshes read it, each fact from the newest refresh that read it: on Naukri, when it last changed; on Indeed, the Sourcing status; on Wellfound, your job-search status, the profile steps it still asks for, and when it last saw you active. A status the newest refresh did not read itself says when it was read.
+
+A warning in the warning colour says what to do in each case below. A refresh left for later learned nothing, so it neither raises a warning nor clears one: the warnings about the refresh itself go by the newest refresh that ran.
+
+- The newest refresh that ran found the saved login expired. Run `npm run check-login`, `npm run check-login:indeed`, or `npm run check-login:wellfound`, log in in the window, then run `npm run refresh:naukri`, `npm run refresh:indeed`, or `npm run refresh:wellfound`.
+- The newest refresh that ran failed, stopped at a check, or saved the headline without Naukri counting it. The warning gives the refresh's own line, which may be the only place that says what to do, for example to shorten a headline that is at Naukri's 250-character limit by one character. After a check, run the site's `check-login` command, pass the check in the window, and refresh that site again.
+- Your Naukri profile last changed more than 2 days ago. Run `npm run refresh:naukri`. When your refreshes only open the profile (`NAUKRI_REFRESH_HEADLINE=false`), that time does not move, and the warning says to set `NAUKRI_REFRESH_HEADLINE=true` instead.
+- Employers cannot find your Indeed resume. Turn on "Employers can find you" in the Sourcing status on profile.indeed.com.
+- Your Wellfound job-search status hides your profile from recruiters, or Wellfound still asks for profile steps.
+
+A site with no refresh yet says Never and names its own command, such as `npm run refresh:indeed`. With no refresh at all, the block says to run `npm run refresh`, or to schedule it with `npm run refresh:schedule`.
+
+The page also shows the last sync of any site, the version and the data folder, the commands to know (each site's `apply`, `check-login`, and `browser`, `apply:all`, the syncs, `refresh` and `refresh:schedule`, `test-ai`, and `dashboard`), each data file with its size and number of lines, and the shared settings in use. The settings are the ones the dashboard read when it started, so restart the dashboard after you change `.env`. Keys and logins are never shown. The date range does not apply here.
 
 ### Stages
 
@@ -695,7 +759,9 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.
   - `indeed-status.jsonl`: Indeed's status for each application, from `npm run sync:indeed`, the same way. `indeed-last-sync.json` says when that sync last finished.
   - `wellfound-status.jsonl`: Wellfound's status for each application, from `npm run sync:wellfound`, the same way. `wellfound-last-sync.json` says when that sync last finished.
-  - `naukri-performance.jsonl`: one line for each sync, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
+  - `naukri-performance.jsonl`: one line for each sync, and one a day from the first `npm run refresh`, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
+  - `profile-refresh.jsonl`: one line for each site at each `npm run refresh`: what the refresh did and what the site showed (Naukri's last-updated time and search appearances, Indeed's Sourcing status, Wellfound's status and profile steps). Never your headline's text.
+  - `refresh.log`: what each scheduled refresh printed.
   - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, answers you flagged as wrong, and skipped jobs you marked as applied by hand.
   - `company-site-opens.jsonl`: each company-site job a live run opened on its job site (`OPEN_COMPANY_SITE_JOBS`), and what came of it: `marked` (the site now lists it as applied), `opened` (the company's page opened, the site does not mark it), `already_applied`, `no_button`, or `failed`.
   - `screenshots/`: screenshots of failed jobs. Indeed's start with `indeed-`.

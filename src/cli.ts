@@ -5,6 +5,8 @@ import { isSiteId, SITES } from './portals/sites';
 /** What a command runs for: the site (`--portal <id>` sets it, and Naukri is the default), and the file for a command that takes one. */
 export interface CommandContext {
   portal: PortalId;
+  /** True when `--portal` was given, so a command that covers every site by default (refresh) knows to cover one. */
+  portalGiven?: boolean;
   file?: string;
 }
 
@@ -17,6 +19,9 @@ const COMMANDS: Record<string, () => Promise<CommandModule>> = {
   browser: () => import('./commands/browser'),
   'check-login': () => import('./commands/check-login'),
   dashboard: () => import('./commands/dashboard'),
+  refresh: () => import('./commands/refresh'),
+  'refresh-schedule': () => import('./commands/refresh-schedule'),
+  'refresh-unschedule': () => import('./commands/refresh-unschedule'),
   sync: () => import('./commands/sync'),
   'test-ai': () => import('./commands/test-ai'),
   'test-match': () => import('./commands/test-match'),
@@ -36,6 +41,7 @@ A command that takes a file: test-match <file>`;
 /** Reads `--portal <id>` or `--portal=<id>`, and one file for a command that takes one. Any other argument, and any site not in the list, is refused with a line that says so. */
 export function parseArguments(args: string[], options: { takesFile?: boolean } = {}): { context: CommandContext } | { error: string } {
   let portal = 'naukri';
+  let portalGiven = false;
   let file: string | undefined;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -43,9 +49,11 @@ export function parseArguments(args: string[], options: { takesFile?: boolean } 
       const value = args[i + 1];
       if (value === undefined) return { error: `--portal needs a site. Sites: ${siteList()}.` };
       portal = value;
+      portalGiven = true;
       i += 1;
     } else if (arg.startsWith('--portal=')) {
       portal = arg.slice('--portal='.length);
+      portalGiven = true;
     } else if (options.takesFile && !arg.startsWith('--')) {
       if (file !== undefined) return { error: 'Only one file can be given.' };
       file = arg;
@@ -54,7 +62,7 @@ export function parseArguments(args: string[], options: { takesFile?: boolean } 
     }
   }
   if (!isSiteId(portal)) return { error: `Unknown site "${sanitizeLogText(portal)}". Sites: ${siteList()}.` };
-  return { context: file === undefined ? { portal } : { portal, file } };
+  return { context: { portal, ...(portalGiven ? { portalGiven } : {}), ...(file === undefined ? {} : { file }) } };
 }
 
 export async function main(argv: string[]): Promise<number> {
