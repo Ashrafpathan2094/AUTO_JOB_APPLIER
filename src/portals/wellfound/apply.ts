@@ -45,6 +45,9 @@ export const AI_ASSESSMENT_REASON = 'ai_assessment';
  * profile is complete): nothing was filled or sent, and a later run tries the job again.
  */
 export const FORM_DISABLED_REASON = 'form_disabled';
+/** Why a run stops when Wellfound has disabled the forms of two jobs in a row: the rest would very likely be disabled too. */
+export const FORM_DISABLED_STOP =
+  'Wellfound disabled the application form of two jobs in a row, which it does until your Wellfound profile is complete. Complete it at wellfound.com/profile/edit, then run again.';
 
 export interface WellfoundApplyOptions {
   answer: QuestionAnswerer;
@@ -57,6 +60,11 @@ export interface WellfoundApplyOptions {
   maxYearsRequired?: number;
   dryRun: boolean;
   checks: CheckCounter;
+  /**
+   * Jobs in a row whose form Wellfound had disabled, kept by the portal for the whole run: a second one in a row stops the run,
+   * and a job whose form is not disabled sets it back to 0.
+   */
+  formDisabled?: { inARow: number };
   waitForEnter: (message: string) => Promise<void>;
   captureDir: string;
   screenshotDir: string;
@@ -256,8 +264,11 @@ async function applyInPopup(
       `wellfound: Wellfound has disabled the form of job ${job.id} (${disabled.length} of ${fillable.length} boxes), so nothing was filled or sent; a later run tries it again` +
         (askProfile ? '. Wellfound asks you to complete your Wellfound profile: its notice in the popup links to "update your profile"' : ''),
     );
-    return leave({ status: 'skipped', reason: FORM_DISABLED_REASON, qa, job });
+    // A second disabled form in a row means the profile notice is very likely on every job: the run stops, saying what to do.
+    const inARow = options.formDisabled ? (options.formDisabled.inARow += 1) : 1;
+    return leave({ status: 'skipped', reason: FORM_DISABLED_REASON, qa, job, ...(inARow >= 2 ? { stopRequested: true, stopReason: FORM_DISABLED_STOP } : {}) });
   }
+  if (options.formDisabled) options.formDisabled.inARow = 0;
 
   const description = read.text ?? (read.html === undefined ? '' : plainText(read.html));
 
