@@ -2,9 +2,10 @@ import { sanitizeLogText } from './core/terminal-text';
 import type { PortalId } from './core/types';
 import { isSiteId, SITES } from './portals/sites';
 
-/** What a command runs for: the site. `--portal <id>` sets it, and Naukri is the default. */
+/** What a command runs for: the site (`--portal <id>` sets it, and Naukri is the default), and the file for a command that takes one. */
 export interface CommandContext {
   portal: PortalId;
+  file?: string;
 }
 
 /** A command may resolve with its exit code; resolving with nothing means 0. */
@@ -18,18 +19,24 @@ const COMMANDS: Record<string, () => Promise<CommandModule>> = {
   dashboard: () => import('./commands/dashboard'),
   sync: () => import('./commands/sync'),
   'test-ai': () => import('./commands/test-ai'),
+  'test-match': () => import('./commands/test-match'),
 };
+
+/** The commands that take one file as their first argument without `--`. */
+const COMMANDS_WITH_FILE = new Set(["test-match"]);
 
 const siteList = (): string => SITES.map((site) => site.id).join(', ');
 
 function usage(): string {
   const names = Object.keys(COMMANDS);
-  return `Usage: npm run <command> [-- --portal <site>]\nCommands: ${names.join(', ')}\nSites: ${siteList()}`;
+  return `Usage: npm run <command> [-- --portal <site>]\nCommands: ${names.join(', ')}\nSites: ${siteList()}
+A command that takes a file: test-match <file>`;
 }
 
-/** Reads `--portal <id>` or `--portal=<id>`. Any other argument, and any site not in the list, is refused with a line that says so. */
-export function parseArguments(args: string[]): { context: CommandContext } | { error: string } {
+/** Reads `--portal <id>` or `--portal=<id>`, and one file for a command that takes one. Any other argument, and any site not in the list, is refused with a line that says so. */
+export function parseArguments(args: string[], options: { takesFile?: boolean } = {}): { context: CommandContext } | { error: string } {
   let portal = 'naukri';
+  let file: string | undefined;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === '--portal') {
@@ -39,12 +46,15 @@ export function parseArguments(args: string[]): { context: CommandContext } | { 
       i += 1;
     } else if (arg.startsWith('--portal=')) {
       portal = arg.slice('--portal='.length);
+    } else if (options.takesFile && !arg.startsWith('--')) {
+      if (file !== undefined) return { error: 'Only one file can be given.' };
+      file = arg;
     } else {
       return { error: `Unknown argument "${sanitizeLogText(arg)}". Use --portal <site>.` };
     }
   }
   if (!isSiteId(portal)) return { error: `Unknown site "${sanitizeLogText(portal)}". Sites: ${siteList()}.` };
-  return { context: { portal } };
+  return { context: file === undefined ? { portal } : { portal, file } };
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -58,7 +68,7 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`Unknown command "${sanitizeLogText(name)}".\n${usage()}`);
     return 2;
   }
-  const parsed = parseArguments(argv.slice(3));
+  const parsed = parseArguments(argv.slice(3), { takesFile: COMMANDS_WITH_FILE.has(name) });
   if ('error' in parsed) {
     console.error(parsed.error);
     return 2;

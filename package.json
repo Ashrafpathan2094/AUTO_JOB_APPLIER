@@ -23,6 +23,7 @@
     "browser:indeed": "tsx src/cli.ts browser --portal indeed",
     "browser:wellfound": "tsx src/cli.ts browser --portal wellfound",
     "test-ai": "tsx src/cli.ts test-ai",
+    "test-match": "tsx src/cli.ts test-match",
     "spike:naukri": "tsx scripts/naukri-spike.ts",
     "spike:indeed": "tsx scripts/indeed-spike.ts",
     "typecheck": "tsc --noEmit"
