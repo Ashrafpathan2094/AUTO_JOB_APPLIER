@@ -20,7 +20,8 @@
 - Settings: `AI_MATCH_JOBS` (default `false`), `AI_MATCH_MIN_SCORE` (default `60`, a whole number 0 to 100). Both are documented in `.env.example` and the README's All settings table in the task that adds them.
 - Reasons recorded: `low_match:<score>` and `match_unscored: <why>` with the three `<why>` texts of the spec, section 5. Three `match_unscored` skips in a row stop the run (spec, section 5).
 - No ceiling on match requests per run beyond the page limits and the caps; check runs keep `*_MAX_PAGES=1`.
-- The Links and Emails pages are not changed: a `low_match` job's description feeds them as every outcome's does today (spec, section 10).
+- The Links and Emails pages are not changed: a `low_match` job's description feeds them as every outcome's does today (spec, section 10; the owner's decision).
+- Only a job applied to on the site itself is scored (the owner's rule): the gate sits after each site's company-site check (Naukri's and Indeed's `detectJobPageState` giving `external_apply`, Wellfound's `record.offsiteUrl`), so a company-site job is skipped as `external_apply` with no request. Tasks 6 to 8 must keep that order.
 - With the flag off nothing changes: no callback is passed, no store is read, no new log line.
 - Free-tier AI only, through the existing chain; the matcher passes no temperature or token override.
 
@@ -32,6 +33,7 @@
 4. A stored score made with another resume (a different `resumeHash`) must neither pre-skip the job nor spare it a request; a stored score made under another threshold must be compared with the run's own. Pinned in Task 4's scratch check.
 5. An old record without `match`, and a record whose `match` is not an object, must render on the dashboard as today (no AI match shown), never as a crash or `[object Object]`. Pinned in Task 10's dashboard check.
 6. Three `match_unscored` skips in a row (a moved description, a model that never gives usable JSON) must stop the run with a reason that names the last cause, while a scored job in between resets the count. Pinned in Task 5's scratch check.
+7. A company-site job must never cost a request: its skip as `external_apply` comes before the gate on every site. Pinned in Task 11's dry runs (an `external_apply` skip in the log is never preceded by a `match` line for that job) and by the gate's place in Tasks 6 to 8.
 
 ---
 

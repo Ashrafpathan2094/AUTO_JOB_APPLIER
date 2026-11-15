@@ -104,8 +104,12 @@ application id), as the other stores.
 The portals get an optional `matchJob` callback in `PortalDeps` and their apply options, as Wellfound's `writeNote` is
 passed today. Given the job (with what its page said) and its description, it answers with a verdict: `apply` (with the
 match), `skip` (with the match: the score is below the threshold), or `unscored` (with why). With the flag off, no
-callback is passed and nothing changes. Each site calls it at the one point after its free checks and before anything is
-clicked or filled:
+callback is passed and nothing changes. Only a job that is applied to on the site itself is scored (the owner's rule,
+2026-11-15): a job that sends the applicant to the company's own site is skipped as `external_apply` before the gate,
+unscored, since the run would skip it whatever its score. On Naukri and Indeed the search leaves such jobs out before
+their page, and the page check (`detectJobPageState` giving `external_apply`) catches the rest; on Wellfound the record's
+`offsiteListingUrl` does. Each site calls the gate at the one point after its free checks, that one included, and before
+anything is clicked or filled:
 
 - **Naukri** (`src/portals/naukri/apply.ts`, `applyOnPage`): after the page's details reply is read (`read.description`)
   and `detectJobPageState` says `can_apply`, before the dry-run check and the Apply click. The job passed is the enriched
@@ -204,10 +208,11 @@ the two lines with their comments, in the AI block.
 - Rescoring a job after some days, or when its description changes. A stored score lives until the resume changes.
 - The AI score in the Applications table's Match column or its filter; both stay Naukri's. The detail panel shows it.
 - A cross-site view of scores, or any change to the Overview.
-- A ceiling on match requests per run (`AI_MATCH_MAX_SCORES_PER_RUN` or the like). The page limits and the caps bound them.
+- A ceiling on match requests per run (`AI_MATCH_MAX_SCORES_PER_RUN` or the like). The page limits and the caps bound them
+  (the owner's decision, 2026-11-15: no ceiling).
 - Any change to the Links and Emails pages: a `low_match` job's description still gives up its links and addresses, and
-  the Emails page still writes to them, as every outcome's description does today. The owner may want low-match jobs
-  kept off the Emails page; that is a question for them (section 11), and today's behaviour stands until they answer.
+  the Emails page still writes to them, as every outcome's description does today (the owner's decision, 2026-11-15: keep
+  the links and emails of low-score jobs).
 
 ## 11. Calls made in this design (the owner can change any)
 
@@ -221,6 +226,8 @@ the two lines with their comments, in the AI block.
 - The gate comes after every free check on each site, so a skipped job costs the AI nothing beyond its own score.
 - Three unscored jobs in a row stop the run (section 5), so a moved description or a model that never gives usable JSON
   cannot make a run open every page and apply to nothing without saying why.
-- No ceiling on match requests per run beyond the page limits and the caps (section 3).
-- Open to the owner: whether a `low_match` job's description should still feed the Links and Emails pages (it does, as
-  before, until they say otherwise).
+- No ceiling on match requests per run beyond the page limits and the caps (section 3); confirmed by the owner.
+
+Approved by the owner on 2026-11-15 ("start working on this"), with three answers: keep the links and emails of low-score
+jobs; no ceiling on requests; and score only jobs applied to on the site itself, never a company-site job (section 5).
+Built subagent-driven from docs/superpowers/plans/2026-11-15-ai-jd-match.md.
