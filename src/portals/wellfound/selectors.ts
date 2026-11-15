@@ -89,6 +89,12 @@ export const TEXT = {
    * form's Apply still there, is a refusal; any other alert after Apply ("Sending...") is watched past.
    */
   refusal: /could ?n['o]?t|unable|failed|error|try again|went wrong|required|too (long|short)|limit|no longer|not accepting/i,
+  /**
+   * The link in the notice beside a form Wellfound has turned off (seen 2026-11-07 on five jobs' own pages, in the old flow:
+   * every input and textarea of the form `disabled`, beside a notice linking to "update your profile"). In the popup, a
+   * hypothesis.
+   */
+  updateProfile: /update your profile/i,
 } as const;
 
 /** Each WELLFOUND_SORT as the sort control names it (seen 2026-11-08). Wellfound does not keep the choice across loads. */

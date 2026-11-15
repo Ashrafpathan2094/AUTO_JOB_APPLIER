@@ -205,6 +205,7 @@ What the tool does in the popup:
 | A name, email, or phone box | Filled from `profile/profile.yaml`, never by the AI or a guess, and not kept with the answers. With nothing there for a required one, the job fails as an unanswered question. |
 | A required file | The job is skipped as "Needs a document". The tool uploads nothing. |
 | An "I'm not a robot" box or another check | The job is left unsent and a later run tries it again; a second check in the same run stops the run. The tool never ticks or solves a check. |
+| A form Wellfound has turned off: its boxes disabled, often beside a notice that links to "update your profile" | Looked for before any box is filled and before the AI is asked anything. Nothing is sent, and the job is skipped as `form_disabled`, for a later run. The log says so in one line, and, when the notice shows, that Wellfound asks you to complete your Wellfound profile. Complete it on wellfound.com, then run again. |
 | Every box it typed in | Read back before anything is sent. A box that cut an answer short (its length limit) or holds something else fails the job as `unknown_step`, and nothing is sent. |
 | Apply, at the foot of the form | A dry run closes the popup instead. A live run presses the form's own Apply, never the popup's other Apply buttons, and then only watches. Wellfound holds the application for five minutes, with an Undo button, before it sends it, and only then lists it on its applications page. The tool takes that hold as the sign the application is in, and never presses Undo (press it yourself within the five minutes to take an application back). Anything else in 30 seconds is an unknown outcome, counted toward the limits and never tried again. The popup is then closed and the run goes on down the list. |
 
@@ -594,6 +595,7 @@ The buttons under the tabs filter by reason, each with its count. The tab counts
 | No note written | Wellfound: no AI provider could write a note that passed its checks. Nothing was sent; a later run tries again. |
 | Asks more years | Wellfound: the job's popup asks more years of experience than `WELLFOUND_MAX_YEARS_REQUIRED`, or your own years when that is empty. Nothing was sent. |
 | Needs Wellfound's AI assessment | Wellfound asks for its own AI assessment before this job's application. The tool does not take it; nothing was sent. |
+| Wellfound disabled the form | Wellfound turned the job's form off, its boxes disabled, often until your Wellfound profile is complete (the popup then links to "update your profile"). Nothing was sent; a later run tries again. |
 | Low AI match | The AI scored your resume against the job description below `AI_MATCH_MIN_SCORE`; the tooltip holds the score and the reason, and the detail panel the full match. |
 | Not scored by the AI | No description was read, the AI gave no usable score, or no provider could score it; nothing was sent, and a later run tries again. |
 | You skipped it, or You stopped the run | You typed `s` or `q` at the terminal prompt, which only shows with `GUESS_UNKNOWN_ANSWERS=false` and `AI_GUESS_WHEN_UNSURE=false`. |

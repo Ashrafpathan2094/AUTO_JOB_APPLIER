@@ -15,7 +15,20 @@ import { captureScreenshot } from '../naukri/apply';
 import { excerptOf } from '../naukri/job-details';
 import { skipForMatch } from '../match-gate';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, type ApplyOutcome, type QaPair } from '../portal';
-import { awaitSubmitOutcome, capturePopup, closePopup, openJobPopup, outcomeBefore, popupJobId, pressSubmit, readJobRecord, readPopup, type JobRecord } from './popup';
+import {
+  awaitSubmitOutcome,
+  capturePopup,
+  closePopup,
+  disabledFields,
+  openJobPopup,
+  outcomeBefore,
+  popupJobId,
+  pressSubmit,
+  readJobRecord,
+  readPopup,
+  showsProfileNotice,
+  type JobRecord,
+} from './popup';
 import { BEHAVIOUR, TEXT, WELLFOUND_HOST } from './selectors';
 import { isCheckPage, passCheck } from './session';
 
@@ -27,6 +40,11 @@ export const NO_NOTE_REASON = 'no_note';
 export const TOO_SENIOR_REASON = 'too_senior';
 /** The reason recorded for a job that asks for Wellfound's own AI assessment before applying: nothing was sent. */
 export const AI_ASSESSMENT_REASON = 'ai_assessment';
+/**
+ * The reason recorded for a job whose form Wellfound has turned off, its boxes disabled (often until the owner's Wellfound
+ * profile is complete): nothing was filled or sent, and a later run tries the job again.
+ */
+export const FORM_DISABLED_REASON = 'form_disabled';
 
 export interface WellfoundApplyOptions {
   answer: QuestionAnswerer;
@@ -88,6 +106,13 @@ const NAME_LABEL = /^((full|first|last|your) )?name$|^surname$/i;
 const bareLabel = (label: string): string => label.replace(/[\s*:?]+$/, '').replace(/\s+/g, ' ').trim();
 const isContactField = (field: FormField): boolean =>
   field.kind === 'email' || field.kind === 'tel' || CONTACT_LABEL.test(bareLabel(field.label)) || NAME_LABEL.test(bareLabel(field.label));
+
+/**
+ * Whether applyInPopup's loop may type in or choose on a box: never a file box (nothing is uploaded), nor a name, email, or
+ * phone box the profile has nothing for (that one is left as it is, or fails the job as an unanswered question).
+ */
+const mayFill = (field: FormField, options: Pick<WellfoundApplyOptions, 'profile' | 'resume'>): boolean =>
+  field.kind !== 'file' && (!isContactField(field) || (profileValueFor(field, options.profile, options.resume) ?? '').trim() !== '');
 
 /** The boxes whose text is read back after filling; a choice, a date, or a number is the filler's to check. */
 const READ_BACK_KINDS: ReadonlySet<FormField['kind']> = new Set(['text', 'textarea', 'email', 'tel']);
@@ -218,6 +243,21 @@ async function applyInPopup(
     return { status: 'skipped', reason: CAPTCHA_BOX_REASON, qa, job, ...(repeated ? { stopRequested: true, stopReason: WELLFOUND_BOX_STOP } : {}) };
   }
   if (!popup.hasSubmit && popup.fields.length === 0) return leave(await failed('unknown_step: the popup has no application form', 'no-form'));
+
+  // Wellfound can turn a job's form off, every box in it disabled, beside a notice linking to "update your profile" (seen
+  // 2026-11-07 on five jobs, each of which failed as unknown_step on a box that could not be filled). Before anything is
+  // filled, scored, or written, a box the loop below would fill that is disabled skips the job instead: nothing is sent, and a
+  // later run tries it again.
+  const fillable = popup.fields.filter((field) => mayFill(field, options));
+  const disabled = await disabledFields(page, fillable);
+  if (disabled.length > 0) {
+    const askProfile = await showsProfileNotice(page);
+    options.log?.warn(
+      `wellfound: Wellfound has disabled the form of job ${job.id} (${disabled.length} of ${fillable.length} boxes), so nothing was filled or sent; a later run tries it again` +
+        (askProfile ? '. Wellfound asks you to complete your Wellfound profile: its notice in the popup links to "update your profile"' : ''),
+    );
+    return leave({ status: 'skipped', reason: FORM_DISABLED_REASON, qa, job });
+  }
 
   const description = read.text ?? (read.html === undefined ? '' : plainText(read.html));
 
