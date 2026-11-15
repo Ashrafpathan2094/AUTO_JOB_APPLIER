@@ -112,13 +112,14 @@ const ATTENTION_GROUPS = [
   { kind: 'follow_up', title: 'Follow-up due', icon: 'calendar', hint: 'Follow-up dates that are today or earlier.' },
   { kind: 'provider_cooling', title: 'Provider cooling down', icon: 'health', hint: 'An AI provider is waiting out a rate limit.' },
   { kind: 'sync_overdue', title: 'Sync overdue', icon: 'sync', hint: 'Naukri has not been read for a while.' },
+  { kind: 'profile_refresh', title: 'Profile refresh', icon: 'visibility', hint: (items) => `The profile refresh on ${sitesOf(items)} needs you: a saved login has expired, or a setting hides you from recruiters.` },
 ];
 
 function attentionLine(item, { onSync }) {
   const name = item.company ? `${item.title} \u00b7 ${item.company}` : item.title;
   let main;
   if (item.applicationId) main = el('a', { class: 'attention__link', href: detailHref(item.applicationId), title: name, text: name });
-  else if (item.kind === 'provider_cooling') main = el('a', { class: 'attention__link', href: hrefFor('/health'), text: name });
+  else if (item.kind === 'provider_cooling' || item.kind === 'profile_refresh') main = el('a', { class: 'attention__link', href: hrefFor('/health'), text: name });
   else main = el('span', { class: 'attention__link', text: name });
   // The API words a cooling provider's end as a raw timestamp; here it reads as how long is left.
   const cooling = item.kind === 'provider_cooling' && item.at;
