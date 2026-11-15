@@ -112,7 +112,7 @@ const ATTENTION_GROUPS = [
   { kind: 'follow_up', title: 'Follow-up due', icon: 'calendar', hint: 'Follow-up dates that are today or earlier.' },
   { kind: 'provider_cooling', title: 'Provider cooling down', icon: 'health', hint: 'An AI provider is waiting out a rate limit.' },
   { kind: 'sync_overdue', title: 'Sync overdue', icon: 'sync', hint: 'Naukri has not been read for a while.' },
-  { kind: 'profile_refresh', title: 'Profile refresh', icon: 'visibility', hint: (items) => `The profile refresh on ${sitesOf(items)} needs you: a saved login has expired, or a setting hides you from recruiters.` },
+  { kind: 'profile_refresh', title: 'Profile refresh', icon: 'visibility', hint: (items) => `The profile refresh on ${sitesOf(items)} needs you: a saved login has expired, a refresh failed, stopped at a check, or did not count, or a setting hides you from recruiters.` },
 ];
 
 function attentionLine(item, { onSync }) {

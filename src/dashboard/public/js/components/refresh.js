@@ -41,8 +41,16 @@ export function whenNode(at, { className } = {}) {
   return el('span', { class: className, title: exactTime(at) }, [formatDateTime(at), ' ', el('span', { class: 'muted', text: '(' + relativeTime(at) + ')' })]);
 }
 
-/** How many refreshes the last 7 days had: "None", "4", or "4, 3 worked" when some did not. */
-export function weekText({ all, worked }) {
+/**
+ * How many refreshes the last 7 days had: "None", "4", or, when some did not work, "8: 4 worked, 4 left for later". A refresh
+ * left for later (a run of the site was going) is told apart from one that did not work.
+ */
+export function weekText({ all, worked, busy = 0 }) {
   if (all === 0) return 'None';
-  return all === worked ? number(all) : number(all) + ', ' + number(worked) + ' worked';
+  if (all === worked) return number(all);
+  const parts = [number(worked) + ' worked'];
+  if (busy > 0) parts.push(number(busy) + ' left for later');
+  const other = all - worked - busy;
+  if (other > 0) parts.push(number(other) + ' did not work');
+  return number(all) + ': ' + parts.join(', ');
 }
