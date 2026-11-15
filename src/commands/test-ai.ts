@@ -49,6 +49,10 @@ export async function runTestAi(deps: { chain: ProviderChain; out: (line: string
   } else {
     out(`Parse problem: ${parsed.problem}`);
   }
+  // The prompt's tokens and how many the provider took from its cache: run test-ai twice, and cached tokens on the second run
+  // show the provider caching the prompt's fixed start.
+  const shown = (count: number | undefined): string => (count === undefined ? 'not reported' : String(count));
+  out(`Prompt tokens: ${shown(result.usage?.promptTokens)}, cached: ${shown(result.usage?.cachedTokens)}`);
   out('');
   out('Provider state:');
   for (const row of chain.snapshot()) {

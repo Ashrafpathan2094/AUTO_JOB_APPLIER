@@ -30,7 +30,7 @@ const CHECK_TITLE = /just a moment|verify|attention required|captcha/i;
 const SETTLE_MS = 3000;
 const MAX_FORM_STEPS = 12;
 /** The status words Indeed's help pages list for My jobs, plus the plain ones. */
-const STATUS_WORDS = /application viewed|not selected|interviewing|offer received|hired|applied|submitted|draft/i;
+const STATUS_WORDS = /application viewed|reached out|not selected|interviewing|offer received|hired|applied|submitted|draft/i;
 
 function errorText(err: unknown): string {
   return stripTerminalControls(err instanceof Error ? err.message : String(err));

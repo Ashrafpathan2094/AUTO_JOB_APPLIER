@@ -10,9 +10,24 @@ export const KNOWN_PROVIDER_BASE_URLS: Readonly<Record<string, string>> = {
   openrouter: 'https://openrouter.ai/api/v1',
   cerebras: 'https://api.cerebras.ai/v1',
   mistral: 'https://api.mistral.ai/v1',
-  github: 'https://models.github.ai/inference',
   huggingface: 'https://router.huggingface.co/v1',
   nvidia: 'https://integrate.api.nvidia.com/v1',
+};
+
+/**
+ * Providers whose address names the account, built from AI_<NAME>_ACCOUNT_ID when AI_<NAME>_BASE_URL is not set. Cloudflare
+ * Workers AI: developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/ (checked 2026-11-15).
+ */
+const ACCOUNT_PROVIDER_BASE_URLS: Readonly<Record<string, (accountId: string) => string>> = {
+  cloudflare: (accountId) => `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1`,
+};
+
+/**
+ * Providers the tool once knew that no longer answer, and why. Listed in AI_PROVIDERS without an address of their own, they
+ * are a configuration problem that says so. GitHub Models: github.blog/changelog/2026-07-30-github-models-is-now-retired/.
+ */
+const RETIRED_PROVIDERS: Readonly<Record<string, string>> = {
+  github: 'GitHub Models was retired on 2026-07-30',
 };
 
 /**
@@ -441,15 +456,30 @@ function expandProviders(env: NodeJS.ProcessEnv, names: string[], problems: stri
   let missingKeyOrModel = false;
   for (const name of names) {
     const key = envKeyFor(name);
+    const ownBaseUrl = env[`AI_${key}_BASE_URL`]?.trim();
+    // A retired provider has no address left to call, so its key and model do not matter: the listing is the problem.
+    if (!ownBaseUrl && Object.hasOwn(RETIRED_PROVIDERS, name)) {
+      problems.push(`AI_PROVIDERS lists "${name}", but ${RETIRED_PROVIDERS[name]}: remove ${name} from AI_PROVIDERS`);
+      continue;
+    }
     const apiKey = env[`AI_${key}_API_KEY`]?.trim();
     const model = env[`AI_${key}_MODEL`]?.trim();
+    const accountBaseUrl = Object.hasOwn(ACCOUNT_PROVIDER_BASE_URLS, name) ? ACCOUNT_PROVIDER_BASE_URLS[name] : undefined;
+    const accountId = env[`AI_${key}_ACCOUNT_ID`]?.trim();
     const baseUrl =
-      env[`AI_${key}_BASE_URL`]?.trim() ||
+      ownBaseUrl ||
+      (accountBaseUrl && accountId ? accountBaseUrl(accountId) : undefined) ||
       (Object.hasOwn(KNOWN_PROVIDER_BASE_URLS, name) ? KNOWN_PROVIDER_BASE_URLS[name] : undefined);
     if (!apiKey) problems.push(`AI_${key}_API_KEY is required because "${name}" is listed in AI_PROVIDERS`);
     if (!model) problems.push(`AI_${key}_MODEL is required because "${name}" is listed in AI_PROVIDERS`);
     if (!apiKey || !model) missingKeyOrModel = true;
-    if (!baseUrl) problems.push(`AI_${key}_BASE_URL is required because "${name}" is not a known provider`);
+    if (!baseUrl) {
+      problems.push(
+        accountBaseUrl
+          ? `AI_${key}_ACCOUNT_ID is required because "${name}" is listed in AI_PROVIDERS: its address names your account (or set AI_${key}_BASE_URL)`
+          : `AI_${key}_BASE_URL is required because "${name}" is not a known provider`,
+      );
+    }
     if (apiKey && model && baseUrl) providers.push({ name, apiKey, model, baseUrl });
   }
   return { providers, missingKeyOrModel };

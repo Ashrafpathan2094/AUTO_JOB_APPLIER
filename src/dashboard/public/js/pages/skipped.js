@@ -58,6 +58,10 @@ const REASONS = {
   no_note: { label: 'No note written', text: () => 'No AI provider could write a note for this Wellfound job that passed its checks, so nothing was sent. A later run tries the job again.' },
   too_senior: { label: 'Asks more years', text: () => "The job's popup asks for more years of experience than WELLFOUND_MAX_YEARS_REQUIRED, or than your own years when that is empty, so nothing was sent." },
   ai_assessment: { label: "Needs Wellfound's AI assessment", text: () => "Wellfound asks for its own AI assessment before this job's application. The tool does not take it, so nothing was sent." },
+  form_disabled: {
+    label: 'Wellfound disabled the form',
+    text: () => "Wellfound turned this job's form off, often until your Wellfound profile is complete, so nothing was sent. A later run tries the job again.",
+  },
   low_match: {
     label: 'Low AI match',
     text: (detail, site, row) => `The AI scored your resume against the job description at ${detail} of 100, below AI_MATCH_MIN_SCORE.${row.match ? ' ' + row.match.summary : ''}`,
