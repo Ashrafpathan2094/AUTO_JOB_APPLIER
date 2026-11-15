@@ -4,6 +4,8 @@ Applies to matching jobs on Naukri for you. It searches with the settings in `.e
 
 It applies on Naukri, on Indeed (Indeed's "Easily apply" jobs, whose form is on Indeed itself), and on Wellfound (from the jobs list your saved search shows, with a note the AI writes for each job). Each site runs on its own command, with its own search settings, and all three can run at the same time (`npm run apply:all`).
 
+It can also keep your profile fresh on all three sites, so recruiters who search the sites for people like you find you sooner (`npm run refresh`, on a schedule if you like). See Keeping your profiles fresh for recruiters.
+
 ## What you need
 
 - A Windows, macOS, or Linux computer with a screen. The tool drives a visible browser window, because Naukri refuses hidden ones.
@@ -149,6 +151,8 @@ npm run dashboard      # in a second terminal, to watch and review
 
 After a run, look at the dashboard's Answers page for questions the tool had to guess, and add rules for them to `profile/profile.yaml`. The Skipped page lists the jobs you can apply to yourself.
 
+To keep your profiles fresh for recruiters, run `npm run refresh:schedule` once: it refreshes them every 30 minutes each morning. See Keeping your profiles fresh for recruiters.
+
 ## Applying on Indeed
 
 Indeed works like Naukri, with its own saved login, its own settings (the `INDEED_*` lines), and its own limits. Its search and filters are its own: an `INDEED_*` line left empty stays empty and never takes the `NAUKRI_*` line of the same name, so set `INDEED_KEYWORDS` (required), `INDEED_LOCATIONS`, and Indeed's exclusions yourself. It applies only to "Easily apply" jobs, whose application form is on Indeed. It uses the resume on your Indeed profile and uploads nothing, so add a resume there first.
@@ -209,6 +213,30 @@ The tool waits a few seconds before Learn more and before Apply (`WELLFOUND_STEP
 ## Running every site at once
 
 `npm run apply:all` starts each site's run at the same time, each in a console window of its own titled with the site's name (on Windows; elsewhere it prints the three commands to run in three terminals). Each window is a full run with its own settings, limits, and prompts: a login or a check on one site is dealt with in that window while the others go on, and closing a window, or Ctrl+C in it, stops that site only. The windows take the settings of the terminal you started from, so `DRY_RUN=true npm run apply:all` makes all three dry. Each window stays open when its run ends, so you can read its summary. A site that is already running refuses in its own window. Watch them all on the dashboard.
+
+## Keeping your profiles fresh for recruiters
+
+Recruiters search the job sites' own candidate lists, and the sites rank and filter people by how recently they updated their profile or were last active. Naukri's help says recruiters are more likely to view recently updated profiles. `npm run refresh` keeps all three of your profiles fresh:
+
+| Site | What the refresh does |
+| --- | --- |
+| Naukri | Opens your profile, adds a full stop to the end of your resume headline, or takes away the one it added last time, and saves it, so Naukri records your profile as updated. Your headline reads the same either way. The refresh counts only when Naukri's own "profile last updated" time moves, and its line says so. The first refresh of each day also records how often your profile appeared in recruiters' searches, for the Visibility page. With `NAUKRI_REFRESH_HEADLINE=false` it only opens the profile. |
+| Indeed | Opens Indeed while you are logged in, which Indeed counts as recent activity when it matches job seekers to employers, and reads your Sourcing status: "Employers can find you" means employers can find your resume and invite you to apply. Nothing on Indeed is changed. |
+| Wellfound | Opens wellfound.com/jobs while you are logged in, which Wellfound records as your last activity, and reads your job-search status ("Open to offers" and "Ready to interview" show your profile to recruiters; "Closed" hides it) and how many profile steps Wellfound still asks for. Nothing on Wellfound is changed. |
+
+A browser window opens for each site, for about 10 to 30 seconds, and closes by itself. The refresh never waits for you: a site whose login has expired, or that shows a check, is left as it is, and its line names the command that puts it right (`npm run check-login`, `npm run check-login:indeed`, or `npm run check-login:wellfound`). A site whose run is going, or whose browser is open in `npm run browser`, is left for the next refresh. Every refresh is kept in `data/profile-refresh.jsonl`, and the dashboard shows them on the Health and Visibility pages.
+
+`npm run refresh:naukri`, `npm run refresh:indeed`, and `npm run refresh:wellfound` refresh one site. `REFRESH_SITES` names the sites `npm run refresh` covers.
+
+To refresh every morning without starting it yourself, run this once (Windows):
+
+```
+npm run refresh:schedule
+```
+
+It registers a task in Windows Task Scheduler, "Job Auto Applier profile refresh", that runs `npm run refresh` from this folder every 30 minutes from 09:00 to 12:00, every day (`REFRESH_SCHEDULE_EVERY_MINUTES`, `REFRESH_SCHEDULE_FROM`, `REFRESH_SCHEDULE_TO`; run the command again after changing them). It runs only while you are logged on to Windows, because the browser must be visible: a locked screen is fine, a signed-out computer is not. A run missed while the computer was off or asleep starts as soon as it is on again. It runs on battery too, never two at once, and gives up on a run after 20 minutes. A console window and the browser windows show while it runs, and each run adds its lines to `data/refresh.log`. `npm run refresh:unschedule` removes the task. On macOS or Linux, `npm run refresh:schedule` prints the cron lines to add instead.
+
+With the default schedule, each morning saves your Naukri headline seven times. If Naukri ever warns you about it, raise `REFRESH_SCHEDULE_EVERY_MINUTES` and run `npm run refresh:schedule` again.
 
 ## Emailing the addresses in job descriptions
 
@@ -274,6 +302,9 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | An Indeed job skipped as "No resume on Indeed" | Indeed had no resume chosen for the application. Add a resume to your Indeed profile. |
 | An Indeed job skipped as "Needs a document" | The employer asks for a file, such as a cover letter. The tool uploads nothing; apply by hand if you want the job. |
 | An Indeed job failed as `unknown_step: ...` | The form showed a step the tool does not know. A copy of it is in `data/indeed/captures/`. See When a site changes its pages. |
+| `npm run refresh` says `login needed` | That site's saved login has expired. Run the command the line names (`npm run check-login`, `npm run check-login:indeed`, or `npm run check-login:wellfound`), then refresh again. |
+| `npm run refresh` says `busy` | A run of that site was going, or its browser was open in `npm run browser`. The next refresh tries again. |
+| `npm run refresh` says `unchanged` | Naukri took the headline but kept its "profile last updated" time. Try again later; if it keeps happening, Naukri may have changed its profile page. |
 
 ## Setting this up with an AI assistant
 
@@ -378,6 +409,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `NAUKRI_EXCLUDE_TITLE_KEYWORDS` | none | Skip jobs whose title has one of these words. |
 | `NAUKRI_REQUIRE_TITLE_KEYWORDS` | none | When set, skip jobs whose title has none of these words. |
 | `NAUKRI_EXCLUDE_COMPANIES` | none | Skip jobs at companies whose name has one of these words. |
+| `NAUKRI_SOURCES` | `nvites,recommended,search` | Where a Naukri run takes its jobs from, in this order: `nvites` (the jobs recruiters invited you to apply to, from your Naukri inbox), `recommended` (Naukri's Recommended jobs page), and `search` (the keyword search). Leave one out to skip it. |
 | `NAUKRI_EMAIL`, `NAUKRI_PASSWORD` | none | Optional. The login step tries Naukri's login form with them once before it asks you. |
 | `INDEED_DOMAIN` | `in.indeed.com` | The Indeed site of your account. |
 | `INDEED_KEYWORDS` | none, required for Indeed | The job titles to search for on Indeed, separated by commas. Indeed's own: it never takes `NAUKRI_KEYWORDS`. |
@@ -415,6 +447,10 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `MAX_CONSECUTIVE_FAILURES` | 5 | A run stops after this many failed jobs in a row. |
 | `SYNC_AFTER_RUN` | true | A live run ends by syncing that site's statuses. |
 | `OPEN_COMPANY_SITE_JOBS` | naukri,wellfound | The sites on which a live run, after its applications, opens each company-site job it met and presses the site's own "Apply on company site" once per opening (see During a run). Your exclusions and `MAX_APPLICATIONS_PER_COMPANY` apply to these presses too. On Naukri each press is an application in its list and counts toward its 50 a day, Naukri then lists the job as applied, and Naukri follows the company. On Indeed the press does not mark the job applied (seen 2026-11-08), and Indeed may charge the employer for it, so Indeed is left out unless you add it. `none` turns it off for every site. |
+| `NAUKRI_REFRESH_HEADLINE` | true | `true` lets `npm run refresh` add a full stop to the end of your Naukri resume headline, or take away the one it added, so Naukri records your profile as updated. `false` only opens the profile and reads its figures. |
+| `REFRESH_SITES` | `naukri,indeed,wellfound` | The sites `npm run refresh` covers. |
+| `REFRESH_SCHEDULE_FROM`, `REFRESH_SCHEDULE_TO` | 09:00, 12:00 | The first and the last scheduled refresh of each day, on this computer's clock, as HH:MM. Run `npm run refresh:schedule` again after changing them. |
+| `REFRESH_SCHEDULE_EVERY_MINUTES` | 30 | The minutes between two scheduled refreshes, 5 or more. |
 | `DATA_DIR` | `./data` | Where the tool keeps its records and the saved login. |
 | `LOG_LEVEL` | info | `debug` adds detail, such as the question part of each AI prompt. `warn` and `error` show less. |
 | `AI_PROVIDERS` | groq | The AI services to try, in order, or `none`. |
@@ -452,6 +488,9 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |
 | `npm run sync:wellfound` | Pulls Wellfound's status for every application from its applications page: Pending (the company has not decided; Wellfound lets an application expire after two weeks without one), Accepted (the company wants to go on with screening), or Rejected (what Wellfound's help calls Not Accepted: the company decided not to include you). Wellfound gives the time each application went out, so an application counts on that day; a later status is dated by the sync that first saw it. Nothing on the page is clicked, and applications you archived on Wellfound (its Archived tab) are not read. Runs by itself at the end of each live `apply:wellfound` unless `SYNC_AFTER_RUN=false`. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
+| `npm run refresh` | Refreshes your profile on every site in `REFRESH_SITES`, so recruiters find you sooner. See Keeping your profiles fresh for recruiters. No AI keys are needed. |
+| `npm run refresh:naukri`, `npm run refresh:indeed`, `npm run refresh:wellfound` | Refreshes one site's profile. |
+| `npm run refresh:schedule`, `npm run refresh:unschedule` | Registers, or removes, the Windows task that runs `npm run refresh` every morning. |
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
 | `npm run spike:indeed` | Saves copies of Indeed's pages to `data/indeed/study/`, one step at a time (`-- login`, `-- search`, and so on), for the study of Indeed's pages. |
 
@@ -481,6 +520,7 @@ Some signs remain. The tool reads some pages by running its own code in them, wh
 - Ctrl+C finishes the current job, writes its record, and exits.
 - A live run ends with a sync of its site (see `npm run sync`, `npm run sync:indeed`, and `npm run sync:wellfound`) while the browser is still open, so the window stays open a few seconds longer. A dry run, a run you stop with Ctrl+C, a run that ends with an error, and `SYNC_AFTER_RUN=false` skip it. If the sync fails, your applications are already recorded. The log says the sync failed and names the command that runs it again.
 - A failed job normally leaves a screenshot in `data/screenshots/`, and its record names the file. If the browser cannot take the screenshot, the record has none.
+- A Naukri run takes its jobs from three places, in the order `NAUKRI_SOURCES` names them: the jobs recruiters invited you to apply to (NVites, in your Naukri inbox), the jobs on Naukri's Recommended jobs page, then the keyword search. A job met twice is taken once. Invites you have applied to already are left out, and an invited job's company is read from the job's own page. The recommended jobs keep to `NAUKRI_JOB_AGE_DAYS`, as the search does. Everything else applies to them as to searched jobs: your exclusions, the company limit, AI match, and the daily limit. The log counts each source's jobs, for example `naukri: recruiter invites: 9 jobs to consider`.
 - Only jobs applied to on Naukri itself are tried. Naukri's search reply says which jobs send you to the company's own site, and those are left out before their pages are visited; any that slip through are skipped as `external_apply` on their page. Each such job is recorded once, the first time it is seen, so the dashboard's Skipped page lists it with its link and you can apply yourself.
 - Once a live run's applications are done, it also opens each company-site job it met on the job site itself and presses that site's own "Apply on company site" button once, then closes the company's page without touching it (`OPEN_COMPANY_SITE_JOBS`: Naukri and Wellfound unless you change it). Naukri then lists the job as applied, so its later searches show it as applied, and its job page shows only Applied from then on: the address of the company's page that opened is kept, and the Skipped page links to it, so you can still apply there. One posting is pressed per opening: Naukri lists one opening many times, once per city and experience band, and the tool counts them as one.
   - On Naukri each press is an application in Naukri's own list: it counts toward Naukri's 50 a day and toward `MAX_APPLICATIONS_PER_COMPANY`, and Naukri also follows the company for you. The presses come after the run's applications and stop at the day's limit, or when Naukri shows its refusal message; a company at its limit is passed over, and the rest go on. `MAX_APPLICATIONS_PER_RUN=0` still presses them.
@@ -682,7 +722,9 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.
   - `indeed-status.jsonl`: Indeed's status for each application, from `npm run sync:indeed`, the same way. `indeed-last-sync.json` says when that sync last finished.
   - `wellfound-status.jsonl`: Wellfound's status for each application, from `npm run sync:wellfound`, the same way. `wellfound-last-sync.json` says when that sync last finished.
-  - `naukri-performance.jsonl`: one line for each sync, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
+  - `naukri-performance.jsonl`: one line for each sync, and one a day from the first `npm run refresh`, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
+  - `profile-refresh.jsonl`: one line for each site at each `npm run refresh`: what the refresh did and what the site showed (Naukri's last-updated time and search appearances, Indeed's Sourcing status, Wellfound's status and profile steps). Never your headline's text.
+  - `refresh.log`: what each scheduled refresh printed.
   - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, answers you flagged as wrong, and skipped jobs you marked as applied by hand.
   - `company-site-opens.jsonl`: each company-site job a live run opened on its job site (`OPEN_COMPANY_SITE_JOBS`), and what came of it: `marked` (the site now lists it as applied), `opened` (the company's page opened, the site does not mark it), `already_applied`, `no_button`, or `failed`.
   - `screenshots/`: screenshots of failed jobs. Indeed's start with `indeed-`.
