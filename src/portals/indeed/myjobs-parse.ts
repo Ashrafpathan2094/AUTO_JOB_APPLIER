@@ -20,8 +20,10 @@ const MAX_CARD_DEPTH = 8;
 /**
  * The statuses Indeed's help pages list for My jobs, most telling first: a card can show its first status ("Applied")
  * beside a newer one, so the newer wins. A card text that reads as one of these, or starts with it, is that status.
+ * "Employer reached out" (in.indeed.com/help/job-seekers/articles/4412589551757, checked 2026-11-15) is a step past
+ * "Application viewed" and short of "Interviewing".
  */
-const KNOWN_STATUSES = ['Hired', 'Offer received', 'Not selected by employer', 'Interviewing', 'Application viewed', 'Applied'];
+const KNOWN_STATUSES = ['Hired', 'Offer received', 'Not selected by employer', 'Interviewing', 'Employer reached out', 'Application viewed', 'Applied'];
 /**
  * Other wordings, tried on a card's short texts when it shows no known status, most telling first (hypotheses 2026-11-06:
  * the page was not seen).
@@ -31,6 +33,7 @@ const STATUS_PATTERNS: readonly RegExp[] = [
   /offer received|\boffer\b/i,
   /not selected|no longer (under )?consider|reject/i,
   /interviewing|\binterview\b/i,
+  /\breached out\b/i,
   /application viewed|viewed by employer|\bviewed\b/i,
   /no longer accepting|job (has )?closed|\bexpired\b/i,
   /application (submitted|sent)|\bsubmitted\b/i,

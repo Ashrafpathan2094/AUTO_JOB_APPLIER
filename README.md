@@ -459,7 +459,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `npm run apply:all` | Starts every site's run at once, each in a window of its own. See Running every site at once. |
 | `npm run check-login:indeed`, `npm run check-login:wellfound` | Opens the site's own saved profile and checks its login, asking you to log in in the window when there is none. |
 | `npm run sync` | Pulls Naukri's own status for every application you made: viewed, shortlisted, and so on, plus how often your profile appears in recruiter searches. A browser window opens for a few seconds. Runs by itself at the end of each live `apply` unless `SYNC_AFTER_RUN=false`. No AI keys are needed. |
-| `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |
+| `npm run sync:indeed` | Pulls Indeed's status for every application from its My jobs page: Applied, Application viewed, Employer reached out, Interviewing, Not selected by employer, Offer received, Hired. Indeed gives no dates, so each status is dated by the sync that first saw it. Runs by itself at the end of each live `apply:indeed` unless `SYNC_AFTER_RUN=false`. |
 | `npm run sync:wellfound` | Pulls Wellfound's status for every application from its applications page: Pending (the company has not decided; Wellfound lets an application expire after two weeks without one), Accepted (the company wants to go on with screening), or Rejected (what Wellfound's help calls Not Accepted: the company decided not to include you). Wellfound gives the time each application went out, so an application counts on that day; a later status is dated by the sync that first saw it. Nothing on the page is clicked, and applications you archived on Wellfound (its Archived tab) are not read. Runs by itself at the end of each live `apply:wellfound` unless `SYNC_AFTER_RUN=false`. |
 | `npm run dashboard` | Serves the dashboard at `http://127.0.0.1:3000`. The port is `DASHBOARD_PORT` (default 3000). No AI keys are needed. |
 | `npm run spike:naukri` | Saves copies of Naukri pages to `data/fixtures-raw/` so you can inspect them when Naukri changes its pages. |
@@ -643,7 +643,7 @@ A stage says where an application stands.
 | --- | --- |
 | Applied | The application went in. The site has reported nothing more yet. |
 | Viewed | Naukri says a recruiter viewed your application or resume, or Indeed says "Application viewed". |
-| Shortlisted | Naukri says you were shortlisted or contacted. |
+| Shortlisted | Naukri says you were shortlisted or contacted, or Indeed says "Employer reached out". |
 | Interview | Indeed says "Interviewing", or you set this stage yourself. |
 | Offer | Indeed says "Offer received" or "Hired", or you set this stage yourself. |
 | Rejected | Naukri says you were rejected or not shortlisted, or Indeed says "Not selected by employer". You can also set it yourself. |
