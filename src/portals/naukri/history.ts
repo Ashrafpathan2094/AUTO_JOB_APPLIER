@@ -192,7 +192,7 @@ const holdsNothing = (details: HistoryDescription): boolean =>
  * applications of the last 90 days match their jobs. Resolves with whether a snapshot was written. One is written only when
  * both appearance replies could be read; a part of the profile data that could not be read is left out of it, not zeroed.
  */
-async function recordPerformance(call: ApiCall, syncedAt: string, deps: SyncDeps): Promise<boolean> {
+async function recordPerformance(call: ApiCall, syncedAt: string, deps: Pick<SyncDeps, 'performance' | 'log'>): Promise<boolean> {
   const { log } = deps;
   // Both calls pass totalAppearances=1: without it Naukri leaves totalSearchAppearances and recruiterActions at 0.
   const week = await call(
@@ -256,6 +256,20 @@ async function recordPerformance(call: ApiCall, syncedAt: string, deps: SyncDeps
   };
   await deps.performance.append(snapshot);
   return true;
+}
+
+/**
+ * Records one snapshot of how the profile is doing, as a sync does at its end, without reading the applications: the profile
+ * refresh calls it on its first Naukri refresh of a day, so the Visibility page keeps a daily figure between syncs. Resolves
+ * with whether a snapshot was written. Throws SessionLostError when Naukri redirects to its login page, and AccessDeniedError
+ * when it refuses the browser.
+ */
+export async function recordNaukriPerformance(page: Page, deps: Pick<SyncDeps, 'performance' | 'log' | 'now' | 'minGapMs'>): Promise<boolean> {
+  const syncedAt = (deps.now ?? (() => new Date()))().toISOString();
+  await page.goto(NAUKRI_URLS.historyPage, { waitUntil: 'domcontentloaded' });
+  if (isLoginRedirect(page.url())) throw new SessionLostError('login');
+  if (await isAccessDenied(page)) throw new AccessDeniedError();
+  return recordPerformance(createCaller(page, deps.log, deps.minGapMs ?? DEFAULT_MIN_GAP_MS), syncedAt, deps);
 }
 
 /**
