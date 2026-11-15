@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
 import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
-import { resumeCandidate, yamlCandidate, type CandidateProfile } from '../ai/prompt';
+import { candidateFor, type CandidateProfile } from '../ai/prompt';
 import { ProviderStateStore } from '../ai/provider-state';
 import { AiAnswerer, type ChainLike } from '../answering/ai-answerer';
 import { AnswerService } from '../answering/answer-service';
@@ -13,12 +14,14 @@ import { RuleAnswerer } from '../answering/rule-answerer';
 import type { Answerer } from '../answering/types';
 import type { CommandContext } from '../cli';
 import { loadConfig, siteRunSettings, type Config } from '../config/env';
-import { loadProfile, renderProfileForPrompt, type Profile } from '../config/profile';
+import { loadProfile, type Profile } from '../config/profile';
 import { loadResumeText, type ResumeText } from '../config/resume';
 import { describeFailure } from '../core/failure-text';
 import { createLogger, type Logger } from '../core/logger';
 import { stripTerminalControls } from '../core/terminal-text';
 import { CHOICE_TYPES, type QuestionAnswerer } from '../core/types';
+import { JobMatcher } from '../matching/job-matcher';
+import { runMatching, type RunMatching } from '../matching/run-matching';
 import { createPortal } from '../portals/create-portal';
 import { siteInfo } from '../portals/sites';
 import { isFresh, readHeartbeat, runStatePath } from '../runner/heartbeat';
@@ -30,6 +33,7 @@ import { COMPANY_SITE_FILE, CompanySiteStore } from '../storage/company-site-sto
 import { QaStore } from '../storage/qa-store';
 import { JdContactsStore } from '../storage/jd-contacts-store';
 import { JdTextStore } from '../storage/jd-text-store';
+import { JOB_MATCH_FILE, JobMatchStore } from '../storage/job-match-store';
 import { RunStore } from '../storage/run-store';
 import { warnIfHeadless } from './headless-warning';
 import { syncSummaryLines } from './sync';
@@ -51,11 +55,6 @@ export function buildAnswerer(service: QuestionAnswerer, cache: Pick<CacheAnswer
   };
 }
 
-/** What the AI reads about the owner: the filled resume text (contacts removed) when there is one, else the profile. */
-function candidateFor(profile: Profile, resume?: ResumeText): CandidateProfile {
-  return resume ? resumeCandidate(resume.text) : yamlCandidate(renderProfileForPrompt(profile));
-}
-
 /**
  * The answer tiers in the order they are tried: the profile rules, the answer cache, the AI providers, then a guess
  * (GUESS_UNKNOWN_ANSWERS, the default) or the person at the terminal. With no AI providers the AI tier is left out
@@ -66,6 +65,8 @@ export function buildAnswerTiers(deps: {
   config: Config;
   profile: Profile;
   resume?: ResumeText;
+  /** What the AI reads about the owner: `candidateFor(profile, resume)`, made once per run. */
+  candidate: CandidateProfile;
   chain: ChainLike;
   cache: CacheAnswerer;
   prompt: PromptFn;
@@ -73,10 +74,10 @@ export function buildAnswerTiers(deps: {
   /** Where the human tier prints. Defaults to the console. */
   out?: (line: string) => void;
 }): Answerer[] {
-  const { config, profile, resume, chain, cache, prompt, log, out } = deps;
+  const { config, profile, resume, candidate, chain, cache, prompt, log, out } = deps;
   const tiers: Answerer[] = [new RuleAnswerer(profile.defaultAnswers), cache];
   if (config.ai.providers.length > 0) {
-    tiers.push(new AiAnswerer(chain, candidateFor(profile, resume), config.ai.minConfidence, log, { guessWhenUnsure: config.ai.guessWhenUnsure }));
+    tiers.push(new AiAnswerer(chain, candidate, config.ai.minConfidence, log, { guessWhenUnsure: config.ai.guessWhenUnsure }));
     if (config.ai.guessWhenUnsure) log.info('a question the AI is not sure of gets its best guess, and the job goes on (AI_GUESS_WHEN_UNSURE=false turns this off)');
   } else {
     log.info(
@@ -116,7 +117,26 @@ export async function run(context: CommandContext): Promise<number | void> {
   // The owner's filled resume text, when there is one: the AI reads it instead of the profile, and Indeed's contact and
   // experience steps take the current title from it.
   const resume = loadResumeText(config.resumePath, log);
-  // Built before the stores and the AI are set up, so a site that is not built yet is refused here. runApply closes the
+  // What the AI reads about the owner, for the answers, the notes, and the match scores. A stored score is reused only while
+  // this text hashes the same.
+  const candidate = candidateFor(profile, resume);
+  const resumeHash = createHash('sha256').update(candidate.text).digest('hex').slice(0, 12);
+  const dataDir = config.run.dataDir;
+  let interrupted = false;
+  // AI_MATCH_JOBS: each job's description is scored against the candidate text before its Apply click, and a job scoring below
+  // AI_MATCH_MIN_SCORE is skipped. The scorer needs the AI, which is set up below, as the notes' writer does; once no AI
+  // provider can score a job, the run stops (matching.stopReason).
+  let matcher: JobMatcher | undefined;
+  let matching: RunMatching | undefined;
+  if (config.ai.matchJobs) {
+    const store = new JobMatchStore(join(dataDir, JOB_MATCH_FILE), log);
+    const known = await store.latestById();
+    matching = runMatching({ matcher: () => matcher, store, known, minScore: config.ai.matchMinScore, resumeHash, log });
+    log.info(
+      `AI match is on: a job scoring below ${config.ai.matchMinScore} of 100 is skipped as low_match (AI_MATCH_MIN_SCORE); ${known.size} score(s) from earlier runs are reused`,
+    );
+  }
+  // Built before the other stores and the AI are set up, so a site that is not built yet is refused here. runApply closes the
   // portal, and with it the browser, on every way out of the run.
   // Wellfound's notes are written by the AI, which is set up below; until then the portal's writer has nothing to call. Once a
   // note is asked for and no AI provider can write it, the run stops (notes.stopReason).
@@ -129,6 +149,7 @@ export async function run(context: CommandContext): Promise<number | void> {
     resume,
     waitForEnter: (message) => waitForEnter(message, prompt),
     writeNote: notes.writeNote,
+    matchJob: matching?.matchJob,
   });
   if (config.ai.providers.length > 0) {
     log.info(
@@ -137,7 +158,6 @@ export async function run(context: CommandContext): Promise<number | void> {
         : `the AI reads ${config.profilePath}; fill ${config.resumePath} from profile/resume.template.txt to give it your whole resume`,
     );
   }
-  const dataDir = config.run.dataDir;
 
   const applications = new ApplicationStore(join(dataDir, 'applications.jsonl'), log);
   const qaStore = new QaStore(join(dataDir, 'qa-log.jsonl'), log);
@@ -157,6 +177,7 @@ export async function run(context: CommandContext): Promise<number | void> {
     chainOptionsFromConfig(config.ai, log),
   );
   await chain.init();
+  if (matching) matcher = new JobMatcher(chain, candidate, { log, shouldStop: () => interrupted });
 
   // Answers the owner flagged as wrong on the dashboard stay out of the cache, so the question is asked again.
   const latestAnnotations = await annotations.latestByJob();
@@ -165,17 +186,16 @@ export async function run(context: CommandContext): Promise<number | void> {
   const appliedByHand = appliedByHandIds(latestAnnotations, context.portal);
   if (flagged.size > 0) log.info(`${flagged.size} answers you flagged as wrong are kept out of the answer cache`);
   const cache = new CacheAnswerer(await qaStore.latestByKey(flagged), config.ai.minConfidence, await qaStore.flaggedAnswers(flagged));
-  const service = new AnswerService(buildAnswerTiers({ config, profile, resume, chain, cache, prompt, log }), log);
+  const service = new AnswerService(buildAnswerTiers({ config, profile, resume, candidate, chain, cache, prompt, log }), log);
   const answer = buildAnswerer(service.answer, cache, log);
   if (config.ai.providers.length > 0) {
     // Every note written so far, so no job gets the same text as an earlier one.
     const earlierNotes = (await qaStore.readAll()).flatMap((record) => (record.answer.source === 'note' && typeof record.answer.text === 'string' ? [record.answer.text] : []));
-    noteWriter = new NoteWriter(chain, candidateFor(profile, resume), earlierNotes, log);
+    noteWriter = new NoteWriter(chain, candidate, earlierNotes, log);
   } else if (context.portal === 'wellfound') {
     log.warn('Wellfound notes are written by the AI and AI_PROVIDERS is none, so the run stops at the first job that asks for one');
   }
 
-  let interrupted = false;
   process.once('SIGINT', () => {
     interrupted = true;
     log.warn('interrupt received, finishing the current job before stopping');
@@ -195,8 +215,11 @@ export async function run(context: CommandContext): Promise<number | void> {
     log,
     appliedByHand,
     shouldStop: () => interrupted,
-    // No AI provider can write Wellfound's notes: every later job would be opened only to be skipped as no_note.
-    stopReason: notes.stopReason,
+    // A job whose stored score is below AI_MATCH_MIN_SCORE is skipped before its page is opened.
+    knownLowMatch: matching?.knownLowMatch,
+    // No AI provider can write Wellfound's notes, or score jobs: every later job would be opened only to be skipped as no_note
+    // or match_unscored. Whichever stop is set first is the run's.
+    stopReason: () => notes.stopReason() ?? matching?.stopReason(),
     // A rejected answer must not be replayed from the cache for the next job that asks the same question.
     onRejectedAnswer: (question) => cache.forget(question),
     // Naukri's own word on every application, pulled while the browser is still open. A dry run has submitted nothing, and an
