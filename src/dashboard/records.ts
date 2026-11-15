@@ -21,6 +21,7 @@ import { JOB_MATCH_FILE } from '../storage/job-match-store';
 import type { JdContactLine, JdContactsStore } from '../storage/jd-contacts-store';
 import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
+import { createProfileRefreshStore, PROFILE_REFRESH_FILE, type ProfileRefreshRecord } from '../storage/profile-refresh-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
 
@@ -295,6 +296,15 @@ export function readCompanySiteOpens(dataDir: string, logger?: Logger): Promise<
   return new CompanySiteStore(join(dataDir, COMPANY_SITE_FILE), logger ?? QUIET).readAll();
 }
 
+/**
+ * Every profile refresh (`npm run refresh`), in the order written: the data folder's `profile-refresh.jsonl`, one line per site
+ * per refresh. A file that is not there reads as none. A line that does not parse is left out with a warning that names only
+ * its line number, and one with no time, site, or result the store knows is left out.
+ */
+export function readProfileRefreshes(dataDir: string, logger?: Logger): Promise<ProfileRefreshRecord[]> {
+  return createProfileRefreshStore(dataDir, logger ?? QUIET).readAll();
+}
+
 async function readRunStateFile(path: string): Promise<RunState | null> {
   try {
     const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
@@ -324,6 +334,7 @@ export const DATA_FILES: readonly string[] = [
   'wellfound-status.jsonl',
   'wellfound-last-sync.json',
   'naukri-performance.jsonl',
+  PROFILE_REFRESH_FILE,
   'runs.jsonl',
   'annotations.jsonl',
   'jd-contacts.jsonl',

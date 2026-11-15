@@ -1,6 +1,8 @@
 // The visibility page: how the profile performs on Naukri, from the newest sync. The figures are Naukri's own: how often recruiters
 // found the profile (7 days and 90 days), what recruiters did with it, how the applications match their jobs, and the words
-// recruiters searched for, each marked by whether the profile has it. The date range does not apply: Naukri's windows are fixed.
+// recruiters searched for, each marked by whether the profile has it. Below them, Naukri's profile refreshes (`npm run refresh`)
+// with the daily search appearances before the first refresh and since, and the skills the jobs the tool met ask for most, marked
+// the same way. The date range and the site switch do not apply: Naukri's windows are fixed.
 
 import { api, createLoader } from '../api.js';
 import { bindAddress } from '../address.js';
@@ -10,13 +12,17 @@ import { barList } from '../components/bar-list.js';
 import { chip } from '../components/chip.js';
 import { emptyState, errorCard } from '../components/empty.js';
 import { kpiCard, kpiSkeleton } from '../components/kpi.js';
+import { headlineChange, refreshResultChip, sentence, weekText, whenNode } from '../components/refresh.js';
+import { simpleTable } from '../components/simple-table.js';
 import { skeletonCard } from '../components/skeleton.js';
 import { syncButton } from '../components/sync-button.js';
 import { el, keepFocus } from '../dom.js';
-import { deltaOf, exactTime, NO_VALUE, number, plural, relativeTime } from '../format.js';
+import { deltaOf, exactTime, formatDateTime, formatDay, NO_VALUE, number, plural, relativeTime } from '../format.js';
 
 const TOP_KEYWORDS = 25;
 const CHART_HEIGHT = 220;
+/** The fewest days on each side of the first refresh that the comparison needs, as the API counts them. */
+const MIN_COMPARED_DAYS = 3;
 
 const FIELD_LABELS = [
   ['industry', 'Industry'],
@@ -28,6 +34,8 @@ const FIELD_LABELS = [
 ];
 
 const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
+const fact = (label, value) => el('div', { class: 'fact' }, [el('dt', { text: label }), el('dd', {}, value)]);
+const code = (text) => el('code', { text });
 
 /**
  * The change since the previous sync, for every figure that has an earlier one. The percentage kept in the snapshot is not used
@@ -82,8 +90,8 @@ function kpis(latest, previous) {
 
 // ---------------------------------------------------------------------------------------------------------------- cards
 
-function card(title, { aside, caption, body, id }) {
-  return el('section', { class: 'card', 'aria-labelledby': id }, [
+function card(title, { aside, caption, body, id, flush = false }) {
+  return el('section', { class: ['card', flush && 'card--flush'], 'aria-labelledby': id }, [
     el('div', { class: 'card__header' }, [el('h2', { class: 'card__title', id, text: title }), aside ? el('div', { class: 'card__aside' }, aside) : null]),
     el('div', { class: 'card__body' }, [body, caption ? el('p', { class: 'hint chart-note', text: caption }) : null]),
   ]);
@@ -180,6 +188,135 @@ function keywordsCard({ latest, missingKeywords, profileSkills }, { showAll, tog
   });
 }
 
+// ---------------------------------------------------------------------------------------------------------------- profile refresh
+
+/** Naukri's profile refresh: the newest, when Naukri last recorded a change to the profile, and how many the last 7 days had. */
+function refreshCard(refresh) {
+  const { last, visibility } = refresh;
+  const changed = visibility?.profileChangedAt ?? null;
+  const stale = refresh.warnings.includes('profile_stale');
+  const body =
+    last === null
+      ? el('p', { class: 'page-note' }, ['No Naukri refresh has been recorded yet. Run ', code('npm run refresh'), ', or schedule it with ', code('npm run refresh:schedule'), '.'])
+      : [
+          el('dl', { class: 'facts' }, [
+            fact('Last refresh', whenNode(last.at)),
+            fact('Result', refreshResultChip(last.result, last.detail)),
+            fact('Profile last changed', changed ? whenNode(changed, { className: stale ? 'text-warn' : undefined }) : muted('Not read yet')),
+            fact('Refreshes in the last 7 days', weekText(refresh.lastWeek)),
+          ]),
+          last.detail ? el('p', { class: 'hint', text: sentence(last.detail) }) : null,
+        ];
+  return card('Profile refresh', {
+    id: 'vis-refresh',
+    body,
+    caption: 'A refresh saves your resume headline with a full stop added or taken away, so Naukri records your profile as changed. Recruiters can sort their search by how recently a profile changed.',
+  });
+}
+
+/** "8 Nov to 14 Nov", or the one day. */
+const spanText = (span) => (span.from === span.to ? formatDay(span.from) : formatDay(span.from) + ' to ' + formatDay(span.to));
+
+/** One side of the comparison: the average a day, and over how many days. */
+const sideFact = (label, span) => fact(label, [number(span.average) + ' a day', ' ', muted('over ' + plural(span.days, 'day'))]);
+
+/** The change from before to since, a day, in words. */
+function changeText(before, since) {
+  const change = Math.round((since - before) * 10) / 10;
+  if (change === 0) return 'No change';
+  return number(Math.abs(change)) + (change > 0 ? ' more a day' : ' fewer a day');
+}
+
+/** Naukri's daily search appearances before the first refresh that worked and since, once each side has enough days. */
+function beforeAfterCard(beforeAfter) {
+  let body;
+  if (beforeAfter === null) {
+    body = muted('No Naukri refresh has worked yet, so there is nothing to compare.');
+  } else if (!beforeAfter.enough) {
+    const { before, since } = beforeAfter;
+    body = el('p', {
+      class: 'page-note',
+      text: 'Not enough days yet. Each side needs at least ' + MIN_COMPARED_DAYS + ' days with a figure: so far there ' + (before.days === 1 ? 'is ' : 'are ') + plural(before.days, 'day') + ' before the first refresh and ' + plural(since.days, 'day') + ' since.',
+    });
+  } else {
+    const { before, since } = beforeAfter;
+    body = [
+      el('dl', { class: 'facts' }, [
+        sideFact('Search appearances before', before),
+        sideFact('Search appearances since', since),
+        fact('Change', changeText(before.average, since.average)),
+      ]),
+      el('p', { class: 'hint', text: 'Before: ' + spanText(before) + '. Since: ' + spanText(since) + '.' }),
+    ];
+  }
+  return card('Before and after the first refresh', {
+    id: 'vis-before-after',
+    aside: beforeAfter ? el('span', { title: 'The first Naukri refresh that worked: ' + exactTime(beforeAfter.firstAt), text: 'First refresh ' + formatDay(beforeAfter.firstDay) }) : null,
+    body,
+    caption:
+      "Naukri's own count of your search appearances per day, from the syncs and refreshes: up to 7 days before the day of your first Naukri refresh that worked, and every day since, that day included. Other things move the count too, such as the jobs you apply to and the day of the week.",
+  });
+}
+
+/** The newest Naukri refreshes, newest first: when, what came of each, what was done to the headline, and the count the profile page showed. */
+function recentRefreshesCard(recent) {
+  const columns = [
+    { label: 'When', width: 180, render: (row) => el('span', { class: 'cell__text', title: exactTime(row.at), text: formatDateTime(row.at) }) },
+    { label: 'Result', width: 180, render: (row) => refreshResultChip(row.result, row.detail) },
+    { label: 'Headline', render: (row) => (row.headline ? el('span', { class: 'cell__text', text: headlineChange(row.headline) }) : muted(NO_VALUE)) },
+    { label: 'Search appearances shown', width: 210, render: (row) => (row.searchAppearances === null ? muted(NO_VALUE) : el('span', { class: 'num', text: number(row.searchAppearances) })) },
+  ];
+  return card('Latest Naukri refreshes', {
+    id: 'vis-refreshes',
+    flush: true,
+    aside: 'Newest first, with the search appearances the profile page showed',
+    body: simpleTable({ caption: 'The latest Naukri refreshes, newest first', columns, rows: recent }),
+  });
+}
+
+/** Naukri's profile refresh with the comparison beside it, and the table of the latest; the first card alone before any refresh. */
+function refreshParts(data) {
+  const refresh = data.refresh;
+  if (!refresh) return [];
+  if (refresh.last === null) return [refreshCard(refresh)];
+  return [
+    el('div', { class: 'card-grid' }, [refreshCard(refresh), beforeAfterCard(data.beforeAfter)]),
+    refresh.recent.length > 0 ? recentRefreshesCard(refresh.recent) : null,
+  ];
+}
+
+// ---------------------------------------------------------------------------------------------------------------- job skills
+
+/** The skills the jobs the tool met list most, each marked by whether your profile has it, as the searched words are. */
+function jobSkillsCard({ jobSkills, profileSkills }) {
+  const { top, jobs, jobsWithSkills } = jobSkills;
+  const most = top[0]?.jobs || 1;
+  const items = top.map((entry) => ({
+    label: entry.inProfile
+      ? chip(entry.skill, { tone: 'ok', iconName: 'check', title: 'in your profile' })
+      : chip(entry.skill, { tone: 'warn', iconName: 'warning', title: 'not in your profile' }),
+    title: entry.skill + ': listed by ' + plural(entry.jobs, 'job'),
+    fraction: entry.jobs / most,
+    display: number(entry.jobs),
+  }));
+  const body =
+    top.length === 0
+      ? muted('None of the jobs the tool met lists any skills yet.')
+      : [
+          el('div', { class: 'chips keyword-legend' }, [chip('In your profile', { tone: 'ok', iconName: 'check' }), chip('Not in your profile', { tone: 'warn', iconName: 'warning' })]),
+          barList({ items, label: 'Skills the jobs ask for, with how many jobs list each', className: 'keyword-list' }),
+          profileSkills.length === 0 ? el('p', { class: 'hint', text: 'Your profile lists no skills to compare with, or it could not be read, so every skill shows as not in your profile.' }) : null,
+        ];
+  return card('Skills the jobs ask for', {
+    id: 'vis-job-skills',
+    aside: 'Top ' + top.length + ' \u00b7 ' + plural(jobs, 'job'),
+    body,
+    caption:
+      'The skills listed by the most jobs the tool met, on every site, from each job\u2019s skills and tags. Each counts once per job. ' +
+      plural(jobsWithSkills, 'job') + ' of ' + number(jobs) + (jobsWithSkills === 1 ? ' lists' : ' list') + ' skills. Add a skill to your profile only if it is true of you.',
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------------------- the page
 
 const skeletonView = () =>
@@ -187,6 +324,7 @@ const skeletonView = () =>
     skeletonCard({ height: 24, titleWidth: 220 }),
     el('div', { class: 'kpi-strip kpi-strip--4' }, Array.from({ length: 4 }, () => kpiSkeleton())),
     el('div', { class: 'card-grid' }, [skeletonCard({ height: CHART_HEIGHT }), skeletonCard({ height: CHART_HEIGHT })]),
+    el('div', { class: 'card-grid' }, [skeletonCard({ height: 150 }), skeletonCard({ height: 150 })]),
     el('div', { class: 'card-grid' }, [skeletonCard({ height: 190 }), skeletonCard({ height: 190 })]),
     skeletonCard({ height: 320 }),
   ]);
@@ -216,7 +354,10 @@ export function mount(root, ctx) {
     if (latest === null) {
       const text = "Naukri's own figures: how often recruiters find your profile, what they search for, and how your applications match their jobs. A browser window opens for a few seconds. Indeed and Wellfound have no profile performance data.";
       const actions = [syncButton(ctx, { variant: 'primary', site: 'naukri' })];
-      root.replaceChildren(el('div', { class: 'card' }, emptyState({ icon: 'visibility', title: 'Run a sync to see how your profile performs on Naukri', text, actions })));
+      const empty = el('div', { class: 'card' }, emptyState({ icon: 'visibility', title: 'Run a sync to see how your profile performs on Naukri', text, actions }));
+      // The refreshes and the skills the jobs ask for need no sync, so they show once there are any.
+      const more = [...(data.refresh?.last ? refreshParts(data) : []), data.jobSkills?.top.length > 0 ? jobSkillsCard(data) : null].filter(Boolean);
+      root.replaceChildren(more.length === 0 ? empty : el('div', { class: 'stack' }, [empty, ...more]));
       return;
     }
     const week = barsCard({ title: 'Search appearances per day', id: 'vis-days', points: latest.searchAppearances7d.byDay.map((e) => ({ label: e.day, count: e.count })), name: 'Search appearances', summary: 'Search appearances per day, last 7 days', caption: "How often your profile came up in recruiters' searches on each of the last 7 days.", charts });
@@ -226,8 +367,10 @@ export function mount(root, ctx) {
       headerCard(latest, ctx),
       el('section', {}, [el('h2', { class: 'sr-only', text: 'Key figures' }), el('div', { class: 'kpi-strip kpi-strip--4' }, kpis(latest, previous))]),
       el('div', { class: 'card-grid' }, [week.node, months.node]),
+      ...refreshParts(data),
       match ? el('div', { class: 'card-grid' }, match.nodes) : card('Match of your applications', { id: 'vis-match', body: muted('Naukri has not sent match scores yet. They arrive with the next sync.') }),
       keywordsCard(data, { showAll: address.view.all, toggle: () => address.set({ all: !address.view.all }, { replace: true }) }),
+      data.jobSkills ? jobSkillsCard(data) : null,
     ];
     keepFocus(root, () => root.replaceChildren(el('div', { class: 'stack' }, nodes)));
     week.draw();

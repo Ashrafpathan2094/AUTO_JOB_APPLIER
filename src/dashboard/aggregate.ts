@@ -24,9 +24,11 @@ import { reasonKey } from '../runner/run';
 import { annotationKey } from '../storage/annotation-store';
 import { countAppliedByDay } from '../storage/application-store';
 import type { CompanySiteOpen, CompanySiteResult } from '../storage/company-site-store';
+import type { NaukriRefreshFacts, ProfileRefreshRecord, RefreshResult } from '../storage/profile-refresh-store';
 import { flaggedAnswerKey } from '../storage/qa-store';
 import type { RunState } from './records';
 import { dayKeyOf, type DayKey } from './stats';
+import { checkLoginCommand } from './sync-runner';
 
 // Everything the dashboard shows is worked out here from the records read for one request. The functions are pure: no file
 // is read, no clock is asked (the caller passes `now`), and no input is changed.
@@ -1119,7 +1121,7 @@ export interface FunnelStep {
   rate: number | null;
 }
 
-export type AttentionKind = 'question' | 'unknown_outcome' | 'follow_up' | 'provider_cooling' | 'sync_overdue';
+export type AttentionKind = 'question' | 'unknown_outcome' | 'follow_up' | 'provider_cooling' | 'sync_overdue' | 'profile_refresh';
 
 export interface AttentionItem {
   kind: AttentionKind;
@@ -1428,10 +1430,37 @@ function shorten(text: string, limit = 160): string {
   return line.length > limit ? `${line.slice(0, limit - 3)}...` : line;
 }
 
-/** What needs the owner: stopped questions, unknown outcomes, follow-ups, cooling providers, and a sync that is old or missing. */
+/**
+ * What a site's profile refresh needs from the owner, as Needs attention items: its newest refresh found the saved login
+ * expired, Indeed's Sourcing status hides the resume from employers, or Wellfound's job-search status hides the profile from
+ * recruiters. A stale Naukri profile and Wellfound's pending profile steps are left to the Health page.
+ */
+function refreshAttention(refreshes: readonly SiteRefresh[]): AttentionItem[] {
+  const items: AttentionItem[] = [];
+  for (const { site, last, visibility, warnings } of refreshes) {
+    const name = siteNameOf(site);
+    const item = (title: string, detail: string, at: string | null): AttentionItem => ({ kind: 'profile_refresh', applicationId: null, site, title, company: null, detail, at });
+    if (warnings.includes('login_needed') && last !== null) {
+      items.push(item(`${name} login`, `The profile refresh found the saved login expired. Run ${checkLoginCommand(site)}.`, last.at));
+    }
+    if (warnings.includes('employers_cannot_find')) {
+      items.push(item(`${name} profile`, 'Employers cannot find your resume. Turn on \u201cEmployers can find you\u201d in the Sourcing status on profile.indeed.com.', visibility?.at ?? null));
+    }
+    if (warnings.includes('hidden_from_recruiters')) {
+      const status = visibility?.jobSearchStatus;
+      items.push(item(`${name} profile`, `Your job-search status${status ? `, ${status},` : ''} hides your profile from recruiters. Change it on wellfound.com.`, visibility?.at ?? null));
+    }
+  }
+  return items;
+}
+
+/**
+ * What needs the owner: stopped questions, unknown outcomes, follow-ups, cooling providers, a sync that is old or missing, and a
+ * site whose profile refresh needs a login or whose profile is hidden from recruiters (`refreshes`, the sites shown).
+ */
 export function attentionItems(
   dataset: Dataset,
-  context: { providers: ProviderStateFile; lastSync: LastSync | null },
+  context: { providers: ProviderStateFile; lastSync: LastSync | null; refreshes?: readonly SiteRefresh[] },
 ): AttentionItem[] {
   const questions: AttentionItem[] = [];
   const unknown: AttentionItem[] = [];
@@ -1496,7 +1525,7 @@ export function attentionItems(
       overdue.push({ kind: 'sync_overdue', applicationId: null, site: null, title: 'Naukri sync', company: null, detail: `Last synced ${hours} hours ago`, at: sync.at });
     }
   }
-  return [...questions, ...unknown, ...followUps, ...cooling, ...overdue];
+  return [...questions, ...unknown, ...followUps, ...cooling, ...overdue, ...refreshAttention(context.refreshes ?? [])];
 }
 
 const ACTIVITY_LIMIT = 30;
@@ -1550,6 +1579,8 @@ export interface OverviewInput {
    */
   runsInProgress: Array<RunInProgress & { site: PortalId }>;
   today: Array<{ site: PortalId; made: number; marked: number; cap: number }>;
+  /** The profile refresh of each site shown (see buildRefreshes), for the Needs attention list. */
+  refreshes?: readonly SiteRefresh[];
 }
 
 /** Naukri's run in progress, without its site: what `Overview.runInProgress` has always held. */
@@ -1589,7 +1620,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
   const actionCounts = tally(actions.days);
   const reachedShortlist = (row: Row) => RANK[row.reached] >= RANK.shortlisted;
 
-  const attention = attentionItems(dataset, { providers: input.providers, lastSync: input.lastSync });
+  const attention = attentionItems(dataset, { providers: input.providers, lastSync: input.lastSync, refreshes: input.refreshes });
   const followUps = dataset.rows.filter((row) => {
     const due = row.annotation?.followUpAt;
     return due != null && due <= dataset.today;
@@ -2461,6 +2492,310 @@ export function buildRuns(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Profile refreshes: `npm run refresh` keeps each site's profile fresh for recruiters and writes one line per site per refresh
+// (profile-refresh.jsonl). The Health page shows each site's newest refresh and what it read of the profile's visibility, the
+// Overview lists a site that needs the owner, and the Visibility page shows Naukri's.
+
+/** The refreshes that did their work: Naukri recorded the profile as changed, or the site was opened while logged in. */
+const REFRESH_WORKED: ReadonlySet<RefreshResult> = new Set<RefreshResult>(['refreshed', 'visited']);
+
+/** A Naukri profile that last changed more than this many days ago is shown as needing a refresh. */
+export const PROFILE_STALE_DAYS = 2;
+
+/** The window the refreshes are counted over, up to now. */
+const REFRESH_WINDOW_MS = 7 * DAY_MS;
+
+/** The Naukri refreshes the Visibility page lists. */
+const RECENT_REFRESHES = 10;
+
+/** A refresh as the pages show it: when it ended, what came of it, and its one line (contact details replaced, cut short). */
+export interface RefreshView {
+  at: string;
+  result: RefreshResult;
+  detail: string | null;
+}
+
+/**
+ * What a site's newest refresh that read them showed of the profile's visibility. Each field belongs to one site, and the
+ * others' are null: Naukri's last change to the profile (as ISO text), Indeed's Sourcing status, and Wellfound's job-search
+ * status, the profile steps it still asks for, and when it last recorded the owner as active.
+ */
+export interface RefreshVisibility {
+  /** When the refresh that read these ended. */
+  at: string;
+  profileChangedAt: string | null;
+  sourcingStatus: string | null;
+  employersCanFindYou: boolean | null;
+  jobSearchStatus: string | null;
+  visibleToRecruiters: boolean | null;
+  pendingProfileSteps: number | null;
+  lastActive: string | null;
+}
+
+/**
+ * What about a site's refresh needs the owner: its newest refresh found the saved login expired (`login_needed`); Naukri's
+ * profile last changed more than PROFILE_STALE_DAYS days ago (`profile_stale`); Indeed's Sourcing status hides the resume from
+ * employers (`employers_cannot_find`); Wellfound's job-search status hides the profile (`hidden_from_recruiters`), or Wellfound
+ * still asks for profile steps (`profile_steps`).
+ */
+export type RefreshWarning = 'login_needed' | 'profile_stale' | 'employers_cannot_find' | 'hidden_from_recruiters' | 'profile_steps';
+
+export interface SiteRefresh {
+  site: PortalId;
+  /** The newest refresh, whatever came of it; null when the site has none. */
+  last: RefreshView | null;
+  /** When the newest refresh that worked (refreshed or visited) ended; null when none has. */
+  lastWorkedAt: string | null;
+  /** The refreshes that ended in the last 7 days, and how many of them worked. */
+  lastWeek: { all: number; worked: number };
+  /** The profile's visibility as the newest refresh that read it showed it; null when no refresh has. */
+  visibility: RefreshVisibility | null;
+  warnings: RefreshWarning[];
+}
+
+/** One site's refreshes, oldest first: by when each ended, then in the order written. A line whose time does not read is left out. */
+function refreshesOf(records: readonly ProfileRefreshRecord[], site: PortalId): ProfileRefreshRecord[] {
+  return records
+    .map((record, index) => ({ record, index, time: timeOf(record.at) }))
+    .filter(({ record, time }) => record.site === site && !Number.isNaN(time))
+    .sort((a, b) => a.time - b.time || a.index - b.index)
+    .map(({ record }) => record);
+}
+
+function refreshView(record: ProfileRefreshRecord): RefreshView {
+  const detail = redactedOrNull(record.detail);
+  return { at: record.at, result: record.result, detail: detail === null ? null : shorten(detail) };
+}
+
+/**
+ * What one refresh read of its site's visibility, or null when it read nothing of it. Only the record's own site's facts are
+ * read, each field checked for its type, so nothing else a line holds goes further. Naukri's last change is the one after the
+ * headline was saved, or the one before when the page gave none after; Naukri words it in India time.
+ */
+function visibilityOf(record: ProfileRefreshRecord): RefreshVisibility | null {
+  const naukri = record.site === 'naukri' ? record.naukri : undefined;
+  const indeed = record.site === 'indeed' ? record.indeed : undefined;
+  const wellfound = record.site === 'wellfound' ? record.wellfound : undefined;
+  const steps = numberOrNull(wellfound?.pendingProfileSteps);
+  const status = textOrNull(indeed?.sourcingStatus);
+  const jobSearch = textOrNull(wellfound?.status);
+  const facts = {
+    profileChangedAt: textOrNull(isoTime(naukri?.modifiedAfter)) ?? textOrNull(isoTime(naukri?.modifiedBefore)),
+    sourcingStatus: status === null ? null : shorten(status, 80),
+    employersCanFindYou: booleanOrNull(indeed?.employersCanFindYou),
+    jobSearchStatus: jobSearch === null ? null : shorten(jobSearch, 80),
+    visibleToRecruiters: booleanOrNull(wellfound?.visibleToRecruiters),
+    pendingProfileSteps: steps === null ? null : Math.max(0, Math.round(steps)),
+    lastActive: isoOrNull(wellfound?.lastActive),
+  };
+  return Object.values(facts).some((value) => value !== null) ? { at: record.at, ...facts } : null;
+}
+
+/** One site's refreshes as the Health page shows them, with what needs the owner. `now` decides the last 7 days and a stale profile. */
+export function siteRefreshOf(records: readonly ProfileRefreshRecord[], site: PortalId, now: Date): SiteRefresh {
+  const mine = refreshesOf(records, site);
+  const newest = mine.at(-1);
+  const recent = mine.filter((record) => timeOf(record.at) >= now.getTime() - REFRESH_WINDOW_MS);
+  let visibility: RefreshVisibility | null = null;
+  for (let index = mine.length - 1; index >= 0 && visibility === null; index -= 1) visibility = visibilityOf(mine[index]);
+  const changed = visibility?.profileChangedAt ?? null;
+  const warnings: RefreshWarning[] = [];
+  if (newest?.result === 'login_needed') warnings.push('login_needed');
+  if (changed !== null && now.getTime() - timeOf(changed) > PROFILE_STALE_DAYS * DAY_MS) warnings.push('profile_stale');
+  if (visibility?.employersCanFindYou === false) warnings.push('employers_cannot_find');
+  if (visibility?.visibleToRecruiters === false) warnings.push('hidden_from_recruiters');
+  if ((visibility?.pendingProfileSteps ?? 0) > 0) warnings.push('profile_steps');
+  return {
+    site,
+    last: newest === undefined ? null : refreshView(newest),
+    lastWorkedAt: mine.filter((record) => REFRESH_WORKED.has(record.result)).at(-1)?.at ?? null,
+    lastWeek: { all: recent.length, worked: recent.filter((record) => REFRESH_WORKED.has(record.result)).length },
+    visibility,
+    warnings,
+  };
+}
+
+/** Every site's refreshes, in the order of the site list. */
+export function buildRefreshes(records: readonly ProfileRefreshRecord[], now: Date): SiteRefresh[] {
+  return SITES.map((site) => siteRefreshOf(records, site.id, now));
+}
+
+type HeadlineChange = NonNullable<NaukriRefreshFacts['headline']>;
+const HEADLINE_CHANGES: ReadonlySet<string> = new Set<HeadlineChange>(['added_full_stop', 'removed_full_stop', 'saved_as_is', 'not_changed']);
+
+/** A Naukri refresh as the Visibility page lists it: what was done to the resume headline, and the search appearances the profile page showed. */
+export interface NaukriRefreshRow extends RefreshView {
+  headline: HeadlineChange | null;
+  searchAppearances: number | null;
+}
+
+/** Naukri's refreshes as the Health page has them, with the newest 10, newest first, for the Visibility page's table. */
+export interface NaukriRefreshes extends SiteRefresh {
+  recent: NaukriRefreshRow[];
+}
+
+export function naukriRefreshesOf(records: readonly ProfileRefreshRecord[], now: Date): NaukriRefreshes {
+  const recent = refreshesOf(records, 'naukri')
+    .slice(-RECENT_REFRESHES)
+    .reverse()
+    .map((record): NaukriRefreshRow => {
+      const headline = textOrNull(record.naukri?.headline);
+      const shown = numberOrNull(record.naukri?.searchAppearances);
+      return {
+        ...refreshView(record),
+        headline: headline !== null && HEADLINE_CHANGES.has(headline) ? (headline as HeadlineChange) : null,
+        searchAppearances: shown === null ? null : Math.max(0, shown),
+      };
+    });
+  return { ...siteRefreshOf(records, 'naukri', now), recent };
+}
+
+/** Days before the first refresh that the comparison looks back over, and the fewest days on each side it compares. */
+const DAYS_BEFORE_REFRESH = 7;
+export const MIN_COMPARED_DAYS = 3;
+
+/** Some days of Naukri's daily figures: how many there are, the first and the last, their sum, and the mean a day to one decimal. */
+export interface DaySpan {
+  days: number;
+  from: string | null;
+  to: string | null;
+  total: number;
+  average: number | null;
+}
+
+/**
+ * Naukri's daily search appearances before the first Naukri refresh that worked and since. `before` holds up to 7 days before
+ * the day of that refresh (India's calendar, as Naukri's days are), and `since` that day and every day after; each counts only
+ * the days Naukri gave a figure for. `enough` says whether each side has at least MIN_COMPARED_DAYS days.
+ */
+export interface BeforeAfter {
+  firstAt: string;
+  firstDay: string;
+  before: DaySpan;
+  since: DaySpan;
+  enough: boolean;
+}
+
+/** The day a label of Naukri's daily timeline stands for: a calendar day as it is, a time (from a timestamp) as its day in India, anything else none. */
+function dayOfLabel(label: string): string | null {
+  const text = label.trim();
+  if (isCalendarDay(text)) return text;
+  return /^\d{4}-\d{2}-\d{2}T/.test(text) && !Number.isNaN(timeOf(text)) ? indiaDay(text) : null;
+}
+
+/**
+ * Naukri's search appearances on each day, over every snapshot: a snapshot lists the 7 days before it, and a day that several
+ * list takes the figure of the newest snapshot that has it.
+ */
+export function dailySearchAppearances(performance: readonly PerformanceSnapshot[]): Map<string, number> {
+  const ordered = performance
+    .map((snapshot, index) => ({ snapshot, index, time: timeOrLowest(snapshot.syncedAt) }))
+    .sort((a, b) => byNumber(a.time, b.time) || a.index - b.index);
+  const days = new Map<string, number>();
+  for (const { snapshot } of ordered) {
+    for (const { day, count } of snapshot.searchAppearances7d.byDay) {
+      const key = dayOfLabel(day);
+      if (key !== null && Number.isFinite(count)) days.set(key, count);
+    }
+  }
+  return days;
+}
+
+function daySpan(days: readonly string[], counts: ReadonlyMap<string, number>): DaySpan {
+  const sorted = [...days].sort();
+  const total = sorted.reduce((sum, day) => sum + (counts.get(day) ?? 0), 0);
+  return {
+    days: sorted.length,
+    from: sorted[0] ?? null,
+    to: sorted.at(-1) ?? null,
+    total,
+    average: sorted.length > 0 ? Math.round((total / sorted.length) * 10) / 10 : null,
+  };
+}
+
+/** The search appearances before the first Naukri refresh that worked and since (see BeforeAfter); null until one has worked. */
+export function buildBeforeAfter(records: readonly ProfileRefreshRecord[], performance: readonly PerformanceSnapshot[]): BeforeAfter | null {
+  const first = refreshesOf(records, 'naukri').find((record) => REFRESH_WORKED.has(record.result));
+  if (first === undefined) return null;
+  const firstDay = indiaDay(first.at);
+  const counts = dailySearchAppearances(performance);
+  const days = [...counts.keys()];
+  const before = daySpan(days.filter((day) => day < firstDay && day >= addDays(firstDay, -DAYS_BEFORE_REFRESH)), counts);
+  const since = daySpan(days.filter((day) => day >= firstDay), counts);
+  return { firstAt: first.at, firstDay, before, since, enough: before.days >= MIN_COMPARED_DAYS && since.days >= MIN_COMPARED_DAYS };
+}
+
+/** The skills the Visibility page lists. */
+const TOP_JOB_SKILLS = 20;
+
+/**
+ * The skills the jobs ask for: over the distinct jobs of the records (the newest record of each site and job id, whatever its
+ * status, dry runs included, since the jobs are real), how many list each skill.
+ */
+export interface JobSkills {
+  /** The distinct jobs, and how many of them list any skill or tag. */
+  jobs: number;
+  jobsWithSkills: number;
+  /** The skills the most jobs list, most first, each with whether the profile covers it. */
+  top: Array<{ skill: string; jobs: number; inProfile: boolean }>;
+}
+
+/** The text most of the jobs wrote a skill as; the first written so on a tie. */
+function commonSpelling(spellings: ReadonlyMap<string, number>): string {
+  let best = '';
+  let most = 0;
+  for (const [spelling, count] of spellings) {
+    if (count > most) {
+      best = spelling;
+      most = count;
+    }
+  }
+  return best;
+}
+
+/**
+ * Counts the skills each distinct job lists: the job page's preferred and other skills (Naukri fills these) and the search's
+ * tags, each once per job however it is written, without regard to case. The newest record of a job stands for it: by when it
+ * finished, the later in the file on a tie.
+ */
+export function buildJobSkills(records: readonly ApplicationRecord[], covers: (word: string) => boolean): JobSkills {
+  const newest = new Map<string, { record: ApplicationRecord; time: number }>();
+  for (const record of records) {
+    const key = jobKey(record.portal, record.job.id);
+    const time = timeOrLowest(record.finishedAt);
+    const current = newest.get(key);
+    if (current === undefined || time >= current.time) newest.set(key, { record, time });
+  }
+  const counts = new Map<string, { jobs: number; spellings: Map<string, number> }>();
+  let jobsWithSkills = 0;
+  for (const { record } of newest.values()) {
+    const job: Partial<ApplicationRecord['job']> = record.job;
+    const listed = [...stringList(job.skills?.preferred, 60), ...stringList(job.skills?.other, 60), ...stringList(job.tags, 30)];
+    const mine = new Map<string, string>();
+    for (const skill of listed) {
+      const spelling = shorten(skill, 60);
+      const key = spelling.toLowerCase();
+      if (key !== '' && !mine.has(key)) mine.set(key, spelling);
+    }
+    if (mine.size > 0) jobsWithSkills += 1;
+    for (const [key, spelling] of mine) {
+      const entry = counts.get(key) ?? { jobs: 0, spellings: new Map<string, number>() };
+      entry.jobs += 1;
+      entry.spellings.set(spelling, (entry.spellings.get(spelling) ?? 0) + 1);
+      counts.set(key, entry);
+    }
+  }
+  const top = [...counts]
+    .sort(([aKey, a], [bKey, b]) => b.jobs - a.jobs || aKey.localeCompare(bKey))
+    .slice(0, TOP_JOB_SKILLS)
+    .map(([, entry]) => {
+      const skill = commonSpelling(entry.spellings);
+      return { skill, jobs: entry.jobs, inProfile: covers(skill) };
+    });
+  return { jobs: newest.size, jobsWithSkills, top };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Visibility and health
 
 export interface Visibility {
@@ -2469,6 +2804,19 @@ export interface Visibility {
   profileSkills: string[];
   /** The most searched keywords that none of the profile's skills match. */
   missingKeywords: Array<{ keyword: string; count: number }>;
+  /** Naukri's profile refreshes (`npm run refresh`), with the newest 10 for a table. */
+  refresh: NaukriRefreshes;
+  /** Naukri's daily search appearances before its first refresh that worked and since; null until one has worked. */
+  beforeAfter: BeforeAfter | null;
+  /** The skills the jobs the tool met ask for most, each marked by whether the profile covers it, as the searched keywords are. */
+  jobSkills: JobSkills;
+}
+
+/** What the Visibility page reads besides Naukri's figures and the profile: the refreshes, the tool's records, and the time now. */
+export interface VisibilityContext {
+  refreshes: readonly ProfileRefreshRecord[];
+  records: readonly ApplicationRecord[];
+  now: Date;
 }
 
 /** What the profile says about itself, for telling which searched keywords it already covers. */
@@ -2569,15 +2917,24 @@ function performanceView(snapshot: PerformanceSnapshot): PerformanceSnapshot {
 }
 
 /**
- * The newest performance snapshot and the one before it, the profile's skills, and which of the most searched keywords the
- * profile does not cover. A keyword is covered when its form (see `keywordForm`) is the form of a skill, or of a run of words in
- * the profile's title or headline, so "React" and "REST API" match "React.js" and "REST APIs", and "full stack" matches a
- * "Full Stack Developer" title.
+ * Whether the profile covers a word: the word's form (see `keywordForm`) is the form of a skill, or of a run of words in the
+ * profile's title or headline, so "React" and "REST API" match "React.js" and "REST APIs", and "full stack" matches a "Full
+ * Stack Developer" title.
  */
-export function buildVisibility(performance: readonly PerformanceSnapshot[], profile: ProfileTerms): Visibility {
-  const latest = performance.at(-1) ?? null;
+function profileCovers(profile: ProfileTerms): (word: string) => boolean {
   const known = new Set(profile.skills.map(keywordForm));
   for (const headline of profile.headlines) for (const form of phraseForms(headline)) known.add(form);
+  return (word) => known.has(keywordForm(word));
+}
+
+/**
+ * The newest performance snapshot and the one before it, the profile's skills, which of the most searched keywords the profile
+ * does not cover (see `profileCovers`), Naukri's profile refreshes, the search appearances before the first refresh and since,
+ * and the skills the jobs ask for most, checked against the profile the same way as the keywords.
+ */
+export function buildVisibility(performance: readonly PerformanceSnapshot[], profile: ProfileTerms, context: VisibilityContext): Visibility {
+  const latest = performance.at(-1) ?? null;
+  const covers = profileCovers(profile);
   const newest = latest === null ? null : performanceView(latest);
   const top = [...(newest?.searchedKeywords ?? [])].sort((a, b) => b.count - a.count).slice(0, TOP_KEYWORDS);
   const previous = performance.at(-2);
@@ -2585,7 +2942,10 @@ export function buildVisibility(performance: readonly PerformanceSnapshot[], pro
     latest: newest,
     previous: previous === undefined ? null : performanceView(previous),
     profileSkills: [...profile.skills],
-    missingKeywords: top.filter(({ keyword }) => !known.has(keywordForm(keyword))),
+    missingKeywords: top.filter(({ keyword }) => !covers(keyword)),
+    refresh: naukriRefreshesOf(context.refreshes, context.now),
+    beforeAfter: buildBeforeAfter(context.refreshes, performance),
+    jobSkills: buildJobSkills(context.records, covers),
   };
 }
 

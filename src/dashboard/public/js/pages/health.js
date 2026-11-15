@@ -1,16 +1,18 @@
-// The health page: whether the tool can do its work. The AI providers and what each has done, the last sync, the data files and
-// their sizes, the settings in use, and what this copy is. Nothing secret is here: the API never sends a key, a login, or a
-// contact detail, and the page shows only what it is sent.
+// The health page: whether the tool can do its work. The AI providers and what each has done, each site's profile refresh, the
+// last sync, the data files and their sizes, the settings in use, and what this copy is. Nothing secret is here: the API never
+// sends a key, a login, or a contact detail, and the page shows only what it is sent.
 
 import { api, createLoader } from '../api.js';
 import { chip, siteChip } from '../components/chip.js';
 import { emptyState, errorCard } from '../components/empty.js';
+import { refreshResultChip, sentence, weekText, whenNode } from '../components/refresh.js';
 import { simpleTable } from '../components/simple-table.js';
 import { skeletonCard } from '../components/skeleton.js';
 import { syncButton } from '../components/sync-button.js';
 import { syncSites } from '../components/sync.js';
 import { el, keepFocus } from '../dom.js';
 import { exactTime, formatDateTime, NO_VALUE, number, parseTime, plural, relativeTime } from '../format.js';
+import { siteName } from '../sites.js';
 
 const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
 
@@ -155,6 +157,109 @@ function sitesCard(sites, running, lastSyncBySite, ctx) {
   return card('Sites', { id: 'health-sites', aside: plural(blocks.length, 'site'), body: el('div', { class: 'site-blocks' }, blocks) });
 }
 
+// ---------------------------------------------------------------------------------------------------------------- profile refresh
+
+const code = (text) => el('code', { text });
+
+/** The command that puts a site's saved login right. */
+const checkLogin = (site) => (site === 'naukri' ? 'npm run check-login' : 'npm run check-login:' + site);
+
+/** Whole days since a time, at least one. */
+const daysSince = (at) => Math.max(1, Math.floor((Date.now() - parseTime(at)) / 86_400_000));
+
+/** What a warning of the API (SiteRefresh.warnings) asks of you, as text and nodes. */
+function refreshWarning(warning, { site, visibility }) {
+  switch (warning) {
+    case 'login_needed':
+      return ['The saved login has expired, so the last refresh did nothing. Run ', code(checkLogin(site)), ' and log in in the window.'];
+    case 'profile_stale':
+      return [
+        'Your profile last changed on Naukri ' + plural(daysSince(visibility.profileChangedAt), 'day') + ' ago. Recruiters can sort their search by how recently a profile changed. Run ',
+        code('npm run refresh'),
+        '.',
+      ];
+    case 'employers_cannot_find':
+      return ['Employers cannot find your resume. Turn on \u201cEmployers can find you\u201d in the Sourcing status on profile.indeed.com.'];
+    case 'hidden_from_recruiters':
+      return [
+        'Your job-search status' + (visibility?.jobSearchStatus ? ', ' + visibility.jobSearchStatus + ',' : '') + ' hides your profile from recruiters. Set it to Ready to interview or Open to offers on Wellfound.',
+      ];
+    case 'profile_steps':
+      return ['Wellfound still asks for ' + plural(visibility.pendingProfileSteps, 'profile step') + '. Finish them on wellfound.com, so recruiters see a whole profile.'];
+    default:
+      return null;
+  }
+}
+
+/** A fact the refresh read, in the warning colour when it is what a warning is about. */
+const toned = (text, warn) => el('span', { class: warn ? 'text-warn' : undefined, text });
+
+/** What the newest refresh that read them showed of the site's visibility. */
+function visibilityFacts({ site, visibility, warnings }) {
+  const notRead = () => muted('Not read yet');
+  if (site === 'naukri') {
+    const changed = visibility?.profileChangedAt;
+    return [fact('Profile last changed', changed ? whenNode(changed, { className: warnings.includes('profile_stale') ? 'text-warn' : undefined }) : notRead())];
+  }
+  if (site === 'indeed') {
+    return [fact('Sourcing status', visibility?.sourcingStatus ? toned(visibility.sourcingStatus, visibility.employersCanFindYou === false) : notRead())];
+  }
+  if (site === 'wellfound') {
+    const steps = visibility?.pendingProfileSteps;
+    return [
+      fact('Job-search status', visibility?.jobSearchStatus ? toned(visibility.jobSearchStatus, visibility.visibleToRecruiters === false) : notRead()),
+      fact('Profile steps left', typeof steps === 'number' ? toned(number(steps), steps > 0) : notRead()),
+      fact('Last active, as Wellfound saw it', visibility?.lastActive ? whenNode(visibility.lastActive) : notRead()),
+    ];
+  }
+  return [];
+}
+
+/** One site's profile refresh: the newest, the newest that worked, the last 7 days, the profile's visibility, and what needs you. */
+function refreshBlock(refresh) {
+  const { site, last, visibility } = refresh;
+  const name = siteName(site);
+  const heading = el('h3', { class: 'section__title' }, [siteChip(site), ' ', el('span', { text: name })]);
+  if (last === null) {
+    return el('section', { class: 'site-block', 'aria-label': name + ' profile refresh' }, [
+      heading,
+      el('dl', { class: 'facts' }, [fact('Last refresh', muted('Never'))]),
+      el('p', { class: 'hint' }, [code('npm run refresh:' + site), ' refreshes ' + name + ' alone.']),
+    ]);
+  }
+  // Facts read by an older refresh than the newest say when.
+  const readAt = visibility && visibility.at !== last.at ? visibility.at : null;
+  const warnings = refresh.warnings.map((warning) => refreshWarning(warning, refresh)).filter(Boolean);
+  return el('section', { class: 'site-block', 'aria-label': name + ' profile refresh' }, [
+    heading,
+    el('dl', { class: 'facts' }, [
+      fact('Last refresh', whenNode(last.at)),
+      fact('Result', refreshResultChip(last.result, last.detail)),
+      fact('Last one that worked', refresh.lastWorkedAt ? whenNode(refresh.lastWorkedAt) : muted('None yet')),
+      fact('Refreshes in the last 7 days', weekText(refresh.lastWeek)),
+      ...visibilityFacts(refresh),
+    ]),
+    last.detail ? el('p', { class: 'hint', text: sentence(last.detail) }) : null,
+    readAt ? el('p', { class: 'hint' }, ['The profile was last read by the refresh of ', whenNode(readAt), '.']) : null,
+    warnings.length > 0 ? el('div', { class: 'refresh-warnings' }, warnings.map((parts) => el('p', { class: 'callout' }, parts))) : null,
+  ]);
+}
+
+/** One block per site, or what to run when no refresh has been recorded at all. */
+function refreshCard(refreshes) {
+  const sites = refreshes ?? [];
+  const body = sites.some((refresh) => refresh.last !== null)
+    ? el('div', { class: 'site-blocks' }, sites.map(refreshBlock))
+    : el('p', { class: 'page-note' }, [
+        'No profile refresh has been recorded yet. Run ',
+        code('npm run refresh'),
+        ' to refresh your profile on each site so recruiters find it, or schedule it with ',
+        code('npm run refresh:schedule'),
+        '.',
+      ]);
+  return card('Profile refresh', { id: 'health-refresh', body });
+}
+
 // The commands of package.json a person runs (the study scripts and the typecheck are left out). A line with several commands
 // has one for each site.
 const COMMANDS = [
@@ -165,6 +270,8 @@ const COMMANDS = [
   [['npm run sync'], 'Reads the status of each application and your profile figures from Naukri.'],
   [['npm run sync:indeed'], 'Reads the status of each Indeed application from Indeed\u2019s My jobs page.'],
   [['npm run sync:wellfound'], 'Reads the status of each Wellfound application from Wellfound\u2019s applications page.'],
+  [['npm run refresh'], 'Refreshes your profile on each site so recruiters find it: saves your Naukri headline so Naukri records a change, and visits Indeed and Wellfound while logged in.'],
+  [['npm run refresh:schedule'], 'Runs npm run refresh by itself each day with Windows Task Scheduler, every 30 minutes from 9:00 to 12:00 unless you change it. npm run refresh:unschedule removes it.'],
   [['npm run check-login', 'npm run check-login:indeed', 'npm run check-login:wellfound'], 'Checks the site\u2019s saved login, and lets you log in in the window when there is none.'],
   [['npm run browser', 'npm run browser:indeed', 'npm run browser:wellfound'], 'Opens Chrome on the site\u2019s saved profile with nothing driving it, for you to use. Not while that site\u2019s run or sync is going.'],
   [['npm run test-ai'], 'Sends one sample question to your AI providers and shows the reply.'],
@@ -185,6 +292,7 @@ function aboutCard({ version, dataDir }) {
 const skeletonView = () =>
   el('div', { class: 'stack', 'aria-busy': 'true' }, [
     skeletonCard({ height: 190, titleWidth: 120, flush: true }),
+    skeletonCard({ height: 200, titleWidth: 140 }),
     el('div', { class: 'card-grid' }, [skeletonCard({ height: 110 }), skeletonCard({ height: 110 })]),
     el('div', { class: 'card-grid' }, [skeletonCard({ height: 240 }), skeletonCard({ height: 240 })]),
   ]);
@@ -202,6 +310,7 @@ export function mount(root, ctx) {
       note,
       card('Providers', { id: 'health-providers', flush: true, aside: plural(health.providers.length, 'provider'), body: providers }),
       sitesCard(health.config?.sites, health.running, health.lastSyncBySite, ctx),
+      refreshCard(health.profileRefresh),
       el('div', { class: 'card-grid' }, [lastSyncCard(health.lastSync, ctx), aboutCard(health)]),
       el('div', { class: 'card-grid' }, [filesCard(health.files), settingsCard(health.config)]),
     ];

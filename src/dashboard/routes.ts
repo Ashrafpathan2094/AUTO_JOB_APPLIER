@@ -11,6 +11,7 @@ import {
   buildDetail,
   buildOverview,
   buildProviders,
+  buildRefreshes,
   buildRuns,
   buildSkipped,
   buildVisibility,
@@ -41,6 +42,7 @@ import {
   readJdContacts,
   readLastSyncFile,
   readPerformance,
+  readProfileRefreshes,
   readQa,
   readRuns,
   readRunState,
@@ -105,12 +107,13 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
     json(400, { error: query.error });
     return;
   }
-  const [{ dataset, data }, runs, performance, providers, states] = await Promise.all([
+  const [{ dataset, data }, runs, performance, providers, states, refreshes] = await Promise.all([
     loadDataset(deps),
     readRuns(deps.runs, deps.logger),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
     readRunStates(deps),
+    readProfileRefreshes(deps.dataDir, deps.logger),
   ]);
   // The range is settled over every site, so a site with no data yet still gets the same period as the others.
   const range = resolveRange(dataset, query.value.from, query.value.to);
@@ -119,9 +122,10 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
     return;
   }
   const now = nowOf(deps);
+  const { portals } = query.value;
   json(
     200,
-    buildOverview(narrowDataset(dataset, query.value.portals), {
+    buildOverview(narrowDataset(dataset, portals), {
       range,
       runs,
       providers,
@@ -129,6 +133,8 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
       // Over every site's records, whatever site is shown: the runs going and today's counts are facts about the tool.
       runsInProgress: runsInProgressOf(runs, states, dataset.records, now),
       today: todayBySite(dataset.records, data.companySiteOpens, dailyCaps(deps), now),
+      // A site's profile refresh is about that site, so only the sites shown are listed.
+      refreshes: buildRefreshes(refreshes, now).filter((refresh) => portals === undefined || portals.has(refresh.site)),
     }),
   );
 }
@@ -216,18 +222,23 @@ async function runs({ deps, url, json }: RouteContext): Promise<void> {
 }
 
 async function visibility({ deps, json }: RouteContext): Promise<void> {
-  const performance = await readPerformance(deps.performance, deps.logger);
-  json(200, buildVisibility(performance, deps.profile()));
+  const [performance, refreshes, records] = await Promise.all([
+    readPerformance(deps.performance, deps.logger),
+    readProfileRefreshes(deps.dataDir, deps.logger),
+    readApplications(deps.applications, deps.logger),
+  ]);
+  json(200, buildVisibility(performance, deps.profile(), { refreshes, records, now: nowOf(deps) }));
 }
 
 async function health({ deps, json }: RouteContext): Promise<void> {
-  const [snapshots, performance, state, files, lines, states] = await Promise.all([
+  const [snapshots, performance, state, files, lines, states, refreshes] = await Promise.all([
     readStatuses(deps.statuses, deps.logger),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
     readDataFiles(deps.dataDir),
     readRuns(deps.runs, deps.logger),
     readRunStates(deps),
+    readProfileRefreshes(deps.dataDir, deps.logger),
   ]);
   const { providers, ...settings } = deps.settings;
   // Which sites have a run going now, from their run-in-progress files.
@@ -238,6 +249,8 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     providers: buildProviders(state, providers),
     lastSync: lastSyncOf(snapshots, performance, extra),
     lastSyncBySite: lastSyncBySite(snapshots, performance, extra),
+    // Each site's newest profile refresh, what it read of the profile's visibility, and what needs the owner.
+    profileRefresh: buildRefreshes(refreshes, nowOf(deps)),
     files,
     // The names only: no key, no login, and nothing of the profile is ever in the settings.
     config: { ...settings, providers: providers.map(({ name }) => name) },
@@ -561,7 +574,8 @@ async function emailsDraft({ deps, req, json }: RouteContext): Promise<void> {
 
 /**
  * The routes. The shapes of the answers are the interfaces in aggregate.ts (Overview, Row, Detail, CompanyRow, AnswerGroup,
- * RunRow, Visibility, ProviderRow) and sync-runner.ts (SyncStatus). What a request may carry:
+ * RunRow, Visibility, ProviderRow, and SiteRefresh for the health route's profile refreshes) and sync-runner.ts (SyncStatus).
+ * What a request may carry:
  *
  * - `GET /api/sites`: the sites with their application counts for all time.
  * - `site=<id>` (naukri or indeed) on the overview, applications, export, skipped, companies, and runs routes keeps one site's
