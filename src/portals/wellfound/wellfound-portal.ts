@@ -6,6 +6,7 @@ import type { Profile } from '../../config/profile';
 import type { ResumeText } from '../../config/resume';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
+import type { MatchJob } from '../../matching/job-matcher';
 import { randomDelayMs, sleep } from '../../runner/delays';
 import { StatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { SessionLostError } from '../indeed/page-state';
@@ -27,6 +28,8 @@ export interface WellfoundPortalDeps {
   resume?: ResumeText;
   /** Writes the note for each open question; without it, such jobs are left as `no_note`. */
   writeNote?: WriteNote;
+  /** Scores a job in its popup before the form is filled. Left undefined (AI_MATCH_JOBS off), no job is scored. */
+  matchJob?: MatchJob;
   /** Opens the browser. Defaults to launchWellfound; checks replace it. */
   launch?: typeof launchWellfound;
 }
@@ -88,6 +91,7 @@ export class WellfoundPortal implements Portal {
         profile: this.deps.profile,
         resume: this.deps.resume,
         writeNote: this.deps.writeNote,
+        matchJob: this.deps.matchJob,
         // The years a job asks show only in its popup; unset, the owner's own years from the resume text or the profile.
         maxYearsRequired: this.deps.config.wellfound.maxYearsRequired ?? this.deps.resume?.totalYears ?? this.deps.profile.experience.totalYears,
         dryRun: siteRunSettings(this.deps.config, 'wellfound').dryRun,

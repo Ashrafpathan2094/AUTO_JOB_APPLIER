@@ -4,7 +4,8 @@ import type { Profile } from '../../config/profile';
 import type { ResumeText } from '../../config/resume';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
-import type { Answer, JobRef, QuestionAnswerer } from '../../core/types';
+import type { Answer, JobMatch, JobRef, QuestionAnswerer } from '../../core/types';
+import type { MatchJob } from '../../matching/job-matcher';
 import { CAPTCHA_BOX_REASON } from '../indeed/apply';
 import { fillField, profileValueFor } from '../indeed/form-fill';
 import { questionOf, type FormField } from '../indeed/form-read';
@@ -12,6 +13,7 @@ import { SessionLostError } from '../indeed/page-state';
 import type { CheckCounter } from '../indeed/session';
 import { captureScreenshot } from '../naukri/apply';
 import { excerptOf } from '../naukri/job-details';
+import { skipForMatch } from '../match-gate';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, type ApplyOutcome, type QaPair } from '../portal';
 import { awaitSubmitOutcome, capturePopup, closePopup, openJobPopup, outcomeBefore, popupJobId, pressSubmit, readJobRecord, readPopup, type JobRecord } from './popup';
 import { BEHAVIOUR, TEXT, WELLFOUND_HOST } from './selectors';
@@ -50,6 +52,8 @@ export interface WellfoundApplyOptions {
   afterSendMs?: number;
   /** How long the popup's job record gets to arrive; checks shorten it. */
   recordWaitMs?: number;
+  /** Scores the job against the resume before its form is filled. Left undefined, no job is scored. */
+  matchJob?: MatchJob;
 }
 
 /** True only for an https address on wellfound.com: a link read from a page is not opened unless it passes. */
@@ -122,20 +126,21 @@ function slugOf(job: JobRef): string {
  * record) for its links and addresses. Any tab the job opened is closed before the next one.
  */
 export async function applyToWellfoundJob(page: Page, job: JobRef, options: WellfoundApplyOptions): Promise<ApplyOutcome> {
-  const read: { text?: string; html?: string } = {};
+  const read: { text?: string; html?: string; match?: JobMatch } = {};
   const context = page.context();
   const opened: Page[] = [];
   const onPage = (other: Page) => {
     if (other !== page) opened.push(other);
   };
   context.on('page', onPage);
-  let outcome: ApplyOutcome;
+  let applied: ApplyOutcome;
   try {
-    outcome = await applyInPopup(page, job, options, read);
+    applied = await applyInPopup(page, job, options, read);
   } finally {
     context.off('page', onPage);
     for (const other of opened) if (!other.isClosed()) await other.close().catch(() => {});
   }
+  const outcome = read.match === undefined ? applied : { ...applied, match: read.match };
   const text = read.text?.trim() === '' ? undefined : read.text;
   const html = read.html?.trim() === '' ? undefined : read.html;
   if (text === undefined && html === undefined) return outcome;
@@ -147,7 +152,12 @@ export async function applyToWellfoundJob(page: Page, job: JobRef, options: Well
   };
 }
 
-async function applyInPopup(page: Page, job: JobRef, options: WellfoundApplyOptions, read: { text?: string; html?: string }): Promise<ApplyOutcome> {
+async function applyInPopup(
+  page: Page,
+  job: JobRef,
+  options: WellfoundApplyOptions,
+  read: { text?: string; html?: string; match?: JobMatch },
+): Promise<ApplyOutcome> {
   if (!isWellfoundUrl(job.url)) {
     options.log?.warn(`wellfound: skipping job ${job.id}, its link is not an https Wellfound address`);
     return { status: 'skipped', reason: 'untrusted_job_url', qa: [], job };
@@ -210,6 +220,14 @@ async function applyInPopup(page: Page, job: JobRef, options: WellfoundApplyOpti
   if (!popup.hasSubmit && popup.fields.length === 0) return leave(await failed('unknown_step: the popup has no application form', 'no-form'));
 
   const description = read.text ?? (read.html === undefined ? '' : plainText(read.html));
+
+  if (options.matchJob) {
+    const verdict = await options.matchJob({ job, description, minYears: record.yearsExperienceMin, runId: options.runId });
+    const skip = skipForMatch(verdict, job, qa);
+    if (skip) return leave(skip);
+    if (verdict.kind === 'apply') read.match = verdict.match;
+  }
+
   const typed: Array<{ field: FormField; text: string }> = [];
   const fill = async (field: FormField, answer: Answer): Promise<boolean> => {
     try {
