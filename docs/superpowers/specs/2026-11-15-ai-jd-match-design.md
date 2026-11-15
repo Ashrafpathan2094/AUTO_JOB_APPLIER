@@ -174,8 +174,8 @@ Records and counting:
 ## 7. Commands
 
 - `npm run test-match -- <file>`: scores the resume against a job description in a text file without a browser, as
-  `npm run test-ai` tries the providers: the file's first line is the job title (with ", <company>" after it when there is
-  one), the rest the description. Prints the provider, the score, the summary, the met and missing requirements, and
+  `npm run test-ai` tries the providers: the file's first line is the job title (with " at <company>" after it when there
+  is one), the rest the description. Prints the provider, the score, the summary, the met and missing requirements, and
   the verdict for the current threshold. Nothing is stored. It is the quick way to see what the scoring does to a
   description the owner pastes in, and to try a threshold.
 - `npm run apply*`: as now; the flag and the threshold are read from `.env`.
