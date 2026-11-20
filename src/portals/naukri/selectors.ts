@@ -59,6 +59,12 @@ export const NAUKRI_URLS = {
  * text box takes at most 250 characters and whose Save is the drawer's submit button. The drawer's Close leaves without saving.
  */
 export const PROFILE_SELECTORS = {
+  /**
+   * The resume-headline widget. Naukri loads it lazily, once it is scrolled into view, so the refresh brings it into view before
+   * waiting for its edit control (most refreshes from 2026-11-19 timed out on a 15-second wait; this is the likely cause, not
+   * yet proven).
+   */
+  headlineWidget: '#lazyResumeHead',
   /** The headline as the profile page shows it, outside the drawer: what the drawer's box must hold when it opens. */
   headlineShown: '#lazyResumeHead .widgetCont .prefill',
   headlineEdit: '#lazyResumeHead span.edit[aria-label="Edit resume headline"], span.edit[aria-label="Edit resume headline"]',

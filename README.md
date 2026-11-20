@@ -312,6 +312,7 @@ Your `.env`, `profile/profile.yaml`, `profile/resume.txt`, and the `data/` folde
 | `npm run refresh` says `login needed` | That site's saved login has expired. Run the command the line names (`npm run check-login`, `npm run check-login:indeed`, or `npm run check-login:wellfound`), then refresh again. |
 | `npm run refresh` says `busy` | A run of that site was going, or its browser was open in `npm run browser`. The next refresh tries again. |
 | `npm run refresh` says `unchanged` | Naukri took the headline but kept its "profile last updated" time. Try again later; if it keeps happening, Naukri may have changed its profile page. |
+| `npm run refresh` says `failed` for Naukri, with a step such as `the headline's edit control did not show` or `the headline box did not open` | The line names the step that gave up, with what the browser said after it in brackets. A copy of the page as it was then is in `data/refresh-captures/`, named by the time it was made on this computer's clock (`naukri-<date>-<time>.html`), with email addresses and phone numbers masked; the newest 10 are kept. Run `npm run refresh:naukri` again. If the same step keeps failing, Naukri may have changed its profile page: compare the copy with `PROFILE_SELECTORS` in `src/portals/naukri/selectors.ts` (see When a site changes its pages). |
 
 ## Setting this up with an AI assistant
 
@@ -762,6 +763,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `naukri-performance.jsonl`: one line for each sync, and one a day from the first `npm run refresh`, with how often your profile appeared in searches, the recruiter actions, the words recruiters searched for, and your match ratings.
   - `profile-refresh.jsonl`: one line for each site at each `npm run refresh`: what the refresh did and what the site showed (Naukri's last-updated time and search appearances, Indeed's Sourcing status, Wellfound's status and profile steps). Never your headline's text.
   - `refresh.log`: what each scheduled refresh printed.
+  - `refresh-captures/`: a copy of Naukri's profile page each time a step of `npm run refresh` failed, as `naukri-<date>-<time>.html`, with scripts removed and email addresses and phone numbers masked. The rest of the page, your headline included, is as Naukri showed it. The newest 10 are kept.
   - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, answers you flagged as wrong, and skipped jobs you marked as applied by hand.
   - `company-site-opens.jsonl`: each company-site job a live run opened on its job site (`OPEN_COMPANY_SITE_JOBS`), and what came of it: `marked` (the site now lists it as applied), `opened` (the company's page opened, the site does not mark it), `already_applied`, `no_button`, or `failed`.
   - `screenshots/`: screenshots of failed jobs. Indeed's start with `indeed-`.

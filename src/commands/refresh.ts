@@ -89,7 +89,12 @@ export async function refreshSite(site: PortalId, deps: RefreshDeps): Promise<Pr
   try {
     switch (site) {
       case 'naukri': {
-        const outcome = await refreshNaukriProfile(page, { changeHeadline: config.naukri.refreshHeadline, log, now });
+        const outcome = await refreshNaukriProfile(page, {
+          changeHeadline: config.naukri.refreshHeadline,
+          log,
+          now,
+          captureDir: join(dataDir, 'refresh-captures'),
+        });
         if (outcome.result !== 'failed') {
           try {
             outcome.facts.performanceRecorded = await performanceOncePerDay(page, deps, now);
