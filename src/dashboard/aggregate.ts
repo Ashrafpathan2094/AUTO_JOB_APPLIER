@@ -1814,7 +1814,7 @@ export interface SkippedJob {
    * scored), as on the job's row; on a row of several postings, the newest score among them. Null when none was scored.
    */
   match: Row['match'];
-  /** When the job was last skipped, how many times its postings were skipped across runs, all together, and in which run last. */
+  /** When the job was last skipped, how many runs skipped its postings, all together, and in which run last. */
   skippedAt: string;
   timesSkipped: number;
   runId: string;
@@ -1900,6 +1900,22 @@ function companyPageOf(opens: readonly CompanySiteOpen[]): SkippedJob['companyPa
   return null;
 }
 
+/**
+ * How many runs skipped a posting: the distinct run ids of its skipped records. A run that left a company-site job out and then
+ * scored it writes a second record for it, and that is still one skip; a record with no run id counts as its own.
+ */
+function runsSkipped(attempts: readonly ApplicationRecord[]): number {
+  const runs = new Set<string>();
+  let unnamed = 0;
+  for (const attempt of attempts) {
+    if (attempt.status !== 'skipped') continue;
+    const runId = textOrNull(attempt.runId);
+    if (runId === null) unnamed += 1;
+    else runs.add(runId);
+  }
+  return runs.size + unnamed;
+}
+
 /** One posting as the Skipped page lists it, alone, or undefined when its newest record is not a skip the page lists. */
 function skippedPostingOf(entry: JobEntry): SkippedJob | undefined {
   const record = entry.record;
@@ -1932,7 +1948,7 @@ function skippedPostingOf(entry: JobEntry): SkippedJob | undefined {
     reasonDetail: colon === -1 ? null : textOrNull(reason.slice(colon + 1)),
     match: entry.row.match,
     skippedAt: textOrNull(record.finishedAt) ?? textOrNull(record.startedAt) ?? '',
-    timesSkipped: entry.attempts.filter((attempt) => attempt.status === 'skipped').length,
+    timesSkipped: runsSkipped(entry.attempts),
     runId: record.runId,
     applied,
     postings: 1,
@@ -3207,21 +3223,30 @@ export interface AiMatchHealth {
   resumeSince: string | null;
   /** The resume text the AI reads now is not the one the last run read: the owner changed it since. */
   resumeChangedSinceLastRun: boolean;
-  /** The jobs whose newest score was made from the resume text the AI reads now, and from an earlier one. */
+  /**
+   * The jobs on the dashboard whose score, from the scores file, was made from the resume text the AI reads now, and from an
+   * earlier one.
+   */
   scores: { current: number; earlier: number };
 }
 
 /**
  * The AI match block: the settings, when the resume text last changed, whether it changed since the last run, and how many jobs'
- * newest scores came from the text the AI reads now and how many from an earlier one. While the text the AI reads now is unknown
- * (`resumeHash` null), every score counts as current, as no row is marked as from an earlier resume then.
+ * newest scores came from the text the AI reads now and how many from an earlier one. The jobs counted are the dataset's, one per
+ * row with a score from the scores file, by the mark its row shows, so the counts agree with the rows: a line of the file for a
+ * job no row stands for is not counted. While the text the AI reads now is unknown (`resumeHash` null), no row is marked as from
+ * an earlier resume, so every score counts as current.
  */
 export function buildAiMatchHealth(
   settings: AiMatchSettings,
-  input: { matches: ReadonlyMap<string, Pick<JobMatchLine, 'resumeHash'>>; resumeHash: string | null; state: Pick<ResumeState, 'hash' | 'since'> | null },
+  input: { dataset: Pick<Dataset, 'byId'>; resumeHash: string | null; state: Pick<ResumeState, 'hash' | 'since'> | null },
 ): AiMatchHealth {
   const scores = { current: 0, earlier: 0 };
-  for (const line of input.matches.values()) scores[isStale(line.resumeHash, input.resumeHash) ? 'earlier' : 'current'] += 1;
+  for (const entry of input.dataset.byId.values()) {
+    // An entry keeps the scores file's line only when its row's match was made from it.
+    if (entry.matchLine === undefined || entry.row.match === null) continue;
+    scores[entry.row.match.stale ? 'earlier' : 'current'] += 1;
+  }
   return {
     on: settings.on,
     minScore: settings.minScore,

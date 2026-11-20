@@ -226,13 +226,16 @@ async function applicationDescription({ deps, params, json }: RouteContext): Pro
     return;
   }
   const { dataset } = await loadDataset(deps);
-  if (!dataset.byId.has(id)) {
+  const row = dataset.byId.get(id)?.row;
+  if (row === undefined) {
     json(404, { error: 'not found' });
     return;
   }
   let kept: KeptDescription | null;
   try {
-    kept = await deps.descriptions.read(id);
+    // Asked by `<site>:<job id>`, the key its score is found by, not by the record's id, so a job's score and its description
+    // are always the same job's.
+    kept = await deps.descriptions.read(`${row.portal}:${row.jobId}`);
   } catch (err) {
     // A folder where the file should be, or a file the dashboard may not read: the log gets the error's code, never a path.
     const code = (err as NodeJS.ErrnoException | undefined)?.code;
@@ -289,17 +292,19 @@ async function visibility({ deps, json }: RouteContext): Promise<void> {
 }
 
 async function health({ deps, json }: RouteContext): Promise<void> {
-  const [snapshots, performance, state, files, lines, states, refreshes, matches, resumeState] = await Promise.all([
-    readStatuses(deps.statuses, deps.logger),
+  // The dataset is made as the pages' is, so the AI match block counts the scores of the jobs they show; its statuses are the
+  // Naukri statuses the last sync is read from.
+  const [{ dataset, data }, performance, state, files, lines, states, refreshes, resumeState] = await Promise.all([
+    loadDataset(deps),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
     readDataFiles(deps.dataDir),
     readRuns(deps.runs, deps.logger),
     readRunStates(deps),
     readProfileRefreshes(deps.dataDir, deps.logger),
-    deps.matches.latestById(),
     readResumeState(deps.dataDir),
   ]);
+  const snapshots = data.snapshots;
   // The AI match settings go in their own block below, with what the scores and the resume state say, not in `config`.
   const { providers, aiMatch, ...settings } = deps.settings;
   // Which sites have a run going now, from their run-in-progress files.
@@ -319,7 +324,7 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     dataDir: deps.dataDir,
     version: deps.version,
     // Whether applying is gated, the company-site scoring, the kept descriptions, and the resume text's facts; no hash.
-    aiMatch: buildAiMatchHealth(aiMatch, { matches, resumeHash: deps.resumeHash(), state: resumeState }),
+    aiMatch: buildAiMatchHealth(aiMatch, { dataset, resumeHash: data.resumeHash, state: resumeState }),
   });
 }
 
@@ -352,13 +357,18 @@ const CSV_HEADER = [
   'ai_score_from',
 ] as const;
 
-/** Which resume text an AI score came from, for the exported file: empty for a row with no score. */
-function scoreFrom(match: Row['match']): string | null {
-  if (match === null) return null;
+/**
+ * Which resume text an AI score came from, for the exported file. Empty for a row with no score, and wherever the server cannot
+ * tell: a score read only from a record (a record does not say which text it came from), and every score while the resume
+ * text's hash cannot be worked out (`known` false for both).
+ */
+function scoreFrom(match: Row['match'], known: boolean): string | null {
+  if (match === null || !known) return null;
   return match.stale ? 'earlier resume' : 'current resume';
 }
 
-function csvRow(row: Row): CsvCell[] {
+/** A row as a line of the exported file; `scoreKnown` says whether the server can tell which resume text its score came from. */
+function csvRow(row: Row, scoreKnown: boolean): CsvCell[] {
   const sources = (['ai', 'note', 'rule', 'cache', 'human', 'guess'] as const).filter((source) => row.sources[source] > 0).map((source) => `${source} ${row.sources[source]}`);
   return [
     row.id,
@@ -384,7 +394,7 @@ function csvRow(row: Row): CsvCell[] {
     row.runId,
     row.dryRun,
     row.match?.score,
-    scoreFrom(row.match),
+    scoreFrom(row.match, scoreKnown),
   ];
 }
 
@@ -396,10 +406,13 @@ async function exportCsv({ deps, url, json, send }: RouteContext): Promise<void>
     return;
   }
   const { sort, dir } = query.value;
-  const { dataset } = await loadDataset(deps);
+  const { dataset, data } = await loadDataset(deps);
   const rows = sortRows(filterRows(dataset, filterOf(query.value, dataset)), sort, dir);
+  // A score's resume text can be told only for a score from the scores file (its entry keeps the line), and only while the
+  // resume text's hash can be worked out.
+  const scoreKnown = (row: Row): boolean => data.resumeHash !== null && dataset.byId.get(row.id)?.matchLine !== undefined;
   // A byte order mark at the front, so a spreadsheet reads the text as UTF-8.
-  send(200, `${BYTE_ORDER_MARK}${toCsv(CSV_HEADER, rows.map(csvRow))}`, {
+  send(200, `${BYTE_ORDER_MARK}${toCsv(CSV_HEADER, rows.map((row) => csvRow(row, scoreKnown(row))))}`, {
     'content-type': 'text/csv; charset=utf-8',
     'content-disposition': 'attachment; filename="applications.csv"',
   });
