@@ -9,7 +9,7 @@ import { composeEmail, type Sender } from './compose';
 import type { EmailRequest, EmailText } from './email-writer';
 import type { Recipient } from './recipients';
 import type { ResumePdf } from './resume-pdf';
-import { renderTemplate, type TemplateField, type TemplateRead } from './template';
+import { renderTemplate, TEMPLATE_FIELDS, type TemplateField, type TemplateRead } from './template';
 
 /** What sends one message: nodemailer's transporter, or a stand-in in checks. */
 export interface MailTransport {
@@ -164,12 +164,12 @@ interface WritingTally {
   /** Addresses added by hand left unwritten for a detail the template asks for, and the fields missing among them. */
   needDetail: number;
   missing: Set<TemplateField>;
+  /** Addresses added by hand whose email, filled in, cannot be sent (an empty or too long subject or body), and the first one's problem. */
+  unusable: number;
+  unusableProblem?: string;
   /** Addresses found in job descriptions the AI could not write. */
   left: number;
 }
-
-/** The order the closing message names missing placeholders in. */
-const TEMPLATE_FIELD_ORDER: readonly TemplateField[] = ['name', 'company', 'role'];
 
 /** How many emails went out, or may have, on India's `day`, as the daily limit counts them. */
 export function sentOnDay(entries: Iterable<OutboxEntry>, day: string): number {
@@ -237,13 +237,15 @@ export class EmailOutreach {
    */
   private async writeAll(): Promise<void> {
     const outbox = await this.deps.outbox.latest();
-    const todo = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.address));
-    // An address added by hand is never written by the AI, nor are the details typed with it given to one.
-    const byHand = todo.filter((recipient) => recipient.source === 'added');
-    const found = todo.filter((recipient) => recipient.source === 'jd');
-    this.current = { state: 'writing', done: 0, total: todo.length, message: todo.length === 0 ? undefined : `writing ${todo.length} email${todo.length === 1 ? '' : 's'}` };
-    if (todo.length === 0) return this.finish('every address has an email written already');
-    const tally: WritingTally = { fromTemplate: 0, waiting: 0, needDetail: 0, missing: new Set(), left: 0 };
+    const unwritten = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.address));
+    // An address added by hand is never written by the AI, nor are the details typed with it given to one. Only the two kinds
+    // are written and counted, so the counts always add up.
+    const byHand = unwritten.filter((recipient) => recipient.source === 'added');
+    const found = unwritten.filter((recipient) => recipient.source === 'jd');
+    const total = byHand.length + found.length;
+    this.current = { state: 'writing', done: 0, total, message: total === 0 ? undefined : `writing ${total} email${total === 1 ? '' : 's'}` };
+    if (total === 0) return this.finish('every address has an email written already');
+    const tally: WritingTally = { fromTemplate: 0, waiting: 0, needDetail: 0, missing: new Set(), unusable: 0, left: 0 };
     if (byHand.length > 0) {
       const read = this.deps.template();
       if (!read.ok) {
@@ -254,8 +256,13 @@ export class EmailOutreach {
           if (this.stopRequested) return this.finish(`stopped: ${this.current.done} written`);
           const email = renderTemplate(read.template, { name: recipient.name, company: recipient.company, role: recipient.title });
           if (!email.ok) {
-            tally.needDetail += 1;
-            for (const field of email.missing) tally.missing.add(field);
+            if ('missing' in email) {
+              tally.needDetail += 1;
+              for (const field of email.missing) tally.missing.add(field);
+            } else {
+              tally.unusable += 1;
+              tally.unusableProblem ??= email.problem;
+            }
             continue;
           }
           await this.deps.outbox.put(
@@ -264,8 +271,9 @@ export class EmailOutreach {
               status: 'draft',
               subject: email.subject,
               body: email.body,
-              title: recipient.title,
-              company: recipient.company,
+              // A role or company not typed is left out, so the view reads it as none.
+              ...(recipient.title.trim() !== '' ? { title: recipient.title } : {}),
+              ...(recipient.company.trim() !== '' ? { company: recipient.company } : {}),
               provider: 'template',
               writtenAt: this.now().toISOString(),
             },
@@ -314,7 +322,8 @@ export class EmailOutreach {
   /**
    * Ends Write emails with what it did: how many were written and how many of those from the template, then, each only when
    * there are any, the addresses added by hand that wait for the template (with its problem) or for a detail (naming the
-   * placeholders), and the found ones the AI could not write. `ended` is why the AI could not go on (its setup, or no provider
+   * placeholders), or whose email filled in cannot be sent (with the first one's problem), and the found ones the AI could not
+   * write. `ended` is why the AI could not go on (its setup, or no provider
    * answering); the emails written before stay. The log only counts.
    */
   private finishWriting(tally: WritingTally, ended?: string): void {
@@ -325,17 +334,19 @@ export class EmailOutreach {
       parts.push(`${tally.waiting} ${tally.waiting === 1 ? 'address you added waits' : 'addresses you added wait'} for your template (${tally.problem ?? 'it cannot be used'})`);
     }
     if (tally.needDetail > 0) {
-      const placeholders = TEMPLATE_FIELD_ORDER.filter((field) => tally.missing.has(field))
+      const placeholders = TEMPLATE_FIELDS.filter((field) => tally.missing.has(field))
         .map((field) => `{${field}}`)
         .join(', ');
       const one = tally.needDetail === 1;
       parts.push(`${tally.needDetail} ${one ? 'needs' : 'need'} a detail your template asks for (${placeholders}): add ${one ? 'it again with the detail' : 'them again with it'}, or give the placeholder fallback words`);
     }
+    if (tally.unusable > 0) parts.push(`${tally.unusable} could not be written from your template (${tally.unusableProblem ?? 'the email filled in cannot be sent'})`);
     if (tally.left > 0) parts.push(`${tally.left} could not be written by the AI, press Write emails again later`);
     const counts = [
       `wrote ${written} email${written === 1 ? '' : 's'} (${tally.fromTemplate} from the template)`,
       tally.waiting > 0 ? `${tally.waiting} added by hand wait for the template, which cannot be used` : '',
       tally.needDetail > 0 ? `${tally.needDetail} added by hand need a detail the template asks for` : '',
+      tally.unusable > 0 ? `${tally.unusable} added by hand could not be written from the template` : '',
       tally.left > 0 ? `${tally.left} could not be written by the AI and wait for a later press` : '',
       ended !== undefined ? 'the AI could not write the rest' : '',
     ];

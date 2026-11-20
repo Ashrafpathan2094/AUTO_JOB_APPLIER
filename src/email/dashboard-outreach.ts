@@ -24,7 +24,7 @@ import { EmailWriter } from './email-writer';
 import { ALREADY_EMAILED, EmailOutreach, GMAIL_REFUSED, sentOnDay, WENT_OUT, type MailTransport, type OutreachStatus } from './outreach';
 import { isRoleAddress, recipientsFrom } from './recipients';
 import { findResumePdf } from './resume-pdf';
-import { loadTemplate, missingFields, type TemplateRead } from './template';
+import { loadTemplate, renderTemplate, type TemplateRead } from './template';
 
 /** A line that names the owner or says how to reach them or their pages: a name, profile link, or contact line, by its label. */
 const IDENTITY_LINE = /^\s*(-\s*)?(full\s*name|name|linkedin|github|gitlab|portfolio|web\s*site|blog|e-?mail|phone|mobile|contact|address)\b\s*[:=-]/i;
@@ -114,7 +114,7 @@ export interface OutreachService {
   /**
    * Every address the page can write to, with its state: its outbox state, `waiting` for one with no email written yet, or
    * `needs_detail` for one added by hand with none written whose details lack one the template asks for (with no fallback
-   * words). An address left out of the emailing (a role address, the owner's own, or not one plain address) is not in it.
+   * words), or whose email filled in from them cannot be sent (an empty or too long subject or body). An address left out of the emailing (a role address, the owner's own, or not one plain address) is not in it.
    */
   states(): Promise<Map<string, OutboxStatus | 'waiting' | 'needs_detail'>>;
   /** Marks a send left going when the dashboard last stopped as unknown; run once at start. */
@@ -322,8 +322,10 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
         if (entries.has(recipient.address)) continue;
         if (recipient.source === 'added') {
           template ??= loadTemplate(settings.email.templatePath);
+          // A detail missing, or one whose email filled in cannot be sent (an empty or too long subject or body): either way it
+          // is added again with the detail, or the template changed.
           const values = { name: recipient.name, company: recipient.company, role: recipient.title };
-          if (template.ok && missingFields(template.template, values).length > 0) {
+          if (template.ok && !renderTemplate(template.template, values).ok) {
             states.set(recipient.address, 'needs_detail');
             continue;
           }

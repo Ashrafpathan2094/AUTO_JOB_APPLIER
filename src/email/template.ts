@@ -21,8 +21,8 @@ export type TemplateRead = { ok: true; template: EmailTemplate } | { ok: false; 
 /** What a placeholder is filled from: the name, company, and role typed with an address. */
 export type TemplateField = 'name' | 'company' | 'role';
 
-/** The fields in the order a missing one is named. */
-const FIELDS: readonly TemplateField[] = ['name', 'company', 'role'];
+/** The fields, in the order a missing one is named. */
+export const TEMPLATE_FIELDS: readonly TemplateField[] = ['name', 'company', 'role'];
 const MAX_SUBJECT_CHARS = 150;
 const MAX_BODY_CHARS = 5000;
 const SUBJECT_LINE = /^subject:/i;
@@ -50,7 +50,7 @@ function trimEnd(lines: string[]): string[] {
 export function parseTemplate(raw: string): TemplateRead {
   // A byte order mark (some editors write one) would hide a first note's "#" or the "Subject:" line.
   const lines = raw
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .filter((line) => !line.startsWith('#'))
@@ -70,7 +70,7 @@ export function parseTemplate(raw: string): TemplateRead {
   const text = `${subject}\n${body}`;
   for (const [, inside] of text.matchAll(BRACED)) {
     const word = inside.split('|', 1)[0];
-    if (!(FIELDS as readonly string[]).includes(word)) return refuse(`{${word}} is not a placeholder: use {name}, {company}, or {role}`);
+    if (!(TEMPLATE_FIELDS as readonly string[]).includes(word)) return refuse(`{${word}} is not a placeholder: use {name}, {company}, or {role}`);
   }
   if (/[{}]/.test(text.replace(PLACEHOLDER, ''))) return refuse('a { or } that is not part of a placeholder');
   if (SQUARE_PART.test(text)) return refuse('a part in [square brackets] is still to be replaced with your own words');
@@ -102,17 +102,19 @@ export function missingFields(template: EmailTemplate, values: Partial<Record<Te
   for (const [, field, fallback] of `${template.subject}\n${template.body}`.matchAll(PLACEHOLDER)) {
     if (fallback === undefined && !given(values[field as TemplateField])) missing.add(field);
   }
-  return FIELDS.filter((field) => missing.has(field));
+  return TEMPLATE_FIELDS.filter((field) => missing.has(field));
 }
 
 /**
  * The email for one address: each placeholder filled with its value when one is given, else its fallback words. A value is
  * used as typed, a brace in it too (it is never read as a placeholder). With a detail missing (see missingFields), no email.
+ * Nor is there one when the email filled in cannot be sent (`problem`): empty fallback words can leave a subject or body with
+ * nothing in it, and long typed details can take one past what the template itself is held to.
  */
 export function renderTemplate(
   template: EmailTemplate,
   values: Partial<Record<TemplateField, string>>,
-): { ok: true; subject: string; body: string } | { ok: false; missing: TemplateField[] } {
+): { ok: true; subject: string; body: string } | { ok: false; missing: TemplateField[] } | { ok: false; problem: string } {
   const missing = missingFields(template, values);
   if (missing.length > 0) return { ok: false, missing };
   const fill = (text: string): string =>
@@ -120,5 +122,11 @@ export function renderTemplate(
       const value = values[field];
       return given(value) ? value : (fallback ?? '');
     });
-  return { ok: true, subject: fill(template.subject), body: fill(template.body) };
+  const subject = fill(template.subject);
+  const body = fill(template.body);
+  if (subject.trim() === '') return { ok: false, problem: 'the subject would be empty' };
+  if (subject.length > MAX_SUBJECT_CHARS) return { ok: false, problem: `the subject would have ${subject.length} characters, more than ${MAX_SUBJECT_CHARS}` };
+  if (body.trim() === '') return { ok: false, problem: 'the body would be empty' };
+  if (body.length > MAX_BODY_CHARS) return { ok: false, problem: `the body would have ${body.length} characters, more than ${MAX_BODY_CHARS}` };
+  return { ok: true, subject, body };
 }
