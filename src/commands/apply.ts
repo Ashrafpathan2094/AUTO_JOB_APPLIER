@@ -236,6 +236,11 @@ export async function run(context: CommandContext): Promise<number | void> {
     log.warn('interrupt received, finishing the current job before stopping');
   });
 
+  // With this site listed in AI_MATCH_COMPANY_SITE_JOBS and a provider set, the company-site jobs the run met are scored once
+  // its applications are done, and a live run presses "Apply on company site" only for an opening scored at or above
+  // AI_MATCH_MIN_SCORE.
+  const companySiteScores = scoreSite && config.ai.providers.length > 0 ? matching : undefined;
+
   const summary = await runApply({
     config,
     portal,
@@ -256,6 +261,10 @@ export async function run(context: CommandContext): Promise<number | void> {
     // is on: with only AI_MATCH_COMPANY_SITE_JOBS on no gate runs, so no record of the run takes a stored score; a company-site
     // job's outcome carries its own.
     knownMatch: config.ai.matchJobs ? matching?.knownMatch : undefined,
+    scoreCompanySite: companySiteScores?.scoreCompanySite,
+    companySiteLeft: companySiteScores?.companySiteLeft,
+    freshMatches: companySiteScores?.freshMatches,
+    companySiteMinScore: companySiteScores ? config.ai.matchMinScore : undefined,
     // No AI provider can write Wellfound's notes, or score jobs: every later job would be opened only to be skipped as no_note
     // or match_unscored. Whichever stop is set first is the run's.
     stopReason: () => notes.stopReason() ?? matching?.stopReason(),
