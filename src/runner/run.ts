@@ -321,6 +321,13 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   // The openings (core/job-group) any posting of which the owner marked applied by hand, found at the start of the run: none of
   // their postings is applied to or opened on its site.
   let handOpenings: ReadonlySet<string> = new Set<string>();
+  // Set once a Ctrl+C after the run's jobs is recorded as its stop, so it is recorded once.
+  let interruptRecorded = false;
+  /** Records a Ctrl+C after the run's jobs as its stop. The run's own reason (its cap, say) stays, and says the rest was cut short. */
+  const recordInterrupt = (): void => {
+    interruptRecorded = true;
+    summary.stoppedBecause = summary.stoppedBecause ? `${summary.stoppedBecause}; company-site opens interrupted` : 'interrupted';
+  };
 
   /**
    * Keeps the links and addresses in a job's description, for the dashboard's Links and Emails pages. Counted in the log, never
@@ -346,6 +353,25 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     }
   };
 
+  /** Notes that a job's id stands under an opening. An id may stand under two, when its page gave a title the search did not. */
+  const addOpening = (openings: Map<string, Set<string>>, id: string, key: string): void => {
+    const keys = openings.get(id) ?? new Set<string>();
+    keys.add(key);
+    openings.set(id, keys);
+  };
+  // The openings each job id of this site stands under in the ledger, read once a run, when the scores first need it: the
+  // scores and the opens share the one reading, and the records the scores add are added to it. A reading that failed fails
+  // again for the opens, so a ledger that could not be read never lets them press without the scores.
+  let ledgerOpenings: Promise<Map<string, Set<string>>> | undefined;
+  const readLedgerOpenings = (): Promise<Map<string, Set<string>>> =>
+    (ledgerOpenings ??= deps.applications.readAll().then((records) => {
+      const openings = new Map<string, Set<string>>();
+      for (const record of records) {
+        if (record.portal === portal.id) addOpening(openings, record.job.id, jobGroupKey(portal.id, record.job.title, record.job.company));
+      }
+      return openings;
+    }));
+
   /**
    * The newest score made from the run's resume text for each opening (core/job-group) of this site, found by joining the
    * scores with the jobs they were made for: this site's records in the ledger, and the company-site jobs the run met. Any
@@ -355,17 +381,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const openingScores = async (): Promise<Map<string, { score: number; at: string }>> => {
     const scores = new Map<string, { score: number; at: string }>();
     if (!deps.freshMatches) return scores;
-    // A job's id may stand under two openings, when its page gave a title the search did not: its score counts for both.
-    const openingsOf = new Map<string, Set<string>>();
-    const add = (id: string, key: string): void => {
-      const keys = openingsOf.get(id) ?? new Set<string>();
-      keys.add(key);
-      openingsOf.set(id, keys);
-    };
-    for (const record of await deps.applications.readAll()) {
-      if (record.portal === portal.id) add(record.job.id, jobGroupKey(portal.id, record.job.title, record.job.company));
-    }
-    for (const [key, job] of companySiteJobs) add(job.id, key);
+    const openingsOf = await readLedgerOpenings();
+    for (const [key, job] of companySiteJobs) addOpening(openingsOf, job.id, key);
     const prefix = `${portal.id}:`;
     for (const [id, line] of deps.freshMatches()) {
       if (!id.startsWith(prefix)) continue;
@@ -383,24 +400,27 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
    * score. One posting is read per opening, the newest postings first and undated ones last. An opening any of whose postings
    * has a score from the run's resume text is not read again, nor one the owner marked applied by hand, nor a job the run
    * applied to. Each read waits the site's pause between jobs first, and presses nothing on the page. A scored job is
-   * recorded as skipped (`external_apply`) with its score and the job as its page described it, and its description's links
-   * and addresses are kept. The reads stop once the run's company-site scores are used up or no AI provider can make one, on
-   * Ctrl+C or the caller's stop, on a page only the owner can deal with, and after three jobs in a row that could not be read
-   * or scored. They count toward no cap, no failure count, no skipped count, and no stop of the run; a stop asked for is left for
-   * the opens and the run's end to record. One line counts them. A FatalPortalError is logged and thrown, so the run ends with
-   * it as it would mid-run. A dry run scores as a live one does: reading a page and asking the AI apply to nothing.
+   * recorded as skipped (`external_apply`) with its score and the job as its page described it. Every description read, scored
+   * or not, has its links and addresses kept, as every description a run reads does. The reads stop once the run's
+   * company-site scores are used up or no AI provider can make one, on Ctrl+C or the caller's stop, on a page only the owner
+   * can deal with, and after three jobs in a row that could not be read or scored. They count toward no cap, no failure count,
+   * no skipped count, and no stop of the run; a stop asked for is left for the opens and the run's end to record. One line
+   * counts them. A FatalPortalError is logged and thrown, so the run ends with it as it would mid-run. A dry run scores as a
+   * live one does: reading a page and asking the AI apply to nothing. The ledger is read only when some opening may be due.
    */
   const scoreCompanySiteJobs = async (applied: ReadonlySet<string>): Promise<void> => {
     const score = deps.scoreCompanySite;
     const read = portal.readCompanySiteJob?.bind(portal);
     if (!score || !read) return;
+    const candidates = [...companySiteJobs].filter(([key, job]) => !handOpenings.has(key) && !applied.has(job.id));
+    if (candidates.length === 0) return;
     const scores = await openingScores();
     const postedTime = (job: JobRef): number | undefined => {
       const at = job.postedAt === undefined ? Number.NaN : Date.parse(job.postedAt);
       return Number.isNaN(at) ? undefined : at;
     };
-    const due = [...companySiteJobs]
-      .filter(([key, job]) => !scores.has(key) && !handOpenings.has(key) && !applied.has(job.id))
+    const due = candidates
+      .filter(([key]) => !scores.has(key))
       .map(([, job]) => job)
       .sort((a, b) => {
         const [first, second] = [postedTime(a), postedTime(b)];
@@ -415,7 +435,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     const stopAsked = (): boolean => deps.shouldStop?.() === true || deps.stopReason?.() !== undefined;
     let scored = 0;
     let notScored = 0;
-    let unscoredInARow = 0;
+    let notScoredInARow = 0;
     try {
       for (const job of due) {
         if (left() <= 0 || stopAsked()) break;
@@ -435,47 +455,44 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         }
         // The sites give the description as markup with no text, so the text is made from whichever is there.
         const description = page.description === undefined ? '' : descriptionText(page.description);
-        let why: string | undefined;
-        if (description === '') {
-          why = page.detail ?? 'no description was read';
-        } else {
-          const verdict = await score({ job: page.job, description, runId });
-          // The run's company-site scores were used up: this job is not counted against itself, and waits as the rest do.
-          if (verdict.kind === 'unscored' && verdict.reason === COMPANY_SITE_LIMIT_REASON) break;
-          if (verdict.kind === 'unscored') {
-            why = verdict.reason;
-          } else {
-            const finishedAt = now().toISOString();
-            await deps.applications.append({
-              id: `${portal.id}:${page.job.id}`,
-              runId,
-              portal: portal.id,
-              job: page.job,
-              status: 'skipped',
-              reason: EXTERNAL_APPLY_REASON,
-              questionsAsked: 0,
-              dryRun: site.dryRun,
-              startedAt,
-              finishedAt,
-              match: verdict.match,
-            });
-            await keepContacts(page.description, page.job, finishedAt, job.title);
-            scored += 1;
-            unscoredInARow = 0;
-          }
+        const verdict = description === '' ? undefined : await score({ job: page.job, description, runId });
+        const finishedAt = now().toISOString();
+        if (verdict !== undefined && verdict.kind !== 'unscored') {
+          await deps.applications.append({
+            id: `${portal.id}:${page.job.id}`,
+            runId,
+            portal: portal.id,
+            job: page.job,
+            status: 'skipped',
+            reason: EXTERNAL_APPLY_REASON,
+            questionsAsked: 0,
+            dryRun: site.dryRun,
+            startedAt,
+            finishedAt,
+            match: verdict.match,
+          });
+          // The opens read the openings' scores from the same reading of the ledger, this record included.
+          if (ledgerOpenings) addOpening(await ledgerOpenings, page.job.id, jobGroupKey(portal.id, page.job.title, page.job.company));
         }
-        if (why !== undefined) {
+        await keepContacts(page.description, page.job, finishedAt, job.title);
+        // The run's company-site scores were used up: this job is not counted against itself, and waits as the rest do.
+        if (verdict?.kind === 'unscored' && verdict.reason === COMPANY_SITE_LIMIT_REASON) break;
+        const why = verdict === undefined ? (page.detail ?? 'no description was read') : verdict.kind === 'unscored' ? verdict.reason : undefined;
+        if (why === undefined) {
+          scored += 1;
+          notScoredInARow = 0;
+        } else {
           notScored += 1;
-          unscoredInARow += 1;
+          notScoredInARow += 1;
           log.debug(`company-site job ${job.id} is not scored: ${why}`);
         }
         if (page.stop) {
           log.warn(`${siteName}: ${page.detail ?? `${siteName} needs you`}, so no more company-site jobs are scored in this run`);
           break;
         }
-        if (why !== undefined && unscoredInARow >= UNSCORED_COMPANY_SITE_JOBS_IN_A_ROW_TO_STOP) {
+        if (why !== undefined && notScoredInARow >= UNSCORED_COMPANY_SITE_JOBS_IN_A_ROW_TO_STOP) {
           log.warn(
-            `${siteName}: ${unscoredInARow} company-site jobs in a row gave no description or no score (last: ${describeFailure(why)}); ` +
+            `${siteName}: ${notScoredInARow} company-site jobs in a row gave no description or no score (last: ${describeFailure(why)}); ` +
               `the page may have changed, or the AI gives no usable reply, so no more company-site jobs are scored in this run`,
           );
           break;
@@ -519,8 +536,16 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     const jobs = (count: number): string => `${count} company-site job${count === 1 ? '' : 's'}`;
     const minScore = deps.companySiteMinScore;
     if (minScore !== undefined && due.length > 0) {
-      // A score from an earlier resume text is not among them, so it opens nothing, as no score does.
-      const scores = await openingScores();
+      // A score from an earlier resume text is not among them, so it opens nothing, as no score does. Scores that cannot be found
+      // open nothing either: an unknown score never means every press.
+      let scores: Map<string, { score: number; at: string }>;
+      try {
+        scores = await openingScores();
+      } catch (err) {
+        if (err instanceof FatalPortalError) throw err;
+        log.warn(`the company-site jobs' scores could not be read (${describeFailure(err)}), so none is opened on ${siteName} in this run`);
+        return;
+      }
       let below = 0;
       let unscored = 0;
       due = due.filter(([key]) => {
@@ -552,8 +577,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     const stopAsked = (): boolean => {
       if (deps.shouldStop?.()) {
         stopped = 'interrupted';
-        // The run's own reason (its cap, say) stays, and says the opens were cut short too.
-        summary.stoppedBecause = summary.stoppedBecause ? `${summary.stoppedBecause}; company-site opens interrupted` : 'interrupted';
+        recordInterrupt();
         return true;
       }
       if (!stoppedByCaller()) return false;
@@ -892,8 +916,18 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     // Ctrl+C, a stop request, the caller's stop, refusals or failures in a row, or a dry run that submitted. The company-site
     // jobs are scored first, so that their opens can go by the score; the scores never set why the run stopped.
     if (summary.stoppedBecause === undefined || endedAtLimit) {
-      await scoreCompanySiteJobs(applied);
+      // The scores are an extra the run's applications never wait on: an error in them (a ledger that cannot be read or written,
+      // say) is one warning, and the run goes on to its opens. A FatalPortalError ends the run, as it would mid-run.
+      try {
+        await scoreCompanySiteJobs(applied);
+      } catch (err) {
+        if (err instanceof FatalPortalError) throw err;
+        log.warn(`company-site jobs could not be scored in this run (${describeFailure(err)})`);
+      }
       await openCompanySiteJobs(applied, earlierOpens);
+      // A Ctrl+C during the scores, which take minutes, is the run's stop as one during its jobs is. The opens record one they
+      // meet; one they never reach (a dry run, or nothing left to press) is recorded here, the same way.
+      if (deps.scoreCompanySite && portal.readCompanySiteJob && deps.shouldStop?.() && !interruptRecorded) recordInterrupt();
     }
     endedAt = now();
     if (deps.afterRun) {
