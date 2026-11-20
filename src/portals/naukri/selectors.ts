@@ -54,25 +54,64 @@ export const NAUKRI_URLS = {
   inboxApiMarker: 'ni-inboxusermails-svc-tmpl',
 } as const;
 
+/** What the profile refresh uses of the resume-headline section, in one layout of the profile page. */
+export interface HeadlineSelectors {
+  /** The section itself: which one is on the page tells the layout Naukri served. */
+  section: string;
+  /** The headline as the page shows it, outside the box: what the box must hold when it opens. */
+  shown: string;
+  /** The control that opens the box. */
+  edit: string;
+  /** The text box holding the headline once it is open; it takes at most 250 characters. */
+  box: string;
+  /** Matches while the box is open, and no longer once it has closed. */
+  open: string;
+  save: string;
+  /** Save once it can be pressed. */
+  saveReady: string;
+  /** The control that closes the box without saving; where there is none, Escape pressed in the box closes it. */
+  close?: string;
+}
+
 /**
- * The profile page's resume-headline widget and its edit drawer (seen 2026-11-15): the edit control opens the drawer, whose
- * text box takes at most 250 characters and whose Save is the drawer's submit button. The drawer's Close leaves without saving.
+ * Naukri serves two layouts of the profile page, seemingly at random from one load to the next (seen 2026-11-20). The refresh
+ * knew only the old one, so every load of the new one failed: that is why about half the refreshes failed from 2026-11-19. The
+ * refresh now tells them apart by the headline section on the page and uses that layout's selectors; the steps are the same.
  */
-export const PROFILE_SELECTORS = {
+export const PROFILE_LAYOUTS: Readonly<Record<'old' | 'new', HeadlineSelectors>> = {
   /**
-   * The resume-headline widget. Naukri loads it lazily, once it is scrolled into view, so the refresh brings it into view before
-   * waiting for its edit control (most refreshes from 2026-11-19 timed out on a 15-second wait; this is the likely cause, not
-   * yet proven).
+   * The layout the refresh was built on (seen 2026-11-15): the edit control opens a drawer whose Save is its submit button, and
+   * whose Close leaves without saving.
    */
-  headlineWidget: '#lazyResumeHead',
-  /** The headline as the profile page shows it, outside the drawer: what the drawer's box must hold when it opens. */
-  headlineShown: '#lazyResumeHead .widgetCont .prefill',
-  headlineEdit: '#lazyResumeHead span.edit[aria-label="Edit resume headline"], span.edit[aria-label="Edit resume headline"]',
-  headlineDrawer: '.resumeHeadlineEdit',
-  headlineBox: '.resumeHeadlineEdit textarea#resumeHeadlineTxt, textarea#resumeHeadlineTxt',
-  headlineSave: '.resumeHeadlineEdit button[type="submit"]',
-  headlineClose: '.resumeHeadlineEdit .crossLayer [aria-label="Close"]',
-} as const;
+  old: {
+    section: '#lazyResumeHead',
+    shown: '#lazyResumeHead .widgetCont .prefill',
+    edit: '#lazyResumeHead span.edit[aria-label="Edit resume headline"], span.edit[aria-label="Edit resume headline"]',
+    box: '.resumeHeadlineEdit textarea#resumeHeadlineTxt, textarea#resumeHeadlineTxt',
+    open: '.resumeHeadlineEdit textarea',
+    save: '.resumeHeadlineEdit button[type="submit"]',
+    saveReady: '.resumeHeadlineEdit button[type="submit"]',
+    close: '.resumeHeadlineEdit .crossLayer [aria-label="Close"]',
+  },
+  /**
+   * The redesigned layout (seen 2026-11-20, a study that saved nothing). Its class names end in build hashes, so only their
+   * stable parts are matched. The edit control's label has a capital R. It opens a dialog holding a form that reuses the
+   * section's id, so `#resumeHeadline` is always qualified by its tag. Save starts with `aria-disabled="true"`, turns on once
+   * the text changes, and is busy while it saves. Escape closes the box. The form's "Improve with AI" control is never pressed.
+   */
+  new: {
+    section: 'div#resumeHeadline',
+    shown: 'div#resumeHeadline [class*="widgetCont"] [class*="prefill"]',
+    edit: 'div#resumeHeadline [role="button"][aria-label="Edit Resume headline"]',
+    box: 'form#resumeHeadline textarea#FIELD_GPT_TEXTAREA_EDIT',
+    open: 'form#resumeHeadline textarea#FIELD_GPT_TEXTAREA_EDIT',
+    save: 'form#resumeHeadline button[aria-label="Save"]',
+    saveReady: 'form#resumeHeadline button[aria-label="Save"]:not([aria-disabled="true"]):not([aria-busy="true"])',
+  },
+};
+
+/** The two layouts, in the order the refresh looks for them: the new one was seen without the old one's section, not the reverse. */
+export const PROFILE_LAYOUT_ORDER = ['old', 'new'] as const;
 
 /**
  * Paths of the account API the sync calls, on `NAUKRI_URLS.origin`; every reply is JSON (confirmed 2026-10-30).
