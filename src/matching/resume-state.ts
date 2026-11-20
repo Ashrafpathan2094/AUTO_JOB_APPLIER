@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { describeFailure } from '../core/failure-text';
 import { isRecord } from '../core/json-fields';
+import type { Logger } from '../core/logger';
+import { indiaDay } from '../portals/sites';
 
 /** The file in the data folder that says which resume text the last run read, and since when. */
 export const RESUME_STATE_FILE = 'resume-state.json';
@@ -32,10 +35,13 @@ function hashAndSince(value: unknown): { hash: string; since: string } | undefin
 /** How many times a move over the file is tried: Windows refuses one while another run moves its own over the same file. */
 const MOVE_TRIES = 5;
 
+/** This process's writes so far, so two writes at once in one process never share a temp file either. */
+let writes = 0;
+
 /**
  * Moves the temp file over the state file. Three runs started at the same moment each move theirs over it, and Windows can
  * refuse a move while another is under way (EPERM, seen once in ten rounds of three processes at once), so a refused move waits
- * a moment and tries again. A move that still fails takes its temp file with it.
+ * a moment and tries again.
  */
 async function moveOver(temp: string, path: string): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
@@ -44,10 +50,7 @@ async function moveOver(temp: string, path: string): Promise<void> {
       return;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      if (attempt >= MOVE_TRIES || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) {
-        await rm(temp, { force: true });
-        throw err;
-      }
+      if (attempt >= MOVE_TRIES || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw err;
       await new Promise((resolve) => setTimeout(resolve, 20 * attempt));
     }
   }
@@ -79,10 +82,35 @@ export async function noteResume(dataDir: string, hash: string, now: Date): Prom
   const state: ResumeState = old === null ? { hash, since: now.toISOString() } : { hash, since: now.toISOString(), previous: { hash: old.hash, since: old.since } };
   const path = join(dataDir, RESUME_STATE_FILE);
   await mkdir(dirname(path), { recursive: true });
-  // Written beside the file under this process's own name and moved over it, since three sites' runs can start at once: a
-  // reader never sees half of it, and two runs never share a temp file.
-  const temp = `${path}.${process.pid}.tmp`;
-  await writeFile(temp, JSON.stringify(state), 'utf8');
-  await moveOver(temp, path);
+  // Written beside the file under a name of this process and this write, and moved over it, since three sites' runs can start
+  // at once: a reader never sees half of it, and two writes never share a temp file.
+  writes += 1;
+  const temp = `${path}.${process.pid}-${writes}.tmp`;
+  let moved = false;
+  try {
+    await writeFile(temp, JSON.stringify(state), 'utf8');
+    await moveOver(temp, path);
+    moved = true;
+  } finally {
+    // A write or move that failed leaves no temp file behind.
+    if (!moved) await rm(temp, { force: true }).catch(() => {});
+  }
   return { state, changed: old !== null };
+}
+
+/**
+ * Records the resume text a run has just read, as noteResume does, and logs it when the text changed. Bookkeeping about the
+ * resume never stops a run: a state that cannot be recorded is one warning, and the run goes on with the hash it has.
+ */
+export async function recordResume(dataDir: string, hash: string, now: Date, log: Logger): Promise<void> {
+  try {
+    const note = await noteResume(dataDir, hash, now);
+    if (note.changed && note.state.previous) {
+      log.info(
+        `your resume text changed (the earlier text was first read ${indiaDay(note.state.previous.since)}): scores made from it stay on the dashboard, and a job is scored again when a run next meets it`,
+      );
+    }
+  } catch (err) {
+    log.warn(`the resume's state could not be recorded (${describeFailure(err)}); the run goes on`);
+  }
 }

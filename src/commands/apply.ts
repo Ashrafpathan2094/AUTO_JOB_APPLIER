@@ -20,10 +20,10 @@ import { createLogger, type Logger } from '../core/logger';
 import { stripTerminalControls } from '../core/terminal-text';
 import { CHOICE_TYPES, type QuestionAnswerer } from '../core/types';
 import { JobMatcher } from '../matching/job-matcher';
-import { noteResume, resumeHashOf } from '../matching/resume-state';
+import { recordResume, resumeHashOf } from '../matching/resume-state';
 import { runMatching, type RunMatching } from '../matching/run-matching';
 import { createPortal } from '../portals/create-portal';
-import { indiaDay, siteInfo } from '../portals/sites';
+import { siteInfo } from '../portals/sites';
 import { isFresh, readHeartbeat, runStatePath } from '../runner/heartbeat';
 import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pause';
 import { runApply } from '../runner/run';
@@ -122,13 +122,9 @@ export async function run(context: CommandContext): Promise<number | void> {
   const candidate = candidateFor(profile, resume);
   const resumeHash = resumeHashOf(candidate.text);
   const dataDir = config.run.dataDir;
-  // data/resume-state.json says when this text was first read, and which text came before, for the dashboard's scores.
-  const resumeNote = await noteResume(dataDir, resumeHash, new Date());
-  if (resumeNote.changed && resumeNote.state.previous) {
-    log.info(
-      `your resume text changed (the earlier text was first read ${indiaDay(resumeNote.state.previous.since)}): scores made from it stay on the dashboard, and a job is scored again when a run next meets it`,
-    );
-  }
+  // data/resume-state.json says when this text was first read, and which text came before, for the dashboard's scores. A state
+  // that cannot be recorded is a warning, never the end of the run.
+  await recordResume(dataDir, resumeHash, new Date(), log);
   let interrupted = false;
   // AI_MATCH_JOBS: each job's description is scored against the candidate text before its Apply click, and a job scoring below
   // AI_MATCH_MIN_SCORE is skipped. The scorer needs the AI, which is set up below, as the notes' writer does; once no AI

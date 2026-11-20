@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { isRecord } from '../core/json-fields';
 import type { Logger } from '../core/logger';
@@ -28,10 +28,14 @@ export interface KeptDescription {
  */
 const PLAIN_JOB_ID = /^[a-z0-9_-]{1,120}$/;
 
+/** This process's writes so far, so two writes at once in one process never share a temp file. */
+let writes = 0;
+
 /**
  * The file that keeps a job's description: `<dir>/<site>/j-<job id>.json` for a plain job id, else `<dir>/<site>/h-<the first 32
- * hex characters of the job id's SHA-256>.json`, so no job id can name a file outside its site's folder. Undefined for an id
- * that is not `<site>:<job id>` with a known site and a job id.
+ * hex characters of the job id's SHA-256>.json`, so no job id can name a file outside its site's folder. The hash reads the id's
+ * UTF-16 code units as they are: as UTF-8, every lone surrogate would become U+FFFD, and such ids would share one file.
+ * Undefined for an id that is not `<site>:<job id>` with a known site and a job id.
  */
 export function descriptionFile(dir: string, applicationId: string): string | undefined {
   const colon = applicationId.indexOf(':');
@@ -39,7 +43,7 @@ export function descriptionFile(dir: string, applicationId: string): string | un
   const site = applicationId.slice(0, colon);
   const jobId = applicationId.slice(colon + 1);
   if (!isSiteId(site) || jobId === '') return undefined;
-  const name = PLAIN_JOB_ID.test(jobId) ? `j-${jobId}` : `h-${createHash('sha256').update(jobId).digest('hex').slice(0, 32)}`;
+  const name = PLAIN_JOB_ID.test(jobId) ? `j-${jobId}` : `h-${createHash('sha256').update(Buffer.from(jobId, 'utf16le')).digest('hex').slice(0, 32)}`;
   return join(dir, site, `${name}.json`);
 }
 
@@ -62,10 +66,19 @@ export class JobDescriptionStore {
     if (file === undefined) return false;
     const kept: KeptDescription = { applicationId, title: job.title, company: job.company, url: job.url, at, text: trimmed.slice(0, MAX_JD_TEXT_CHARS) };
     await mkdir(dirname(file), { recursive: true });
-    // Written beside the file and moved over it, so the dashboard never reads half of one.
-    const temp = `${file}.${process.pid}.tmp`;
-    await writeFile(temp, JSON.stringify(kept), 'utf8');
-    await rename(temp, file);
+    // Written beside the file under a name of this process and this write, and moved over it, so the dashboard never reads half
+    // of one and two writes never share a temp file.
+    writes += 1;
+    const temp = `${file}.${process.pid}-${writes}.tmp`;
+    let moved = false;
+    try {
+      await writeFile(temp, JSON.stringify(kept), 'utf8');
+      await rename(temp, file);
+      moved = true;
+    } finally {
+      // A write or move that failed leaves no temp file behind.
+      if (!moved) await rm(temp, { force: true }).catch(() => {});
+    }
     return true;
   }
 
