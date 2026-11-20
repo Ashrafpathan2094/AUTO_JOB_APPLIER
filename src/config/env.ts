@@ -183,6 +183,15 @@ export interface Config {
     matchJobs: boolean;
     /** The lowest score, 0 to 100, a job's description may get and still be applied to (AI_MATCH_MIN_SCORE, 60 by default; same spec). */
     matchMinScore: number;
+    /**
+     * The sites whose company-site jobs a run scores too, pressing nothing to do so (AI_MATCH_COMPANY_SITE_JOBS): none unless the
+     * line names them. Needs an AI provider, but not AI_MATCH_JOBS (docs/superpowers/specs/2026-11-20-company-site-scores-design.md).
+     */
+    matchCompanySiteJobs: PortalId[];
+    /** The most requests one run spends scoring company-site jobs (AI_MATCH_COMPANY_SITE_MAX_PER_RUN, 30 by default); 0 is no limit. */
+    matchCompanySiteMaxPerRun: number;
+    /** Whether each scored job's description is kept in data/job-descriptions/<site>/ (AI_MATCH_KEEP_DESCRIPTIONS, on by default). */
+    keepDescriptions: boolean;
     timeoutMs: number;
     /** The most tokens a reply may use, the thinking of a reasoning model included. */
     maxTokens: number;
@@ -270,6 +279,26 @@ const companySiteOpens = z.preprocess(blankToUndefined, z.string().optional()).t
   }
   const sites = [...new Set(names.filter(isSiteId))];
   return sites.length > 0 ? sites : [...DEFAULT_COMPANY_SITE_OPENS];
+});
+
+/**
+ * AI_MATCH_COMPANY_SITE_JOBS: site ids, comma-separated, in any case. Unlike OPEN_COMPANY_SITE_JOBS there is no default: absent,
+ * empty, or `none` gives no site, which is how runs behaved before. A name that is no site's id is a problem, reported under the
+ * setting's name like any other.
+ */
+const companySiteScores = z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): PortalId[] => {
+  if (value === undefined || value.trim().toLowerCase() === 'none') return [];
+  const names = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const unknown = names.filter((name) => !isSiteId(name));
+  if (unknown.length > 0) {
+    const sites = SITES.map((site) => site.id).join(', ');
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `unknown site${unknown.length === 1 ? '' : 's'} ${unknown.map((name) => `"${name}"`).join(', ')} (the sites are ${sites}; none alone scores no company-site job)`,
+    });
+    return z.NEVER;
+  }
+  return [...new Set(names.filter(isSiteId))];
 });
 
 /**
@@ -425,6 +454,9 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     AI_GUESS_WHEN_UNSURE: boolOr(true),
     AI_MATCH_JOBS: boolOr(false),
     AI_MATCH_MIN_SCORE: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).max(100).default(60)),
+    AI_MATCH_COMPANY_SITE_JOBS: companySiteScores,
+    AI_MATCH_COMPANY_SITE_MAX_PER_RUN: intOr(30),
+    AI_MATCH_KEEP_DESCRIPTIONS: boolOr(true),
     AI_TIMEOUT_MS: intOr(30000),
     AI_MAX_TOKENS: intOr(1024, 64),
     AI_BASE_COOLDOWN_SECONDS: intOr(60),
@@ -649,6 +681,9 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       guessWhenUnsure: e.AI_GUESS_WHEN_UNSURE,
       matchJobs: e.AI_MATCH_JOBS,
       matchMinScore: e.AI_MATCH_MIN_SCORE,
+      matchCompanySiteJobs: e.AI_MATCH_COMPANY_SITE_JOBS,
+      matchCompanySiteMaxPerRun: e.AI_MATCH_COMPANY_SITE_MAX_PER_RUN,
+      keepDescriptions: e.AI_MATCH_KEEP_DESCRIPTIONS,
       timeoutMs: e.AI_TIMEOUT_MS,
       maxTokens: e.AI_MAX_TOKENS,
       baseCooldownSeconds: e.AI_BASE_COOLDOWN_SECONDS,
