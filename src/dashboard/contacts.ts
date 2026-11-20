@@ -132,19 +132,28 @@ export function withOutreachStates(rows: readonly ContactRow[], query: Pick<Cont
   return marked.filter((row) => (row.outreach === 'removed') === (state === 'removed'));
 }
 
-export const CONTACTS_CSV_HEADER = ['value', 'text', 'jobs', 'first_seen', 'sites', 'titles', 'companies', 'source'] as const;
+/** The Links page's exported columns. */
+export const CONTACTS_CSV_HEADER = ['value', 'text', 'jobs', 'first_seen', 'sites', 'titles', 'companies'] as const;
+/** The Emails page's: the same, and where each address came from. */
+export const EMAIL_CONTACTS_CSV_HEADER = [...CONTACTS_CSV_HEADER, 'source'] as const;
+
+/** The header of the page's CSV export, by the kind it lists. */
+export const contactsCsvHeader = (kind: ContactsQuery['kind']): readonly string[] => (kind === 'email' ? EMAIL_CONTACTS_CSV_HEADER : CONTACTS_CSV_HEADER);
 
 const unique = (values: string[]): string[] => [...new Set(values.filter((value) => value !== ''))];
 
-/** Where a row's value came from: a job description, the owner's hand, or both. */
+/** Where an address came from: a job description, the owner's hand, or both. */
 function sourceOf(row: ContactRow): string {
   if (row.added === undefined || row.added === null) return 'job description';
   return row.jobs.length > 0 ? 'both' : 'added by hand';
 }
 
-/** One row of the page's CSV export. An address added by hand gives its role as a title and its company as a company. */
+/**
+ * One row of the page's CSV export, under contactsCsvHeader's columns: an email row ends with its source. An address added by
+ * hand gives its role as a title and its company as a company.
+ */
 export function contactCsvRow(row: ContactRow): CsvCell[] {
-  return [
+  const cells: CsvCell[] = [
     row.value,
     row.text,
     row.jobs.length,
@@ -152,6 +161,6 @@ export function contactCsvRow(row: ContactRow): CsvCell[] {
     row.sites.join('; '),
     unique([...row.jobs.map((job) => job.title), row.added?.role ?? '']).join('; '),
     unique([...row.jobs.map((job) => job.company), row.added?.company ?? '']).join('; '),
-    sourceOf(row),
   ];
+  return row.kind === 'email' ? [...cells, sourceOf(row)] : cells;
 }

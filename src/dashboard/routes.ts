@@ -32,7 +32,7 @@ import {
   type Row,
   type RowFilter,
 } from './aggregate';
-import { CONTACTS_CSV_HEADER, contactCsvRow, contactRows, withOutreachStates } from './contacts';
+import { contactCsvRow, contactRows, contactsCsvHeader, withOutreachStates } from './contacts';
 import { toCsv, type CsvCell } from './csv';
 import {
   readAnnotations,
@@ -362,7 +362,7 @@ async function contacts({ deps, url, json, send }: RouteContext): Promise<void> 
   ]);
   const rows = withOutreachStates(contactRows(lines, query.value, dayKeyOf(deps.timeZone), added), query.value, states);
   if (query.value.format === 'csv') {
-    send(200, `${BYTE_ORDER_MARK}${toCsv(CONTACTS_CSV_HEADER, rows.map(contactCsvRow))}`, {
+    send(200, `${BYTE_ORDER_MARK}${toCsv(contactsCsvHeader(query.value.kind), rows.map(contactCsvRow))}`, {
       'content-type': 'text/csv; charset=utf-8',
       'content-disposition': `attachment; filename="contacts-${query.value.kind}.csv"`,
     });

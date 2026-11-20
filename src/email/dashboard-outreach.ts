@@ -99,7 +99,8 @@ export interface OutreachService {
   add(input: { addresses: readonly string[]; name?: string; company?: string; role?: string }): Promise<{ added: number; updated: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
   /**
    * Deletes addresses added by hand, with any email written for them and not sent. One already emailed, or that may have been,
-   * is kept so it is never emailed twice. The whole call is refused while a job is going.
+   * is kept so it is never emailed twice. One also found in a job description stays listed as found, removed or refused for
+   * good still if it was. The whole call is refused while a job is going.
    */
   deleteAdded(addresses: readonly string[]): Promise<{ deleted: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
   /**
@@ -179,6 +180,23 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
     } catch {
       return config.email.address;
     }
+  };
+
+  /**
+   * What deleting an added address does to its email (one not sent, nor that may have been). One only added by hand leaves
+   * every list, so its entry is cleared whatever it is. One also found in a job description stays listed, and deleting the
+   * typed details must not undo what the owner or Gmail decided about it: removed stays removed, without the text written from
+   * those details; refused for good stays so; a draft, failed, or ticked-out email is cleared, so the address waits for an
+   * email about its job, as any found one does.
+   */
+  const forgetEmail = async (entry: OutboxEntry, found: boolean): Promise<void> => {
+    if (!found) return outbox.clear(entry.address);
+    if (entry.status === 'removed') {
+      await outbox.put({ address: entry.address, status: 'removed', subject: '', body: '' });
+      return;
+    }
+    if (entry.status === 'rejected') return;
+    await outbox.clear(entry.address);
   };
 
   const recipients = async () => {
@@ -321,7 +339,8 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       }),
     deleteAdded: (addresses) =>
       outreach.change(async () => {
-        const [entries, added] = await Promise.all([outbox.latest(), options.added.latest()]);
+        const [entries, added, contacts] = await Promise.all([outbox.latest(), options.added.latest(), options.jdContacts.readAll()]);
+        const found = foundAddresses(contacts);
         let deleted = 0;
         const refused: Array<{ address: string; why: string }> = [];
         for (const address of new Set(addresses.map((value) => value.trim().toLowerCase()))) {
@@ -330,7 +349,7 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           else if (entry !== undefined && WENT_OUT.has(entry.status)) refused.push({ address, why: KEPT });
           else {
             // The email goes first: an address deleted with its email left in the outbox would still go out with Send all.
-            if (entry !== undefined) await outbox.clear(address);
+            if (entry !== undefined) await forgetEmail(entry, found.has(address));
             await options.added.remove(address);
             deleted += 1;
           }
