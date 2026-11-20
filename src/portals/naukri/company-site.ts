@@ -4,7 +4,8 @@ import type { Logger } from '../../core/logger';
 import type { JobRef } from '../../core/types';
 import { sleep } from '../../runner/delays';
 import { COMPANY_URL_MAX_CHARS } from '../../storage/company-site-store';
-import { FatalPortalError, type CompanySiteOutcome } from '../portal';
+import { FatalPortalError, type CompanySiteOutcome, type CompanySiteRead } from '../portal';
+import { descriptionHtmlOf, enrichJobFromApi, listenForJobReply, readJobReply } from './job-details';
 import {
   AccessDeniedError,
   anyVisible,
@@ -246,6 +247,42 @@ export async function openNaukriCompanySite(page: Page, job: JobRef, options: Na
     return { result: 'failed', detail: describeFailure(err) };
   } finally {
     await tabs.close();
+    if (!keepPage) await page.goto('about:blank').catch(() => {});
+  }
+}
+
+/**
+ * Reads one company-site job's page on Naukri for its description, so the job can be scored (AI_MATCH_COMPANY_SITE_JOBS). The
+ * job page is loaded as `openNaukriCompanySite` loads it, and its details reply is read as the apply flow reads it: the job comes
+ * back with what the reply said about it, and the description's markup. Nothing on the page is pressed. A link that is not a
+ * Naukri job address, a redirect off naukri.com, a page with no description (a job taken down, say), or any other ordinary
+ * failure comes back as `detail`, with nothing read.
+ *
+ * A login page or a captcha is thrown as a SessionLostError and the page is left for the person; Naukri refusing the browser is
+ * thrown as the fatal AccessDeniedError.
+ */
+export async function readNaukriCompanySiteJob(page: Page, job: JobRef, options: NaukriCompanySiteOptions = {}): Promise<CompanySiteRead> {
+  // The link came from a scraped page, so it is checked before the browser is pointed at it.
+  if (!isNaukriJobUrl(job.url)) return { job, detail: 'its link is not an https naukri.com address' };
+  let keepPage = false;
+  try {
+    // Listening starts before the navigation, so the reply the page loads for its own details cannot slip past.
+    const jobReply = listenForJobReply(page);
+    if ((await loadJobPage(page, job, options, false)) === 'off_site') return { job, detail: 'the job link left Naukri' };
+    // Read after the checks in loadJobPage, so a page that was refused or left is never read. The read is bounded and never throws.
+    const reply = await readJobReply(jobReply);
+    const detailed = enrichJobFromApi(job, reply);
+    const html = descriptionHtmlOf(reply, job.id);
+    if (html === undefined) return { job: detailed, detail: 'the page gave no description' };
+    return { job: detailed, description: { html } };
+  } catch (err) {
+    if (err instanceof SessionLostError || err instanceof FatalPortalError) {
+      // The person needs this page to log in or solve the captcha; a fatal error ends the run with the page in front.
+      keepPage = true;
+      throw err;
+    }
+    return { job, detail: describeFailure(err) };
+  } finally {
     if (!keepPage) await page.goto('about:blank').catch(() => {});
   }
 }

@@ -96,6 +96,21 @@ export interface CompanySiteOutcome {
   stopOpens?: boolean;
 }
 
+/** What came of reading a company-site job's page for its description (see `Portal.readCompanySiteJob`). */
+export interface CompanySiteRead {
+  /** The job with what its page said about it (skills, salary, counts) when the page was read, or as it was given. */
+  job: JobRef;
+  /** The job's description as its page gave it; left out when none was read. */
+  description?: { html?: string; text?: string };
+  /** One line on why nothing was read: the link, the page, or the session. */
+  detail?: string;
+  /**
+   * Set when the site showed something only the owner can deal with (a sign-in page or a check on Indeed, a Naukri session that
+   * could not be put right): the runner reads no more jobs in this run, since every later read would meet it too.
+   */
+  stop?: boolean;
+}
+
 /** What a status sync found, for the line its caller prints. */
 export interface SyncSummary {
   /** Applications the portal lists for the account. */
@@ -130,6 +145,14 @@ export interface Portal {
    * the browser) is thrown and ends the run. `stopOpens` asks the runner to open no more jobs in this run.
    */
   openCompanySite?(job: JobRef, run: ApplyRunContext): Promise<CompanySiteOutcome>;
+  /**
+   * Reads a company-site job's own page on the job site for its description, so the job can be scored
+   * (AI_MATCH_COMPANY_SITE_JOBS): goes to the job's page and reads it, and presses nothing there (no Apply, no company-site
+   * control, no Save). It never applies to anything. An ordinary failure (a page that will not load, a job that has gone, a
+   * link that leaves the site, no description) comes back as `detail` and is never thrown; a FatalPortalError is thrown and
+   * ends the run. `stop` asks the runner to read no more jobs in this run.
+   */
+  readCompanySiteJob?(job: JobRef, run: ApplyRunContext): Promise<CompanySiteRead>;
   close(): Promise<void>;
   /**
    * Counts the portal kept while it ran, by name, read when the run ends. The runner records `leftOutCompanySite` (jobs the
