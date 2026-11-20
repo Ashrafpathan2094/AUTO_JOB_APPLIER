@@ -12,6 +12,9 @@ const NO_PROVIDER_REASON = 'no AI provider could score it';
 /** Why a company-site job is left unscored once the run has spent its AI_MATCH_COMPANY_SITE_MAX_PER_RUN requests on such jobs. */
 export const COMPANY_SITE_LIMIT_REASON = "the run's company-site scores are used up";
 
+/** Why a company-site job is left unscored when its request or its store write failed with an error. */
+const SCORE_FAILED_REASON = 'the score could not be made';
+
 /**
  * What a run hands the portals to score each job (AI_MATCH_JOBS) and each company-site job (AI_MATCH_COMPANY_SITE_JOBS), what the
  * runner skips before a page, and why the run stops.
@@ -21,8 +24,8 @@ export interface RunMatching {
   /**
    * Scores a company-site job as matchJob scores a job the run applies to, from the same stored scores into the same file. Each
    * request counts toward the run's company-site limit; with none left the job is unscored and no request is made. It never
-   * stops the run: once no AI provider can score one, this and every later company-site job are left unscored without a
-   * request, and the applications go on.
+   * stops the run and never throws: once no AI provider can score one, this and every later company-site job are left unscored
+   * without a request, an error is a warning and an unscored job, and the applications go on.
    */
   scoreCompanySite: MatchJob;
   /** The company-site requests the run has left: Infinity with no limit, and 0 once no AI provider could score one. */
@@ -112,11 +115,14 @@ export function runMatching(deps: {
 
   /**
    * No AI provider could take the job's request. A job the run applies to stops the run, with the first reason given; a
-   * company-site job only ends the run's company-site scores.
+   * company-site job only ends the run's company-site scores, which one warning says, with the providers' own words.
    */
   const noProvider = (companySite: boolean, reason: () => string): MatchVerdict => {
-    if (companySite) companySiteDown = true;
-    else why ??= reason();
+    if (!companySite) why ??= reason();
+    else if (!companySiteDown) {
+      companySiteDown = true;
+      log.warn(`company-site jobs are not scored for the rest of this run: no AI provider could score one (${reason()})`);
+    }
     return unscored(NO_PROVIDER_REASON);
   };
 
@@ -175,7 +181,17 @@ export function runMatching(deps: {
 
   return {
     matchJob: (request) => score(request, false),
-    scoreCompanySite: (request) => score(request, true),
+    // A company-site job is scored inside the portals' apply code, where a throw would become a failed job and could stop the
+    // run's applications: any error in its request or its store write is a warning, and the job is left unscored. A score whose
+    // line could not be stored is neither known to the run nor has its description kept.
+    scoreCompanySite: async (request) => {
+      try {
+        return await score(request, true);
+      } catch (err) {
+        log.warn(`a company-site job could not be scored (${redactContacts(describeFailure(err))})`);
+        return unscored(SCORE_FAILED_REASON);
+      }
+    },
     companySiteLeft,
     freshMatches: () => new Map([...known].filter(([, line]) => line.resumeHash === resumeHash)),
     knownMatch,
