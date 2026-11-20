@@ -15,6 +15,7 @@ import type { ProfileTerms } from '../dashboard/aggregate';
 import { createDashboardServer, type DashboardDeps, type DashboardSettings } from '../dashboard/server';
 import { checkLoginCommand, SyncRunner } from '../dashboard/sync-runner';
 import { browserProfileDir, siteInfo, SITES } from '../portals/sites';
+import { ADDED_EMAILS_FILE, AddedEmailsStore } from '../storage/added-emails-store';
 import { AnnotationStore } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
 import { StatusStore, statusFileName } from '../storage/naukri-status-store';
@@ -149,6 +150,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
   const dataDir = config.run.dataDir;
   const applications = new ApplicationStore(join(dataDir, 'applications.jsonl'), log);
   const jdContacts = new JdContactsStore(join(dataDir, 'jd-contacts.jsonl'), log);
+  const addedEmails = new AddedEmailsStore(join(dataDir, ADDED_EMAILS_FILE), log);
   return {
     applications,
     qaStore: new QaStore(join(dataDir, 'qa-log.jsonl'), log),
@@ -165,7 +167,8 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     sync: syncRunners(config, log),
     // Writing and sending emails to the addresses on the Emails page: the AI is set up only when Write emails is pressed, and
     // Gmail's settings are read again each time, so lines added to .env since the start are seen.
-    outreach: createOutreachService({ config, reloadConfig: reloadDashboardConfig, applications, jdContacts, log }),
+    outreach: createOutreachService({ config, reloadConfig: reloadDashboardConfig, applications, jdContacts, added: addedEmails, log }),
+    addedEmails,
     version: readVersion(),
     logger: log,
   };

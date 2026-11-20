@@ -10,17 +10,19 @@ import { loadProfile, renderProfileForPrompt, type Profile } from '../config/pro
 import { loadResumeText } from '../config/resume';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
+import { isPlainAddress } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
 import type { PortalId } from '../core/types';
 import { indiaDay } from '../portals/sites';
+import type { AddedEmailsStore } from '../storage/added-emails-store';
 import type { ApplicationStore } from '../storage/application-store';
 import { OutboxStore, type OutboxEntry, type OutboxStatus } from '../storage/email-outbox-store';
-import type { JdContactsStore } from '../storage/jd-contacts-store';
+import type { JdContactLine, JdContactsStore } from '../storage/jd-contacts-store';
 import { JdTextStore } from '../storage/jd-text-store';
 import { gmailTransport } from './compose';
 import { EmailWriter } from './email-writer';
-import { EmailOutreach, sentOnDay, type MailTransport, type OutreachStatus } from './outreach';
-import { recipientsFrom } from './recipients';
+import { ALREADY_EMAILED, EmailOutreach, GMAIL_REFUSED, sentOnDay, WENT_OUT, type MailTransport, type OutreachStatus } from './outreach';
+import { isRoleAddress, recipientsFrom } from './recipients';
 import { findResumePdf } from './resume-pdf';
 
 /** A line that names the owner or says how to reach them or their pages: a name, profile link, or contact line, by its label. */
@@ -81,13 +83,25 @@ export interface OutreachView {
 /** The Emails page's emailing, as the dashboard's routes call it. */
 export interface OutreachService {
   view(): Promise<OutreachView>;
-  write(): boolean;
+  /** Starts Write emails; an error says why it cannot start (a job going, or an address being changed). */
+  write(): { started: true } | { error: string };
   send(): Promise<{ started: true } | { error: string }>;
   stop(): void;
   test(address?: string): Promise<{ sentTo: string } | { error: string }>;
   setSend(address: string, send: boolean): Promise<{ ok: true } | { error: string }>;
   /** Removes addresses from the emailing, or puts them back (EmailOutreach.setRemoved). */
   setRemoved(addresses: readonly string[], removed: boolean): Promise<{ changed: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
+  /**
+   * Adds addresses by hand, each with the company, role, and name given (a name with one address only), or gives an address
+   * added before new details while no email is written for it. Each address refused says why; the whole call is refused while
+   * a job is going.
+   */
+  add(input: { addresses: readonly string[]; name?: string; company?: string; role?: string }): Promise<{ added: number; updated: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
+  /**
+   * Deletes addresses added by hand, with any email written for them and not sent. One already emailed, or that may have been,
+   * is kept so it is never emailed twice. The whole call is refused while a job is going.
+   */
+  deleteAdded(addresses: readonly string[]): Promise<{ deleted: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
   /**
    * Every address the page can write to, with its state: its outbox state, or `waiting` for one with no email written yet. An
    * address left out of the emailing (a role address, the owner's own, or not one plain address) is not in it.
@@ -104,10 +118,33 @@ export interface OutreachServiceOptions {
   reloadConfig: (options: ConfigOptions) => Config;
   applications: Pick<ApplicationStore, 'readAll'>;
   jdContacts: Pick<JdContactsStore, 'readAll'>;
+  /** The addresses the owner added by hand (`data/email-added.jsonl`). */
+  added: Pick<AddedEmailsStore, 'latest' | 'put' | 'remove'>;
   log: Logger;
 }
 
 const STATUSES: OutboxStatus[] = ['draft', 'skipped', 'sending', 'sent', 'failed', 'rejected', 'unknown', 'removed'];
+
+/** Why adding one address by hand was refused, in the order the checks are made (ALREADY_EMAILED and GMAIL_REFUSED among them). */
+const NOT_PLAIN = 'not one plain email address';
+const OWN_ADDRESS = 'your own address';
+const ROLE_ADDRESS = 'an address no one reads for applications';
+const FOUND = 'already listed, found in a job description';
+const HAS_EMAIL = 'it has an email written, or is removed: delete the address and add it again to change it';
+/** Why deleting one address was refused. */
+const NOT_ADDED = 'not an address you added';
+const KEPT = 'already emailed, or may have been, so it is kept';
+
+/** Every address a job description held, in lower case: an address added by hand that is one of them is listed already. */
+function foundAddresses(contacts: readonly JdContactLine[]): Set<string> {
+  const found = new Set<string>();
+  for (const line of contacts) {
+    if (line !== null && typeof line === 'object' && line.kind === 'email' && typeof line.value === 'string') found.add(line.value.trim().toLowerCase());
+  }
+  return found;
+}
+
+const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
 const view = (entry: OutboxEntry): DraftView => ({
   address: entry.address,
@@ -132,6 +169,18 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
   const fresh = (): Config => options.reloadConfig({ requireAi: false, requireKeywords: false });
   let transport: { key: string; value: MailTransport } | undefined;
 
+  /**
+   * The owner's own address as .env holds it now, or as it was at the start when .env cannot be read now (a line typed wrong),
+   * so the Emails list and the checks of an address never fail on another setting.
+   */
+  const ownAddress = (): string | undefined => {
+    try {
+      return fresh().email.address;
+    } catch {
+      return config.email.address;
+    }
+  };
+
   const recipients = async () => {
     const records = await options.applications.readAll();
     const excerpts = new Map<string, string>();
@@ -144,7 +193,8 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       texts: await jdTexts.readAll(),
       excerpts,
       outbox: await outbox.latest(),
-      ownAddress: fresh().email.address,
+      ownAddress: ownAddress(),
+      added: await options.added.latest(),
     });
   };
 
@@ -225,12 +275,69 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       };
     },
     async states(): Promise<Map<string, OutboxStatus | 'waiting'>> {
-      const [entries, waiting] = await Promise.all([outbox.latest(), recipients()]);
+      // Every list request asks this: only the addresses and the outbox are read, never a description or an application record.
+      const [entries, contacts, added] = await Promise.all([outbox.latest(), options.jdContacts.readAll(), options.added.latest()]);
+      const listed = recipientsFrom({ contacts, texts: new Map(), excerpts: new Map(), outbox: entries, ownAddress: ownAddress(), added });
       const states = new Map<string, OutboxStatus | 'waiting'>();
-      for (const recipient of waiting) if (!entries.has(recipient.address)) states.set(recipient.address, 'waiting');
+      for (const recipient of listed) if (!entries.has(recipient.address)) states.set(recipient.address, 'waiting');
       for (const [address, entry] of entries) states.set(address, entry.status);
       return states;
     },
+    add: (input) =>
+      outreach.change(async () => {
+        const [entries, added, contacts] = await Promise.all([outbox.latest(), options.added.latest(), options.jdContacts.readAll()]);
+        const found = foundAddresses(contacts);
+        const own = ownAddress()?.trim().toLowerCase();
+        const details = {
+          ...(input.name ? { name: input.name } : {}),
+          ...(input.company ? { company: input.company } : {}),
+          ...(input.role ? { role: input.role } : {}),
+        };
+        let addedCount = 0;
+        let updated = 0;
+        const refused: Array<{ address: string; why: string }> = [];
+        for (const address of new Set(input.addresses.map((value) => value.trim().toLowerCase()))) {
+          const status = entries.get(address)?.status;
+          const before = added.has(address);
+          let why: string | undefined;
+          if (!isPlainAddress(address)) why = NOT_PLAIN;
+          else if (address === own) why = OWN_ADDRESS;
+          else if (isRoleAddress(address)) why = ROLE_ADDRESS;
+          else if (status !== undefined && WENT_OUT.has(status)) why = ALREADY_EMAILED;
+          // One added by hand that Gmail refused has its entry, so it is told to be deleted and added again, below.
+          else if (status === 'rejected' && !before) why = GMAIL_REFUSED;
+          else if (found.has(address)) why = FOUND;
+          else if (before && status !== undefined) why = HAS_EMAIL;
+          if (why !== undefined) {
+            refused.push({ address, why });
+            continue;
+          }
+          await options.added.put({ address, ...details });
+          if (before) updated += 1;
+          else addedCount += 1;
+        }
+        log.info(`emails: ${plural(addedCount, 'address', 'addresses')} added by hand, ${updated} changed, ${refused.length} refused`);
+        return { added: addedCount, updated, refused };
+      }),
+    deleteAdded: (addresses) =>
+      outreach.change(async () => {
+        const [entries, added] = await Promise.all([outbox.latest(), options.added.latest()]);
+        let deleted = 0;
+        const refused: Array<{ address: string; why: string }> = [];
+        for (const address of new Set(addresses.map((value) => value.trim().toLowerCase()))) {
+          const entry = entries.get(address);
+          if (!added.has(address)) refused.push({ address, why: NOT_ADDED });
+          else if (entry !== undefined && WENT_OUT.has(entry.status)) refused.push({ address, why: KEPT });
+          else {
+            // The email goes first: an address deleted with its email left in the outbox would still go out with Send all.
+            if (entry !== undefined) await outbox.clear(address);
+            await options.added.remove(address);
+            deleted += 1;
+          }
+        }
+        log.info(`emails: deleted ${plural(deleted, 'address', 'addresses')} added by hand, ${refused.length} refused`);
+        return { deleted, refused };
+      }),
     write: () => outreach.startWriting(),
     send: () => outreach.startSending(),
     stop: () => outreach.stop(),

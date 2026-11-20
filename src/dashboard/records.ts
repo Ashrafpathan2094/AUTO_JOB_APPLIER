@@ -14,6 +14,7 @@ import {
 } from '../core/types';
 import { isSiteId, SITES } from '../portals/sites';
 import { runStatePath } from '../runner/heartbeat';
+import { ADDED_EMAILS_FILE } from '../storage/added-emails-store';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
 import { COMPANY_SITE_FILE, CompanySiteStore, type CompanySiteOpen } from '../storage/company-site-store';
@@ -342,6 +343,7 @@ export const DATA_FILES: readonly string[] = [
   JOB_MATCH_FILE,
   COMPANY_SITE_FILE,
   'email-outbox.jsonl',
+  ADDED_EMAILS_FILE,
   'ai-state.json',
   // Named as the runner names them, one for every site, so a site added later is listed too.
   ...SITES.map((site) => basename(runStatePath('', site.id))),

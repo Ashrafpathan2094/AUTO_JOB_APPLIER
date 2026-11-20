@@ -25,7 +25,11 @@ export interface WriterLike {
 
 export interface OutreachDeps {
   outbox: Pick<OutboxStore, 'latest' | 'put' | 'clear'>;
-  /** The addresses that may be emailed now (recipientsFrom over the current files): the ones the Emails page lists with no email. */
+  /**
+   * Every address that may still be emailed (recipientsFrom over the current files): the ones found in job descriptions and the
+   * ones added by hand, with an email written or not (a removed one too), but none already emailed, that may have been, or that
+   * Gmail refused for good.
+   */
   recipients: () => Promise<Recipient[]>;
   /** The writer, set up when Write emails is pressed (the AI needs its settings); an error says what is missing. */
   writer: () => Promise<WriterLike | { error: string }>;
@@ -126,17 +130,23 @@ function failureText(failure: SendFailure, err: unknown, what: string): string {
 /** Statuses that may be sent: a draft, or one Gmail refused for now (tried again). */
 const SENDABLE: ReadonlySet<OutboxStatus> = new Set(['draft', 'failed']);
 
-/** Statuses the daily limit counts: sent, may have gone out, or going. */
-const WENT_OUT: ReadonlySet<OutboxStatus> = new Set(['sent', 'unknown', 'sending']);
+/** Statuses the daily limit counts, and that keep an address from being changed: sent, may have gone out, or going. */
+export const WENT_OUT: ReadonlySet<OutboxStatus> = new Set(['sent', 'unknown', 'sending']);
 
 /** Statuses an address can be removed from: an email written and not sent, ticked out, or refused for now. */
 const REMOVABLE: ReadonlySet<OutboxStatus> = new Set(['draft', 'failed', 'skipped']);
 
-/** Why a removal or a put back of one address was refused. */
+/** Why a change to one address (removing, putting back, adding) was refused. */
 const NOT_LISTED = 'not an address the Emails page lists';
-const ALREADY_EMAILED = 'already emailed, or may have been';
+export const ALREADY_EMAILED = 'already emailed, or may have been';
+export const GMAIL_REFUSED = 'Gmail refused this address for good';
 const NOT_REMOVED = 'not removed';
 const IS_REMOVED = 'that address is removed: put it back first';
+
+/** Why a change to the addresses is refused whole: a job is going. */
+const JOB_GOING = 'emails are being written or sent: press Stop first';
+/** Why Write emails or Send all cannot start: an address is being changed. */
+const CHANGING = 'an address is being changed: try again in a moment';
 
 /** How many emails went out, or may have, on India's `day`, as the daily limit counts them. */
 export function sentOnDay(entries: Iterable<OutboxEntry>, day: string): number {
@@ -147,14 +157,19 @@ export function sentOnDay(entries: Iterable<OutboxEntry>, day: string): number {
 
 /**
  * The Emails page's jobs (design: The Emails page): writing one email per address, sending them paced and capped, a test to the
- * owner, ticking a draft in or out, removing an address or putting it back, and, at start, marking a send left going as
- * unknown. One job at a time.
+ * owner, ticking a draft in or out, removing an address or putting it back, running the service's other changes to the
+ * addresses (`change`), and, at start, marking a send left going as unknown. One job at a time, and one change at a time.
  */
 export class EmailOutreach {
   private current: OutreachStatus = { state: 'idle', done: 0, total: 0 };
   private stopRequested = false;
-  /** Removals and put backs going: writing and sending wait for them, so neither reads an address before its change lands. */
+  /**
+   * Changes to the addresses going or waiting their turn (a removal, a put back, a tick, an address added or deleted). Write
+   * emails and Send all are refused while there is one, not made to wait, so no job reads an address before its change lands.
+   */
   private changing = 0;
+  /** The last change: each change runs after the one before it ends (see `serialized`). */
+  private changes: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: OutreachDeps) {}
 
@@ -181,21 +196,24 @@ export class EmailOutreach {
 
   /**
    * Starts writing an email for every address that has none yet (a removed address has its entry, so it is never written to).
-   * False when a job is going, or for the moment addresses are being removed or put back.
+   * An error says why it cannot start: a job is going, or, for the moment, an address is being changed.
    */
-  startWriting(): boolean {
-    if (this.current.state !== 'idle' || this.changing > 0) return false;
+  startWriting(): { started: true } | { error: string } {
+    if (this.current.state !== 'idle') return { error: 'emails are being written or sent already' };
+    if (this.changing > 0) return { error: CHANGING };
     this.stopRequested = false;
     this.current = { state: 'writing', done: 0, total: 0, message: 'getting the AI ready' };
     void this.writeAll().catch((err) => this.finish(`writing stopped: ${describeFailure(err)}`));
-    return true;
+    return { started: true };
   }
 
   private async writeAll(): Promise<void> {
     const writer = await this.deps.writer();
     if ('error' in writer) return this.finish(writer.error);
     const outbox = await this.deps.outbox.latest();
-    const todo = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.address));
+    // An address added by hand is never written by the AI, nor are the details typed with it given to one: the owner's template
+    // writes it.
+    const todo = (await this.deps.recipients()).filter((recipient) => recipient.source === 'jd' && !outbox.has(recipient.address));
     this.current = { state: 'writing', done: 0, total: todo.length, message: todo.length === 0 ? undefined : `writing ${todo.length} email${todo.length === 1 ? '' : 's'}` };
     let left = 0;
     for (const recipient of todo) {
@@ -234,7 +252,7 @@ export class EmailOutreach {
   /** Starts sending every ticked draft (and every one Gmail refused for now), paced and capped. An error says why it cannot start. */
   async startSending(): Promise<{ started: true } | { error: string }> {
     if (this.current.state !== 'idle') return { error: 'emails are being written or sent already' };
-    if (this.changing > 0) return { error: 'addresses are being removed or put back: press Send all again in a moment' };
+    if (this.changing > 0) return { error: CHANGING };
     // Taken at once, before anything is awaited, so a second press (another tab) cannot start a second round; a Stop pressed
     // from here on, while Gmail's login is checked too, ends the round before its first email.
     const before = this.current;
@@ -366,33 +384,57 @@ export class EmailOutreach {
 
   /**
    * Ticks a written email in (`send`) or out. One that was sent, may have been, or was refused for good cannot be changed, nor
-   * can a removed one (Put back gives it back as a draft).
+   * can a removed one (Put back gives it back as a draft). It runs after the changes before it, as every change does, so a tick
+   * pressed with a removal can never undo it.
    */
   async setSend(address: string, send: boolean): Promise<{ ok: true } | { error: string }> {
     // The round reads each email just before sending it; a change made then could land after that read and be lost.
     if (this.current.state === 'sending') return { error: 'emails are being sent: press Stop first, then change which ones go' };
-    const entry = (await this.deps.outbox.latest()).get(address.toLowerCase());
-    if (entry === undefined) return { error: 'no email is written for that address' };
-    if (entry.status === 'removed') return { error: IS_REMOVED };
-    if (entry.status === 'rejected') return { error: 'Gmail refused that address for good, so it is never sent' };
-    if (!(SENDABLE.has(entry.status) || entry.status === 'skipped')) return { error: 'that email was sent, or may have been, so it cannot be changed' };
-    const status = send ? (entry.status === 'skipped' ? 'draft' : entry.status) : 'skipped';
-    if (status !== entry.status) await this.deps.outbox.put({ ...entry, status }, this.now());
-    return { ok: true };
+    return this.serialized(async () => {
+      const entry = (await this.deps.outbox.latest()).get(address.toLowerCase());
+      if (entry === undefined) return { error: 'no email is written for that address' };
+      if (entry.status === 'removed') return { error: IS_REMOVED };
+      if (entry.status === 'rejected') return { error: 'Gmail refused that address for good, so it is never sent' };
+      if (!(SENDABLE.has(entry.status) || entry.status === 'skipped')) return { error: 'that email was sent, or may have been, so it cannot be changed' };
+      const status = send ? (entry.status === 'skipped' ? 'draft' : entry.status) : 'skipped';
+      if (status !== entry.status) await this.deps.outbox.put({ ...entry, status }, this.now());
+      return { ok: true as const };
+    });
+  }
+
+  /**
+   * Runs a change to the addresses (the service's adding and deleting, and removing and putting back here) under the guard every
+   * change shares: refused whole while a job is going, as unticking is, since the job reads the addresses as it goes and a
+   * change landing under it could be lost; else run after the changes before it, with Write emails and Send all refused until
+   * it ends.
+   */
+  async change<T>(task: () => Promise<T>): Promise<T | { error: string }> {
+    if (this.current.state !== 'idle') return { error: JOB_GOING };
+    return this.serialized(task);
+  }
+
+  /**
+   * Runs one change after the one before it ends, so two never read the same entry and the later undoes the earlier, and counts
+   * it in `changing` from now until it ends. One that fails does not stop the next.
+   */
+  private serialized<T>(task: () => Promise<T>): Promise<T> {
+    this.changing += 1;
+    const run = this.changes.then(task);
+    this.changes = run.catch(() => undefined);
+    return run.finally(() => {
+      this.changing -= 1;
+    });
   }
 
   /**
    * Removes addresses from the emailing (`removed`), or puts them back. A removed address gets no email written and none sent.
    * Removing: an address with no email gets an entry of its own, so Write emails passes it by; one with an email written and not
-   * sent keeps its text. An address the Emails page does not list, or one already emailed (or that may have been, or that Gmail
-   * refused for good), is refused. Putting back: one removed with its email written is a draft again; one removed before any
-   * was written is cleared, so the next Write emails writes it; one not removed is refused. Refused whole while a job is going,
-   * as unticking is: the job reads the addresses as it goes, and a change landing under it could be lost.
+   * sent keeps its text. An address the Emails page does not list, one already emailed (or that may have been), and one Gmail
+   * refused for good are refused. Putting back: one removed with its email written is a draft again; one removed before any
+   * was written is cleared, so the next Write emails writes it; one not removed is refused. A change (see `change`).
    */
   async setRemoved(addresses: readonly string[], removed: boolean): Promise<{ changed: number; refused: Array<{ address: string; why: string }> } | { error: string }> {
-    if (this.current.state !== 'idle') return { error: 'emails are being written or sent: press Stop first' };
-    this.changing += 1;
-    try {
+    return this.change(async () => {
       const outbox = await this.deps.outbox.latest();
       // The addresses Write emails would write to, read only when one with no entry is asked to be removed.
       let listed: Set<string> | undefined;
@@ -413,7 +455,7 @@ export class EmailOutreach {
           } else if (REMOVABLE.has(entry.status)) {
             await this.deps.outbox.put({ ...entry, status: 'removed' }, this.now());
           } else {
-            refused.push({ address, why: ALREADY_EMAILED });
+            refused.push({ address, why: entry.status === 'rejected' ? GMAIL_REFUSED : ALREADY_EMAILED });
             continue;
           }
         } else {
@@ -431,9 +473,7 @@ export class EmailOutreach {
         this.deps.log.info(`emails: ${changed} address${changed === 1 ? '' : 'es'} ${what}${refused.length > 0 ? `, ${refused.length} refused` : ''}`);
       }
       return { changed, refused };
-    } finally {
-      this.changing -= 1;
-    }
+    });
   }
 
   /** The default wait between two sends, in half-second steps so Stop ends it at once. */

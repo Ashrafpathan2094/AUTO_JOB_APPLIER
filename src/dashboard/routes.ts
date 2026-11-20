@@ -51,7 +51,16 @@ import {
 import { parseApplicationsQuery, parseContactsQuery, parseOverviewQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
 import type { DashboardDeps, Route, RouteContext } from './server';
 import { computeStats, dayKeyOf } from './stats';
-import { MAX_ADDRESS_CHARS, MAX_FLAGGED_ANSWERS, parseAnnotationBody, parseFlagBody, parseRemoveBody, readWriteBody } from './write-guard';
+import {
+  MAX_ADDRESS_CHARS,
+  MAX_FLAGGED_ANSWERS,
+  parseAddEmailsBody,
+  parseAddressesBody,
+  parseAnnotationBody,
+  parseFlagBody,
+  parseRemoveBody,
+  readWriteBody,
+} from './write-guard';
 
 const MAX_ID_LENGTH = 200;
 
@@ -334,8 +343,9 @@ async function exportCsv({ deps, url, json, send }: RouteContext): Promise<void>
 
 /**
  * The links or email addresses found in the job descriptions the tool read (`kind`), one row per value with the jobs that
- * held it, a page at a time; with `format=csv`, every row as a file. An email row carries its address's state in the
- * emailing, and `state` keeps the addresses in play (the default), the removed ones, or all.
+ * held it, and, for the email kind, the addresses the owner added by hand, a page at a time; with `format=csv`, every row as a
+ * file. An email row carries its address's state in the emailing, and `state` keeps the addresses in play (the default), the
+ * removed ones, or all.
  */
 async function contacts({ deps, url, json, send }: RouteContext): Promise<void> {
   const query = parseContactsQuery(url.searchParams);
@@ -343,9 +353,14 @@ async function contacts({ deps, url, json, send }: RouteContext): Promise<void> 
     json(400, { error: query.error });
     return;
   }
+  const emails = query.value.kind === 'email';
   // With no emailing in this dashboard no address is in it, so none is removed.
-  const states = query.value.kind === 'email' && deps.outreach !== undefined ? await deps.outreach.states() : new Map();
-  const rows = withOutreachStates(contactRows(await readJdContacts(deps.jdContacts, deps.logger), query.value, dayKeyOf(deps.timeZone)), query.value, states);
+  const [lines, states, added] = await Promise.all([
+    readJdContacts(deps.jdContacts, deps.logger),
+    emails && deps.outreach !== undefined ? deps.outreach.states() : new Map(),
+    emails && deps.addedEmails !== undefined ? deps.addedEmails.latest() : undefined,
+  ]);
+  const rows = withOutreachStates(contactRows(lines, query.value, dayKeyOf(deps.timeZone), added), query.value, states);
   if (query.value.format === 'csv') {
     send(200, `${BYTE_ORDER_MARK}${toCsv(CONTACTS_CSV_HEADER, rows.map(contactCsvRow))}`, {
       'content-type': 'text/csv; charset=utf-8',
@@ -519,13 +534,14 @@ async function emailsView({ deps, json }: RouteContext): Promise<void> {
   json(200, await deps.outreach.view());
 }
 
-/** Starts writing an email for every address that has none (202), unless a job is going (409). */
+/** Starts writing an email for every address that has none (202), unless a job is going or an address is being changed (409). */
 async function emailsWrite({ deps, req, json }: RouteContext): Promise<void> {
   if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
   const body = await emailBody(req, []);
   if (!body.ok) return refuse(json, body.status, body.error);
-  if (!deps.outreach.write()) return refuse(json, 409, 'emails are being written or sent already');
-  json(202, { started: true });
+  const result = deps.outreach.write();
+  if ('error' in result) return refuse(json, 409, result.error);
+  json(202, result);
 }
 
 /** Starts sending every ticked email (202); what is missing, or a job going, is 400 with what to do. */
@@ -588,6 +604,33 @@ async function emailsRemove({ deps, req, json }: RouteContext): Promise<void> {
 }
 
 /**
+ * Adds addresses by hand, or gives ones added before new details: `{ addresses, name?, company?, role? }`. Answers how many were
+ * added and changed and each address refused with why; 409 while a job is going.
+ */
+async function emailsAdd({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  const body = await readWriteBody(req);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const input = parseAddEmailsBody(body.value);
+  if (!input.ok) return refuse(json, input.status, input.error);
+  const result = await deps.outreach.add(input.value);
+  if ('error' in result) return refuse(json, 409, result.error);
+  json(200, result);
+}
+
+/** Deletes addresses added by hand: `{ addresses }`. Answers how many were deleted and each address refused with why; 409 while a job is going. */
+async function emailsDelete({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  const body = await readWriteBody(req);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const input = parseAddressesBody(body.value);
+  if (!input.ok) return refuse(json, input.status, input.error);
+  const result = await deps.outreach.deleteAdded(input.value.addresses);
+  if ('error' in result) return refuse(json, 409, result.error);
+  json(200, result);
+}
+
+/**
  * The routes. The shapes of the answers are the interfaces in aggregate.ts (Overview, Row, Detail, CompanyRow, AnswerGroup,
  * RunRow, Visibility, ProviderRow, and SiteRefresh for the health route's profile refreshes) and sync-runner.ts (SyncStatus).
  * What a request may carry:
@@ -616,14 +659,18 @@ async function emailsRemove({ deps, req, json }: RouteContext): Promise<void> {
  * - `GET /api/sync/status?site=<id>`: one site's sync (Naukri when left out).
  * - `GET /api/emails/outreach`: the Emails page's emailing (email/dashboard-outreach.ts OutreachView); no password is ever in it.
  * - `POST /api/emails/write`, `/send`, `/stop` take `{}`; `POST /api/emails/test` takes `{}` or `{ "address": ... }`; `POST
- *   /api/emails/draft` takes `{ "address": ..., "send": true|false }`. Write is 409 while a job is going; send, test, and draft
- *   are 400 with what to do when something is missing.
+ *   /api/emails/draft` takes `{ "address": ..., "send": true|false }`. Write is 409 while a job is going or an address is being
+ *   changed; send, test, and draft are 400 with what to do when something is missing.
  * - `POST /api/emails/remove` takes `{ "addresses": [...], "removed": true|false }` (1 to 100 addresses): true removes them
  *   from the emailing, false puts them back. It answers `{ changed, refused: [{ address, why }] }`, and is 409 while a job is
  *   going.
+ * - `POST /api/emails/add` takes `{ "addresses": [...], "name"?, "company"?, "role"? }` (1 to 100 addresses; a name with one
+ *   only) and answers `{ added, updated, refused: [{ address, why }] }`; `POST /api/emails/delete` takes `{ "addresses": [...] }`
+ *   (the ones added by hand) and answers `{ deleted, refused: [{ address, why }] }`. Both are 409 while a job is going.
  * - `GET /api/contacts`: `kind` (link or email), `site`, `from`, `to`, `search`, `page`, `pageSize`, `format=csv`, and, for
  *   the email rows, `state` (active, the default, removed, or all). An email row's `outreach` is its address's state in the
- *   emailing (see contacts.ts ContactRow).
+ *   emailing, and `added` the details of an address added by hand (see contacts.ts ContactRow); an address added by hand is
+ *   listed whatever `site` asks for.
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
@@ -641,6 +688,8 @@ export const ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/api\/emails\/test$/, handler: emailsTest },
   { method: 'POST', pattern: /^\/api\/emails\/draft$/, handler: emailsDraft },
   { method: 'POST', pattern: /^\/api\/emails\/remove$/, handler: emailsRemove },
+  { method: 'POST', pattern: /^\/api\/emails\/add$/, handler: emailsAdd },
+  { method: 'POST', pattern: /^\/api\/emails\/delete$/, handler: emailsDelete },
   { method: 'GET', pattern: /^\/api\/skipped$/, handler: skipped },
   { method: 'GET', pattern: /^\/api\/contacts$/, handler: contacts },
   { method: 'GET', pattern: /^\/api\/companies$/, handler: companies },
