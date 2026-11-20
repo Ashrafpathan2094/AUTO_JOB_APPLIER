@@ -206,16 +206,16 @@ async function applyOnPage(
       options.log?.debug(`naukri: the details reply for job ${job.id} held nothing that could be read (${describeKeys(reply)})`);
     }
 
+    // The description as plain text, for the company-site score and the gate alike.
+    const description = read.description === undefined ? '' : descriptionText({ html: read.description });
     const state = await detectJobPageState(page);
     if (state === 'external_apply') {
       // Never applied to: scored only when Naukri is listed in AI_MATCH_COMPANY_SITE_JOBS, from the description already read.
-      const description = read.description === undefined ? '' : descriptionText({ html: read.description });
-      return companySiteSkip({ job: detailed, description, runId: options.runId, score: options.scoreCompanySite });
+      return await companySiteSkip({ job: detailed, description, runId: options.runId, score: options.scoreCompanySite });
     }
     if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job: detailed };
 
     if (options.matchJob) {
-      const description = read.description === undefined ? '' : descriptionText({ html: read.description });
       const verdict = await options.matchJob({ job: detailed, description, runId: options.runId });
       const skip = skipForMatch(verdict, detailed);
       if (skip) return skip;

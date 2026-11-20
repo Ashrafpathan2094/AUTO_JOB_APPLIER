@@ -197,7 +197,7 @@ async function applyOnPage(
     const state = await detectJobPageState(page, options.domain);
     if (state === 'external_apply') {
       // Never applied to: scored only when Indeed is listed in AI_MATCH_COMPANY_SITE_JOBS, from the description already read.
-      return companySiteSkip({ job, description: description(), runId: options.runId, score: options.scoreCompanySite });
+      return await companySiteSkip({ job, description: description(), runId: options.runId, score: options.scoreCompanySite });
     }
     if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job };
 
