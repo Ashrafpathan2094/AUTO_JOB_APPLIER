@@ -245,9 +245,9 @@ It registers a task in Windows Task Scheduler, "Job Auto Applier profile refresh
 
 With the default schedule, each morning saves your Naukri headline seven times. If Naukri ever warns you about it, raise `REFRESH_SCHEDULE_EVERY_MINUTES` and run `npm run refresh:schedule` again.
 
-## Emailing the addresses in job descriptions
+## Emailing the addresses on the Emails page
 
-The Emails page can write to every address it lists. The AI writes one email per address, about the job it was found in, from that job's description and your resume, and the tool sends them from your Gmail with your resume PDF attached. Nothing is sent until you press Send all and confirm it.
+The Emails page can write to every address it lists: the ones found in job descriptions, and the ones you add by hand. The AI writes one email to each address found in a job description, about the job it was found in, from that job's description and your resume. Your own template writes the email to each address you add by hand, with no AI (see Your email template, below). The tool sends them from your Gmail with your resume PDF attached. Nothing is sent until you press Send all and confirm it.
 
 Set it up once:
 
@@ -255,11 +255,11 @@ Set it up once:
 2. Make an app password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords): name it, for example, Job Auto Applier. Google shows a 16-character code once; copy it.
 3. In `.env`, set `GMAIL_ADDRESS` to your Gmail address and `GMAIL_APP_PASSWORD` to that code (the spaces in it do not matter). Keep the code to yourself: it lets anything that has it send mail as you, until you delete it on that same page.
 4. Put your resume, as one PDF, in `profile/resume-pdf/` (make the folder; `EMAIL_RESUME_DIR` moves it). Recipients see its file name, so name it well, for example `Your_Name_Resume.pdf`. Only that one PDF may be in the folder.
-5. Run `npm run dashboard` and open Emails. The panel at the top says whether Gmail and the resume are ready.
+5. Run `npm run dashboard` and open Emails. The panel at the top says whether Gmail and the resume are ready, and, once you add an address by hand or your template is ready, whether the template is.
 
 Then, on the Emails page:
 
-1. **Write emails** has the AI write an email for each address that has none yet. It gets the job's title, company, and description with every email address and phone number taken out, and your resume text without your name, your profile links, and your contact details (the signature adds those); the address it writes to never goes to the AI. Each email names the role, makes two or three points where your resume meets the job, says nothing your resume does not, mentions the attached resume, and asks for a conversation. One that breaks a rule is asked for once more; still wrong, that address waits for the next press. Each email shows its address, its job, its subject, and its text (click the subject).
+1. **Write emails** writes an email for each address that has none yet and is not removed: first the addresses you added by hand, from your template, then the ones found in job descriptions, by the AI. The AI gets the job's title, company, and description with every email address and phone number taken out, and your resume text without your name, your profile links, and your contact details (the signature adds those); the address it writes to never goes to the AI. Each email names the role, makes two or three points where your resume meets the job, says nothing your resume does not, mentions the attached resume, and asks for a conversation. One that breaks a rule is asked for once more; still wrong, that address waits for the next press. Each email shows its address, its job, its subject, and its text (click the subject).
 2. Untick an email to leave it out. Tick it again to put it back. While emails are being sent, press Stop first.
 3. **Send me a test** sends the first email to your own Gmail, marked `[Test]` and with your resume attached, so you see what recipients get. It counts for no one.
 4. **Send all** sends every ticked email, after you confirm it: one every 1 to 2 minutes (`EMAIL_MIN_DELAY_MS`, `EMAIL_MAX_DELAY_MS`), at most `EMAIL_MAX_PER_DAY` (20) a day, India time; the rest wait for the next day's press. **Stop** ends it after the email being sent. Each email ends with the tool's own signature: "Best regards," your name, your phone, and your Gmail address, from `profile/profile.yaml`.
@@ -273,7 +273,57 @@ When Gmail does not take an email:
 - It refuses the login, says the account's sending limit is reached, blocks the email itself (its words or the resume attached, not the address), or cannot be reached: sending stops at once and nothing changes for the emails, so the next Send all picks them up. Check the two `GMAIL_` lines, send the rest later, or read Gmail's reason in the dashboard's window.
 - The connection to Gmail is lost while an email is being sent, or the dashboard stops then: that email shows as Unknown and is never sent again, since it may have gone out. It counts toward the day's limit, and sending stops.
 
-Gmail blocks an account from sending for 1 to 24 hours once it sends more than 500 emails in a day, so keep the daily limit low; recipients who get many unasked emails can also mark them as spam. Each run now keeps the whole description of every job whose description has an email address (`data/jd-texts.jsonl`), so the emails are written from all of it; for addresses found before, only the first 600 characters of the description were kept. Every email written and sent is recorded in `data/email-outbox.jsonl`. The two `GMAIL_` lines are read from `.env` each time they are needed, so adding or correcting one needs no restart; after changing an `EMAIL_` setting, restart the dashboard.
+Gmail blocks an account from sending for 1 to 24 hours once it sends more than 500 emails in a day, so keep the daily limit low; recipients who get many unasked emails can also mark them as spam. Each run now keeps the whole description of every job whose description has an email address (`data/jd-texts.jsonl`), so the emails are written from all of it; for addresses found before, only the first 600 characters of the description were kept. Every email written and sent, and every address you remove, is recorded in `data/email-outbox.jsonl`. The two `GMAIL_` lines are read from `.env` each time they are needed, so adding or correcting one needs no restart; after changing an `EMAIL_` setting, restart the dashboard.
+
+### Removing addresses
+
+Write emails writes to every address on the list. To leave some out, remove them first.
+
+- **Remove**, in an address's Emailing column, takes it out of the emailing: no email is written for it and none is sent. It moves to the Removed view.
+- **Remove all … shown**, beside the search box (it names how many), removes every address the list holds under the search, the site switch, and the date range, on every page of the list, not only the rows on screen. It asks first, says how many it removes, and leaves as they are the ones that cannot be removed (below). Search for a company or a job title first to remove just those.
+- An address whose email is written and not sent can be removed too: its email is kept, leaves the panel, and is never sent while the address is removed. An address already emailed, or whose email may have gone out (Unknown), cannot be removed, and neither can one Gmail refused for good; none of them is ever emailed again anyway.
+- **Put back**, in the Removed view, gives an address back. One with an email written shows it in the panel again as Ready, ticked to go with the next Send all; one removed before its email was written gets one at the next Write emails.
+- The two buttons over the list, **In play** and **Removed**, show the addresses still in the emailing (the list opens on these) or the removed ones. The number on Removed counts the removed addresses the search, the site switch, and the date range keep. The panel's line of addresses with no email written says how many are removed, for example "3 addresses have no email written yet, 2 removed."
+- While emails are being written or sent, Remove, Remove all shown, Put back, Delete, and the form's Add are greyed out, and their tooltip says "Press Stop first".
+
+### Adding addresses by hand
+
+**Add email**, beside the search box, opens a form under it:
+
+- **Email addresses**: one or more, one to a line, or separated by commas, semicolons, or spaces. Paste as many as you like; the page sends them 100 at a time.
+- **Company**, **Role**, and **Name of the person**: optional, and the same for every address typed with them. They fill `{company}`, `{role}`, and `{name}` in your template. A name goes with one address, so its box is disabled while more than one is typed.
+
+**Add** adds them, and a message says how many were added and how many changed. An address that is refused stays in the box, with why under the form; with none refused, the form closes. **Cancel**, or Escape, closes the form and empties it. These are refused:
+
+- anything that is not one plain email address, including one longer than 254 characters;
+- your own address, `GMAIL_ADDRESS`;
+- an address no one reads for applications (no-reply, privacy, legal, abuse, security, unsubscribe, postmaster, mailer-daemon, support, billing), as such addresses found in job descriptions are left out;
+- an address already emailed, or whose email may have gone out, and one Gmail refused for good;
+- an address already on the list from a job description.
+
+Each address you add shows on the list with **Added by hand** in its Found in column, followed by the role, the company, and the name you typed. It belongs to no job, so it shows whichever site the site switch is on, and it counts as first found when you last added it. Remove and Put back work on it as on the others. If a job description later holds an address you added, it keeps your details and is still written from your template.
+
+To change an address's company, role, or name, add it again with them. The new ones replace all three, so type again each one you want to keep; a box left empty clears that detail. That works while no email is written for the address and it is not removed; after that, the form refuses it and says to delete the address and add it again.
+
+**Delete**, on an address you added, takes it off the list for good, with any email written for it and not sent. It asks first. An address already emailed, or whose email may have gone out, has no Delete: it is kept, so it is never emailed twice. If a job description holds the address too, it stays on the list as a found address: still removed if you had removed it, still refused if Gmail refused it for good, and otherwise written to by the AI, about that job, at the next Write emails.
+
+The addresses you add, like the found ones, stay on this computer: they are kept in `data/email-added.jsonl`, they never go to an AI, and the log only counts them.
+
+### Your email template
+
+The email to the addresses you add by hand is your own, written once in a file, as your resume text is.
+
+1. Copy `profile/email-template.example.txt` to `profile/email-template.txt` (`EMAIL_TEMPLATE_PATH` names another place).
+2. Lines that start with `#` are notes and are never sent. The first line that is not a note is the subject, written `Subject: ...`; everything after it is the body.
+3. Write your own words in place of every part in [square brackets]. No email is written while one is left, so the example is never sent as it is.
+4. `{name}`, `{company}`, and `{role}` are filled from what you typed with each address. Words after a bar are used when that detail was not typed: `{company|your company}`, or `{role|}` for nothing at all. A placeholder with no bar, for a detail an address was added without, leaves that address's email unwritten.
+5. End the body with your last sentence. Every email ends with the tool's own "Best regards," your name, your phone, and your Gmail address, and has your resume PDF attached, so a sign-off line in the last four lines of the template ("Best regards,", "Thanks and regards,", "Thank you," and the like) is cut, with everything under it.
+
+The panel's Template line names the file when it is ready, or says what is wrong with it: no file, no `Subject:` line first, an empty subject or body, a subject over 150 characters or a body over 5,000, a placeholder it does not know, a `{` or `}` outside a placeholder, or a part still in square brackets. While it cannot be used, the addresses you added wait, and Write emails says why.
+
+Write emails asks no AI for these emails: it fills in the template before the AI writes to the found addresses, and does so even when no AI provider is set or answering. It reads the template each time you press it. An address whose email would lack a detail the template asks for (a placeholder with no bar), or come out with an empty subject or body, or a subject over 150 characters or a body over 5,000, gets no email: its row shows **Needs a detail**, and Write emails names the placeholders missing, or says what would be wrong with the email. Add the address again with the detail, or give the placeholder words after a bar.
+
+The emails written show in the panel marked **From your template**, and can be read, unticked, removed, and sent like the AI's. They go as you wrote them, without the checks the AI's emails get (their length, no links, no email addresses or phone numbers). Changing the template does not change emails already written: to have one written again, delete the address and add it again.
 
 ## Updating
 
@@ -485,6 +535,7 @@ Every line of `.env`. A line that is left out, or left empty, takes its default.
 | `EMAIL_RESUME_DIR` | `./profile/resume-pdf` | The folder holding the one resume PDF attached to every email. |
 | `EMAIL_MAX_PER_DAY` | 20 | At most this many emails a day from the Emails page, India time. Gmail blocks sending past 500 a day. |
 | `EMAIL_MIN_DELAY_MS`, `EMAIL_MAX_DELAY_MS` | 60000, 120000 | The random pause between two emails, in milliseconds. |
+| `EMAIL_TEMPLATE_PATH` | `./profile/email-template.txt` | Your own email for the addresses you add by hand on the Emails page, written with no AI (see Your email template). Copy `profile/email-template.example.txt` there. It is read each time you press Write emails. |
 
 ## Commands
 
@@ -554,7 +605,7 @@ If the tool stops with "Access Denied", Naukri refused the automated browser. Th
 
 Run `npm run dashboard` and open the address it prints. It is `http://127.0.0.1:3000` unless you changed `DASHBOARD_PORT`. Press Ctrl+C in the terminal to stop it. The dashboard listens on `127.0.0.1` only, so other devices on your network cannot open it. It needs no AI keys, and it never shows your keys or your logins.
 
-It reads the files in your data folder. It also reads the skills, the current job title, and the first sentence of the summary from `profile/resume.txt`, or from `profile/profile.yaml` when there is no filled resume text, so it can compare them with jobs and with the words recruiters search for. It writes only when you save something of your own, such as a note or a stage, and when you press Sync. On a new install the pages are empty, and each one says what to do next.
+It reads the files in your data folder. It also reads the skills, the current job title, and the first sentence of the summary from `profile/resume.txt`, or from `profile/profile.yaml` when there is no filled resume text, so it can compare them with jobs and with the words recruiters search for. It writes only when you save something of your own, such as a note, a stage, or an address you add or remove on the Emails page, when you press Write emails or Send all there, and when you press Sync. On a new install the pages are empty, and each one says what to do next.
 
 Leave it open during a run. Every 10 seconds it checks for new results and updates the page by itself. While a run is going, the top bar shows it, for example "Naukri running, 3 applied", with one more beside it, in its site's colour, for each other site whose run is going at the same time.
 
@@ -650,9 +701,16 @@ Jobs the tool applied to in an earlier run, or left with an unknown outcome, are
 Two pages of what the job descriptions held. Every run reads the description of each job it takes up, on every site, whatever became of the job (applied, skipped as a company-site job, already applied), and keeps the links and the email addresses in it in `data/jd-contacts.jsonl`. The descriptions of jobs the search leaves out are not read.
 
 - **Links** lists each link once: application forms, company pages, briefs. Links to the job sites themselves and to the pages' own images are left out, and so is anything that is not an http or https address. Each link is kept as the full address a browser makes of it, so one address written two ways, such as `https://site.in` and `https://site.in/`, is listed once. A link opens in a new tab.
-- **Emails** lists each email address once, in lower case, without example addresses such as name@example.com, and without package versions such as react@18.2.0, which only look like addresses. An address opens your mail program. The addresses stay on this computer: they never go to an AI service, the log only counts them, and the tool writes to them only from the panel at the top of the page, when you press Send all (see Emailing the addresses in job descriptions).
+- **Emails** lists each email address once, in lower case, without example addresses such as name@example.com, and without package versions such as react@18.2.0, which only look like addresses, and with them the addresses you add by hand. An address opens your mail program. The addresses stay on this computer: they never go to an AI service, the log only counts them, and the tool writes to them only from the panel at the top of the page, when you press Send all (see Emailing the addresses on the Emails page).
 
-Each row shows how many jobs held the value, up to three of those jobs with their site (click one for its details), and when the value was first found. Copy puts the value on the clipboard. The search box finds part of the value, of a link's text, or of a job's title or company. The site switch and the date range (by when a value was first found) apply. Export downloads every row that matches as a CSV file.
+Each row shows how many jobs held the value, up to three of those jobs with their site (click one for its details), and when the value was first found. Copy puts the value on the clipboard. The search box finds part of the value, of a link's text, or of a job's title or company, and on Emails of the company, role, or name typed with an address you added. The site switch and the date range (by when a value was first found) apply. Export downloads every row that matches as a CSV file, with the columns `value`, `text`, `jobs`, `first_seen`, `sites`, `titles`, and `companies`.
+
+On Emails:
+
+- Two buttons over the list show the addresses **In play**, still in the emailing, which the page opens on, or the **Removed** ones, with their number. Export downloads the rows of the one you are on.
+- The Emailing column shows where an address stands, where that helps: **Needs a detail** (your template asks for a detail the address was added without; its tooltip says what to do), **Removed**, **Sent**, **Address refused** (by Gmail, for good), or **Unknown** (its email may have gone out). Beside it are the address's **Remove**, **Put back**, or **Delete** (see Removing addresses and Adding addresses by hand). An address the tool never writes to, such as a no-reply one, has nothing there. In a narrow window the Jobs and First found columns give way first.
+- An address you added reads **Added by hand** in its Found in column, followed by the role, the company, and the name you typed. It has no job, so its Jobs count is 0 and clicking its row opens nothing.
+- The Emails export ends with one more column, `source`: `job description`, `added by hand`, or `both`. An address you added gives its role as its title and its company as its company. The Links export keeps the seven columns above.
 
 ### Pipeline
 
@@ -746,6 +804,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
 - `profile/profile.yaml`: your details and default answers. Gitignored. The example file beside it is committed.
 - `profile/resume.txt`: your resume for the AI, made from `profile/resume.template.txt`. Gitignored. The template is committed.
 - `profile/resume-pdf/`: the one resume PDF the Emails page attaches to every email. Gitignored.
+- `profile/email-template.txt`: your email for the addresses you add by hand on the Emails page, made from `profile/email-template.example.txt` (`EMAIL_TEMPLATE_PATH`). Gitignored. The example is committed.
 - `data/`: everything the tool writes. Gitignored.
   - `applications.jsonl`: one line for each job the tool handled.
   - `qa-log.jsonl`: each question, its answer, and where the answer came from.
@@ -753,7 +812,8 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `jd-contacts.jsonl`: the links and email addresses found in job descriptions, for the Links and Emails pages.
   - `jd-texts.jsonl`: the whole text of each job description that held an email address, for the emails written to it.
   - `job-matches.jsonl`: the AI's score of your resume against each job it scored (`AI_MATCH_JOBS`), reused by later runs until your resume text changes.
-  - `email-outbox.jsonl`: each email the Emails page wrote, left out, sent, or failed to send, by address.
+  - `email-outbox.jsonl`: each email the Emails page wrote, left out, sent, or failed to send, and each address you removed (`removed`), by address.
+  - `email-added.jsonl`: the addresses you added by hand on the Emails page, with the company, role, and name typed with each, one line per change; the newest line of an address is how it stands, and Delete adds a line that takes it off.
   - `runs.jsonl`: two lines for each run, one when it starts and one when it ends, with the filters and limits it used, its counts, and why it stopped.
   - `run-state-naukri.json`, `run-state-indeed.json`, `run-state-wellfound.json`: written every 30 seconds while a run of that site is going, and removed when it ends. The dashboard uses them to show that a run is in progress, and a second run of the same site refuses to start while one is there.
   - `naukri-status.jsonl`: Naukri's own status for each application, from the sync. A line is added only when something changed.
