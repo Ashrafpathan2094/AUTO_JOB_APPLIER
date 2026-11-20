@@ -33,6 +33,7 @@ import { COMPANY_SITE_FILE, CompanySiteStore } from '../storage/company-site-sto
 import { QaStore } from '../storage/qa-store';
 import { JdContactsStore } from '../storage/jd-contacts-store';
 import { JdTextStore } from '../storage/jd-text-store';
+import { JOB_DESCRIPTIONS_DIR, JobDescriptionStore } from '../storage/job-description-store';
 import { JOB_MATCH_FILE, JobMatchStore } from '../storage/job-match-store';
 import { RunStore } from '../storage/run-store';
 import { warnIfHeadless } from './headless-warning';
@@ -127,19 +128,45 @@ export async function run(context: CommandContext): Promise<number | void> {
   await recordResume(dataDir, resumeHash, new Date(), log);
   let interrupted = false;
   // AI_MATCH_JOBS: each job's description is scored against the candidate text before its Apply click, and a job scoring below
-  // AI_MATCH_MIN_SCORE is skipped. The scorer needs the AI, which is set up below, as the notes' writer does; once no AI
-  // provider can score a job, the run stops (matching.stopReason).
+  // AI_MATCH_MIN_SCORE is skipped. AI_MATCH_COMPANY_SITE_JOBS: this site's company-site jobs are scored too, within their own
+  // limit a run, and their scores never decide an application. The scorer needs the AI, which is set up below, as the notes'
+  // writer does; once no AI provider can score a job the run applies to, the run stops (matching.stopReason).
+  const scoreSite = config.ai.matchCompanySiteJobs.includes(context.portal);
   let matcher: JobMatcher | undefined;
   let matching: RunMatching | undefined;
-  if (config.ai.matchJobs) {
+  if (config.ai.matchJobs || scoreSite) {
     const store = new JobMatchStore(join(dataDir, JOB_MATCH_FILE), log);
     const known = await store.latestById();
-    matching = runMatching({ matcher: () => matcher, store, known, minScore: config.ai.matchMinScore, resumeHash, log });
-    // Only this site's scores made from this resume text can be reused; the store keeps every site's, and the older texts'.
-    const reusable = [...known.values()].filter((line) => line.portal === context.portal && line.resumeHash === resumeHash).length;
-    log.info(
-      `AI match is on: a job scoring below ${config.ai.matchMinScore} of 100 is skipped as low_match (AI_MATCH_MIN_SCORE); ${reusable} score(s) from earlier runs are reused`,
-    );
+    matching = runMatching({
+      matcher: () => matcher,
+      store,
+      known,
+      minScore: config.ai.matchMinScore,
+      resumeHash,
+      companySiteMaxPerRun: config.ai.matchCompanySiteMaxPerRun,
+      // Each newly scored job's description, for the dashboard's detail panel (AI_MATCH_KEEP_DESCRIPTIONS).
+      descriptions: config.ai.keepDescriptions ? new JobDescriptionStore(join(dataDir, JOB_DESCRIPTIONS_DIR), log) : undefined,
+      log,
+    });
+    if (config.ai.matchJobs) {
+      // Only this site's scores made from this resume text can be reused; the store keeps every site's, and the older texts'.
+      const siteLines = [...known.values()].filter((line) => line.portal === context.portal);
+      const reusable = siteLines.filter((line) => line.resumeHash === resumeHash).length;
+      const stale = siteLines.length - reusable;
+      log.info(
+        `AI match is on: a job scoring below ${config.ai.matchMinScore} of 100 is skipped as low_match (AI_MATCH_MIN_SCORE); ${reusable} score(s) from earlier runs are reused` +
+          (stale > 0 ? `; ${stale} from an earlier resume text are not reused` : ''),
+      );
+    }
+    if (scoreSite) {
+      const siteName = siteInfo(context.portal).name;
+      const max = config.ai.matchCompanySiteMaxPerRun;
+      if (config.ai.providers.length > 0) {
+        log.info(`company-site jobs are scored on ${siteName}, ${max === 0 ? 'with no limit' : `up to ${max} a run`} (AI_MATCH_COMPANY_SITE_MAX_PER_RUN)`);
+      } else {
+        log.warn(`company-site jobs cannot be scored on ${siteName}: AI_PROVIDERS lists no provider`);
+      }
+    }
   }
   // Built before the other stores and the AI are set up, so a site that is not built yet is refused here. runApply closes the
   // portal, and with it the browser, on every way out of the run.
@@ -154,7 +181,10 @@ export async function run(context: CommandContext): Promise<number | void> {
     resume,
     waitForEnter: (message) => waitForEnter(message, prompt),
     writeNote: notes.writeNote,
-    matchJob: matching?.matchJob,
+    // Only AI_MATCH_JOBS decides applications: with only AI_MATCH_COMPANY_SITE_JOBS on, the jobs the run applies to are not scored.
+    matchJob: config.ai.matchJobs ? matching?.matchJob : undefined,
+    // With no provider nothing could score a company-site job, so none is tried.
+    scoreCompanySite: scoreSite && config.ai.providers.length > 0 ? matching?.scoreCompanySite : undefined,
   });
   if (config.ai.providers.length > 0) {
     log.info(
@@ -220,8 +250,8 @@ export async function run(context: CommandContext): Promise<number | void> {
     log,
     appliedByHand,
     shouldStop: () => interrupted,
-    // A job whose stored score is below AI_MATCH_MIN_SCORE is skipped before its page is opened.
-    knownLowMatch: matching?.knownLowMatch,
+    // A job whose stored score is below AI_MATCH_MIN_SCORE is skipped before its page is opened, only when AI_MATCH_JOBS is on.
+    knownLowMatch: config.ai.matchJobs ? matching?.knownLowMatch : undefined,
     // The job's stored score, recorded on an outcome a portal built without it (after a lost session, say).
     knownMatch: matching?.knownMatch,
     // No AI provider can write Wellfound's notes, or score jobs: every later job would be opened only to be skipped as no_note

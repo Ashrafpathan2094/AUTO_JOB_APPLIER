@@ -25,6 +25,11 @@ export interface PortalDeps {
   writeNote?: WriteNote;
   /** Scores a job before its Apply click (AI_MATCH_JOBS); left out, no job is scored. */
   matchJob?: MatchJob;
+  /**
+   * Scores a company-site job, pressing nothing to do so (AI_MATCH_COMPANY_SITE_JOBS), within the run's own limit; its verdict
+   * never decides an application. Left out, no company-site job is scored.
+   */
+  scoreCompanySite?: MatchJob;
 }
 
 /** The portal of one site. A site without a module says so. */
