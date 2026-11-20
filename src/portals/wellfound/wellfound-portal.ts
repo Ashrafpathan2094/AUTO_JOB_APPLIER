@@ -30,6 +30,11 @@ export interface WellfoundPortalDeps {
   writeNote?: WriteNote;
   /** Scores a job in its popup before the form is filled. Left undefined (AI_MATCH_JOBS off), no job is scored. */
   matchJob?: MatchJob;
+  /**
+   * Scores a company-site job in its popup, pressing nothing to do so. Left undefined (Wellfound not in
+   * AI_MATCH_COMPANY_SITE_JOBS), none is scored.
+   */
+  scoreCompanySite?: MatchJob;
   /** Opens the browser. Defaults to launchWellfound; checks replace it. */
   launch?: typeof launchWellfound;
 }
@@ -94,6 +99,7 @@ export class WellfoundPortal implements Portal {
         resume: this.deps.resume,
         writeNote: this.deps.writeNote,
         matchJob: this.deps.matchJob,
+        scoreCompanySite: this.deps.scoreCompanySite,
         // The years a job asks show only in its popup; unset, the owner's own years from the resume text or the profile.
         maxYearsRequired: this.deps.config.wellfound.maxYearsRequired ?? this.deps.resume?.totalYears ?? this.deps.profile.experience.totalYears,
         dryRun: siteRunSettings(this.deps.config, 'wellfound').dryRun,

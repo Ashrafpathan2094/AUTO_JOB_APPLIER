@@ -31,6 +31,8 @@ export interface NaukriPortalDeps {
   syncStores?: ReturnType<typeof naukriSyncStores>;
   /** Scores a job before its Apply click. Left undefined (AI_MATCH_JOBS off), no job is scored. */
   matchJob?: MatchJob;
+  /** Scores a company-site job, pressing nothing to do so. Left undefined (Naukri not in AI_MATCH_COMPANY_SITE_JOBS), none is scored. */
+  scoreCompanySite?: MatchJob;
 }
 
 /** Where the Naukri portal keeps its browser profile and failure screenshots. The login commands use the same profile. */
@@ -130,6 +132,7 @@ export class NaukriPortal implements Portal {
       // The link is trusted, but a redirect can still land off naukri.com: such a page is skipped before any click.
       requireTrustedLanding: true,
       matchJob: this.deps.matchJob,
+      scoreCompanySite: this.deps.scoreCompanySite,
     };
 
     let clickedEarlier = false;

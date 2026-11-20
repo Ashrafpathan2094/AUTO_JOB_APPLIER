@@ -33,6 +33,8 @@ export interface IndeedPortalDeps {
   probe?: () => Promise<boolean>;
   /** Scores a job before Apply now. Left undefined (AI_MATCH_JOBS off), no job is scored. */
   matchJob?: MatchJob;
+  /** Scores a company-site job, pressing nothing to do so. Left undefined (Indeed not in AI_MATCH_COMPANY_SITE_JOBS), none is scored. */
+  scoreCompanySite?: MatchJob;
 }
 
 /**
@@ -151,6 +153,7 @@ export class IndeedPortal implements Portal {
       boxAway: this.boxAway,
       shouldStop: run.shouldStop,
       matchJob: this.deps.matchJob,
+      scoreCompanySite: this.deps.scoreCompanySite,
       onBox: async (formPage) => {
         await formPage.bringToFront().catch(() => {});
         process.stdout.write('\u0007');

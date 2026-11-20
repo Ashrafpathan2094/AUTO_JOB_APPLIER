@@ -8,7 +8,7 @@ import { descriptionText } from '../../core/jd-contacts';
 import type { JobMatch, JobRef, QuestionAnswerer } from '../../core/types';
 import type { MatchJob } from '../../matching/job-matcher';
 import { captureScreenshot } from '../naukri/apply';
-import { skipForMatch } from '../match-gate';
+import { companySiteSkip, skipForMatch } from '../match-gate';
 import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
 import { captureStep, newFormProgress, runApplyForm, type FormResult } from './apply-form';
 import { readFormStep } from './form-read';
@@ -46,6 +46,11 @@ export interface ApplyOptions {
   shouldStop?: () => boolean;
   /** Scores the job against the resume before Apply now. Left undefined, no job is scored. */
   matchJob?: MatchJob;
+  /**
+   * Scores a job that turns out to be applied to on the company's own site, from the description its page already gave
+   * (AI_MATCH_COMPANY_SITE_JOBS). Nothing is pressed for it, and the job is skipped as before. Left undefined, none is scored.
+   */
+  scoreCompanySite?: MatchJob;
 }
 
 /**
@@ -188,12 +193,16 @@ async function applyOnPage(
     }
     await page.locator(JOB_PAGE_MARKERS).filter({ visible: true }).first().waitFor({ timeout: MARKER_WAIT_MS }).catch(() => {});
     read.description = await readDescriptionHtml(page);
+    const description = (): string => (read.description === undefined ? '' : descriptionText({ html: read.description }));
     const state = await detectJobPageState(page, options.domain);
+    if (state === 'external_apply') {
+      // Never applied to: scored only when Indeed is listed in AI_MATCH_COMPANY_SITE_JOBS, from the description already read.
+      return companySiteSkip({ job, description: description(), runId: options.runId, score: options.scoreCompanySite });
+    }
     if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job };
 
     if (options.matchJob) {
-      const description = read.description === undefined ? '' : descriptionText({ html: read.description });
-      const verdict = await options.matchJob({ job, description, runId: options.runId });
+      const verdict = await options.matchJob({ job, description: description(), runId: options.runId });
       const skip = skipForMatch(verdict, job);
       if (skip) return skip;
       if (verdict.kind === 'apply') read.match = verdict.match;
@@ -229,6 +238,20 @@ async function applyOnPage(
     });
     const submitPressed = result.submitPressed;
     let outcome = outcomeFromForm(result, job);
+    if (result.end === 'external') {
+      // The form left Indeed for the company's own site, so the job is a company-site one after all. A score the gate made
+      // before Apply now is kept and no second one is asked for; only a job the gate did not score is scored now, from the
+      // same description. The outcome stays the form's, with the score on it.
+      const skip = await companySiteSkip({
+        job,
+        description: description(),
+        runId: options.runId,
+        score: options.scoreCompanySite,
+        qa: outcome.qa,
+        match: read.match,
+      });
+      return { ...outcome, ...skip };
+    }
     if (outcome.status !== 'failed') return outcome;
 
     const refused = result.end === 'refused';
