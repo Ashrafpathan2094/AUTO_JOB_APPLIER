@@ -9,6 +9,7 @@ import { composeEmail, type Sender } from './compose';
 import type { EmailRequest, EmailText } from './email-writer';
 import type { Recipient } from './recipients';
 import type { ResumePdf } from './resume-pdf';
+import { renderTemplate, type TemplateField, type TemplateRead } from './template';
 
 /** What sends one message: nodemailer's transporter, or a stand-in in checks. */
 export interface MailTransport {
@@ -31,8 +32,13 @@ export interface OutreachDeps {
    * Gmail refused for good.
    */
   recipients: () => Promise<Recipient[]>;
-  /** The writer, set up when Write emails is pressed (the AI needs its settings); an error says what is missing. */
+  /**
+   * The writer for the addresses found in job descriptions, set up when Write emails is pressed and there is one to write (the
+   * AI needs its settings); an error says what is missing. It is never given an address added by hand, nor what was typed with it.
+   */
   writer: () => Promise<WriterLike | { error: string }>;
+  /** The owner's template for the addresses added by hand, read each time Write emails is pressed (loadTemplate). */
+  template: () => TemplateRead;
   /** Who sends, and through what; an error says what to set in .env. */
   sender: () => { sender: Sender; transport: MailTransport } | { error: string };
   resume: () => Promise<ResumePdf>;
@@ -148,6 +154,23 @@ const JOB_GOING = 'emails are being written or sent: press Stop first';
 /** Why Write emails or Send all cannot start: an address is being changed. */
 const CHANGING = 'an address is being changed: try again in a moment';
 
+/** What one Write emails left unwritten and wrote from the template, for its closing message. */
+interface WritingTally {
+  /** Emails written from the template. */
+  fromTemplate: number;
+  /** Addresses added by hand left unwritten because the template cannot be used, and its problem. */
+  waiting: number;
+  problem?: string;
+  /** Addresses added by hand left unwritten for a detail the template asks for, and the fields missing among them. */
+  needDetail: number;
+  missing: Set<TemplateField>;
+  /** Addresses found in job descriptions the AI could not write. */
+  left: number;
+}
+
+/** The order the closing message names missing placeholders in. */
+const TEMPLATE_FIELD_ORDER: readonly TemplateField[] = ['name', 'company', 'role'];
+
 /** How many emails went out, or may have, on India's `day`, as the daily limit counts them. */
 export function sentOnDay(entries: Iterable<OutboxEntry>, day: string): number {
   let count = 0;
@@ -207,21 +230,63 @@ export class EmailOutreach {
     return { started: true };
   }
 
+  /**
+   * Writes the addresses with no email yet: first the ones added by hand, from the owner's template with no AI request, then the
+   * ones found in job descriptions, by the AI. A template that cannot be used never holds up the AI's emails, and an AI that
+   * cannot write never undoes the template's.
+   */
   private async writeAll(): Promise<void> {
-    const writer = await this.deps.writer();
-    if ('error' in writer) return this.finish(writer.error);
     const outbox = await this.deps.outbox.latest();
-    // An address added by hand is never written by the AI, nor are the details typed with it given to one: the owner's template
-    // writes it.
-    const todo = (await this.deps.recipients()).filter((recipient) => recipient.source === 'jd' && !outbox.has(recipient.address));
+    const todo = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.address));
+    // An address added by hand is never written by the AI, nor are the details typed with it given to one.
+    const byHand = todo.filter((recipient) => recipient.source === 'added');
+    const found = todo.filter((recipient) => recipient.source === 'jd');
     this.current = { state: 'writing', done: 0, total: todo.length, message: todo.length === 0 ? undefined : `writing ${todo.length} email${todo.length === 1 ? '' : 's'}` };
-    let left = 0;
-    for (const recipient of todo) {
+    if (todo.length === 0) return this.finish('every address has an email written already');
+    const tally: WritingTally = { fromTemplate: 0, waiting: 0, needDetail: 0, missing: new Set(), left: 0 };
+    if (byHand.length > 0) {
+      const read = this.deps.template();
+      if (!read.ok) {
+        tally.waiting = byHand.length;
+        tally.problem = read.problem;
+      } else {
+        for (const recipient of byHand) {
+          if (this.stopRequested) return this.finish(`stopped: ${this.current.done} written`);
+          const email = renderTemplate(read.template, { name: recipient.name, company: recipient.company, role: recipient.title });
+          if (!email.ok) {
+            tally.needDetail += 1;
+            for (const field of email.missing) tally.missing.add(field);
+            continue;
+          }
+          await this.deps.outbox.put(
+            {
+              address: recipient.address,
+              status: 'draft',
+              subject: email.subject,
+              body: email.body,
+              title: recipient.title,
+              company: recipient.company,
+              provider: 'template',
+              writtenAt: this.now().toISOString(),
+            },
+            this.now(),
+          );
+          tally.fromTemplate += 1;
+          this.current = { ...this.current, done: this.current.done + 1 };
+        }
+      }
+    }
+    // The AI is set up only when a found address needs it, so the template's emails never wait for a provider.
+    if (found.length === 0) return this.finishWriting(tally);
+    if (this.stopRequested) return this.finish(`stopped: ${this.current.done} written`);
+    const writer = await this.deps.writer();
+    if ('error' in writer) return this.finishWriting(tally, writer.error);
+    for (const recipient of found) {
       if (this.stopRequested) return this.finish(`stopped: ${this.current.done} written`);
       const text = await writer.write({ job: { title: recipient.title, company: recipient.company }, description: recipient.description });
       if (text === undefined) {
-        if (writer.unavailable !== undefined) return this.finish(`no AI provider could write the emails (${describeFailure(writer.unavailable)}): try again later`);
-        left += 1;
+        if (writer.unavailable !== undefined) return this.finishWriting(tally, `no AI provider could write the emails (${describeFailure(writer.unavailable)}): try again later`);
+        tally.left += 1;
         continue;
       }
       await this.deps.outbox.put(
@@ -243,10 +308,39 @@ export class EmailOutreach {
       );
       this.current = { ...this.current, done: this.current.done + 1 };
     }
+    return this.finishWriting(tally);
+  }
+
+  /**
+   * Ends Write emails with what it did: how many were written and how many of those from the template, then, each only when
+   * there are any, the addresses added by hand that wait for the template (with its problem) or for a detail (naming the
+   * placeholders), and the found ones the AI could not write. `ended` is why the AI could not go on (its setup, or no provider
+   * answering); the emails written before stay. The log only counts.
+   */
+  private finishWriting(tally: WritingTally, ended?: string): void {
     const written = this.current.done;
-    if (todo.length === 0) return this.finish('every address has an email written already');
-    this.deps.log.info(`emails: wrote ${written} email${written === 1 ? '' : 's'}${left > 0 ? `; ${left} could not be written and wait for a later press` : ''}`);
-    return this.finish(`wrote ${written} email${written === 1 ? '' : 's'}${left > 0 ? `; ${left} could not be written, press Write emails again later` : ''}`);
+    const parts: string[] = [];
+    if (written > 0 || ended === undefined) parts.push(`wrote ${written} email${written === 1 ? '' : 's'}${tally.fromTemplate > 0 ? `, ${tally.fromTemplate} from your template` : ''}`);
+    if (tally.waiting > 0) {
+      parts.push(`${tally.waiting} ${tally.waiting === 1 ? 'address you added waits' : 'addresses you added wait'} for your template (${tally.problem ?? 'it cannot be used'})`);
+    }
+    if (tally.needDetail > 0) {
+      const placeholders = TEMPLATE_FIELD_ORDER.filter((field) => tally.missing.has(field))
+        .map((field) => `{${field}}`)
+        .join(', ');
+      const one = tally.needDetail === 1;
+      parts.push(`${tally.needDetail} ${one ? 'needs' : 'need'} a detail your template asks for (${placeholders}): add ${one ? 'it again with the detail' : 'them again with it'}, or give the placeholder fallback words`);
+    }
+    if (tally.left > 0) parts.push(`${tally.left} could not be written by the AI, press Write emails again later`);
+    const counts = [
+      `wrote ${written} email${written === 1 ? '' : 's'} (${tally.fromTemplate} from the template)`,
+      tally.waiting > 0 ? `${tally.waiting} added by hand wait for the template, which cannot be used` : '',
+      tally.needDetail > 0 ? `${tally.needDetail} added by hand need a detail the template asks for` : '',
+      tally.left > 0 ? `${tally.left} could not be written by the AI and wait for a later press` : '',
+      ended !== undefined ? 'the AI could not write the rest' : '',
+    ];
+    this.deps.log.info(`emails: ${counts.filter((part) => part !== '').join('; ')}`);
+    this.finish([...parts, ...(ended === undefined ? [] : [ended])].join('; '));
   }
 
   /** Starts sending every ticked draft (and every one Gmail refused for now), paced and capped. An error says why it cannot start. */

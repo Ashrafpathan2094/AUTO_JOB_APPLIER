@@ -24,10 +24,11 @@ export interface ContactRow {
   jobs: ContactJob[];
   /**
    * For an email row, where the address stands in the Emails page's emailing: its outbox state, `waiting` when no email is
-   * written for it yet, or null for an address that is never written to (a role address, the owner's own, or not one plain
-   * address). Link rows have none.
+   * written for it yet, `needs_detail` for one added by hand with none written that lacks a detail the template asks for, or
+   * null for an address that is never written to (a role address, the owner's own, or not one plain address). Link rows have
+   * none.
    */
-  outreach?: OutboxStatus | 'waiting' | null;
+  outreach?: OutboxStatus | 'waiting' | 'needs_detail' | null;
   /**
    * For an email row, what the owner typed when adding the address by hand (each null when left empty), or null for an address
    * not added by hand. Link rows have none.
@@ -122,9 +123,10 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
 
 /**
  * The Emails page's rows with each address's state in the emailing (`states`, as OutreachService.states gives them; an address
- * not in it reads null), kept by the query's `state`. Link rows come back as they are.
+ * not in it reads null), kept by the query's `state` (an address waiting for a detail is in play). Link rows come back as they
+ * are.
  */
-export function withOutreachStates(rows: readonly ContactRow[], query: Pick<ContactsQuery, 'kind' | 'state'>, states: ReadonlyMap<string, OutboxStatus | 'waiting'>): ContactRow[] {
+export function withOutreachStates(rows: readonly ContactRow[], query: Pick<ContactsQuery, 'kind' | 'state'>, states: ReadonlyMap<string, OutboxStatus | 'waiting' | 'needs_detail'>): ContactRow[] {
   if (query.kind !== 'email') return [...rows];
   const state = query.state ?? 'active';
   const marked = rows.map((row) => ({ ...row, outreach: states.get(row.value.trim().toLowerCase()) ?? null }));

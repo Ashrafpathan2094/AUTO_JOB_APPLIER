@@ -24,6 +24,7 @@ import { EmailWriter } from './email-writer';
 import { ALREADY_EMAILED, EmailOutreach, GMAIL_REFUSED, sentOnDay, WENT_OUT, type MailTransport, type OutreachStatus } from './outreach';
 import { isRoleAddress, recipientsFrom } from './recipients';
 import { findResumePdf } from './resume-pdf';
+import { loadTemplate, missingFields, type TemplateRead } from './template';
 
 /** A line that names the owner or says how to reach them or their pages: a name, profile link, or contact line, by its label. */
 const IDENTITY_LINE = /^\s*(-\s*)?(full\s*name|name|linkedin|github|gitlab|portfolio|web\s*site|blog|e-?mail|phone|mobile|contact|address)\b\s*[:=-]/i;
@@ -60,6 +61,8 @@ export interface DraftView {
   writtenAt: string | null;
   sentAt: string | null;
   error: string | null;
+  /** Whether it was written from the owner's template (an address added by hand), not by the AI. */
+  fromTemplate: boolean;
 }
 
 /** What the Emails page's panel shows: the setup, the job going, the counts, and the written emails. No password, ever. */
@@ -72,10 +75,15 @@ export interface OutreachView {
     resume: { ok: boolean; filename: string | null; problem: string | null };
     maxPerDay: number;
     sentToday: number;
+    /** The owner's template for the addresses added by hand (EMAIL_TEMPLATE_PATH): whether it can be used, and why not. */
+    template: { ok: boolean; path: string; problem: string | null };
   };
   status: OutreachStatus;
-  /** Addresses with no email written yet, and the others by state (`removed` counts the addresses the owner took off). */
-  counts: { waiting: number } & Record<OutboxStatus, number>;
+  /**
+   * Addresses with no email written yet (`waiting`, of both kinds; `waitingAdded`, those added by hand), and the others by state
+   * (`removed` counts the addresses the owner took off).
+   */
+  counts: { waiting: number; waitingAdded: number } & Record<OutboxStatus, number>;
   /** The written emails; a removed address is left out, written or not. */
   drafts: DraftView[];
 }
@@ -104,10 +112,11 @@ export interface OutreachService {
    */
   deleteAdded(addresses: readonly string[]): Promise<{ deleted: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
   /**
-   * Every address the page can write to, with its state: its outbox state, or `waiting` for one with no email written yet. An
-   * address left out of the emailing (a role address, the owner's own, or not one plain address) is not in it.
+   * Every address the page can write to, with its state: its outbox state, `waiting` for one with no email written yet, or
+   * `needs_detail` for one added by hand with none written whose details lack one the template asks for (with no fallback
+   * words). An address left out of the emailing (a role address, the owner's own, or not one plain address) is not in it.
    */
-  states(): Promise<Map<string, OutboxStatus | 'waiting'>>;
+  states(): Promise<Map<string, OutboxStatus | 'waiting' | 'needs_detail'>>;
   /** Marks a send left going when the dashboard last stopped as unknown; run once at start. */
   recover(): Promise<number>;
 }
@@ -159,6 +168,7 @@ const view = (entry: OutboxEntry): DraftView => ({
   writtenAt: entry.writtenAt ?? null,
   sentAt: entry.sentAt ?? null,
   error: entry.error ?? null,
+  fromTemplate: entry.provider === 'template',
 });
 
 /** Builds the dashboard's emailing over the data folder: the outbox, the kept descriptions, the AI, Gmail, and the resume PDF. */
@@ -171,16 +181,18 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
   let transport: { key: string; value: MailTransport } | undefined;
 
   /**
-   * The owner's own address as .env holds it now, or as it was at the start when .env cannot be read now (a line typed wrong),
-   * so the Emails list and the checks of an address never fail on another setting.
+   * The settings as .env holds them now, or as they were at the start when .env cannot be read now (a line typed wrong), so the
+   * Emails list, the checks of an address, and the template never fail on another setting.
    */
-  const ownAddress = (): string | undefined => {
+  const settingsNow = (): Config => {
     try {
-      return fresh().email.address;
+      return fresh();
     } catch {
-      return config.email.address;
+      return config;
     }
   };
+  /** The owner's own address, as settingsNow has it. */
+  const ownAddress = (): string | undefined => settingsNow().email.address;
 
   /**
    * What deleting an added address does to its email (one not sent, nor that may have been). One only added by hand leaves
@@ -265,6 +277,7 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       return { sender: { name: profile.personal.fullName, address, phone: profile.personal.phone }, transport: transport.value };
     },
     resume: () => findResumePdf(fresh().email.resumeDir),
+    template: () => loadTemplate(settingsNow().email.templatePath),
     maxPerDay: config.email.maxPerDay,
     minDelayMs: config.email.minDelayMs,
     maxDelayMs: config.email.maxDelayMs,
@@ -275,10 +288,13 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
     async view(): Promise<OutreachView> {
       const now = fresh();
       const [entries, waiting, resume] = await Promise.all([outbox.latest(), recipients(), findResumePdf(now.email.resumeDir)]);
-      const counts = { waiting: 0, ...Object.fromEntries(STATUSES.map((status) => [status, 0])) } as OutreachView['counts'];
+      const counts = { waiting: 0, waitingAdded: 0, ...Object.fromEntries(STATUSES.map((status) => [status, 0])) } as OutreachView['counts'];
       for (const entry of entries.values()) counts[entry.status] += 1;
-      counts.waiting = waiting.filter((recipient) => !entries.has(recipient.address)).length;
+      const unwritten = waiting.filter((recipient) => !entries.has(recipient.address));
+      counts.waiting = unwritten.length;
+      counts.waitingAdded = unwritten.filter((recipient) => recipient.source === 'added').length;
       const sentToday = sentOnDay(entries.values(), indiaDay(new Date().toISOString()));
+      const template = loadTemplate(now.email.templatePath);
       return {
         setup: {
           gmail: Boolean(now.email.address && now.email.appPassword),
@@ -286,18 +302,34 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           resume: resume.ok ? { ok: true, filename: resume.filename, problem: null } : { ok: false, filename: null, problem: resume.problem },
           maxPerDay: config.email.maxPerDay,
           sentToday,
+          template: { ok: template.ok, path: now.email.templatePath, problem: template.ok ? null : template.problem },
         },
         status: outreach.status(),
         counts,
         drafts: [...entries.values()].filter((entry) => entry.status !== 'removed').map(view),
       };
     },
-    async states(): Promise<Map<string, OutboxStatus | 'waiting'>> {
-      // Every list request asks this: only the addresses and the outbox are read, never a description or an application record.
+    async states(): Promise<Map<string, OutboxStatus | 'waiting' | 'needs_detail'>> {
+      // Every list request asks this: only the addresses and the outbox are read, never a description or an application record,
+      // and the template only when an address added by hand has no email yet.
       const [entries, contacts, added] = await Promise.all([outbox.latest(), options.jdContacts.readAll(), options.added.latest()]);
-      const listed = recipientsFrom({ contacts, texts: new Map(), excerpts: new Map(), outbox: entries, ownAddress: ownAddress(), added });
-      const states = new Map<string, OutboxStatus | 'waiting'>();
-      for (const recipient of listed) if (!entries.has(recipient.address)) states.set(recipient.address, 'waiting');
+      const settings = settingsNow();
+      const listed = recipientsFrom({ contacts, texts: new Map(), excerpts: new Map(), outbox: entries, ownAddress: settings.email.address, added });
+      const states = new Map<string, OutboxStatus | 'waiting' | 'needs_detail'>();
+      // A template that is missing or cannot be used leaves them waiting: the panel says what is wrong with it.
+      let template: TemplateRead | undefined;
+      for (const recipient of listed) {
+        if (entries.has(recipient.address)) continue;
+        if (recipient.source === 'added') {
+          template ??= loadTemplate(settings.email.templatePath);
+          const values = { name: recipient.name, company: recipient.company, role: recipient.title };
+          if (template.ok && missingFields(template.template, values).length > 0) {
+            states.set(recipient.address, 'needs_detail');
+            continue;
+          }
+        }
+        states.set(recipient.address, 'waiting');
+      }
       for (const [address, entry] of entries) states.set(address, entry.status);
       return states;
     },

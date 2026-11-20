@@ -68,6 +68,17 @@ const BODY_LABEL = label('body');
 const unwrap = (line: string): string => line.trim().replace(/^[*_]+|[*_]+$/g, '').trim();
 
 /**
+ * The lines of a body without a sign-off near their end ("Best regards,", within the last four lines) and the name lines under
+ * it: the tool adds its own sign-off and signature, to an AI's email and to the owner's template alike.
+ */
+export function cutSignOff(lines: string[]): string[] {
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - SIGN_OFF_WINDOW); i -= 1) {
+    if (SIGN_OFF.test(unwrap(lines[i]))) return lines.slice(0, i);
+  }
+  return lines;
+}
+
+/**
  * A reply's subject and body: the "Subject:" line and what follows it, without code fences, labels (markdown ones too), or
  * emphasis around the subject, the paragraphs kept, and a sign-off near the end cut with the lines under it. No "Subject:"
  * line gives an empty subject, which fails the checks.
@@ -85,12 +96,7 @@ export function parseEmailReply(reply: string): { subject: string; body: string 
   }
   while (body.length > 0 && body[0].trim() === '') body.shift();
   while (body.length > 0 && body[body.length - 1].trim() === '') body.pop();
-  for (let i = body.length - 1; i >= Math.max(0, body.length - SIGN_OFF_WINDOW); i -= 1) {
-    if (SIGN_OFF.test(unwrap(body[i]))) {
-      body = body.slice(0, i);
-      break;
-    }
-  }
+  body = cutSignOff(body);
   while (body.length > 0 && body[body.length - 1].trim() === '') body.pop();
   return { subject, body: body.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
 }
