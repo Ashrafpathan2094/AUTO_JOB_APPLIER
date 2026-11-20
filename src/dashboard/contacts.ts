@@ -1,4 +1,5 @@
 import type { PortalId } from '../core/types';
+import type { OutboxStatus } from '../storage/email-outbox-store';
 import type { JdContactLine } from '../storage/jd-contacts-store';
 import type { CsvCell } from './csv';
 
@@ -20,6 +21,12 @@ export interface ContactRow {
   firstSeenAt: string;
   sites: PortalId[];
   jobs: ContactJob[];
+  /**
+   * For an email row, where the address stands in the Emails page's emailing: its outbox state, `waiting` when no email is
+   * written for it yet, or null for an address that is never written to (a role address, the owner's own, or not one plain
+   * address). Link rows have none.
+   */
+  outreach?: OutboxStatus | 'waiting' | null;
 }
 
 export interface ContactsQuery {
@@ -30,6 +37,11 @@ export interface ContactsQuery {
   to?: string;
   /** Lower case. Matched in the value, its text, and its jobs' titles and companies. */
   search?: string;
+  /**
+   * Email rows only: `active` (the default) keeps every address but the removed ones, `removed` keeps only them, `all` keeps
+   * every row.
+   */
+  state?: 'active' | 'removed' | 'all';
 }
 
 /**
@@ -70,6 +82,18 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
   }
   rows.sort((a, b) => b.firstTime - a.firstTime || a.value.localeCompare(b.value));
   return rows.map(({ firstTime: _firstTime, ...row }) => row);
+}
+
+/**
+ * The Emails page's rows with each address's state in the emailing (`states`, as OutreachService.states gives them; an address
+ * not in it reads null), kept by the query's `state`. Link rows come back as they are.
+ */
+export function withOutreachStates(rows: readonly ContactRow[], query: Pick<ContactsQuery, 'kind' | 'state'>, states: ReadonlyMap<string, OutboxStatus | 'waiting'>): ContactRow[] {
+  if (query.kind !== 'email') return [...rows];
+  const state = query.state ?? 'active';
+  const marked = rows.map((row) => ({ ...row, outreach: states.get(row.value.trim().toLowerCase()) ?? null }));
+  if (state === 'all') return marked;
+  return marked.filter((row) => (row.outreach === 'removed') === (state === 'removed'));
 }
 
 export const CONTACTS_CSV_HEADER = ['value', 'text', 'jobs', 'first_seen', 'sites', 'titles', 'companies'] as const;

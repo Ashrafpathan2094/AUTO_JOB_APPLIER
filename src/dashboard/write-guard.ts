@@ -20,6 +20,10 @@ export const MAX_TAGS = 12;
 export const MAX_ID_CHARS = 200;
 /** The most answers one application can have flagged as wrong. */
 export const MAX_FLAGGED_ANSWERS = 100;
+/** The most addresses one request may name; the Emails page sends a longer list in parts. */
+export const MAX_ADDRESSES = 100;
+/** The longest address a body may name (the limit of an email address). */
+export const MAX_ADDRESS_CHARS = 254;
 
 /**
  * Reads the JSON body of a request that writes. In this order: the `X-Requested-With: job-auto-applier` header is there
@@ -187,4 +191,46 @@ export function parseFlagBody(body: unknown): WriteResult<FlagRequest> {
   if (!isId(questionKey)) return fail(400, 'invalid questionKey');
   if (typeof wrong !== 'boolean') return fail(400, 'invalid wrong');
   return succeed({ applicationId, questionKey, wrong });
+}
+
+/**
+ * The `addresses` of a body: a list of 1 to 100 texts, each at most 254 characters once trimmed, given back trimmed and in
+ * lower case with doubles dropped. Whether each is an address at all is the emailing's to say, address by address.
+ */
+function addressesOf(value: unknown): WriteResult<string[]> {
+  if (!Array.isArray(value)) return fail(400, 'addresses must be a list');
+  if (value.length === 0) return fail(400, 'no address given');
+  if (value.length > MAX_ADDRESSES) return fail(400, `at most ${MAX_ADDRESSES} addresses a request`);
+  const addresses = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') return fail(400, 'each address must be a text');
+    const address = item.trim().toLowerCase();
+    if (address === '') return fail(400, 'an address is empty');
+    if (Array.from(address).length > MAX_ADDRESS_CHARS) return fail(400, `an address is longer than ${MAX_ADDRESS_CHARS} characters`);
+    addresses.add(address);
+  }
+  return succeed([...addresses]);
+}
+
+/** Checks a body that names addresses and nothing else: `{ "addresses": [...] }`. */
+export function parseAddressesBody(body: unknown): WriteResult<{ addresses: string[] }> {
+  if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
+  for (const name of Object.keys(body)) {
+    if (name !== 'addresses') return fail(400, `unknown field ${describeField(name)}`.trim());
+  }
+  const addresses = addressesOf(body.addresses);
+  if (!addresses.ok) return addresses;
+  return succeed({ addresses: addresses.value });
+}
+
+/** Checks the body of a request to remove addresses from the emailing, or to put them back: `{ "addresses": [...], "removed": true|false }`. */
+export function parseRemoveBody(body: unknown): WriteResult<{ addresses: string[]; removed: boolean }> {
+  if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
+  for (const name of Object.keys(body)) {
+    if (name !== 'addresses' && name !== 'removed') return fail(400, `unknown field ${describeField(name)}`.trim());
+  }
+  const addresses = addressesOf(body.addresses);
+  if (!addresses.ok) return addresses;
+  if (typeof body.removed !== 'boolean') return fail(400, 'invalid removed');
+  return succeed({ addresses: addresses.value, removed: body.removed });
 }

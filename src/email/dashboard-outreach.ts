@@ -72,8 +72,9 @@ export interface OutreachView {
     sentToday: number;
   };
   status: OutreachStatus;
-  /** Addresses with no email written yet, and the written ones by state. */
+  /** Addresses with no email written yet, and the others by state (`removed` counts the addresses the owner took off). */
   counts: { waiting: number } & Record<OutboxStatus, number>;
+  /** The written emails; a removed address is left out, written or not. */
   drafts: DraftView[];
 }
 
@@ -85,6 +86,13 @@ export interface OutreachService {
   stop(): void;
   test(address?: string): Promise<{ sentTo: string } | { error: string }>;
   setSend(address: string, send: boolean): Promise<{ ok: true } | { error: string }>;
+  /** Removes addresses from the emailing, or puts them back (EmailOutreach.setRemoved). */
+  setRemoved(addresses: readonly string[], removed: boolean): Promise<{ changed: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
+  /**
+   * Every address the page can write to, with its state: its outbox state, or `waiting` for one with no email written yet. An
+   * address left out of the emailing (a role address, the owner's own, or not one plain address) is not in it.
+   */
+  states(): Promise<Map<string, OutboxStatus | 'waiting'>>;
   /** Marks a send left going when the dashboard last stopped as unknown; run once at start. */
   recover(): Promise<number>;
 }
@@ -99,7 +107,7 @@ export interface OutreachServiceOptions {
   log: Logger;
 }
 
-const STATUSES: OutboxStatus[] = ['draft', 'skipped', 'sending', 'sent', 'failed', 'rejected', 'unknown'];
+const STATUSES: OutboxStatus[] = ['draft', 'skipped', 'sending', 'sent', 'failed', 'rejected', 'unknown', 'removed'];
 
 const view = (entry: OutboxEntry): DraftView => ({
   address: entry.address,
@@ -213,14 +221,22 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
         },
         status: outreach.status(),
         counts,
-        drafts: [...entries.values()].map(view),
+        drafts: [...entries.values()].filter((entry) => entry.status !== 'removed').map(view),
       };
+    },
+    async states(): Promise<Map<string, OutboxStatus | 'waiting'>> {
+      const [entries, waiting] = await Promise.all([outbox.latest(), recipients()]);
+      const states = new Map<string, OutboxStatus | 'waiting'>();
+      for (const recipient of waiting) if (!entries.has(recipient.address)) states.set(recipient.address, 'waiting');
+      for (const [address, entry] of entries) states.set(address, entry.status);
+      return states;
     },
     write: () => outreach.startWriting(),
     send: () => outreach.startSending(),
     stop: () => outreach.stop(),
     test: (address) => outreach.sendTest(address),
     setSend: (address, send) => outreach.setSend(address, send),
+    setRemoved: (addresses, removed) => outreach.setRemoved(addresses, removed),
     recover: () => outreach.recover(),
   };
 }
