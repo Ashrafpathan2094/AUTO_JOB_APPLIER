@@ -287,6 +287,9 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
   return {
     async view(): Promise<OutreachView> {
       const now = fresh();
+      // The job's state is read before the emails: a job that ends while they are read then still reads as going, so the page
+      // reads again, rather than saying it ended over emails read before its last ones were written.
+      const status = outreach.status();
       const [entries, waiting, resume] = await Promise.all([outbox.latest(), recipients(), findResumePdf(now.email.resumeDir)]);
       const counts = { waiting: 0, waitingAdded: 0, ...Object.fromEntries(STATUSES.map((status) => [status, 0])) } as OutreachView['counts'];
       for (const entry of entries.values()) counts[entry.status] += 1;
@@ -304,7 +307,7 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           sentToday,
           template: { ok: template.ok, path: now.email.templatePath, problem: template.ok ? null : template.problem },
         },
-        status: outreach.status(),
+        status,
         counts,
         drafts: [...entries.values()].filter((entry) => entry.status !== 'removed').map(view),
       };
