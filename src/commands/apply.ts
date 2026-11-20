@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
 import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
@@ -21,9 +20,10 @@ import { createLogger, type Logger } from '../core/logger';
 import { stripTerminalControls } from '../core/terminal-text';
 import { CHOICE_TYPES, type QuestionAnswerer } from '../core/types';
 import { JobMatcher } from '../matching/job-matcher';
+import { noteResume, resumeHashOf } from '../matching/resume-state';
 import { runMatching, type RunMatching } from '../matching/run-matching';
 import { createPortal } from '../portals/create-portal';
-import { siteInfo } from '../portals/sites';
+import { indiaDay, siteInfo } from '../portals/sites';
 import { isFresh, readHeartbeat, runStatePath } from '../runner/heartbeat';
 import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pause';
 import { runApply } from '../runner/run';
@@ -120,8 +120,15 @@ export async function run(context: CommandContext): Promise<number | void> {
   // What the AI reads about the owner, for the answers, the notes, and the match scores. A stored score is reused only while
   // this text hashes the same.
   const candidate = candidateFor(profile, resume);
-  const resumeHash = createHash('sha256').update(candidate.text).digest('hex').slice(0, 12);
+  const resumeHash = resumeHashOf(candidate.text);
   const dataDir = config.run.dataDir;
+  // data/resume-state.json says when this text was first read, and which text came before, for the dashboard's scores.
+  const resumeNote = await noteResume(dataDir, resumeHash, new Date());
+  if (resumeNote.changed && resumeNote.state.previous) {
+    log.info(
+      `your resume text changed (the earlier text was first read ${indiaDay(resumeNote.state.previous.since)}): scores made from it stay on the dashboard, and a job is scored again when a run next meets it`,
+    );
+  }
   let interrupted = false;
   // AI_MATCH_JOBS: each job's description is scored against the candidate text before its Apply click, and a job scoring below
   // AI_MATCH_MIN_SCORE is skipped. The scorer needs the AI, which is set up below, as the notes' writer does; once no AI
