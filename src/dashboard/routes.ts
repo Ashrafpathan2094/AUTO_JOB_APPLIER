@@ -1,10 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
+import { redactContacts } from '../core/contacts';
 import type { PortalId } from '../core/types';
+import { readResumeState } from '../matching/resume-state';
 import { isSiteId, SITES } from '../portals/sites';
 import { annotationKey, mergeAnnotations } from '../storage/annotation-store';
+import type { KeptDescription } from '../storage/job-description-store';
 import {
   annotationView,
+  buildAiMatchHealth,
   buildAnswers,
   buildCompanies,
   buildDataset,
@@ -77,16 +81,29 @@ async function lastSyncFiles(deps: DashboardDeps): Promise<Partial<Record<Portal
 /** Each site's daily cap, from the settings. */
 const dailyCaps = (deps: DashboardDeps) => deps.settings.sites.map((site) => ({ site: site.id, cap: site.maxApplicationsPerDay }));
 
-/** Reads what the application rows are made from and makes the dataset. Every request reads the files afresh. */
+/**
+ * Reads what the application rows are made from and makes the dataset. Every request reads the files afresh, and works out the
+ * resume text's hash afresh, since the owner may change the profile or the resume while the dashboard runs. A scores file that
+ * is not there or is empty reads as no scores, and a line a run is still writing is left out (see JobMatchStore).
+ */
 async function loadDataset(deps: DashboardDeps): Promise<{ dataset: Dataset; data: DashboardData }> {
-  const [records, qa, snapshots, annotationLines, companySiteOpens] = await Promise.all([
+  const [records, qa, snapshots, annotationLines, companySiteOpens, matches] = await Promise.all([
     readApplications(deps.applications, deps.logger),
     readQa(deps.qaStore, deps.logger),
     readStatuses(deps.statuses, deps.logger),
     readAnnotations(deps.annotations, deps.logger),
     readCompanySiteOpens(deps.dataDir, deps.logger),
+    deps.matches.latestById(),
   ]);
-  const data: DashboardData = { records, qa, snapshots, annotations: mergeAnnotations(annotationLines), companySiteOpens };
+  const data: DashboardData = {
+    records,
+    qa,
+    snapshots,
+    annotations: mergeAnnotations(annotationLines),
+    companySiteOpens,
+    matches,
+    resumeHash: deps.resumeHash(),
+  };
   return { dataset: buildDataset(data, { now: nowOf(deps), timeZone: deps.timeZone }), data };
 }
 
@@ -162,6 +179,8 @@ async function listApplications({ deps, url, json }: RouteContext): Promise<void
     pageSize,
     // What can be filtered on, counted over the rows of the kinds asked for.
     facets: facetsOf(filterRows(dataset, { kinds: filter.kinds, portals: filter.portals })),
+    // AI_MATCH_MIN_SCORE, which the pages tone each AI score against.
+    aiMinScore: deps.settings.aiMatch.minScore,
   });
 }
 
@@ -187,7 +206,46 @@ async function skipped({ deps, url, json }: RouteContext): Promise<void> {
     return;
   }
   const { dataset } = await loadDataset(deps);
-  json(200, buildSkipped(narrowDataset(dataset, query.value.portals), query.value));
+  const { minScore, companySiteSites } = deps.settings.aiMatch;
+  json(200, {
+    ...buildSkipped(narrowDataset(dataset, query.value.portals), query.value),
+    aiMinScore: minScore,
+    // The sites whose company-site jobs are scored (AI_MATCH_COMPANY_SITE_JOBS), which the page names in one line.
+    companySiteScored: companySiteSites,
+  });
+}
+
+/**
+ * The description kept for a job when a run scored it (data/job-descriptions), for the detail panel's Job description section:
+ * 404 when none is kept. The id is checked as the detail route checks it, and only the store names the file it reads.
+ */
+async function applicationDescription({ deps, params, json }: RouteContext): Promise<void> {
+  const id = params.id;
+  if (id.length > MAX_ID_LENGTH) {
+    json(404, { error: 'not found' });
+    return;
+  }
+  const { dataset } = await loadDataset(deps);
+  if (!dataset.byId.has(id)) {
+    json(404, { error: 'not found' });
+    return;
+  }
+  let kept: KeptDescription | null;
+  try {
+    kept = await deps.descriptions.read(id);
+  } catch (err) {
+    // A folder where the file should be, or a file the dashboard may not read: the log gets the error's code, never a path.
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    deps.logger?.warn(`dashboard: a kept job description could not be read (${typeof code === 'string' ? code : 'unreadable'})`);
+    json(500, { error: 'the kept description could not be read' });
+    return;
+  }
+  if (kept === null) {
+    json(404, { error: 'no description is kept for this job' });
+    return;
+  }
+  // Contact details are replaced, as in every text the dashboard sends.
+  json(200, { text: redactContacts(kept.text), at: kept.at });
 }
 
 async function companies({ deps, url, json }: RouteContext): Promise<void> {
@@ -231,7 +289,7 @@ async function visibility({ deps, json }: RouteContext): Promise<void> {
 }
 
 async function health({ deps, json }: RouteContext): Promise<void> {
-  const [snapshots, performance, state, files, lines, states, refreshes] = await Promise.all([
+  const [snapshots, performance, state, files, lines, states, refreshes, matches, resumeState] = await Promise.all([
     readStatuses(deps.statuses, deps.logger),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
@@ -239,8 +297,11 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     readRuns(deps.runs, deps.logger),
     readRunStates(deps),
     readProfileRefreshes(deps.dataDir, deps.logger),
+    deps.matches.latestById(),
+    readResumeState(deps.dataDir),
   ]);
-  const { providers, ...settings } = deps.settings;
+  // The AI match settings go in their own block below, with what the scores and the resume state say, not in `config`.
+  const { providers, aiMatch, ...settings } = deps.settings;
   // Which sites have a run going now, from their run-in-progress files.
   const running: Partial<Record<PortalId, boolean>> = Object.fromEntries(SITES.map((site) => [site.id, false]));
   for (const run of runsInProgressOf(lines, states, [], nowOf(deps))) running[run.site] = true;
@@ -257,6 +318,8 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     running,
     dataDir: deps.dataDir,
     version: deps.version,
+    // Whether applying is gated, the company-site scoring, the kept descriptions, and the resume text's facts; no hash.
+    aiMatch: buildAiMatchHealth(aiMatch, { matches, resumeHash: deps.resumeHash(), state: resumeState }),
   });
 }
 
@@ -285,7 +348,15 @@ const CSV_HEADER = [
   'reason',
   'run',
   'dry_run',
+  'ai_score',
+  'ai_score_from',
 ] as const;
+
+/** Which resume text an AI score came from, for the exported file: empty for a row with no score. */
+function scoreFrom(match: Row['match']): string | null {
+  if (match === null) return null;
+  return match.stale ? 'earlier resume' : 'current resume';
+}
 
 function csvRow(row: Row): CsvCell[] {
   const sources = (['ai', 'note', 'rule', 'cache', 'human', 'guess'] as const).filter((source) => row.sources[source] > 0).map((source) => `${source} ${row.sources[source]}`);
@@ -312,6 +383,8 @@ function csvRow(row: Row): CsvCell[] {
     row.reason,
     row.runId,
     row.dryRun,
+    row.match?.score,
+    scoreFrom(row.match),
   ];
 }
 
@@ -584,16 +657,21 @@ async function emailsDraft({ deps, req, json }: RouteContext): Promise<void> {
  * - `GET /api/applications` and `GET /api/export.csv`: `search`, `kind` (application, unknown, site_only, failed, skipped;
  *   `naukri_only` still reads as site_only;
  *   several with commas; the real applications when left out), `stage`, `status` (the site's newest status text), `company`,
- *   `run`, `source` (ai, rule, cache, human), `from`, `to`, `matchMin` (0 to 100), `questions` (yes or no), `starred` (yes or
- *   no), `followUp=due`, `sort` (appliedAt, title, company, location, stage, match, questions, followUp, statusAt), `dir`,
- *   `page`, `pageSize` (50, at most 200). A list filter takes a value more than once or several split by commas; a company or
- *   status the data has counts as one name even when it holds a comma ("Acme, Inc."). The export ignores `page` and `pageSize`.
+ *   `run`, `source` (ai, rule, cache, human), `from`, `to`, `matchMin` (Naukri's own match, 0 to 100), `questions` (yes or
+ *   no), `starred` (yes or no), `followUp=due`, `aiMin` and `aiMax` (the AI score, whole numbers 0 to 100, `aiMin` no more than
+ *   `aiMax`; a row with no score passes neither), `ai` (scored or unscored), `sort` (appliedAt, title, company, location, stage,
+ *   match, questions, followUp, statusAt, aiScore), `dir`, `page`, `pageSize` (50, at most 200). A list filter takes a value
+ *   more than once or several split by commas; a company or status the data has counts as one name even when it holds a comma
+ *   ("Acme, Inc."). The export ignores `page` and `pageSize`. The list's answer carries `aiMinScore` (AI_MATCH_MIN_SCORE).
  * - `GET /api/applications/:id`: the id as in a row, for example `naukri:123456`.
+ * - `GET /api/applications/:id/description`: the description kept when a run scored the job, `{ text, at }`, or 404 when none
+ *   is kept.
  * - `GET /api/skipped`: the jobs the tool skipped (dry runs left out), one row per opening: the postings of one site, title,
  *   and company skipped for the same reason are one row (SkippedJob), and the counts, the paging, and every filter go by rows.
  *   `state` (pending, the default, or applied), `reason` (reason keys such as external_apply or company_cap, several with
- *   commas), `search`, `from`, `to` (the day of the row's newest skip), `sort` (skippedAt, title, company, postedAt), `dir`,
- *   `page`, `pageSize` (50, at most 200).
+ *   commas), `search`, `from`, `to` (the day of the row's newest skip), `scoreMin` and `scoreMax` (the row's AI score, as
+ *   `aiMin` and `aiMax` are), `scored` (yes or no), `sort` (skippedAt, title, company, postedAt, score), `dir`, `page`,
+ *   `pageSize` (50, at most 200). The answer carries `aiMinScore` and `companySiteScored` (AI_MATCH_COMPANY_SITE_JOBS).
  * - `POST /api/applications/:id/annotation`, `POST /api/qa/flag`, `POST /api/sync`: they need the `X-Requested-With:
  *   job-auto-applier` header and a JSON body of at most 16 KB (see write-guard.ts). `POST /api/sync` takes `{}` (Naukri) or
  *   `{ "site": "indeed" }`; an unknown site is 400. A site's sync is refused with 409 when that site's sync is running
@@ -609,6 +687,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/sites$/, handler: sites },
   { method: 'GET', pattern: /^\/api\/applications$/, handler: listApplications },
   { method: 'GET', pattern: /^\/api\/applications\/(?<id>[^/]+)$/, handler: applicationDetail },
+  { method: 'GET', pattern: /^\/api\/applications\/(?<id>[^/]+)\/description$/, handler: applicationDescription },
   { method: 'POST', pattern: /^\/api\/applications\/(?<id>[^/]+)\/annotation$/, handler: annotate },
   { method: 'POST', pattern: /^\/api\/qa\/flag$/, handler: flagAnswer },
   { method: 'POST', pattern: /^\/api\/sync$/, handler: startSync },
