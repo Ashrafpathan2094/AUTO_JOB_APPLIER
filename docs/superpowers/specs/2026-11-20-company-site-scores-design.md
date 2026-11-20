@@ -116,7 +116,7 @@ The owner's answer: yes, keep each scored job's full description.
 
 ### 3.11 Naukri's refresh timing out
 
-Since 2026-11-19 most Naukri refreshes fail on a 15-second wait, without saying which step. The part: name the step in the failure, keep a copy of the page when it happens (in the data folder, contact details masked), bring the headline widget into view before waiting for it (it loads lazily), allow it 30 seconds, and check with two live refreshes. If the copy shows another cause, fix that instead.
+Since 2026-11-19 about half the Naukri refreshes failed on a 15-second wait, without saying which step. The cause, found from the copy a failed run kept: Naukri now serves two layouts of the profile page, and the refresh knew only the old one. The part: every wait names its step in the failure; a failed step keeps a copy of the page (in the data folder, contact details masked, the newest 10 kept); the refresh finds out which layout it was served and works on both, with the same checks before anything is typed or saved; and its line and record say which layout it met. It was checked with live refreshes on the new layout. The old layout stopped being served during the checks, so its path was last run live before the two flows were joined, and is checked on a made-up page since.
 
 ### 3.12 The README, in depth
 

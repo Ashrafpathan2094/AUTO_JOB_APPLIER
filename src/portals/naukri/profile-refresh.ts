@@ -203,32 +203,49 @@ export function toggledHeadline(
   return { problem: `your resume headline is at Naukri's ${maxLength}-character limit; shorten it by one character so the refresh can add a full stop` };
 }
 
+/** The line of a layout search whose window was closed. */
+const WINDOW_CLOSED = 'the browser window was closed while the refresh looked for the headline';
+
 /**
- * Finds which of its two layouts Naukri served the profile page in, by which one's headline section is on the page, and brings
- * that section into view. While neither is there, the page is looked at again every SCROLL_PAUSE_MS for LAYOUT_WAIT_MS in all,
- * and scrolled down a screen before each of the first SCROLL_STEPS looks. The old layout is looked for first (see
- * PROFILE_LAYOUT_ORDER). Throws the step's own line when neither shows.
+ * Finds which of its two layouts Naukri served the profile page in, by which one's marker is on the page, and brings that
+ * layout's headline section into view. While neither marker is there, the page is looked at again every SCROLL_PAUSE_MS for
+ * LAYOUT_WAIT_MS in all, and scrolled down a screen before each of the first SCROLL_STEPS looks. At each look the old layout
+ * comes first (see PROFILE_LAYOUT_ORDER). Throws the step's own line when neither shows, and WINDOW_CLOSED when the window is
+ * closed during the search: a closed page makes every look come back empty at once, which must not be blamed on the layouts.
  */
 async function findHeadlineLayout(page: Page, log: Logger): Promise<ProfileLayout> {
-  for (let look = 0; ; look += 1) {
+  // One look at the page. A look that fails for any other reason (the page between two loads, say) counts as finding nothing.
+  const look = async <T>(action: () => Promise<T>, nothing: T): Promise<T> => {
+    if (page.isClosed()) throw new RefreshStepError(WINDOW_CLOSED);
+    try {
+      return await action();
+    } catch (err) {
+      // Playwright names the error of a page, window, or browser that has gone TargetClosedError.
+      if (page.isClosed() || (err instanceof Error && err.name === 'TargetClosedError')) throw new RefreshStepError(WINDOW_CLOSED);
+      return nothing;
+    }
+  };
+  for (let n = 0; ; n += 1) {
     for (const layout of PROFILE_LAYOUT_ORDER) {
-      const section = page.locator(PROFILE_LAYOUTS[layout].section).first();
-      if ((await section.count().catch(() => 0)) === 0) continue;
+      const selectors = PROFILE_LAYOUTS[layout];
+      if ((await look(() => page.locator(selectors.marker).first().count(), 0)) === 0) continue;
       // The callback below runs in the browser. Keep named functions out of it: tsx rewrites them with a helper the page lacks.
-      await section
+      await page
+        .locator(selectors.section)
+        .first()
         .evaluate((element) => element.scrollIntoView({ block: 'center' }), undefined, { timeout: SCROLL_MS })
         .catch((err: unknown) => log.debug(`naukri refresh: could not scroll the resume headline section into view (${describeFailure(err)})`));
       log.debug(`naukri refresh: the profile page is in its ${layout} layout`);
       return layout;
     }
-    if (look * SCROLL_PAUSE_MS >= LAYOUT_WAIT_MS) {
+    if (n * SCROLL_PAUSE_MS >= LAYOUT_WAIT_MS) {
       throw new RefreshStepError(`neither of Naukri's two profile page layouts showed its headline within ${LAYOUT_WAIT_MS / 1000} seconds`);
     }
-    if (look < SCROLL_STEPS) {
+    if (n < SCROLL_STEPS) {
       // The callback below runs in the browser. Keep named functions out of it: tsx rewrites them with a helper the page lacks.
-      await page.evaluate(() => window.scrollBy(0, Math.round(window.innerHeight * 0.8))).catch(() => undefined);
+      await look(() => page.evaluate(() => window.scrollBy(0, Math.round(window.innerHeight * 0.8))), undefined);
     }
-    await page.waitForTimeout(SCROLL_PAUSE_MS).catch(() => undefined);
+    await look(() => page.waitForTimeout(SCROLL_PAUSE_MS), undefined);
   }
 }
 
@@ -275,14 +292,16 @@ async function saveToggledHeadline(page: Page, log: Logger, selectors: HeadlineS
     throw new Error(planned.problem);
   }
   await step('the headline box could not be filled', STEP_WAIT_MS, (timeout) => box.fill(planned.text, { timeout }));
-  // Checked again at the last moment: nothing may have been typed into the box since it was filled.
+  // On the new layout Save turns on only once the text has changed, and is busy while it saves.
+  await step("the headline's Save did not turn on", STEP_WAIT_MS, (timeout) => page.locator(selectors.saveReady).first().waitFor({ state: 'visible', timeout }));
+  // Checked again at the last moment, after every wait: nothing may have been typed into the box since it was filled. Nothing
+  // is awaited between this check and the press of Save but the press itself.
+  const save = page.locator(selectors.save).first();
   if ((await readBox()) !== planned.text) {
     await close();
     throw new Error('the headline box did not hold the change just before Save (was something typed into the window?), so nothing was saved');
   }
-  // On the new layout Save turns on only once the text has changed, and is busy while it saves.
-  await step("the headline's Save did not turn on", STEP_WAIT_MS, (timeout) => page.locator(selectors.saveReady).first().waitFor({ state: 'visible', timeout }));
-  await step("the headline's Save could not be pressed", STEP_WAIT_MS, (timeout) => page.locator(selectors.save).first().click({ timeout }));
+  await step("the headline's Save could not be pressed", STEP_WAIT_MS, (timeout) => save.click({ timeout }));
   // The box closes once Naukri has taken the save; one still open means it refused (a rule on the headline, say).
   await step('the headline box did not close after Save', STEP_WAIT_MS, (timeout) => page.locator(selectors.open).first().waitFor({ state: 'hidden', timeout }));
   log.debug(`naukri refresh: headline saved (${planned.change.replace(/_/g, ' ')})`);
@@ -295,9 +314,9 @@ async function saveToggledHeadline(page: Page, log: Logger, selectors: HeadlineS
  * added or taken away (unless `changeHeadline` is off) on whichever layout of the profile page Naukri served, saying which in
  * `facts.profileLayout`, and reads the time again. The refresh counts only when Naukri's time moved past the one read before,
  * or, when that first read was missed, reads as no earlier than this refresh. Nothing personal is returned: not the headline,
- * only what was done to it. Throws SessionLostError and AccessDeniedError as the profile page
- * does, and the step's own line when the page does not open; any other failure comes back as `failed` with one line on it.
- * A step that fails leaves a copy of the page in `captureDir`.
+ * only what was done to it. Throws SessionLostError and AccessDeniedError as the profile page does, and the step's own line
+ * when the page does not open the first time; any other failure, the page not opening again after Save included, comes back as
+ * `failed` with one line on it and the facts read so far. A step that fails leaves a copy of the page in `captureDir`.
  */
 export async function refreshNaukriProfile(page: Page, options: NaukriRefreshOptions): Promise<NaukriRefreshOutcome> {
   const { log } = options;
@@ -330,7 +349,14 @@ export async function refreshNaukriProfile(page: Page, options: NaukriRefreshOpt
     facts.headline = 'not_changed';
     return { result: 'failed', detail: describeFailure(err), facts };
   }
-  const after = await keepingCopy(() => openProfile(page, log, 'the headline was saved, but the profile page did not open again'));
+  // A page that does not open again still leaves a record with the layout and the change that may have been saved.
+  let after: DashboardFigures | undefined;
+  try {
+    after = await keepingCopy(() => openProfile(page, log, 'the headline was saved, but the profile page did not open again'));
+  } catch (err) {
+    if (err instanceof SessionLostError || err instanceof AccessDeniedError) throw err;
+    return { result: 'failed', detail: describeFailure(err), facts };
+  }
   facts.modifiedAfter = after?.modified;
   if (after?.searchAppearances !== undefined) facts.searchAppearances = after.searchAppearances;
   if (after?.profileViews !== undefined) facts.profileViews = after.profileViews;

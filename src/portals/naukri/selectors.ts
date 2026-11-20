@@ -56,7 +56,9 @@ export const NAUKRI_URLS = {
 
 /** What the profile refresh uses of the resume-headline section, in one layout of the profile page. */
 export interface HeadlineSelectors {
-  /** The section itself: which one is on the page tells the layout Naukri served. */
+  /** Something on the page that only this layout has: which one is there tells the layout Naukri served. */
+  marker: string;
+  /** The headline section itself, brought into view once the layout is known. */
   section: string;
   /** The headline as the page shows it, outside the box: what the box must hold when it opens. */
   shown: string;
@@ -76,7 +78,7 @@ export interface HeadlineSelectors {
 /**
  * Naukri serves two layouts of the profile page, seemingly at random from one load to the next (seen 2026-11-20). The refresh
  * knew only the old one, so every load of the new one failed: that is why about half the refreshes failed from 2026-11-19. The
- * refresh now tells them apart by the headline section on the page and uses that layout's selectors; the steps are the same.
+ * refresh now tells them apart by each layout's marker and uses that layout's selectors; the steps are the same.
  */
 export const PROFILE_LAYOUTS: Readonly<Record<'old' | 'new', HeadlineSelectors>> = {
   /**
@@ -84,6 +86,7 @@ export const PROFILE_LAYOUTS: Readonly<Record<'old' | 'new', HeadlineSelectors>>
    * whose Close leaves without saving.
    */
   old: {
+    marker: '#lazyResumeHead',
     section: '#lazyResumeHead',
     shown: '#lazyResumeHead .widgetCont .prefill',
     edit: '#lazyResumeHead span.edit[aria-label="Edit resume headline"], span.edit[aria-label="Edit resume headline"]',
@@ -98,8 +101,11 @@ export const PROFILE_LAYOUTS: Readonly<Record<'old' | 'new', HeadlineSelectors>>
    * stable parts are matched. The edit control's label has a capital R. It opens a dialog holding a form that reuses the
    * section's id, so `#resumeHeadline` is always qualified by its tag. Save starts with `aria-disabled="true"`, turns on once
    * the text changes, and is busy while it saves. Escape closes the box. The form's "Improve with AI" control is never pressed.
+   * Its marker is its edit control, whose capital-R label the old layout's lacks: a bare `div#resumeHeadline` could be on the
+   * old page too, which was never checked for one.
    */
   new: {
+    marker: 'div#resumeHeadline [role="button"][aria-label="Edit Resume headline"]',
     section: 'div#resumeHeadline',
     shown: 'div#resumeHeadline [class*="widgetCont"] [class*="prefill"]',
     edit: 'div#resumeHeadline [role="button"][aria-label="Edit Resume headline"]',
@@ -110,7 +116,10 @@ export const PROFILE_LAYOUTS: Readonly<Record<'old' | 'new', HeadlineSelectors>>
   },
 };
 
-/** The two layouts, in the order the refresh looks for them: the new one was seen without the old one's section, not the reverse. */
+/**
+ * The two layouts, in the order the refresh looks for their markers at each look: the new page was seen without the old one's
+ * section, while the old page was never checked for anything of the new one's.
+ */
 export const PROFILE_LAYOUT_ORDER = ['old', 'new'] as const;
 
 /**
