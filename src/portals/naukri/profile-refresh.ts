@@ -23,6 +23,11 @@ const EDIT_WAIT_MS = 30000;
 const STEP_WAIT_MS = 15000;
 /** A pause after the box opens or closes, as a person's would be, and for the page to settle. */
 const SETTLE_MS = 1500;
+/** How long reading the headline the page shows may take. */
+const SHOWN_READ_MS = 3000;
+/** How long a box that opened empty is read again, and how often, for its text to arrive. */
+const BOX_TEXT_WAIT_MS = 5000;
+const BOX_TEXT_POLL_MS = 250;
 /**
  * While neither layout's headline section is on the page, the page is looked at again every SCROLL_PAUSE_MS, and scrolled down
  * a screen before each of the first SCROLL_STEPS looks, in case a section is drawn only once it is scrolled to.
@@ -159,6 +164,16 @@ async function keepPageCopy(page: Page, options: NaukriRefreshOptions): Promise<
 }
 
 /**
+ * Throws SessionLostError when the browser is on Naukri's login page or a captcha shows, and AccessDeniedError when Naukri
+ * refuses the browser: what can stand in place of the profile page.
+ */
+async function throwUnlessProfilePage(page: Page): Promise<void> {
+  if (isLoginRedirect(page.url())) throw new SessionLostError('login');
+  if (await isAccessDenied(page)) throw new AccessDeniedError();
+  if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
+}
+
+/**
  * Opens the profile page and resolves with the figures of the account reply its own scripts fetch. The wait starts before the
  * navigation, so the reply cannot slip past it, and reading its body is bounded too. Throws SessionLostError when Naukri sends
  * the browser to its login page or shows a captcha, AccessDeniedError when it refuses the browser, and `line` when the page
@@ -177,9 +192,7 @@ async function openProfile(page: Page, log: Logger, line: string): Promise<Dashb
       return undefined;
     });
   await step(line, PAGE_LOAD_MS, (timeout) => page.goto(NAUKRI_URLS.profilePage, { waitUntil: 'domcontentloaded', timeout }));
-  if (isLoginRedirect(page.url())) throw new SessionLostError('login');
-  if (await isAccessDenied(page)) throw new AccessDeniedError();
-  if (await isCaptchaVisible(page)) throw new SessionLostError('captcha');
+  await throwUnlessProfilePage(page);
   return reply;
 }
 
@@ -203,15 +216,20 @@ export function toggledHeadline(
   return { problem: `your resume headline is at Naukri's ${maxLength}-character limit; shorten it by one character so the refresh can add a full stop` };
 }
 
-/** The line of a layout search whose window was closed. */
+/** The lines of steps that are not a wait: each is a failed step of its own, so a copy of the page is kept. */
 const WINDOW_CLOSED = 'the browser window was closed while the refresh looked for the headline';
+const SHOWN_UNREADABLE = 'the profile page did not show the headline outside its box, so nothing was typed';
+const BOX_CHANGED = 'the headline box changed before the refresh typed anything, so nothing was saved';
+/** The detail of a refresh whose reloaded page shows a headline that is neither the one saved nor the one before it. */
+const OTHER_HEADLINE_SHOWN = 'Naukri shows a headline that is not the one the refresh saved: open your profile and check it';
 
 /**
  * Finds which of its two layouts Naukri served the profile page in, by which one's marker is on the page, and brings that
  * layout's headline section into view. While neither marker is there, the page is looked at again every SCROLL_PAUSE_MS for
  * LAYOUT_WAIT_MS in all, and scrolled down a screen before each of the first SCROLL_STEPS looks. At each look the old layout
- * comes first (see PROFILE_LAYOUT_ORDER). Throws the step's own line when neither shows, and WINDOW_CLOSED when the window is
- * closed during the search: a closed page makes every look come back empty at once, which must not be blamed on the layouts.
+ * comes first (see PROFILE_LAYOUT_ORDER). Throws WINDOW_CLOSED when the window is closed during the search (a closed page
+ * makes every look come back empty at once); SessionLostError or AccessDeniedError when, after all the looks, the browser is on
+ * a login page, a captcha, or Naukri's refusal, as on opening the page; and the step's own line when neither layout shows.
  */
 async function findHeadlineLayout(page: Page, log: Logger): Promise<ProfileLayout> {
   // One look at the page. A look that fails for any other reason (the page between two loads, say) counts as finding nothing.
@@ -219,9 +237,9 @@ async function findHeadlineLayout(page: Page, log: Logger): Promise<ProfileLayou
     if (page.isClosed()) throw new RefreshStepError(WINDOW_CLOSED);
     try {
       return await action();
-    } catch (err) {
-      // Playwright names the error of a page, window, or browser that has gone TargetClosedError.
-      if (page.isClosed() || (err instanceof Error && err.name === 'TargetClosedError')) throw new RefreshStepError(WINDOW_CLOSED);
+    } catch {
+      // A closed page, window, or browser shows as page.isClosed().
+      if (page.isClosed()) throw new RefreshStepError(WINDOW_CLOSED);
       return nothing;
     }
   };
@@ -239,6 +257,8 @@ async function findHeadlineLayout(page: Page, log: Logger): Promise<ProfileLayou
       return layout;
     }
     if (n * SCROLL_PAUSE_MS >= LAYOUT_WAIT_MS) {
+      // A login page, a check, or a refusal in place of the profile is no fault of the layouts, and is said as it is.
+      await throwUnlessProfilePage(page);
       throw new RefreshStepError(`neither of Naukri's two profile page layouts showed its headline within ${LAYOUT_WAIT_MS / 1000} seconds`);
     }
     if (n < SCROLL_STEPS) {
@@ -250,21 +270,42 @@ async function findHeadlineLayout(page: Page, log: Logger): Promise<ProfileLayou
 }
 
 /**
- * Edits the resume headline and saves it, with the selectors of the layout the page is in. The headline the page shows is read
- * first; the box must hold the same text when it opens (anything typed into the window while the refresh runs would show as a
- * difference, and nothing is saved then), and must hold exactly the new text just before Save is pressed. Throws, with a line
- * for the owner, when a step does not match; and with the step's own line when one does not show, cannot be done, or the box
- * stays open after Save.
+ * How far the headline's edit got, filled in as it goes, so that what comes after it knows what was tried. The two texts are
+ * the owner's headline: they are compared within this file and never leave it, in a record or a log line.
  */
-async function saveToggledHeadline(page: Page, log: Logger, selectors: HeadlineSelectors): Promise<'added_full_stop' | 'removed_full_stop'> {
-  const edit = page.locator(selectors.edit).first();
-  await step("the headline's edit control did not show", EDIT_WAIT_MS, (timeout) => edit.waitFor({ state: 'visible', timeout }));
-  const shownText = await page
+interface HeadlineEdit {
+  /** The headline as the box held it when it opened, and the text planned in its place. */
+  before?: string;
+  planned?: string;
+  change?: 'added_full_stop' | 'removed_full_stop';
+  /** True once Save has been pressed: from then on the change may have been saved, whatever fails after it. */
+  savePressed: boolean;
+}
+
+/** The headline as the page shows it outside its box, in the layout of `selectors`; null when it cannot be read. */
+function readShownHeadline(page: Page, selectors: HeadlineSelectors): Promise<string | null> {
+  return page
     .locator(selectors.shown)
     .first()
-    .textContent({ timeout: 3000 })
+    .textContent({ timeout: SHOWN_READ_MS })
     .catch(() => null);
-  await step("the headline's edit control could not be pressed", STEP_WAIT_MS, (timeout) => edit.click({ timeout }));
+}
+
+/**
+ * Edits the resume headline and saves it, with the selectors of the layout the page is in, recording in `edit` what it does.
+ * Nothing is typed unless every check passes: the page shows the headline outside its box; the box's text does not change at
+ * all between its opening and the moment before typing; it then reads as the headline the page shows; and it holds exactly the
+ * new text just before Save is pressed. Anything typed into the window while the refresh runs shows as a difference, and nothing
+ * is saved then. Throws, with a line for the owner, when a check fails, and with the step's own line when a step does not show,
+ * cannot be done, or the box stays open after Save.
+ */
+async function saveToggledHeadline(page: Page, log: Logger, selectors: HeadlineSelectors, edit: HeadlineEdit): Promise<'added_full_stop' | 'removed_full_stop'> {
+  const editControl = page.locator(selectors.edit).first();
+  await step("the headline's edit control did not show", EDIT_WAIT_MS, (timeout) => editControl.waitFor({ state: 'visible', timeout }));
+  // Everything typed is checked against the headline the page shows, so without it the box is not even opened.
+  const shownText = await readShownHeadline(page, selectors);
+  if (shownText === null) throw new RefreshStepError(SHOWN_UNREADABLE);
+  await step("the headline's edit control could not be pressed", STEP_WAIT_MS, (timeout) => editControl.click({ timeout }));
   const box = page.locator(selectors.box).first();
   // Leaves the box without saving: its close control where the layout has one, else Escape pressed in the box.
   const close = async (): Promise<void> => {
@@ -273,24 +314,37 @@ async function saveToggledHeadline(page: Page, log: Logger, selectors: HeadlineS
   };
   const readBox = (): Promise<string> => step('the headline box could not be read', STEP_WAIT_MS, (timeout) => box.inputValue({ timeout }));
   await step('the headline box did not open', STEP_WAIT_MS, (timeout) => box.waitFor({ state: 'visible', timeout }));
-  await page.waitForTimeout(SETTLE_MS);
+  // The box's text as it opened. A box can show a moment before its text arrives, so an empty box is read again for a while.
+  let opened = await readBox();
+  for (let waited = 0; opened === '' && waited < BOX_TEXT_WAIT_MS; waited += BOX_TEXT_POLL_MS) {
+    await page.waitForTimeout(BOX_TEXT_POLL_MS).catch(() => undefined);
+    opened = await readBox();
+  }
+  const limit = Number(await step('the headline box could not be read', STEP_WAIT_MS, (timeout) => box.getAttribute('maxlength', { timeout }))) || 250;
+  await page.waitForTimeout(SETTLE_MS).catch(() => undefined);
+  // Read again just before typing, with nothing awaited between this read and the typing: any change at all since the box
+  // opened, a space or a line break included, was typed by someone, so nothing is typed or saved.
   const current = await readBox();
+  if (current !== opened) {
+    await close();
+    throw new RefreshStepError(BOX_CHANGED);
+  }
   if (current.trim() === '') {
     await close();
     throw new Error('the resume headline is empty; write one on Naukri first');
   }
-  if (shownText === null) {
-    log.debug('naukri refresh: the profile page did not show the headline outside the box, so the box is not compared with it');
-  } else if (oneLine(shownText) !== oneLine(current)) {
+  if (oneLine(shownText) !== oneLine(current)) {
     await close();
     throw new Error('the headline box held something other than the headline the page shows (was something typed into the window?), so nothing was saved');
   }
-  const limit = Number(await step('the headline box could not be read', STEP_WAIT_MS, (timeout) => box.getAttribute('maxlength', { timeout }))) || 250;
   const planned = toggledHeadline(current, limit);
   if ('problem' in planned) {
     await close();
     throw new Error(planned.problem);
   }
+  edit.before = current;
+  edit.planned = planned.text;
+  edit.change = planned.change;
   await step('the headline box could not be filled', STEP_WAIT_MS, (timeout) => box.fill(planned.text, { timeout }));
   // On the new layout Save turns on only once the text has changed, and is busy while it saves.
   await step("the headline's Save did not turn on", STEP_WAIT_MS, (timeout) => page.locator(selectors.saveReady).first().waitFor({ state: 'visible', timeout }));
@@ -302,21 +356,54 @@ async function saveToggledHeadline(page: Page, log: Logger, selectors: HeadlineS
     throw new Error('the headline box did not hold the change just before Save (was something typed into the window?), so nothing was saved');
   }
   await step("the headline's Save could not be pressed", STEP_WAIT_MS, (timeout) => save.click({ timeout }));
-  // The box closes once Naukri has taken the save; one still open means it refused (a rule on the headline, say).
+  edit.savePressed = true;
+  // The box has closed after every save seen on both layouts. One still open may mean Naukri refused the save, or is slow to
+  // take it, so the change may have gone through: the record says so (see refreshNaukriProfile).
   await step('the headline box did not close after Save', STEP_WAIT_MS, (timeout) => page.locator(selectors.open).first().waitFor({ state: 'hidden', timeout }));
   log.debug(`naukri refresh: headline saved (${planned.change.replace(/_/g, ' ')})`);
-  await page.waitForTimeout(SETTLE_MS);
+  await page.waitForTimeout(SETTLE_MS).catch(() => undefined);
   return planned.change;
+}
+
+/**
+ * Reads the headline back from the reloaded profile page, in whichever layout it came in, and says whether Naukri shows a
+ * headline that is neither the one saved nor the one before it (compared as the box is compared with the page: runs of spaces
+ * and line breaks count as one space). Showing the one before the save, or nothing readable, changes nothing: the profile's
+ * last-change time is the proof of a save. Never throws.
+ */
+async function showsOtherHeadline(page: Page, log: Logger, edit: HeadlineEdit): Promise<boolean> {
+  if (edit.before === undefined || edit.planned === undefined) return false;
+  let shown: string | null = null;
+  try {
+    shown = await readShownHeadline(page, PROFILE_LAYOUTS[await findHeadlineLayout(page, log)]);
+  } catch (err) {
+    log.debug(`naukri refresh: the reloaded profile page could not be looked at for the headline (${describeFailure(err)})`);
+  }
+  if (shown === null) {
+    log.debug('naukri refresh: the reloaded profile page did not show the headline, so it was not read back');
+    return false;
+  }
+  if (oneLine(shown) === oneLine(edit.planned)) {
+    log.debug('naukri refresh: the reloaded profile page shows the headline saved');
+    return false;
+  }
+  if (oneLine(shown) === oneLine(edit.before)) {
+    log.debug('naukri refresh: the reloaded profile page still shows the headline as it was before the save');
+    return false;
+  }
+  return true;
 }
 
 /**
  * Refreshes the Naukri profile: reads when Naukri last recorded a change to it, saves the resume headline with a full stop
  * added or taken away (unless `changeHeadline` is off) on whichever layout of the profile page Naukri served, saying which in
  * `facts.profileLayout`, and reads the time again. The refresh counts only when Naukri's time moved past the one read before,
- * or, when that first read was missed, reads as no earlier than this refresh. Nothing personal is returned: not the headline,
- * only what was done to it. Throws SessionLostError and AccessDeniedError as the profile page does, and the step's own line
- * when the page does not open the first time; any other failure, the page not opening again after Save included, comes back as
- * `failed` with one line on it and the facts read so far. A step that fails leaves a copy of the page in `captureDir`.
+ * or, when that first read was missed, reads as no earlier than this refresh; and the reloaded page must not show a headline
+ * that is neither the one saved nor the one before it. Nothing personal is returned: not the headline, only what was done to
+ * it. Throws SessionLostError and AccessDeniedError as the profile page does, and the step's own line when the page does not
+ * open the first time; any other failure, the page not opening again after Save included, comes back as `failed` with one line
+ * on it and the facts read so far, the change tried among them once Save was pressed. A step that fails leaves a copy of the
+ * page in `captureDir`.
  */
 export async function refreshNaukriProfile(page: Page, options: NaukriRefreshOptions): Promise<NaukriRefreshOutcome> {
   const { log } = options;
@@ -340,12 +427,18 @@ export async function refreshNaukriProfile(page: Page, options: NaukriRefreshOpt
     facts.headline = 'not_changed';
     return { result: 'visited', facts };
   }
+  const edit: HeadlineEdit = { savePressed: false };
   try {
     const layout = await keepingCopy(() => findHeadlineLayout(page, log));
     facts.profileLayout = layout;
-    facts.headline = await keepingCopy(() => saveToggledHeadline(page, log, PROFILE_LAYOUTS[layout]));
+    facts.headline = await keepingCopy(() => saveToggledHeadline(page, log, PROFILE_LAYOUTS[layout], edit));
   } catch (err) {
     if (err instanceof SessionLostError || err instanceof AccessDeniedError) throw err;
+    // Once Save was pressed the change may have gone through, whatever failed after it, so the record keeps the change tried.
+    if (edit.savePressed && edit.change !== undefined) {
+      facts.headline = edit.change;
+      return { result: 'failed', detail: `${describeFailure(err)}; the change may have been saved`, facts };
+    }
     facts.headline = 'not_changed';
     return { result: 'failed', detail: describeFailure(err), facts };
   }
@@ -360,6 +453,7 @@ export async function refreshNaukriProfile(page: Page, options: NaukriRefreshOpt
   facts.modifiedAfter = after?.modified;
   if (after?.searchAppearances !== undefined) facts.searchAppearances = after.searchAppearances;
   if (after?.profileViews !== undefined) facts.profileViews = after.profileViews;
+  if (await showsOtherHeadline(page, log, edit)) return { result: 'failed', detail: OTHER_HEADLINE_SHOWN, facts };
   if (facts.modifiedAfter === undefined) {
     return { result: 'unchanged', detail: 'the headline was saved, but the profile page did not say when the profile last changed', facts };
   }
