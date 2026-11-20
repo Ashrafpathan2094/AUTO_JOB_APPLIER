@@ -1,11 +1,12 @@
-// The Emails page's panel: the AI writes one email to each address, fitted to the job it came from and the owner's resume; the
-// owner looks them over, sends a test to themselves, and sends them all from their Gmail with the resume PDF attached
+// The Emails page's panel: the AI writes one email to each address found in a job description, fitted to the job it came from
+// and the owner's resume, and the owner's template writes one to each address added by hand; the owner looks them over, sends
+// a test to themselves, and sends them all from their Gmail with the resume PDF attached
 // (docs/superpowers/specs/2026-11-08-jd-emails-design.md). Nothing is sent until Send all is pressed and confirmed.
 
 import { api } from '../api.js';
 import { button } from '../components/controls.js';
 import { toast } from '../components/toast.js';
-import { el } from '../dom.js';
+import { el, fill } from '../dom.js';
 import { exactTime, number, plural, relativeTime } from '../format.js';
 
 const POLL_MS = 2000;
@@ -28,8 +29,17 @@ const LOCKED = {
   rejected: 'Gmail refused this address for good, so it is never sent',
 };
 
-/** Mounts the panel into `root`. */
-export function mountOutreach(root, ctx) {
+/**
+ * The statuses whose error line is shown. A removed email put back is a draft again and keeps the error of an earlier send,
+ * which says nothing about it now.
+ */
+const SHOWS_ERROR = new Set(['failed', 'rejected', 'unknown']);
+
+/**
+ * Mounts the panel into `root`. `onView(view)` is called with the panel's data each time it is read, so the list below knows
+ * whether emails are being written or sent. Returns `reload()`, for the list to call after it changed an address.
+ */
+export function mountOutreach(root, ctx, { onView } = {}) {
   const { signal } = ctx;
   let data = null;
   let timer = 0;
@@ -48,7 +58,7 @@ export function mountOutreach(root, ctx) {
       el('h2', { class: 'outreach__title', text: 'Email these addresses' }),
       el('p', {
         class: 'page-note',
-        text: 'The AI writes one email to each address, about the job it was found in, from the job description and your resume. Every email goes from your Gmail with your resume PDF attached, and only when you press Send all. Each address is emailed once, ever.',
+        text: 'The AI writes one email to each address found in a job description, about that job, from its description and your resume. Your template writes the email to each address you add by hand, with no AI. Every email goes from your Gmail with your resume PDF attached, and only when you press Send all. Each address is emailed once, ever.',
       }),
       setup,
       el('div', { class: 'toolbar outreach__actions' }, [writeButton, testButton, sendButton, stopButton]),
@@ -90,13 +100,14 @@ export function mountOutreach(root, ctx) {
         tick,
         el('span', { class: 'outreach__address', title: d.address, text: d.address }),
         el('span', { class: `outreach__chip outreach__chip--${meta.tone}`, text: meta.label }),
+        d.fromTemplate ? el('span', { class: 'outreach__chip', title: 'Written from your template, with no AI', text: 'From your template' }) : null,
         job ? el('span', { class: 'outreach__job muted', title: job, text: job }) : null,
         when ? el('span', { class: 'outreach__when muted', title: exactTime(d.sentAt ?? d.writtenAt), text: when }) : null,
       ]),
       el('details', { class: 'outreach__email' }, [
         el('summary', { class: 'outreach__subject', text: d.subject }),
         el('pre', { class: 'outreach__body', text: d.body }),
-        d.error ? el('p', { class: 'outreach__error', text: d.error }) : null,
+        d.error && SHOWS_ERROR.has(d.status) ? el('p', { class: 'outreach__error', text: d.error }) : null,
       ]),
     ]);
   }
@@ -106,12 +117,21 @@ export function mountOutreach(root, ctx) {
     const { setup: s, counts, status: job } = data;
     const sendable = counts.draft + counts.failed;
     const ready = s.gmail && s.resume.ok;
-    setup.replaceChildren(
+    // The template's line shows once it matters: an address added by hand waits for it or has its email, or it is ready.
+    const byHand = counts.waitingAdded > 0 || data.drafts.some((d) => d.fromTemplate);
+    const removed = counts.removed > 0 ? `, ${number(counts.removed)} removed` : '';
+    fill(setup, [
       setupItem(s.gmail, s.gmail ? `Gmail: sending from ${s.address}.` : 'Gmail: not set. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD to .env (see the README), then reload this page.'),
       setupItem(s.resume.ok, s.resume.ok ? `Resume: ${s.resume.filename} goes with every email.` : `Resume: ${s.resume.problem}.`),
+      s.template.ok || byHand
+        ? setupItem(s.template.ok, s.template.ok ? `Template: ${s.template.path} is used for the addresses you add by hand.` : `Template: ${s.template.problem}.`)
+        : null,
       setupItem(s.sentToday < s.maxPerDay, `Today: ${number(s.sentToday)} of ${number(s.maxPerDay)} sent.`),
-      setupItem(counts.waiting === 0, counts.waiting === 0 ? 'Every address has an email written.' : `${plural(counts.waiting, 'address has', 'addresses have')} no email written yet.`),
-    );
+      setupItem(
+        counts.waiting === 0,
+        counts.waiting === 0 ? `Every address has an email written${removed}.` : `${plural(counts.waiting, 'address has', 'addresses have')} no email written yet${removed}.`,
+      ),
+    ]);
     const going = job.state !== 'idle';
     writeButton.disabled = going || acting || counts.waiting === 0;
     testButton.disabled = going || acting || !ready || counts.draft + counts.failed + counts.skipped === 0;
@@ -133,6 +153,7 @@ export function mountOutreach(root, ctx) {
     try {
       data = await api.get('/api/emails/outreach', undefined, { signal });
       render();
+      onView?.(data);
     } catch (error) {
       if (signal.aborted) return;
       status.textContent = 'Could not read the emails: ' + error.message;
@@ -176,6 +197,7 @@ export function mountOutreach(root, ctx) {
   void load();
 
   return {
+    reload: () => load(),
     unmount() {
       window.clearTimeout(timer);
     },

@@ -122,9 +122,11 @@ export function renderTemplate(
       const value = values[field];
       return given(value) ? value : (fallback ?? '');
     });
-  const subject = fill(template.subject);
+  // The subject is kept trimmed: a placeholder at its start or end filled with empty fallback words (`{role|} at Acme`) would
+  // leave a space there, and the checks below are of the subject as it is sent.
+  const subject = fill(template.subject).trim();
   const body = fill(template.body);
-  if (subject.trim() === '') return { ok: false, problem: 'the subject would be empty' };
+  if (subject === '') return { ok: false, problem: 'the subject would be empty' };
   if (subject.length > MAX_SUBJECT_CHARS) return { ok: false, problem: `the subject would have ${subject.length} characters, more than ${MAX_SUBJECT_CHARS}` };
   if (body.trim() === '') return { ok: false, problem: 'the body would be empty' };
   if (body.length > MAX_BODY_CHARS) return { ok: false, problem: `the body would have ${body.length} characters, more than ${MAX_BODY_CHARS}` };
