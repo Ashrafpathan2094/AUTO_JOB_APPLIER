@@ -1,11 +1,12 @@
-// The Emails page's panel: the AI writes one email to each address, fitted to the job it came from and the owner's resume; the
-// owner looks them over, sends a test to themselves, and sends them all from their Gmail with the resume PDF attached
+// The Emails page's panel: the AI writes one email to each address found in a job description, fitted to the job it came from
+// and the owner's resume, and the owner's template writes one to each address added by hand; the owner looks them over, sends
+// a test to themselves, and sends them all from their Gmail with the resume PDF attached
 // (docs/superpowers/specs/2026-11-08-jd-emails-design.md). Nothing is sent until Send all is pressed and confirmed.
 
 import { api } from '../api.js';
 import { button } from '../components/controls.js';
 import { toast } from '../components/toast.js';
-import { el } from '../dom.js';
+import { el, fill } from '../dom.js';
 import { exactTime, number, plural, relativeTime } from '../format.js';
 
 const POLL_MS = 2000;
@@ -28,17 +29,36 @@ const LOCKED = {
   rejected: 'Gmail refused this address for good, so it is never sent',
 };
 
-/** Mounts the panel into `root`. */
-export function mountOutreach(root, ctx) {
+/**
+ * The statuses whose error line is shown. A removed email put back is a draft again and keeps the error of an earlier send,
+ * which says nothing about it now.
+ */
+const SHOWS_ERROR = new Set(['failed', 'rejected', 'unknown']);
+
+/** The statuses whose email can be sent to the owner as a test (EmailOutreach.sendTest): written and never sent. */
+const TESTABLE = new Set(['draft', 'failed', 'skipped']);
+
+/** The controls of one email that keep the focus when the emails are drawn again: its tick, its subject, its Send me this one. */
+const FOCUS_PARTS = ['outreach__tick', 'outreach__subject', 'outreach__test-one'];
+
+/**
+ * Mounts the panel into `root`. `onView(view)` is called with the panel's data each time it is read, so the list below knows
+ * whether emails are being written or sent. Returns `reload()`, for the list to call after it changed an address.
+ */
+export function mountOutreach(root, ctx, { onView } = {}) {
   const { signal } = ctx;
   let data = null;
   let timer = 0;
   let acting = false;
+  /** The addresses whose email the owner opened: the list of emails is drawn again on every read, and they stay open. */
+  const opened = new Set();
+  /** Each email's item and the address it is for, so a redraw finds the email that held the focus. */
+  const addressOfItem = new WeakMap();
 
   const setup = el('ul', { class: 'outreach__setup' });
   const status = el('p', { class: 'outreach__status', 'aria-live': 'polite' });
   const writeButton = button({ text: 'Write emails', variant: 'primary', small: true, onClick: () => act('/api/emails/write', {}, 'Writing has started.') });
-  const testButton = button({ text: 'Send me a test', small: true, onClick: sendTest });
+  const testButton = button({ text: 'Send me a test', small: true, onClick: () => sendTest() });
   const sendButton = button({ text: 'Send all', iconName: 'emails', small: true, onClick: sendAll });
   const stopButton = button({ text: 'Stop', small: true, onClick: () => act('/api/emails/stop', {}, 'Stopping after the email in hand.') });
   const drafts = el('ul', { class: 'outreach__drafts' });
@@ -48,7 +68,7 @@ export function mountOutreach(root, ctx) {
       el('h2', { class: 'outreach__title', text: 'Email these addresses' }),
       el('p', {
         class: 'page-note',
-        text: 'The AI writes one email to each address, about the job it was found in, from the job description and your resume. Every email goes from your Gmail with your resume PDF attached, and only when you press Send all. Each address is emailed once, ever.',
+        text: 'The AI writes one email to each address found in a job description, about that job, from its description and your resume. Your template writes the email to each address you add by hand, with no AI. Every email goes from your Gmail with your resume PDF attached, and only when you press Send all. Each address is emailed once, ever.',
       }),
       setup,
       el('div', { class: 'toolbar outreach__actions' }, [writeButton, testButton, sendButton, stopButton]),
@@ -62,12 +82,32 @@ export function mountOutreach(root, ctx) {
   }
 
   function statusLine(s) {
-    if (s.state === 'writing') return s.total > 0 ? `Writing: ${number(s.done)} of ${number(s.total)} written.` : 'Getting the AI ready.';
+    // The AI is named only while it is being set up: the template's emails need none.
+    if (s.state === 'writing' && s.settingUpAi) return s.done > 0 ? `Getting the AI ready: ${number(s.done)} of ${number(s.total)} written.` : 'Getting the AI ready.';
+    if (s.state === 'writing') return s.total > 0 ? `Writing: ${number(s.done)} of ${number(s.total)} written.` : 'Writing emails.';
     if (s.state === 'sending') {
       const next = s.nextAt ? Math.max(0, Math.round((Date.parse(s.nextAt) - Date.now()) / 1000)) : null;
       return `Sending: ${number(s.done)} of ${number(s.total)} sent${next !== null ? `, the next in ${next} s` : ''}.`;
     }
     return s.message ? s.message.charAt(0).toUpperCase() + s.message.slice(1) + '.' : '';
+  }
+
+  /**
+   * Why no test can be sent now, for the setup or a job going, or null: Send me a test and each email's Send me this one are
+   * held for the same reasons and say so in the same words.
+   */
+  function testHeld() {
+    const { setup: s, status: job } = data;
+    if (job.state !== 'idle') return 'Emails are being written or sent: wait for it to end, or press Stop';
+    if (!s.gmail) return 'Gmail is not set: add GMAIL_ADDRESS and GMAIL_APP_PASSWORD to .env';
+    if (!s.resume.ok) return `No resume PDF to attach: ${s.resume.problem}`;
+    return null;
+  }
+
+  /** Sends one written email (the first, or `address`'s) to the owner's own Gmail, marked as a test. */
+  async function sendTest(address) {
+    const result = await act('/api/emails/test', address === undefined ? {} : { address });
+    if (result?.sentTo) toast.ok(`A test went to ${result.sentTo}. Check your inbox.`);
   }
 
   function draftItem(d) {
@@ -85,20 +125,64 @@ export function mountOutreach(root, ctx) {
     tick.addEventListener('change', () => act('/api/emails/draft', { address: d.address, send: tick.checked }));
     const job = [d.title, d.company ? 'at ' + d.company : ''].filter(Boolean).join(' ');
     const when = d.sentAt ? 'Sent ' + relativeTime(d.sentAt) : d.writtenAt ? 'Written ' + relativeTime(d.writtenAt) : '';
-    return el('li', { class: 'outreach__draft' }, [
+    // Send me a test sends the first written email; this one sends the email it is under, a template one among them.
+    const held = testHeld();
+    const testThis = TESTABLE.has(d.status)
+      ? el(
+          'div',
+          { class: 'outreach__test' },
+          button({
+            text: 'Send me this one',
+            small: true,
+            label: 'Send me this one: the email to ' + d.address,
+            title: held ?? 'Send this email to your own Gmail, marked [Test], with your resume attached',
+            disabled: held !== null || acting,
+            onClick: () => sendTest(d.address),
+            className: 'outreach__test-one',
+          }),
+        )
+      : null;
+    const email = el('details', { class: 'outreach__email', open: opened.has(d.address) }, [
+      el('summary', { class: 'outreach__subject', text: d.subject }),
+      el('pre', { class: 'outreach__body', text: d.body }),
+      d.error && SHOWS_ERROR.has(d.status) ? el('p', { class: 'outreach__error', text: d.error }) : null,
+      testThis,
+    ]);
+    email.addEventListener('toggle', () => {
+      if (email.open) opened.add(d.address);
+      else opened.delete(d.address);
+    });
+    const item = el('li', { class: 'outreach__draft' }, [
       el('div', { class: 'outreach__row' }, [
         tick,
         el('span', { class: 'outreach__address', title: d.address, text: d.address }),
         el('span', { class: `outreach__chip outreach__chip--${meta.tone}`, text: meta.label }),
+        d.fromTemplate ? el('span', { class: 'outreach__chip', title: 'Written from your template, with no AI', text: 'From your template' }) : null,
         job ? el('span', { class: 'outreach__job muted', title: job, text: job }) : null,
         when ? el('span', { class: 'outreach__when muted', title: exactTime(d.sentAt ?? d.writtenAt), text: when }) : null,
       ]),
-      el('details', { class: 'outreach__email' }, [
-        el('summary', { class: 'outreach__subject', text: d.subject }),
-        el('pre', { class: 'outreach__body', text: d.body }),
-        d.error ? el('p', { class: 'outreach__error', text: d.error }) : null,
-      ]),
+      email,
     ]);
+    addressOfItem.set(item, d.address);
+    return item;
+  }
+
+  /**
+   * Draws the written emails again: an email opened stays open, and the control that had the focus (an email's tick, subject,
+   * or Send me this one) has it again, or that email's subject while the control waits (Send me this one, while it goes).
+   */
+  function renderDrafts() {
+    const active = document.activeElement;
+    const from = active instanceof HTMLElement && drafts.contains(active) ? active.closest('.outreach__draft') : null;
+    const part = from ? FOCUS_PARTS.find((name) => active.classList.contains(name)) : undefined;
+    const address = from ? addressOfItem.get(from) : undefined;
+    const items = data.drafts.map(draftItem);
+    drafts.replaceChildren(...items);
+    if (part === undefined) return;
+    const item = items.find((node) => addressOfItem.get(node) === address);
+    const control = item?.querySelector('.' + part);
+    const target = control && !control.disabled ? control : item?.querySelector('.outreach__subject');
+    target?.focus({ preventScroll: true });
   }
 
   function render() {
@@ -106,20 +190,31 @@ export function mountOutreach(root, ctx) {
     const { setup: s, counts, status: job } = data;
     const sendable = counts.draft + counts.failed;
     const ready = s.gmail && s.resume.ok;
-    setup.replaceChildren(
+    const removed = counts.removed > 0 ? `, ${number(counts.removed)} removed` : '';
+    fill(setup, [
       setupItem(s.gmail, s.gmail ? `Gmail: sending from ${s.address}.` : 'Gmail: not set. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD to .env (see the README), then reload this page.'),
       setupItem(s.resume.ok, s.resume.ok ? `Resume: ${s.resume.filename} goes with every email.` : `Resume: ${s.resume.problem}.`),
+      // The template's line shows once it matters: an address is added by hand, in whatever state, or the template is ready.
+      s.template.ok || counts.added > 0
+        ? setupItem(s.template.ok, s.template.ok ? `Template: ${s.template.path} is used for the addresses you add by hand.` : `Template: ${s.template.problem}.`)
+        : null,
       setupItem(s.sentToday < s.maxPerDay, `Today: ${number(s.sentToday)} of ${number(s.maxPerDay)} sent.`),
-      setupItem(counts.waiting === 0, counts.waiting === 0 ? 'Every address has an email written.' : `${plural(counts.waiting, 'address has', 'addresses have')} no email written yet.`),
-    );
+      setupItem(
+        counts.waiting === 0,
+        counts.waiting === 0 ? `Every address has an email written${removed}.` : `${plural(counts.waiting, 'address has', 'addresses have')} no email written yet${removed}.`,
+      ),
+    ]);
     const going = job.state !== 'idle';
     writeButton.disabled = going || acting || counts.waiting === 0;
-    testButton.disabled = going || acting || !ready || counts.draft + counts.failed + counts.skipped === 0;
+    const held = testHeld();
+    const written = counts.draft + counts.failed + counts.skipped > 0;
+    testButton.disabled = going || acting || !ready || !written;
+    testButton.title = held ?? (written ? 'Send the first written email to your own Gmail, marked [Test], with your resume attached' : 'No email is written yet: press Write emails first');
     sendButton.disabled = going || acting || !ready || sendable === 0;
     sendButton.lastElementChild?.replaceChildren(sendable > 0 ? `Send all ${number(sendable)}` : 'Send all');
     stopButton.hidden = !going;
     status.textContent = statusLine(job);
-    drafts.replaceChildren(...data.drafts.map(draftItem));
+    renderDrafts();
     if (going) schedule();
   }
 
@@ -133,6 +228,7 @@ export function mountOutreach(root, ctx) {
     try {
       data = await api.get('/api/emails/outreach', undefined, { signal });
       render();
+      onView?.(data);
     } catch (error) {
       if (signal.aborted) return;
       status.textContent = 'Could not read the emails: ' + error.message;
@@ -155,11 +251,6 @@ export function mountOutreach(root, ctx) {
     }
   }
 
-  async function sendTest() {
-    const result = await act('/api/emails/test', {});
-    if (result?.sentTo) toast.ok(`A test went to ${result.sentTo}. Check your inbox.`);
-  }
-
   async function sendAll() {
     if (!data) return;
     const n = data.counts.draft + data.counts.failed;
@@ -176,6 +267,7 @@ export function mountOutreach(root, ctx) {
   void load();
 
   return {
+    reload: () => load(),
     unmount() {
       window.clearTimeout(timer);
     },

@@ -212,12 +212,15 @@ export interface ContactsRequest extends ContactsQuery {
 }
 
 /**
- * Reads the query of `/api/contacts`: `kind` (link or email, required), `site`, `from` and `to` (days), `search`, `page`,
- * `pageSize`, and `format` (csv for the export). A value that is not one of the known ones is an error.
+ * Reads the query of `/api/contacts`: `kind` (link or email, required), `site`, `from` and `to` (days), `search`, `state`
+ * (active, the default, removed, or all; the email rows only), `page`, `pageSize`, and `format` (csv for the export). A value
+ * that is not one of the known ones is an error.
  */
 export function parseContactsQuery(params: URLSearchParams): Parsed<ContactsRequest> {
   const kind = (params.get('kind') ?? '').trim();
   if (kind !== 'link' && kind !== 'email') return { error: 'invalid kind' };
+  const state = (params.get('state') ?? '').trim() || 'active';
+  if (state !== 'active' && state !== 'removed' && state !== 'all') return { error: 'invalid state' };
   const site = siteOf(params);
   if ('error' in site) return site;
   const from = dayOf(params, 'from');
@@ -239,6 +242,7 @@ export function parseContactsQuery(params: URLSearchParams): Parsed<ContactsRequ
       ...(from.value === undefined ? {} : { from: from.value }),
       ...(to.value === undefined ? {} : { to: to.value }),
       ...(search === '' ? {} : { search }),
+      state,
       page: page.value,
       pageSize: pageSize.value,
       format: formatRaw,

@@ -1,6 +1,10 @@
 // The Links and Emails pages: the links and the email addresses found in the descriptions of the jobs the tool read, on every
 // site, one row per value with the jobs that held it. A link opens in a new tab with no referrer and an address as mailto;
 // any other value is shown as text and never becomes a link.
+//
+// The Emails page lists the addresses the owner added by hand too, and adds its own parts from email-list.js: each address's
+// place in the emailing, the In play and Removed views, Remove all shown, the line of what the list hides with Show all, and
+// Add email. The Links page builds none of them.
 
 import { api, createLoader, queryOf } from '../api.js';
 import { bindAddress } from '../address.js';
@@ -14,6 +18,7 @@ import { el, icon, keepFocus } from '../dom.js';
 import { exactTime, number, plural, relativeTime } from '../format.js';
 import { detailHref } from '../router.js';
 import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
+import { addedLine, createEmailList, viewOfQuery } from './email-list.js';
 
 const PAGE_SIZES = [25, 50, 100];
 const DEFAULT_PAGE_SIZE = 50;
@@ -39,16 +44,21 @@ const COPY = {
     nouns: 'email addresses',
     column: 'Address',
     search: 'Search email addresses',
-    note: 'Email addresses found in the descriptions of the jobs the tool read, on every site. They stay on this computer and never go to an AI; the tool writes to them only from the panel above, when you press Send all.',
+    note: 'Email addresses found in the descriptions of the jobs the tool read, on every site, and the ones you add by hand. They stay on this computer and never go to an AI; the tool writes to them only from the panel above, when you press Send all.',
     emptyTitle: 'No email addresses found yet',
-    emptyText: 'Each run reads the description of every job it takes up and keeps the addresses it holds here.',
+    emptyText: 'Each run reads the description of every job it takes up and keeps the addresses it holds here, and Add email adds your own.',
     emptyIcon: 'emails',
   },
 };
 
-/** Mounts the page for one kind: `link` or `email`. */
-export function mountContacts(root, ctx, { kind }) {
+/**
+ * Mounts the page for one kind: `link` or `email`. For the email kind, `onChanged()` is called after an address was removed,
+ * put back, added, or deleted, so the panel above reads its counts again; the page returns `setGoing(going)`, for the panel to
+ * say whether emails are being written or sent.
+ */
+export function mountContacts(root, ctx, { kind, onChanged }) {
   const copy = COPY[kind];
+  const emails = kind === 'email';
   const { signal } = ctx;
   const loader = createLoader(signal);
   let data = { rows: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE };
@@ -64,12 +74,14 @@ export function mountContacts(root, ctx, { kind }) {
       const size = Number(query.get('pageSize'));
       return {
         q: (query.get('q') ?? '').trim().slice(0, 200),
+        state: emails ? viewOfQuery(query) : 'active',
         page: Number.isInteger(page) && page >= 1 ? page : 1,
         pageSize: PAGE_SIZES.includes(size) ? size : DEFAULT_PAGE_SIZE,
       };
     },
     write: (view) => ({
       q: view.q || undefined,
+      state: view.state === 'active' ? undefined : view.state,
       page: view.page > 1 ? view.page : undefined,
       pageSize: view.pageSize === DEFAULT_PAGE_SIZE ? undefined : view.pageSize,
     }),
@@ -78,15 +90,49 @@ export function mountContacts(root, ctx, { kind }) {
       if (keyOf(view) !== queryKey) void load();
     },
   });
-  const keyOf = (view) => [view.q, view.page, view.pageSize].join('|');
+  const keyOf = (view) => [view.q, view.state, view.page, view.pageSize].join('|');
   const params = () => ({
     kind,
     ...rangeParams(),
     ...siteParams(),
     search: address.view.q || undefined,
+    // In play is the list's default, so only the Removed view names its state.
+    state: address.view.state === 'active' ? undefined : address.view.state,
     page: address.view.page,
     pageSize: address.view.pageSize,
   });
+
+  // The Emails page's own parts, joined to the list by what they read of it and what they ask of it (see createEmailList).
+  const emailList = emails
+    ? createEmailList({
+        signal,
+        view: () => address.view,
+        showView: (view) => address.set({ state: view, page: 1 }),
+        params,
+        total: () => data.total,
+        rows: () => data.rows,
+        redrawRow: (row) => table.updateRow(row.value, row),
+        redrawRows: () => {
+          if (loaded && data.rows.length > 0) table.setRows(data.rows);
+        },
+        reload: () => load({ quiet: true }),
+        commitSearch: () => {
+          if (search.value.trim() !== address.view.q) commitSearch();
+          else window.clearTimeout(searchTimer);
+        },
+        // The dashboard's own date range and site switch, as their buttons in the top bar set them; focus goes to the search box,
+        // since Show all leaves with the line it is in.
+        showAll: () => {
+          window.clearTimeout(searchTimer);
+          search.value = '';
+          search.focus();
+          state.set('range', { preset: 'all', from: null, to: null });
+          state.set('site', 'all');
+          address.set({ q: '', page: 1 });
+        },
+        onChanged,
+      })
+    : null;
 
   async function copyValue(value) {
     try {
@@ -112,6 +158,7 @@ export function mountContacts(root, ctx, { kind }) {
     const shown = row.jobs.slice(0, SHOWN_JOBS);
     const more = row.jobs.length - shown.length;
     return el('ul', { class: 'contact__jobs' }, [
+      row.added ? addedLine(row) : null,
       ...shown.map((job) =>
         el('li', { class: 'contact__job' }, [
           siteChip(job.site),
@@ -125,12 +172,14 @@ export function mountContacts(root, ctx, { kind }) {
 
   const columns = [
     { key: 'value', label: copy.column, min: 260, render: valueCell, skeleton: () => skeleton({ width: 220, height: 16 }) },
-    { key: 'count', label: 'Jobs', width: 64, render: (row) => el('span', { class: 'num', text: number(row.jobs.length) }) },
-    { key: 'jobs', label: 'Found in', min: 260, render: jobsCell, skeleton: () => skeleton({ width: 180, height: 16 }) },
+    // On the Emails page the count and the first time give way first in a narrow window, so the actions keep their room.
+    { key: 'count', label: 'Jobs', width: 64, ...(emails ? { optional: true, priority: 10 } : {}), render: (row) => el('span', { class: 'num', text: number(row.jobs.length) }) },
+    { key: 'jobs', label: 'Found in', min: emails ? 220 : 260, render: jobsCell, skeleton: () => skeleton({ width: 180, height: 16 }) },
     {
       key: 'first',
       label: 'First found',
       width: 112,
+      ...(emails ? { optional: true, priority: 20 } : {}),
       render: (row) => el('span', { class: 'muted', title: exactTime(row.firstSeenAt), text: relativeTime(row.firstSeenAt) }),
     },
     {
@@ -140,10 +189,11 @@ export function mountContacts(root, ctx, { kind }) {
       render: (row) => button({ text: 'Copy', iconName: 'copy', small: true, label: 'Copy ' + row.value, onClick: () => copyValue(row.value) }),
       skeleton: () => skeleton({ width: 64, height: 24 }),
     },
+    ...(emailList ? [emailList.column] : []),
   ];
 
   const table = new DataTable({
-    caption: kind === 'link' ? 'Links found in job descriptions' : 'Email addresses found in job descriptions',
+    caption: kind === 'link' ? 'Links found in job descriptions' : 'Email addresses found in job descriptions or added by hand',
     columns,
     getKey: (row) => row.value,
     density: state.get('density'),
@@ -201,7 +251,16 @@ export function mountContacts(root, ctx, { kind }) {
   root.replaceChildren(
     el('div', { class: 'apps' }, [
       el('p', { class: 'page-note', text: copy.note }),
-      el('div', { class: 'toolbar' }, [el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]), summary, exportButton]),
+      el('div', { class: 'toolbar' }, [
+        emailList?.views,
+        el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]),
+        summary,
+        emailList?.removeAllButton,
+        emailList?.addButton,
+        exportButton,
+      ]),
+      emailList?.hiddenNote,
+      emailList?.form,
       note,
       el('div', { class: 'table-card' }, [table.element, footerHost]),
     ]),
@@ -249,10 +308,12 @@ export function mountContacts(root, ctx, { kind }) {
       return emptyState({ icon: 'search', title: `No ${copy.noun} matches "${q}"`, text: 'Clear the search to see them all.', actions: [button({ text: 'Clear search', variant: 'primary', onClick: clear })] });
     }
     const limited = Object.keys(rangeParams()).length > 0;
+    const further = limited ? ' Choose All in the date range to look further back.' : '';
+    if (emailList && address.view.state === 'removed') return emailList.emptyRemoved(further);
     return emptyState({
       icon: copy.emptyIcon,
       title: copy.emptyTitle,
-      text: copy.emptyText + (limited ? ' Choose All in the date range to look further back.' : ''),
+      text: copy.emptyText + further,
     });
   }
 
@@ -264,9 +325,13 @@ export function mountContacts(root, ctx, { kind }) {
     note.textContent = limited ? 'Date range: ' + rangeLabel(state.get('range')) + '. Found first in that period.' : 'All time.';
     if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
     try {
-      const result = await loader.run((s) => api.get('/api/contacts', params(), { signal: s }));
+      const result = await loader.run(async (s) => {
+        const [list, removed, inPlay] = await Promise.all([api.get('/api/contacts', params(), { signal: s }), emailList?.countRemoved(s) ?? null, emailList?.countInPlay(s) ?? null]);
+        return { list, removed: removed ?? list.total, inPlay };
+      });
       if (result === null) return;
-      data = result.value;
+      data = result.value.list;
+      emailList?.update(result.value.removed, result.value.inPlay);
       loaded = true;
       const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
       if (data.total > 0 && view.page > lastPage) {
@@ -295,6 +360,10 @@ export function mountContacts(root, ctx, { kind }) {
   return {
     update(route) {
       address.sync(route);
+    },
+    /** Emails are being written or sent (or no longer are), as the panel says: see createEmailList. */
+    setGoing(going) {
+      emailList?.setGoing(going);
     },
     unmount() {
       table.destroy();

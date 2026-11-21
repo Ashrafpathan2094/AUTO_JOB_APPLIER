@@ -5,6 +5,7 @@ data/
 profile/*
 !profile/profile.example.yaml
 !profile/resume.template.txt
+!profile/email-template.example.txt
 *.log
 
 # Personal documents kept in the project folder (never committed): resumes, and pages saved from a logged-in browser
