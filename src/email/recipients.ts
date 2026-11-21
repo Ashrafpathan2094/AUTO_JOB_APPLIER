@@ -1,18 +1,28 @@
 import { isPlainAddress } from '../core/jd-contacts';
 import type { PortalId } from '../core/types';
+import type { AddedAddress } from '../storage/added-emails-store';
 import type { OutboxEntry } from '../storage/email-outbox-store';
 import type { JdContactLine } from '../storage/jd-contacts-store';
 
-/** One address to email, with the job it is written about. */
+/**
+ * One address to email: one found in a job description (`jd`), with the job it is written about, or one the owner added by hand
+ * (`added`), with the company, role, and name typed with it and no job.
+ */
 export interface Recipient {
   /** In lower case. */
   address: string;
-  site: PortalId;
-  jobId: string;
-  applicationId: string;
+  source: 'jd' | 'added';
+  /** The person's name, when the owner typed one with an added address. */
+  name?: string;
+  /** The job's site and ids; an added address has none. */
+  site?: PortalId;
+  jobId?: string;
+  applicationId?: string;
+  /** The job's title, or an added address's role (empty when none was typed). */
   title: string;
+  /** The job's company, or an added address's company (empty when none was typed). */
   company: string;
-  /** The job's description: its full text when kept, else the record's excerpt, else empty. */
+  /** The job's description: its full text when kept, else the record's excerpt, else empty (always empty for an added address). */
   description: string;
   descriptionSource: 'full' | 'excerpt' | 'none';
 }
@@ -31,10 +41,12 @@ export function isRoleAddress(address: string): boolean {
 const DONE: ReadonlySet<OutboxEntry['status']> = new Set(['sent', 'unknown', 'sending', 'rejected']);
 
 /**
- * The addresses to email (design: Recipients), in the order the Emails page first found them: one per address, about the
- * latest job that held it. Left out: anything but one plain address (a kept value holding two), role addresses, the owner's
- * own, and addresses already emailed (or whose send ended unknown, or that Gmail refused for good). The description is the
- * kept full text (`texts`, by `<site>:<jobId>`), else the record's excerpt (`excerpts`).
+ * The addresses to email (design: Recipients): first the ones found in job descriptions, in the order the Emails page first
+ * found them, one per address, about the latest job that held it; then the ones added by hand (`added`), in the order added.
+ * An address both found and added is the added one. Left out, of both kinds: anything but one plain address (a kept value
+ * holding two), role addresses, the owner's own, and addresses already emailed (or whose send ended unknown, or that Gmail
+ * refused for good). A found address's description is the kept full text (`texts`, by `<site>:<jobId>`), else the record's
+ * excerpt (`excerpts`); an added one has none.
  */
 export function recipientsFrom(input: {
   contacts: readonly JdContactLine[];
@@ -42,24 +54,32 @@ export function recipientsFrom(input: {
   excerpts: ReadonlyMap<string, string>;
   outbox: ReadonlyMap<string, Pick<OutboxEntry, 'status'>>;
   ownAddress?: string;
+  added?: ReadonlyMap<string, AddedAddress>;
 }): Recipient[] {
   const own = input.ownAddress?.trim().toLowerCase();
+  const mayEmail = (address: string): boolean => {
+    if (!isPlainAddress(address) || address === own || isRoleAddress(address)) return false;
+    const status = input.outbox.get(address)?.status;
+    return status === undefined || !DONE.has(status);
+  };
+  const added = new Map<string, AddedAddress>();
+  for (const entry of input.added?.values() ?? []) added.set(entry.address.trim().toLowerCase(), entry);
   const latest = new Map<string, JdContactLine>();
   for (const line of input.contacts) {
-    if (line.kind !== 'email' || typeof line.value !== 'string') continue;
+    // A line of the file that is no object at all (`null`) is passed over, so it cannot fail the Emails list.
+    if (line === null || typeof line !== 'object' || line.kind !== 'email' || typeof line.value !== 'string') continue;
     const address = line.value.trim().toLowerCase();
-    if (!isPlainAddress(address) || address === own || isRoleAddress(address)) continue;
-    const status = input.outbox.get(address)?.status;
-    if (status !== undefined && DONE.has(status)) continue;
+    if (added.has(address) || !mayEmail(address)) continue;
     const kept = latest.get(address);
     if (kept === undefined || Date.parse(line.at) > Date.parse(kept.at)) latest.set(address, line);
   }
-  return [...latest.entries()].map(([address, line]) => {
+  const found = [...latest.entries()].map(([address, line]): Recipient => {
     const full = input.texts.get(line.applicationId);
     const excerpt = input.excerpts.get(line.applicationId);
     const description = full ?? excerpt ?? '';
     return {
       address,
+      source: 'jd',
       site: line.site,
       jobId: line.jobId,
       applicationId: line.applicationId,
@@ -69,4 +89,16 @@ export function recipientsFrom(input: {
       descriptionSource: full !== undefined ? 'full' : excerpt !== undefined ? 'excerpt' : 'none',
     };
   });
+  const byHand = [...added.entries()]
+    .filter(([address]) => mayEmail(address))
+    .map(([address, entry]): Recipient => ({
+      address,
+      source: 'added',
+      ...(entry.name ? { name: entry.name } : {}),
+      title: entry.role ?? '',
+      company: entry.company ?? '',
+      description: '',
+      descriptionSource: 'none',
+    }));
+  return [...found, ...byHand];
 }

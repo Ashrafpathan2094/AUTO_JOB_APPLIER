@@ -857,3 +857,114 @@
   color: var(--danger-text);
   font-size: var(--fs-sm);
 }
+
+.outreach__test {
+  margin-top: var(--space-2);
+}
+
+/* A setup line names a file: a long path without spaces wraps rather than running out of the card. */
+.outreach__setup li > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The Emails page's list: each address's state and what can be done with it, the addresses added by hand, the line of what the
+   list hides, and the Add email form (pages/email-list.js). */
+.contact__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+/* The role, company, and name typed with an address take a second line rather than cutting each other short */
+.contact__job--added {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.contact__added {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Under the toolbar while the list shows fewer addresses than are in play: the sentence, and Show all beside it or under it */
+.emails-hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.emails-hidden__text {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.add-email {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.add-email__title {
+  margin: 0;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+}
+
+.add-email .hint {
+  margin: 0;
+}
+
+/* The boxes line up by their labels, whichever has a hint under it */
+.add-email .form__row {
+  align-items: flex-start;
+}
+
+/* The name box while several addresses are typed: dimmed as a disabled button is */
+.add-email .input:disabled {
+  opacity: 0.55;
+}
+
+.add-email__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+/* Beside the buttons, so the live region is always there to be read and takes no room while empty */
+.add-email__note {
+  flex: 1 1 240px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.add-email__refused {
+  display: grid;
+  gap: 2px;
+  max-height: 240px;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  list-style: none;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  overflow-wrap: anywhere;
+}
+
+.add-email__address {
+  font-weight: 600;
+}

@@ -214,6 +214,8 @@ export interface Config {
     maxPerDay: number;
     minDelayMs: number;
     maxDelayMs: number;
+    /** The owner's own email for the addresses added by hand, with its placeholders (EMAIL_TEMPLATE_PATH). */
+    templatePath: string;
   };
 }
 
@@ -470,6 +472,7 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     EMAIL_MAX_PER_DAY: intOr(20),
     EMAIL_MIN_DELAY_MS: intOr(60000),
     EMAIL_MAX_DELAY_MS: intOr(120000),
+    EMAIL_TEMPLATE_PATH: stringOr('./profile/email-template.txt'),
   });
 }
 
@@ -699,6 +702,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       maxPerDay: e.EMAIL_MAX_PER_DAY,
       minDelayMs: e.EMAIL_MIN_DELAY_MS,
       maxDelayMs: e.EMAIL_MAX_DELAY_MS,
+      templatePath: e.EMAIL_TEMPLATE_PATH,
     },
   };
 }

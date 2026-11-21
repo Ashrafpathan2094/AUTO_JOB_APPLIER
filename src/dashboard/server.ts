@@ -4,6 +4,7 @@ import { extname, resolve, sep } from 'node:path';
 import type { ProviderStateStore } from '../ai/provider-state';
 import type { Logger } from '../core/logger';
 import type { PortalId } from '../core/types';
+import type { AddedEmailsStore } from '../storage/added-emails-store';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
 import type { StatusStore } from '../storage/naukri-status-store';
@@ -92,6 +93,8 @@ export interface DashboardDeps {
   sync: Partial<Record<PortalId, Pick<SyncRunner, 'start' | 'status'>>>;
   /** The Emails page's emailing (writing and sending emails to the addresses found); left out, its routes answer 404. */
   outreach?: OutreachService;
+  /** The addresses the owner added by hand (email-added.jsonl), listed on the Emails page; left out, none is listed. */
+  addedEmails?: Pick<AddedEmailsStore, 'latest'>;
   version: string;
   logger?: Logger;
   // Undefined means the machine's local zone.
