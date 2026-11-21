@@ -1,7 +1,7 @@
 // What the detail panel shows under its tabs, built from the detail the API returns: the facts and skills, the AI's match, the
 // job's kept description, the questions and answers, and the timeline. Everything is set as text.
 
-import { api } from '../api.js';
+import { api, isAbort } from '../api.js';
 import { el, icon, uid } from '../dom.js';
 import { exactTime, formatDateTime, keywordForm, NO_VALUE, number, parseTime, percent, plural, relativeTime } from '../format.js';
 import { siteName } from '../sites.js';
@@ -121,20 +121,26 @@ const descriptionPath = (id) => `/api/applications/${encodeURIComponent(id)}/des
  * The Job description section: the description kept when a run scored the job (data/job-descriptions), closed at first. Opened,
  * it asks for the text once and shows it as plain text that wraps, so nothing in it (markup, a link) is ever more than text. The
  * section keeps what it has: the detail panel builds it once for each application it shows and puts the same one back whenever
- * the Overview is drawn again.
+ * the Overview is drawn again. `signal` is the panel's for this application: once it aborts (the panel closed, or shows another
+ * application) the request is cancelled and the section writes nothing more.
  */
-export function descriptionSection(applicationId) {
+export function descriptionSection(applicationId, { signal } = {}) {
   const bodyId = uid('job-description');
   const toggle = el('button', { type: 'button', class: 'section__toggle', 'aria-expanded': 'false', 'aria-controls': bodyId }, [icon('chevron'), el('span', { text: 'Job description' })]);
   const body = el('div', { class: 'description', id: bodyId, hidden: true });
   let asked = false;
 
   function showKept(kept) {
+    // A job the dashboard lists with no description kept answers with no text.
+    if (typeof kept?.text !== 'string') {
+      body.replaceChildren(el('p', { class: 'muted', text: 'No description is kept for this job.' }));
+      return;
+    }
     const at = parseTime(kept.at);
     body.replaceChildren(
       el('p', { class: 'hint description__kept', title: exactTime(kept.at) || undefined, text: Number.isNaN(at) ? 'Kept when a run scored the job' : `Kept ${relativeTime(kept.at)}` }),
       el('p', { class: 'excerpt description__text', text: kept.text }),
-      el('p', { class: 'hint', text: 'Email addresses and phone numbers show as [email] and [phone] here, as in all the dashboard\u2019s text; the Emails page lists the addresses found in job descriptions.' }),
+      el('p', { class: 'hint', text: 'Email addresses and phone numbers show as [email] and [phone] here. The Emails and Links pages list the addresses and links found in job descriptions.' }),
     );
   }
 
@@ -142,18 +148,17 @@ export function descriptionSection(applicationId) {
     body.setAttribute('aria-busy', 'true');
     body.replaceChildren(skeletonLines(4, { height: 14, gap: 8 }));
     try {
-      showKept(await api.get(descriptionPath(applicationId)));
+      const kept = await api.get(descriptionPath(applicationId), undefined, { signal });
+      if (signal?.aborted) return;
+      showKept(kept);
     } catch (error) {
-      if (error.status === 404) {
-        body.replaceChildren(el('p', { class: 'muted', text: 'No description is kept for this job.' }));
-      } else {
-        // The server's own words when it gave some (the kept file could not be read), else what went wrong on the way.
-        const words = typeof error.data?.error === 'string' ? error.data.error : '';
-        const message = words === '' ? error.message : words.charAt(0).toUpperCase() + words.slice(1) + '.';
-        body.replaceChildren(errorCard({ title: 'Could not load the job description', message, onRetry: () => void ask() }));
-      }
+      if (isAbort(error) || signal?.aborted) return;
+      // The server's own words when it gave some (the kept file could not be read), else what went wrong on the way.
+      const words = typeof error.data?.error === 'string' ? error.data.error : '';
+      const message = words === '' ? error.message : words.charAt(0).toUpperCase() + words.slice(1) + '.';
+      body.replaceChildren(errorCard({ title: 'Could not load the job description', message, onRetry: () => void ask() }));
     } finally {
-      body.removeAttribute('aria-busy');
+      if (!signal?.aborted) body.removeAttribute('aria-busy');
     }
   }
 
@@ -172,11 +177,13 @@ export function descriptionSection(applicationId) {
 }
 
 /**
- * The Overview tab: what the application is, how Naukri rates it, the AI's match (toned against `minScore`), the skills against
- * the profile, the description's excerpt, and `description`, the job description section the panel keeps for the application.
+ * The Overview tab: what the application is, how Naukri rates it, the AI's match (toned against the detail's `aiMinScore`,
+ * AI_MATCH_MIN_SCORE), the skills against the profile, the description's first lines, and `description`, the job description
+ * section the panel keeps for the application.
  */
-export function overviewSection(detail, profileSkills, { minScore = null, description = null } = {}) {
+export function overviewSection(detail, profileSkills, { description = null } = {}) {
   const { row, naukri, job } = detail;
+  const minScore = Number.isInteger(detail.aiMinScore) ? detail.aiMinScore : null;
   const parts = MATCH_PARTS.flatMap(([key, label]) => {
     const value = naukri?.matching?.[key];
     if (value === null || value === undefined) return [];
@@ -191,7 +198,7 @@ export function overviewSection(detail, profileSkills, { minScore = null, descri
     parts.length > 0 ? section('Where the profile matches', el('div', { class: 'chips' }, parts)) : null,
     aiMatchSection(detail.match, minScore),
     section('Skills', skillsBlock(job, profileSkills)),
-    section('Description', job.descriptionExcerpt ? el('p', { class: 'excerpt', text: job.descriptionExcerpt }) : muted('No description was captured.')),
+    section('Description (first lines)', job.descriptionExcerpt ? el('p', { class: 'excerpt', text: job.descriptionExcerpt }) : muted('No description was captured.')),
     description,
     screenshot,
   ];

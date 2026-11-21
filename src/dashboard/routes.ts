@@ -196,7 +196,8 @@ async function applicationDetail({ deps, params, json }: RouteContext): Promise<
     json(404, { error: 'not found' });
     return;
   }
-  json(200, detail);
+  // AI_MATCH_MIN_SCORE, which the panel tones the AI's score against, as the list routes carry it.
+  json(200, { ...detail, aiMinScore: deps.settings.aiMatch.minScore });
 }
 
 async function skipped({ deps, url, json }: RouteContext): Promise<void> {
@@ -216,8 +217,11 @@ async function skipped({ deps, url, json }: RouteContext): Promise<void> {
 }
 
 /**
- * The description kept for a job when a run scored it (data/job-descriptions), for the detail panel's Job description section:
- * 404 when none is kept. The id is checked as the detail route checks it, and only the store names the file it reads.
+ * The description kept for a job when a run scored it (data/job-descriptions), for the detail panel's Job description section.
+ * A job the dashboard lists with no description kept (most jobs: every one scored before descriptions were kept, and every one
+ * not scored) is an answer like any other, `{ text: null, at: null }`, so the page asks without the browser logging a failed
+ * request; 404 is for a job the dashboard does not list. The id is checked as the detail route checks it, and only the store
+ * names the file it reads.
  */
 async function applicationDescription({ deps, params, json }: RouteContext): Promise<void> {
   const id = params.id;
@@ -244,7 +248,7 @@ async function applicationDescription({ deps, params, json }: RouteContext): Pro
     return;
   }
   if (kept === null) {
-    json(404, { error: 'no description is kept for this job' });
+    json(200, { text: null, at: null });
     return;
   }
   // Contact details are replaced, as in every text the dashboard sends.
@@ -676,9 +680,11 @@ async function emailsDraft({ deps, req, json }: RouteContext): Promise<void> {
  *   match, questions, followUp, statusAt, aiScore), `dir`, `page`, `pageSize` (50, at most 200). A list filter takes a value
  *   more than once or several split by commas; a company or status the data has counts as one name even when it holds a comma
  *   ("Acme, Inc."). The export ignores `page` and `pageSize`. The list's answer carries `aiMinScore` (AI_MATCH_MIN_SCORE).
- * - `GET /api/applications/:id`: the id as in a row, for example `naukri:123456`.
- * - `GET /api/applications/:id/description`: the description kept when a run scored the job, `{ text, at }`, or 404 when none
- *   is kept.
+ * - `GET /api/applications/:id`: the id as in a row, for example `naukri:123456`. The answer carries `aiMinScore`
+ *   (AI_MATCH_MIN_SCORE) beside the detail.
+ * - `GET /api/applications/:id/description`: the description kept when a run scored the job, `{ text, at }`, its contact
+ *   details replaced; `{ text: null, at: null }` for a job the dashboard lists with none kept; 404 for a job it does not list;
+ *   500 when the kept file cannot be read.
  * - `GET /api/skipped`: the jobs the tool skipped (dry runs left out), one row per opening: the postings of one site, title,
  *   and company skipped for the same reason are one row (SkippedJob), and the counts, the paging, and every filter go by rows.
  *   `state` (pending, the default, or applied), `reason` (reason keys such as external_apply or company_cap, several with

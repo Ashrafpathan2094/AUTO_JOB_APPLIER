@@ -1,7 +1,7 @@
 // The applications page: a toolbar (search, filter chips, density, columns, export), the bar of applied filters, the table with
 // sorting and paging, and the detail panel that opens over it at #/applications/<id>.
 
-import { aiMinScore, api, createLoader, queryOf, saveAnnotation } from '../api.js';
+import { api, createLoader, queryOf, saveAnnotation } from '../api.js';
 import { bindAddress, listOfQuery } from '../address.js';
 import { openApplicationPanel } from '../components/application-detail.js';
 import { chip, matchBar, monogram, scoreChip, siteChip, sourceDots, stageLabel, stageTone, statusChip } from '../components/chip.js';
@@ -108,7 +108,7 @@ const reasonCell = (row) => (row.reason ? el('span', { class: 'cell__text mono m
 
 /**
  * The filters of the table as the API's query. `minScore` is AI_MATCH_MIN_SCORE, which the AI score filter's "your score" choices
- * go by (null while it is not known, and then they ask nothing).
+ * go by (null before the first answer brings it, and then they ask nothing).
  */
 function tableParams(minScore) {
   const filters = state.get('applications');
@@ -654,14 +654,8 @@ export function mount(root, ctx) {
     });
   }
 
-  /** True when the AI score filter is on a choice that goes by your score and that score is not known yet. */
-  const needsMinScore = () => aiScoreBounds(state.get('applications').ai, minScore) === null;
-
   let lastQuery = '';
   async function load({ quiet = false } = {}) {
-    // A view opened with a filter by your score sends it from the first request, so the score is read before it.
-    if (needsMinScore()) minScore = await aiMinScore();
-    if (signal.aborted) return;
     const params = tableParams(minScore);
     lastQuery = JSON.stringify(params);
     const size = state.get('applications').pageSize;
@@ -674,8 +668,9 @@ export function mount(root, ctx) {
       const answered = Number.isInteger(data.aiMinScore) ? data.aiMinScore : null;
       if (answered !== null && answered !== minScore) {
         minScore = answered;
-        // The dashboard was started again with another AI_MATCH_MIN_SCORE (or the score could not be read before): a filter by
-        // your score asks again with the one the answer carries.
+        // A filter by your score asks again with the score the answer carries: the first answer of a view opened with one (asked
+        // without it, as the score was not known yet; its rows are never shown), or the dashboard started again with another
+        // AI_MATCH_MIN_SCORE.
         if (['pass', 'below'].includes(state.get('applications').ai)) {
           void load({ quiet: true });
           return;

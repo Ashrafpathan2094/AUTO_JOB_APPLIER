@@ -3,7 +3,7 @@
 // the panel is reported through `onChanged(row)` so the table behind it can show the same row. The Overview's Job description
 // section asks for the job's kept description only when it is opened.
 
-import { aiMinScore, api, createLoader, flagAnswer, isAbort, saveAnnotation } from '../api.js';
+import { api, createLoader, flagAnswer, isAbort, saveAnnotation } from '../api.js';
 import { el, externalLink, fill, icon, isHttps } from '../dom.js';
 import { siteName } from '../sites.js';
 import { notesSection } from './application-notes.js';
@@ -37,10 +37,17 @@ function rowAnnotation(view) {
 
 export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
   const loader = createLoader();
+  // The Job description section's request, for the application shown: cancelled when the panel closes or shows another one.
+  let descriptionRequest = null;
+  const cancelDescription = () => {
+    descriptionRequest?.abort();
+    descriptionRequest = null;
+  };
   const panel = openPanel({
     label: 'Application details',
     onClose: () => {
       loader.cancel();
+      cancelDescription();
       onClose?.();
     },
   });
@@ -140,13 +147,11 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
   }
 
   let skillList = [];
-  // AI_MATCH_MIN_SCORE, which the AI's score is toned against; null when it could not be read.
-  let minScore = null;
   // The Job description section of the application shown: made once for it, so a save that draws the Overview again keeps it
   // open, with the text it read.
   let description = null;
 
-  const overview = () => overviewSection(detail, skillList, { minScore, description });
+  const overview = () => overviewSection(detail, skillList, { description });
 
   function refresh() {
     updateHeader();
@@ -181,7 +186,9 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
       ],
     });
     buildHeader();
-    description = descriptionSection(detail.row.id);
+    cancelDescription();
+    descriptionRequest = new AbortController();
+    description = descriptionSection(detail.row.id, { signal: descriptionRequest.signal });
     fill(tabs.panels.get('overview'), overview());
     fill(tabs.panels.get('qa'), qaSection(detail, { onFlag }));
     fill(tabs.panels.get('timeline'), timelineSection(detail));
@@ -196,13 +203,14 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
     if (focused instanceof HTMLElement && focused !== panel.panel && panel.panel.contains(focused)) focused.blur();
     if (nextId !== currentId) selectedTab = 'overview';
     currentId = nextId;
+    // The section of the application shown until now leaves with it, and its request is cancelled.
+    cancelDescription();
     renderLoading();
     try {
-      const [result, list, min] = await Promise.all([loader.run((signal) => api.get(detailPath(nextId), undefined, { signal })), profileSkills(), aiMinScore()]);
+      const [result, list] = await Promise.all([loader.run((signal) => api.get(detailPath(nextId), undefined, { signal })), profileSkills()]);
       if (result === null) return;
       detail = result.value;
       skillList = list;
-      minScore = min;
       render();
       onLoaded?.(detail);
     } catch (error) {

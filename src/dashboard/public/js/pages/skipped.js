@@ -8,7 +8,7 @@
 // also says when the tool opened the job's company site through the site's own button, and what came of it, and shows the AI's
 // newest score among its postings, which the list can be sorted and filtered by.
 
-import { aiMinScore, api, createLoader, saveAnnotation } from '../api.js';
+import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, rangePhrase } from '../address.js';
 import { chip, monogram, scoreChip, siteChip } from '../components/chip.js';
 import { button, selectControl } from '../components/controls.js';
@@ -639,12 +639,6 @@ export function mount(root, ctx) {
     const limited = Object.keys(rangeParams()).length > 0;
     note.textContent = limited ? 'Date range: ' + rangeLabel(state.get('range')) + '. Jobs skipped in that period.' : 'All time.';
     if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
-    // A view opened with a filter by your score sends it from the first request, so the score is read before it.
-    if (aiScoreBounds(view.ai, minScore) === null) {
-      minScore = await aiMinScore();
-      // A load for another list, started while the score was read, has the say.
-      if (signal.aborted || keyOf(view) !== queryKey) return;
-    }
     try {
       const bounds = aiScoreBounds(view.ai, minScore) ?? {};
       const params = {
@@ -668,8 +662,9 @@ export function mount(root, ctx) {
       const answered = Number.isInteger(data.aiMinScore) ? data.aiMinScore : null;
       if (answered !== null && answered !== minScore) {
         minScore = answered;
-        // The dashboard was started again with another AI_MATCH_MIN_SCORE (or the score could not be read before): a filter by
-        // your score asks again with the one the answer carries.
+        // A filter by your score asks again with the score the answer carries: the first answer of a view opened with one (asked
+        // without it, as the score was not known yet; its rows are never shown), or the dashboard started again with another
+        // AI_MATCH_MIN_SCORE.
         if (view.ai === 'pass' || view.ai === 'below') {
           void load({ quiet: true });
           return;
