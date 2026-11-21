@@ -1,13 +1,13 @@
 // The applications page: a toolbar (search, filter chips, density, columns, export), the bar of applied filters, the table with
 // sorting and paging, and the detail panel that opens over it at #/applications/<id>.
 
-import { api, createLoader, queryOf, saveAnnotation } from '../api.js';
+import { aiMinScore, api, createLoader, queryOf, saveAnnotation } from '../api.js';
 import { bindAddress, listOfQuery } from '../address.js';
 import { openApplicationPanel } from '../components/application-detail.js';
-import { chip, matchBar, monogram, siteChip, sourceDots, stageLabel, stageTone, statusChip } from '../components/chip.js';
+import { chip, matchBar, monogram, scoreChip, siteChip, sourceDots, stageLabel, stageTone, statusChip } from '../components/chip.js';
 import { button, iconButton, optionRow, selectControl } from '../components/controls.js';
 import { emptyState, errorCard, noApplicationsYet } from '../components/empty.js';
-import { appliedBar, filterChip, multiSelectContent, singleSelectContent } from '../components/filters.js';
+import { aiScoreBounds, aiScoreOptions, aiScoreToken, appliedBar, filterChip, multiSelectContent, singleSelectContent } from '../components/filters.js';
 import { togglePopover } from '../components/popover.js';
 import { skeleton } from '../components/skeleton.js';
 import { DataTable } from '../components/table.js';
@@ -16,7 +16,7 @@ import { clear, el, icon, isTypingTarget, keepFocus, srOnly } from '../dom.js';
 import { dayKey, daysBetween, exactTime, formatDay, NO_VALUE, number, plural, relativeDay, relativeTime } from '../format.js';
 import { detailHref } from '../router.js';
 import { siteName } from '../sites.js';
-import { DEFAULT_KINDS, defaultApplications, KINDS, OPTIONAL_COLUMNS, PAGE_SIZES, rangeLabel, rangeParams, siteParams, SORT_KEYS, state } from '../state.js';
+import { AI_SCORE_FILTERS, DEFAULT_KINDS, defaultApplications, KINDS, OPTIONAL_COLUMNS, PAGE_SIZES, rangeLabel, rangeParams, siteParams, SORT_KEYS, state } from '../state.js';
 
 const STAGES = ['applied', 'viewed', 'shortlisted', 'interview', 'offer', 'rejected', 'withdrawn'];
 const KIND_LABELS = { application: 'Applied by the tool', unknown: 'Unknown outcome', site_only: 'Outside the tool', skipped: 'Skipped', failed: 'Failed' };
@@ -28,7 +28,7 @@ const SOURCES = [
   { value: 'guess', label: 'Guess' },
   { value: 'note', label: 'Note' },
 ];
-const COLUMN_LABELS = { location: 'Location', applied: 'Applied', status: 'Site status', match: 'Match', questions: 'Questions', stage: 'Stage', followUp: 'Follow-up' };
+const COLUMN_LABELS = { location: 'Location', applied: 'Applied', status: 'Site status', match: 'Match', ai: 'AI score', questions: 'Questions', stage: 'Stage', followUp: 'Follow-up' };
 const SKELETON_ROWS = 12;
 const SEARCH_DEBOUNCE_MS = 250;
 const AUTO = '__auto';
@@ -78,6 +78,9 @@ function statusCell(row) {
 
 const matchCell = (row) => (row.naukri?.arsScore === null || row.naukri?.arsScore === undefined ? muted(NO_VALUE) : matchBar(row.naukri.arsScore));
 
+/** The AI's score of the job, toned against your score (AI_MATCH_MIN_SCORE), apart from Naukri's own Match. */
+const aiScoreCell = (row, minScore) => (row.match ? scoreChip(row.match, minScore) : muted(NO_VALUE, { title: 'Not scored by the AI' }));
+
 function questionsCell(row) {
   if (row.kind === 'site_only') return chip('Outside the tool', { className: 'chip--plain', title: 'Applied outside the tool, so no answers were recorded.' });
   if (row.questionsAsked === 0) return muted(NO_VALUE, { title: 'No questions were asked.' });
@@ -103,9 +106,13 @@ const reasonCell = (row) => (row.reason ? el('span', { class: 'cell__text mono m
 
 // ---------------------------------------------------------------------------------------------------------------- the query
 
-/** The filters of the table as the API's query. */
-function tableParams() {
+/**
+ * The filters of the table as the API's query. `minScore` is AI_MATCH_MIN_SCORE, which the AI score filter's "your score" choices
+ * go by (null while it is not known, and then they ask nothing).
+ */
+function tableParams(minScore) {
   const filters = state.get('applications');
+  const ai = aiScoreBounds(filters.ai, minScore) ?? {};
   return {
     search: state.get('search') || undefined,
     kind: filters.kinds,
@@ -115,6 +122,9 @@ function tableParams() {
     run: filters.runs,
     source: filters.sources,
     matchMin: filters.matchMin > 0 ? filters.matchMin : undefined,
+    aiMin: ai.min,
+    aiMax: ai.max,
+    ai: ai.scored === undefined ? undefined : ai.scored ? 'scored' : 'unscored',
     questions: filters.questions ?? undefined,
     starred: filters.starred ?? undefined,
     followUp: filters.followUp ?? undefined,
@@ -131,13 +141,13 @@ const sameKinds = (kinds) => kinds.length === DEFAULT_KINDS.length && DEFAULT_KI
 
 /** The filters (not the sort, page size, or columns) as they are when nothing is applied. */
 function clearedFilters() {
-  const { kinds, stages, statuses, companies, runs, sources, matchMin, questions, starred, followUp } = defaultApplications();
-  return { kinds, stages, statuses, companies, runs, sources, matchMin, questions, starred, followUp };
+  const { kinds, stages, statuses, companies, runs, sources, matchMin, ai, questions, starred, followUp } = defaultApplications();
+  return { kinds, stages, statuses, companies, runs, sources, matchMin, ai, questions, starred, followUp };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the address
 
-const ADDRESS_KEYS = ['search', 'kind', 'stage', 'status', 'company', 'run', 'source', 'matchMin', 'questions', 'starred', 'followUp', 'sort', 'dir', 'page', 'pageSize', 'range'];
+const ADDRESS_KEYS = ['search', 'kind', 'stage', 'status', 'company', 'run', 'source', 'matchMin', 'ai', 'questions', 'starred', 'followUp', 'sort', 'dir', 'page', 'pageSize', 'range'];
 const ANSWER_SOURCES = ['ai', 'note', 'rule', 'cache', 'human', 'guess'];
 const yesNoOf = (value) => (value === 'yes' || value === 'no' ? value : null);
 const unique = (values) => [...new Set(values.filter((value) => value !== '' && value.length <= 200))].slice(0, 100);
@@ -171,6 +181,7 @@ function readAddress(query, current, initial) {
     runs: unique(list('run')),
     sources: unique(list('source')).filter((source) => ANSWER_SOURCES.includes(source)),
     matchMin: Number.isFinite(match) ? Math.min(100, Math.max(0, Math.round(match))) : 0,
+    ai: AI_SCORE_FILTERS.includes(query.get('ai')) ? query.get('ai') : null,
     questions: yesNoOf(query.get('questions')),
     starred: yesNoOf(query.get('starred')),
     followUp: query.get('followUp') === 'due' ? 'due' : null,
@@ -193,6 +204,7 @@ function writeAddress(view) {
     run: view.runs,
     source: view.sources,
     matchMin: view.matchMin > 0 ? view.matchMin : undefined,
+    ai: view.ai ?? undefined,
     questions: view.questions ?? undefined,
     starred: view.starred ?? undefined,
     followUp: view.followUp ?? undefined,
@@ -206,13 +218,13 @@ function writeAddress(view) {
 /** The view the table has now, from what the person chose. */
 function viewOfState() {
   const filters = state.get('applications');
-  const { kinds, stages, statuses, companies, runs, sources, matchMin, questions, starred, followUp, sort, dir, pageSize } = filters;
-  return { search: state.get('search'), kinds, stages, statuses, companies, runs, sources, matchMin, questions, starred, followUp, sort, dir, page: state.get('page'), pageSize };
+  const { kinds, stages, statuses, companies, runs, sources, matchMin, ai, questions, starred, followUp, sort, dir, pageSize } = filters;
+  return { search: state.get('search'), kinds, stages, statuses, companies, runs, sources, matchMin, ai, questions, starred, followUp, sort, dir, page: state.get('page'), pageSize };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the page
 
-const DEFAULT_DIR = { appliedAt: 'desc', statusAt: 'desc', match: 'desc', questions: 'desc', title: 'asc', company: 'asc', location: 'asc', stage: 'asc', followUp: 'asc' };
+const DEFAULT_DIR = { appliedAt: 'desc', statusAt: 'desc', match: 'desc', aiScore: 'desc', questions: 'desc', title: 'asc', company: 'asc', location: 'asc', stage: 'asc', followUp: 'asc' };
 
 /** Facet values (with counts) as options, plus any value that is selected but not in the facets, so it can be unticked. */
 function facetOptions(list, selected, labelOf = (value) => value) {
@@ -227,6 +239,8 @@ export function mount(root, ctx) {
   const loader = createLoader(signal);
   let data = { rows: [], total: 0, page: 1, pageSize: 50, facets: { stages: [], statuses: [], companies: [] } };
   let loaded = false;
+  // AI_MATCH_MIN_SCORE, from the list's answer: each AI score is toned against it, and the filter's "your score" choices go by it.
+  let minScore = null;
   let runs = null;
   let panel = null;
   let closingFromRoute = false;
@@ -249,8 +263,8 @@ export function mount(root, ctx) {
   function applyView(view) {
     applying = true;
     try {
-      const { kinds, stages, statuses, companies, runs: runIds, sources, matchMin, questions, starred, followUp, sort, dir, pageSize } = view;
-      state.patch('applications', { kinds, stages, statuses, companies, runs: runIds, sources, matchMin, questions, starred, followUp, sort, dir, pageSize });
+      const { kinds, stages, statuses, companies, runs: runIds, sources, matchMin, ai, questions, starred, followUp, sort, dir, pageSize } = view;
+      state.patch('applications', { kinds, stages, statuses, companies, runs: runIds, sources, matchMin, ai, questions, starred, followUp, sort, dir, pageSize });
       state.set('search', view.search);
       state.set('page', view.page);
     } finally {
@@ -337,6 +351,7 @@ export function mount(root, ctx) {
     { key: 'applied', label: 'Applied', width: 76, optional: true, priority: 90, sort: 'appliedAt', render: appliedCell },
     { key: 'status', label: 'Site status', width: 176, optional: true, priority: 70, sort: 'statusAt', render: statusCell },
     { key: 'match', label: 'Match', width: 80, optional: true, priority: 50, sort: 'match', render: matchCell },
+    { key: 'ai', label: 'AI score', width: 84, optional: true, priority: 55, sort: 'aiScore', render: (row) => aiScoreCell(row, minScore), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
     { key: 'questions', label: 'Questions', width: 80, optional: true, priority: 30, sort: 'questions', render: questionsCell },
     { key: 'stage', label: 'Stage', width: 116, optional: true, priority: 80, sort: 'stage', render: stageCell, skeleton: () => skeleton({ width: 84, height: 22, shape: 'pill' }) },
     { key: 'followUp', label: 'Follow-up', width: 84, optional: true, priority: 20, sort: 'followUp', render: followUpCell },
@@ -456,6 +471,18 @@ export function mount(root, ctx) {
           onChange: (value) => setFilters({ matchMin: Number(value) }),
         }),
     },
+    {
+      key: 'ai',
+      label: 'AI score',
+      count: (filters) => (filters.ai === null ? 0 : 1),
+      build: () =>
+        singleSelectContent({
+          label: 'AI score',
+          selected: state.get('applications').ai ?? '',
+          options: aiScoreOptions(minScore),
+          onChange: (value) => setFilters({ ai: value === '' ? null : value }),
+        }),
+    },
     yesNo('questions', 'Has questions', 'With questions', 'Without questions'),
     yesNo('starred', 'Starred', 'Starred only', 'Not starred'),
     {
@@ -512,7 +539,7 @@ export function mount(root, ctx) {
     iconName: 'download',
     title: 'Download the applications that match the filters as a CSV file',
     onClick: () => {
-      const { page, pageSize, ...filters } = tableParams();
+      const { page, pageSize, ...filters } = tableParams(minScore);
       const link = el('a', { href: `/api/export.csv${queryOf(filters)}`, download: 'applications.csv' });
       document.body.append(link);
       link.click();
@@ -541,6 +568,7 @@ export function mount(root, ctx) {
     each('runs', filters.runs, (value) => value, 'Run');
     each('sources', filters.sources, (value) => SOURCES.find((source) => source.value === value)?.label ?? value, 'Answer source');
     if (filters.matchMin > 0) add(`Match score: ${filters.matchMin} or more`, () => setFilters({ matchMin: 0 }));
+    if (filters.ai !== null) add(aiScoreToken(filters.ai, minScore), () => setFilters({ ai: null }));
     if (filters.questions !== null) add(filters.questions === 'yes' ? 'With questions' : 'Without questions', () => setFilters({ questions: null }));
     if (filters.starred !== null) add(filters.starred === 'yes' ? 'Starred only' : 'Not starred', () => setFilters({ starred: null }));
     if (filters.followUp !== null) add('Follow-up due', () => setFilters({ followUp: null }));
@@ -626,16 +654,33 @@ export function mount(root, ctx) {
     });
   }
 
+  /** True when the AI score filter is on a choice that goes by your score and that score is not known yet. */
+  const needsMinScore = () => aiScoreBounds(state.get('applications').ai, minScore) === null;
+
   let lastQuery = '';
   async function load({ quiet = false } = {}) {
-    lastQuery = JSON.stringify(tableParams());
+    // A view opened with a filter by your score sends it from the first request, so the score is read before it.
+    if (needsMinScore()) minScore = await aiMinScore();
+    if (signal.aborted) return;
+    const params = tableParams(minScore);
+    lastQuery = JSON.stringify(params);
     const size = state.get('applications').pageSize;
     if (!quiet || !loaded) table.setLoading(Math.min(size, SKELETON_ROWS));
     try {
-      const result = await loader.run((s) => api.get('/api/applications', tableParams(), { signal: s }));
+      const result = await loader.run((s) => api.get('/api/applications', params, { signal: s }));
       if (result === null) return;
       data = result.value;
       loaded = true;
+      const answered = Number.isInteger(data.aiMinScore) ? data.aiMinScore : null;
+      if (answered !== null && answered !== minScore) {
+        minScore = answered;
+        // The dashboard was started again with another AI_MATCH_MIN_SCORE (or the score could not be read before): a filter by
+        // your score asks again with the one the answer carries.
+        if (['pass', 'below'].includes(state.get('applications').ai)) {
+          void load({ quiet: true });
+          return;
+        }
+      }
       const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
       if (data.page > lastPage) {
         state.set('page', lastPage);
@@ -667,7 +712,7 @@ export function mount(root, ctx) {
     queueMicrotask(() => {
       scheduled = false;
       // A change that is not in the query (a column shown or hidden) needs no new request.
-      if (loaded && JSON.stringify(tableParams()) === lastQuery) return;
+      if (loaded && JSON.stringify(tableParams(minScore)) === lastQuery) return;
       void load();
     });
   }

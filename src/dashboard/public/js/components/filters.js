@@ -1,5 +1,5 @@
-// Filter chips that open a popover (a checkbox list for several values, radios for one), and the bar of applied filters with
-// removable tokens and Clear all.
+// Filter chips that open a popover (a checkbox list for several values, radios for one), the bar of applied filters with
+// removable tokens and Clear all, and the AI score filter's choices.
 
 import { el, icon, uid } from '../dom.js';
 import { optionRow } from './controls.js';
@@ -103,6 +103,45 @@ export function singleSelectContent({ label, options, selected, onChange }) {
     options.map((option) => optionRow({ type: 'radio', name, value: option.value, label: option.label, checked: option.value === selected, onChange: () => onChange(option.value) })),
   );
   return [body];
+}
+
+// The AI score filter of Applications and Skipped (the values of AI_SCORE_FILTERS in state.js), apart from Naukri's own match.
+// `min` is AI_MATCH_MIN_SCORE as the list's answer carries it, or null before the first answer.
+
+const yourScore = (min) => (Number.isInteger(min) ? ` (${min})` : '');
+const AI_SCORE_WORDS = {
+  pass: (min) => `At or above your score${yourScore(min)}`,
+  below: (min) => `Below your score${yourScore(min)}`,
+  85: () => '85 or more',
+  70: () => '70 or more',
+  none: () => 'Not scored',
+};
+
+/** The filter's choices as radios: any score (the value ''), then each choice. */
+export function aiScoreOptions(min) {
+  return [{ value: '', label: 'Any score' }, ...Object.entries(AI_SCORE_WORDS).map(([value, words]) => ({ value, label: words(min) }))];
+}
+
+/** A choice as the bar of applied filters names it: "AI score: 85 or more". */
+export function aiScoreToken(value, min) {
+  const words = AI_SCORE_WORDS[value]?.(min) ?? value;
+  return `AI score: ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
+}
+
+/**
+ * The scores a choice keeps, as the API takes them: the least (`min`) and the most (`max`) score, and whether the job is scored
+ * at all (`scored`); an empty object for any score. Null while a choice that goes by your score has no `min` to go by yet.
+ */
+export function aiScoreBounds(value, min) {
+  if (value === 'pass' || value === 'below') {
+    if (!Number.isInteger(min)) return null;
+    if (value === 'pass') return { min };
+    // No score is below 0: with your score at 0 nothing is kept, which the API reads as a scored job that is not scored.
+    return min > 0 ? { max: min - 1 } : { min: 0, scored: false };
+  }
+  if (value === '85' || value === '70') return { min: Number(value) };
+  if (value === 'none') return { scored: false };
+  return {};
 }
 
 /** The bar of applied filters: a removable token for each, and Clear all. Returns null when there are none. */

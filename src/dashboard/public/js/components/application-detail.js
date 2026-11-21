@@ -1,12 +1,13 @@
 // The detail panel of one application: a header (title, company, location, a link to the job, a star, close) over four tabs:
 // Overview, Questions and answers, Timeline, and Notes. `openApplicationPanel` opens it and `show(id)` fills it; a change made in
-// the panel is reported through `onChanged(row)` so the table behind it can show the same row.
+// the panel is reported through `onChanged(row)` so the table behind it can show the same row. The Overview's Job description
+// section asks for the job's kept description only when it is opened.
 
-import { api, createLoader, flagAnswer, isAbort, saveAnnotation } from '../api.js';
+import { aiMinScore, api, createLoader, flagAnswer, isAbort, saveAnnotation } from '../api.js';
 import { el, externalLink, fill, icon, isHttps } from '../dom.js';
 import { siteName } from '../sites.js';
 import { notesSection } from './application-notes.js';
-import { overviewSection, qaSection, timelineSection } from './application-sections.js';
+import { descriptionSection, overviewSection, qaSection, timelineSection } from './application-sections.js';
 import { siteChip } from './chip.js';
 import { iconButton } from './controls.js';
 import { emptyState, errorCard } from './empty.js';
@@ -139,10 +140,17 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
   }
 
   let skillList = [];
+  // AI_MATCH_MIN_SCORE, which the AI's score is toned against; null when it could not be read.
+  let minScore = null;
+  // The Job description section of the application shown: made once for it, so a save that draws the Overview again keeps it
+  // open, with the text it read.
+  let description = null;
+
+  const overview = () => overviewSection(detail, skillList, { minScore, description });
 
   function refresh() {
     updateHeader();
-    fill(tabs.panels.get('overview'), overviewSection(detail, skillList));
+    fill(tabs.panels.get('overview'), overview());
     notes.sync(detail);
   }
 
@@ -173,7 +181,8 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
       ],
     });
     buildHeader();
-    fill(tabs.panels.get('overview'), overviewSection(detail, skillList));
+    description = descriptionSection(detail.row.id);
+    fill(tabs.panels.get('overview'), overview());
     fill(tabs.panels.get('qa'), qaSection(detail, { onFlag }));
     fill(tabs.panels.get('timeline'), timelineSection(detail));
     notes = notesSection(detail, { save });
@@ -189,10 +198,11 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
     currentId = nextId;
     renderLoading();
     try {
-      const [result, list] = await Promise.all([loader.run((signal) => api.get(detailPath(nextId), undefined, { signal })), profileSkills()]);
+      const [result, list, min] = await Promise.all([loader.run((signal) => api.get(detailPath(nextId), undefined, { signal })), profileSkills(), aiMinScore()]);
       if (result === null) return;
       detail = result.value;
       skillList = list;
+      minScore = min;
       render();
       onLoaded?.(detail);
     } catch (error) {

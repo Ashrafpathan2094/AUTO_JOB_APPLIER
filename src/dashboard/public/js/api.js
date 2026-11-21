@@ -114,3 +114,24 @@ export function saveAnnotation(applicationId, patch) {
 export function flagAnswer(applicationId, questionKey, wrong) {
   return api.post('/api/qa/flag', { applicationId, questionKey, wrong });
 }
+
+const MIN_SCORE_TTL_MS = 60_000;
+let minScore = { at: 0, promise: null };
+
+/**
+ * AI_MATCH_MIN_SCORE, the score each AI score is toned against and that the AI score filter's "your score" choices go by, as the
+ * list of applications carries it; read at most once a minute. Null when it cannot be read. A page whose list answer carries
+ * it uses that; this is for the detail panel, and for a list that must send a filter by it before its first answer.
+ */
+export function aiMinScore() {
+  if (minScore.promise === null || Date.now() - minScore.at > MIN_SCORE_TTL_MS) {
+    minScore = {
+      at: Date.now(),
+      promise: api
+        .get('/api/applications', { pageSize: 1 })
+        .then((data) => (Number.isInteger(data?.aiMinScore) ? data.aiMinScore : null))
+        .catch(() => null),
+    };
+  }
+  return minScore.promise;
+}
