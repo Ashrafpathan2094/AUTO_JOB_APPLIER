@@ -35,8 +35,9 @@ export interface RunDeps {
   answer: QuestionAnswerer;
   /**
    * The ledger. `readAll` finds the openings of the jobs the owner applied to by hand (none of whose postings is applied to or
-   * opened), the company of each job whose company-site open the site took as an application, and, with the company-site
-   * scores (freshMatches), the opening of each scored job.
+   * opened), the company of each job whose company-site open the site took as an application, with the company-site scores
+   * (freshMatches) the opening of each scored job, and, with knownLowMatch and companySiteMinScore both given, the jobs whose
+   * newest record is a company-site skip, in place of `recordedIds`.
    */
   applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany' | 'appliedCountsByDay' | 'recordedIds' | 'readAll'>;
   /** Jobs the owner marked on the dashboard as applied to by hand, by job id: the run never applies to them. */
@@ -59,7 +60,9 @@ export interface RunDeps {
   /**
    * The stored match of a job whose score, made from this run's resume text, is below AI_MATCH_MIN_SCORE; else undefined. Such
    * a job is skipped as low_match before its page is opened, with that match on its record, as an excluded job is skipped.
-   * Left out (AI_MATCH_JOBS off), no job is skipped so. The title and company are for the line it logs.
+   * Left out (AI_MATCH_JOBS off), no job is skipped so. The title and company are for the line it logs. With the press going by
+   * the score (companySiteMinScore), a job whose newest record is a company-site skip is not asked about: it goes on to its
+   * page, which finds it a company-site job again, so its skipped reason stays `external_apply`.
    */
   knownLowMatch?: (job: Pick<JobRef, 'portal' | 'id' | 'title' | 'company'>) => JobMatch | undefined;
   /**
@@ -103,9 +106,10 @@ export interface RunDeps {
    */
   freshMatches?: () => ReadonlyMap<string, Pick<JobMatchLine, 'score' | 'at'>>;
   /**
-   * The least score (AI_MATCH_MIN_SCORE) an opening needs for its company-site job to be opened on its site, set only when the
-   * site is listed in AI_MATCH_COMPANY_SITE_JOBS: an opening scored lower, or with no score from the run's resume text, is not
-   * opened. Left out, the opens are as before.
+   * The least score (AI_MATCH_MIN_SCORE) an opening needs for its company-site job to be opened on its site, set whenever the
+   * site is listed in AI_MATCH_COMPANY_SITE_JOBS, an AI provider or not: an opening scored lower, or with no score from the
+   * run's resume text, is not opened. With no provider nothing is scored in the run, so only a score an earlier run made from
+   * the same resume text can open one. Left out, the opens are as before.
    */
   companySiteMinScore?: number;
 }
@@ -240,6 +244,18 @@ function openingsAppliedByHand(records: readonly ApplicationRecord[], portal: Po
   return keys;
 }
 
+/**
+ * The jobs of one site whose newest record in the ledger (the last in the file) is a company-site skip (`external_apply`). Such a
+ * job keeps that reason when it is scored, so the low-match pre-skip passes it over.
+ */
+function companySiteSkipIds(records: readonly ApplicationRecord[], portal: PortalId): Set<string> {
+  const newest = new Map<string, ApplicationRecord>();
+  for (const record of records) if (record.portal === portal) newest.set(record.job.id, record);
+  const ids = new Set<string>();
+  for (const [id, record] of newest) if (record.status === 'skipped' && reasonKey(record.reason) === EXTERNAL_APPLY_REASON) ids.add(id);
+  return ids;
+}
+
 /** Opens counted by result, in the store's order of results, such as "marked 3, no_button 1"; "none" when there were none. */
 function openCounts(counts: ReadonlyMap<CompanySiteResult, number>): string {
   const parts = COMPANY_SITE_RESULTS.filter((result) => (counts.get(result) ?? 0) > 0).map((result) => `${result} ${counts.get(result)}`);
@@ -323,9 +339,20 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   let handOpenings: ReadonlySet<string> = new Set<string>();
   // Set once a Ctrl+C after the run's jobs is recorded as its stop, so it is recorded once.
   let interruptRecorded = false;
-  /** Records a Ctrl+C after the run's jobs as its stop. The run's own reason (its cap, say) stays, and says the rest was cut short. */
-  const recordInterrupt = (): void => {
+  // Set once the company-site scores have jobs to read: a Ctrl+C from then until they end came while they were being made.
+  let scoresBegun = false;
+  /**
+   * Records a Ctrl+C after the run's jobs as its stop, once, in the words of the step it cut short. One that came while the
+   * company-site scores were being made says so, after the run's own reason (its cap, say) when there is one; the opens keep
+   * their own words: the run's reason and that the opens were cut short, or `interrupted`.
+   */
+  const recordInterrupt = (step: 'scores' | 'opens'): void => {
+    if (interruptRecorded) return;
     interruptRecorded = true;
+    if (step === 'scores') {
+      summary.stoppedBecause = summary.stoppedBecause ? `${summary.stoppedBecause}; company-site scores interrupted` : 'company-site scores interrupted';
+      return;
+    }
     summary.stoppedBecause = summary.stoppedBecause ? `${summary.stoppedBecause}; company-site opens interrupted` : 'interrupted';
   };
 
@@ -404,7 +431,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
    * or not, has its links and addresses kept, as every description a run reads does. The reads stop once the run's
    * company-site scores are used up or no AI provider can make one, on Ctrl+C or the caller's stop, on a page only the owner
    * can deal with, and after three jobs in a row that could not be read or scored. They count toward no cap, no failure count,
-   * no skipped count, and no stop of the run; a stop asked for is left for the opens and the run's end to record. One line
+   * no skipped count, and no stop of the run; a Ctrl+C is recorded once they are over, as theirs, and the caller's stop is left
+   * for the opens to record. One line
    * counts them. A FatalPortalError is logged and thrown, so the run ends with it as it would mid-run. A dry run scores as a
    * live one does: reading a page and asking the AI apply to nothing. The ledger is read only when some opening may be due.
    */
@@ -428,10 +456,11 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         return second - first;
       });
     if (due.length === 0) return;
+    scoresBegun = true;
 
     const left = deps.companySiteLeft ?? (() => Infinity);
-    // Ctrl+C or the caller's stop ends the reads without being recorded here: the opens and the run's end record it, as they do
-    // for one asked for just after the run's last job.
+    // Ctrl+C or the caller's stop ends the reads without being recorded here: the run's end records a Ctrl+C as the scores' own
+    // once they are over, and the opens record the caller's stop, as they do for one asked for just after the run's last job.
     const stopAsked = (): boolean => deps.shouldStop?.() === true || deps.stopReason?.() !== undefined;
     let scored = 0;
     let notScored = 0;
@@ -577,7 +606,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     const stopAsked = (): boolean => {
       if (deps.shouldStop?.()) {
         stopped = 'interrupted';
-        recordInterrupt();
+        recordInterrupt('opens');
         return true;
       }
       if (!stoppedByCaller()) return false;
@@ -678,8 +707,17 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       applied.add(id);
       byHand += 1;
     }
+    // With the low-match pre-skip on and the press going by the score, the ledger is read whole here in place of its recorded ids
+    // alone, and the reading serves the openings applied by hand below too, so no read is added: the jobs whose newest record is
+    // a company-site skip are passed over by the pre-skip (see knownLowMatch). Otherwise only the recorded ids are read.
+    const startRecords = deps.knownLowMatch !== undefined && deps.companySiteMinScore !== undefined ? await deps.applications.readAll() : undefined;
     // Jobs the ledger already has a record of: a company-site job the search leaves out is recorded the first time only.
-    const recorded = await deps.applications.recordedIds(portal.id);
+    const recorded =
+      startRecords === undefined
+        ? await deps.applications.recordedIds(portal.id)
+        : new Set(startRecords.filter((record) => record.portal === portal.id).map((record) => record.job.id));
+    // Kept up to date as the run writes records, so the pre-skip always goes by a job's newest one.
+    const companySiteSkips = startRecords === undefined ? undefined : companySiteSkipIds(startRecords, portal.id);
     for (const [company, count] of await deps.applications.appliedCountsByCompany(portal.id)) perCompany.set(company, count);
     for (const [day, count] of await deps.applications.appliedCountsByDay(portal.id, indiaDay)) perDay.set(day, count);
     // This site's company-site opens so far. Those the site took as applications (`marked`: Naukri counts each toward its 50 a
@@ -697,7 +735,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     const markedOpens = earlierOpens.filter((earlier) => earlier.result === 'marked');
     const handIds = deps.appliedByHand ?? new Set<string>();
     if (handIds.size > 0 || markedOpens.length > 0) {
-      const records = await deps.applications.readAll();
+      const records = startRecords ?? (await deps.applications.readAll());
       handOpenings = openingsAppliedByHand(records, portal.id, handIds);
       const companyOf = new Map<string, string>();
       for (const record of records) if (record.portal === portal.id) companyOf.set(record.job.id, record.job.company);
@@ -733,6 +771,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
           startedAt: at,
           finishedAt: at,
         });
+        companySiteSkips?.add(job.id);
         leftOutRecorded += 1;
       }
     };
@@ -760,8 +799,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       const excluded =
         exclusionReason(job, site.excludeTitleKeywords, site.excludeCompanies, site.requireTitleKeywords) ??
         ((perCompany.get(jobCompany) ?? 0) >= companyCap ? `company_cap:${companyCap}` : undefined);
-      // A job whose stored score is below AI_MATCH_MIN_SCORE is skipped as low_match before its page, as an excluded job is.
-      const lowMatch = excluded === undefined ? deps.knownLowMatch?.(job) : undefined;
+      // A job whose stored score is below AI_MATCH_MIN_SCORE is skipped as low_match before its page, as an excluded job is. One
+      // whose newest record is a company-site skip goes on to its page instead: the page finds it a company-site job again, with
+      // its stored score at no cost, so its reason stays external_apply, and the press, going by the score, leaves it.
+      const lowMatch = excluded === undefined && companySiteSkips?.has(job.id) !== true ? deps.knownLowMatch?.(job) : undefined;
       const skipReason = excluded ?? (lowMatch && lowMatchReason(lowMatch.score));
       const startedAt = now().toISOString();
       let outcome: ApplyOutcome;
@@ -803,6 +844,10 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       };
       await deps.applications.append(record);
       recorded.add(job.id);
+      if (companySiteSkips !== undefined) {
+        if (record.status === 'skipped' && reasonKey(record.reason) === EXTERNAL_APPLY_REASON) companySiteSkips.add(job.id);
+        else companySiteSkips.delete(job.id);
+      }
       // A job whose page sends the applicant to the company's own site is opened there once the run's jobs are done, as a job
       // the search left out is.
       if (outcome.status === 'skipped' && outcome.reason === EXTERNAL_APPLY_REASON) keepCompanySiteJob(outcome.job ?? job);
@@ -924,10 +969,13 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         if (err instanceof FatalPortalError) throw err;
         log.warn(`company-site jobs could not be scored in this run (${describeFailure(err)})`);
       }
+      // A Ctrl+C during the scores, which take minutes, is the run's stop as one during its jobs is, and says the scores were cut
+      // short: recorded before the opens, which then open nothing and leave it as it is.
+      if (scoresBegun && deps.shouldStop?.()) recordInterrupt('scores');
       await openCompanySiteJobs(applied, earlierOpens);
-      // A Ctrl+C during the scores, which take minutes, is the run's stop as one during its jobs is. The opens record one they
-      // meet; one they never reach (a dry run, or nothing left to press) is recorded here, the same way.
-      if (deps.scoreCompanySite && portal.readCompanySiteJob && deps.shouldStop?.() && !interruptRecorded) recordInterrupt();
+      // A Ctrl+C that came before the scores had anything to read, or after them, is recorded as the opens record one: they record
+      // one they meet, and one they never reach (a dry run, or nothing left to press) is recorded here.
+      if (deps.scoreCompanySite && portal.readCompanySiteJob && deps.shouldStop?.() && !interruptRecorded) recordInterrupt('opens');
     }
     endedAt = now();
     if (deps.afterRun) {

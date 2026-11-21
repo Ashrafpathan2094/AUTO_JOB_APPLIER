@@ -148,11 +148,11 @@ export async function run(context: CommandContext): Promise<number | void> {
       descriptions: config.ai.keepDescriptions ? new JobDescriptionStore(join(dataDir, JOB_DESCRIPTIONS_DIR), log) : undefined,
       log,
     });
+    // Only this site's scores made from this resume text can be reused; the store keeps every site's, and the older texts'.
+    const siteLines = [...known.values()].filter((line) => line.portal === context.portal);
+    const reusable = siteLines.filter((line) => line.resumeHash === resumeHash).length;
+    const stale = siteLines.length - reusable;
     if (config.ai.matchJobs) {
-      // Only this site's scores made from this resume text can be reused; the store keeps every site's, and the older texts'.
-      const siteLines = [...known.values()].filter((line) => line.portal === context.portal);
-      const reusable = siteLines.filter((line) => line.resumeHash === resumeHash).length;
-      const stale = siteLines.length - reusable;
       log.info(
         `AI match is on: a job scoring below ${config.ai.matchMinScore} of 100 is skipped as low_match (AI_MATCH_MIN_SCORE); ${reusable} score(s) from earlier runs are reused` +
           (stale > 0 ? `; ${stale} from an earlier resume text are not reused` : ''),
@@ -162,9 +162,15 @@ export async function run(context: CommandContext): Promise<number | void> {
       const siteName = siteInfo(context.portal).name;
       const max = config.ai.matchCompanySiteMaxPerRun;
       if (config.ai.providers.length > 0) {
-        log.info(`company-site jobs are scored on ${siteName}, ${max === 0 ? 'with no limit' : `up to ${max} a run`} (AI_MATCH_COMPANY_SITE_MAX_PER_RUN)`);
+        // The count of scores from earlier resume texts is on the AI match line when AI_MATCH_JOBS is on, else here.
+        log.info(
+          `company-site jobs are scored on ${siteName}, ${max === 0 ? 'with no limit' : `up to ${max} a run`} (AI_MATCH_COMPANY_SITE_MAX_PER_RUN)` +
+            (!config.ai.matchJobs && stale > 0 ? `; ${stale} scores from an earlier resume text are not reused` : ''),
+        );
       } else {
-        log.warn(`company-site jobs cannot be scored on ${siteName}: AI_PROVIDERS lists no provider`);
+        log.warn(
+          `company-site jobs cannot be scored on ${siteName}: AI_PROVIDERS lists no provider, so none is opened on its company site either (AI_MATCH_COMPANY_SITE_JOBS)`,
+        );
       }
     }
   }
@@ -236,10 +242,12 @@ export async function run(context: CommandContext): Promise<number | void> {
     log.warn('interrupt received, finishing the current job before stopping');
   });
 
-  // With this site listed in AI_MATCH_COMPANY_SITE_JOBS and a provider set, the company-site jobs the run met are scored once
-  // its applications are done, and a live run presses "Apply on company site" only for an opening scored at or above
-  // AI_MATCH_MIN_SCORE.
-  const companySiteScores = scoreSite && config.ai.providers.length > 0 ? matching : undefined;
+  // With this site listed in AI_MATCH_COMPANY_SITE_JOBS, a live run presses "Apply on company site" only for an opening scored
+  // at or above AI_MATCH_MIN_SCORE from the run's resume text, an AI provider or not; with a provider set, the company-site jobs
+  // the run met are scored first, once its applications are done. With none, nothing is scored, so only a score an earlier run
+  // made from the same resume text can open an opening: an unknown score never means a press.
+  const companySiteScores = scoreSite ? matching : undefined;
+  const companySiteScorer = companySiteScores && config.ai.providers.length > 0 ? companySiteScores : undefined;
 
   const summary = await runApply({
     config,
@@ -261,8 +269,8 @@ export async function run(context: CommandContext): Promise<number | void> {
     // is on: with only AI_MATCH_COMPANY_SITE_JOBS on no gate runs, so no record of the run takes a stored score; a company-site
     // job's outcome carries its own.
     knownMatch: config.ai.matchJobs ? matching?.knownMatch : undefined,
-    scoreCompanySite: companySiteScores?.scoreCompanySite,
-    companySiteLeft: companySiteScores?.companySiteLeft,
+    scoreCompanySite: companySiteScorer?.scoreCompanySite,
+    companySiteLeft: companySiteScorer?.companySiteLeft,
     freshMatches: companySiteScores?.freshMatches,
     companySiteMinScore: companySiteScores ? config.ai.matchMinScore : undefined,
     // No AI provider can write Wellfound's notes, or score jobs: every later job would be opened only to be skipped as no_note
