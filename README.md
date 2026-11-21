@@ -72,7 +72,7 @@ It can also keep your profile fresh on all three sites, so recruiters who search
 - Node.js 22 or newer, from nodejs.org. To check, run `node --version`. It should print v22 or higher.
 - Git, from git-scm.com, to download the project. To check, run `git --version`.
 - A Naukri account with an up-to-date profile and resume. The tool applies with the resume your Naukri profile holds. It uploads nothing.
-- Recommended: a free API key from at least one AI service, such as Groq, Google AI Studio for Gemini, or OpenRouter. Step 5 says how. Without one the tool still runs, and a question your rules cannot answer is guessed.
+- Recommended: a free API key from at least one AI service, such as Groq, Google AI Studio for Gemini, or OpenRouter. Step 5 says how. Without one, set `AI_PROVIDERS=none` (with the line as `.env.example` has it and no key, every command that uses the AI stops with `Invalid configuration:`); the tool then runs, and a question your rules cannot answer is guessed.
 
 ## Setup, step by step
 
@@ -163,7 +163,7 @@ Check: `npm run test-ai` prints the service that answered and a line such as `Pa
 npm run check-login
 ```
 
-A browser window opens at Naukri. When you are not logged in, the terminal says `Log in to Naukri in the browser window.` and `Press Enter to continue...`. Log in in that window, including any one-time code or "prove you are not a robot" check, then press Enter in the terminal. If you log in to Naukri through Google, do it with `npm run browser` instead, because Google refuses to sign in inside the window that `check-login` opens; close that window when you are logged in, then run `npm run check-login` to confirm.
+A browser window opens at Naukri. When you are not logged in, the terminal says `Log in to Naukri in the browser window.` and `Press Enter to continue...`. Log in in that window, including any one-time code or "prove you are not a robot" check, then press Enter in the terminal. If you log in to Naukri through Google, do it with `npm run browser` instead, because Google can refuse a sign-in in a window a program drives, as the one `check-login` opens is; close that window when you are logged in, then run `npm run check-login` to confirm.
 
 Check: it prints `Logged in. The session is saved in the browser profile for future runs.`, and on later runs `Naukri session is valid.` The login is kept in `data/browser-profile/`, so you log in again only when Naukri ends the session.
 
@@ -187,7 +187,7 @@ npm run apply
 
 The tool searches, opens the matching jobs, and stops before it applies.
 
-Check: the first lines say `DRY RUN`, jobs end with `would click Apply` and `(dry_run)`, and the last line reads like `Run 20261101-140156 (dry run): applied 0, skipped 12, failed 0`.
+Check: the first lines say `DRY RUN`, jobs end with `would click Apply` and `(dry_run)`, and near the end a line reads like `Run 20261101-140156 (dry run): applied 0, skipped 12, failed 0`, followed by `Stopped:` and why when the run stopped before its search ran out (see Why a run stopped), and by `Records:` and where they are.
 
 Then open the dashboard in a second terminal, and leave it running there:
 
@@ -199,13 +199,17 @@ Go to http://127.0.0.1:3000. The Runs page shows the dry run, and the Skipped pa
 
 ### 9. Apply to one job for real
 
-In `.env`, set `DRY_RUN=false`, `MAX_APPLICATIONS_PER_RUN=1`, and `MAX_CONSECUTIVE_FAILURES=1`. The last one stops the run at the first failed job. Then run `npm run apply`.
+In `.env`, set `DRY_RUN=false`, `MAX_APPLICATIONS_PER_RUN=1`, `MAX_CONSECUTIVE_FAILURES=1`, and `OPEN_COMPANY_SITE_JOBS=none`. The third stops the run at the first failed job. The last keeps the run to that one application: once a live run's applications are done, it presses Naukri's own "Apply on company site" for the company-site jobs it met, and on Naukri each press is an application in Naukri's list that counts toward the day's 50. Then run `npm run apply`.
 
-Check: the last line reads like `Run 20261101-141502: applied 1, skipped 3, failed 0`. The application shows in Naukri's list of your applications and on the dashboard's Applications page. A live run ends with a sync, so the browser window stays open a few seconds longer.
+Check: near the end, `Run 20261101-141502: applied 1, skipped 3, failed 0`, then `Stopped: cap reached`, then `Records:` and where they are. The application shows in Naukri's list of your applications and on the dashboard's Applications page. A live run ends with a sync, so the browser window stays open a few seconds longer.
 
 ### 10. Run it for real
 
-Raise `MAX_APPLICATIONS_PER_RUN`, for example to 20, and `MAX_CONSECUTIVE_FAILURES`, for example to 5. From then on:
+Raise `MAX_APPLICATIONS_PER_RUN`, for example to 20, and `MAX_CONSECUTIVE_FAILURES`, for example to 5.
+
+Then choose what a live run does with the company-site jobs it meets. Once its applications are done, it presses the job site's own "Apply on company site" once for each such opening, on the sites `OPEN_COMPANY_SITE_JOBS` names (Naukri and Wellfound when the line is empty or left out; `none` for no site). On Naukri each press is an application in Naukri's list and one of the day's 50. On a site that `AI_MATCH_COMPANY_SITE_JOBS` names, the AI scores those jobs first, and only an opening scored at or above `AI_MATCH_MIN_SCORE` is pressed. Keep `OPEN_COMPANY_SITE_JOBS=none` from step 9 to press none, or name the sites. During a run and Company-site jobs, under AI match, say more.
+
+From then on:
 
 ```
 npm run apply          # searches, applies, then syncs with Naukri
@@ -214,7 +218,7 @@ npm run dashboard      # in a second terminal, to watch and review
 
 After a run, look at the dashboard's Answers page for questions the tool had to guess, and add rules for them to `profile/profile.yaml`. The Skipped page lists the jobs you can apply to yourself.
 
-To keep your profiles fresh for recruiters, run `npm run refresh:schedule` once: it refreshes them every 30 minutes each morning. See Keeping your profiles fresh for recruiters.
+Your profiles are refreshed for recruiters only when you run `npm run refresh`: nothing runs by itself unless you register it. If you want the refresh to run by itself each morning, `npm run refresh:schedule` registers a Windows task that runs it every 30 minutes from 09:00 to 12:00, and `npm run refresh:unschedule` removes that task. See Keeping your profiles fresh for recruiters.
 
 ## Applying on Indeed
 
@@ -278,7 +282,14 @@ The tool waits a few seconds before Learn more and before Apply (`WELLFOUND_STEP
 
 ## Running every site at once
 
-`npm run apply:all` starts each site's run at the same time, each in a console window of its own titled with the site's name (on Windows; elsewhere it prints the three commands to run in three terminals). Each window is a full run with its own settings, limits, and prompts: a login or a check on one site is dealt with in that window while the others go on, and closing a window, or Ctrl+C in it, stops that site only. The windows take the settings of the terminal you started from, so `DRY_RUN=true npm run apply:all` makes all three dry. Each window stays open when its run ends, so you can read its summary. A site that is already running refuses in its own window. Watch them all on the dashboard.
+`npm run apply:all` starts each site's run at the same time, each in a console window of its own titled with the site's name (on Windows; elsewhere it prints the three commands to run in three terminals). Each window is a full run with its own settings, limits, and prompts: a login or a check on one site is dealt with in that window while the others go on, and closing a window, or Ctrl+C in it, stops that site only. The windows take the settings of the terminal you started from, so this makes all three dry:
+
+```
+DRY_RUN=true npm run apply:all                    # macOS, Linux, or Git Bash
+$env:DRY_RUN='true'; npm run apply:all            # Windows PowerShell
+```
+
+A setting given this way takes the place of the same line in `.env` for that command. In PowerShell it stays for the rest of that terminal's session: close the terminal, or run `Remove-Item Env:DRY_RUN`, to drop it. Each window stays open when its run ends, so you can read its summary. A site that is already running refuses in its own window. Watch them all on the dashboard.
 
 ## Keeping your profiles fresh for recruiters
 
@@ -458,9 +469,10 @@ A run's last lines say what it did and, when it stopped before its search ran ou
 | `Naukri daily limit of 50 reached (...)` | The site's daily limit (`NAUKRI_MAX_APPLICATIONS_PER_DAY`, and Indeed's and Wellfound's own), India time. The next run can apply after midnight. |
 | `Naukri refused 2 applications in a row (...)` | The site refused two applications in a row, most likely because its own daily limit is used up, the ones you made by hand included. Run again after midnight, India time. |
 | `interrupted` | You pressed Ctrl+C. The job in hand was finished and recorded. |
-| `company-site scores interrupted`, or `...; company-site opens interrupted` | You pressed Ctrl+C while the run read company-site jobs' pages, or while it pressed their buttons. Nothing was pressed after it. |
+| `company-site scores interrupted` (after the cap's or the day's reason when the run had reached one: `cap reached; company-site scores interrupted`) | You pressed Ctrl+C while the run read company-site jobs' pages to score them. Nothing was pressed after it. |
+| `...; company-site opens interrupted` (after the cap's or the day's reason; `interrupted` when there is none) | You pressed Ctrl+C after the run's applications at another moment: while it pressed company-site buttons, or, on a site in `AI_MATCH_COMPANY_SITE_JOBS` with an AI provider set, before or after the scores, even in a run that then presses nothing (a dry run, say). Nothing was pressed after it. |
 | `5 consecutive failures (...)`, `3 jobs in a row could not be scored (...)`, `no AI provider can ...`, `dry run submitted an application` | See the table above. |
-| `stopped by user` | You typed `q` at the terminal prompt, or a site's login or check could not be put right during the run (the warning before it says `could not restore the session`). |
+| `stopped by user` | You typed `q` at the terminal prompt, or, on Naukri or Indeed, a lost login or a check could not be put right during the run (the warning before it says `could not restore the session`, and the job fails as `session_lost`). On Wellfound a second check in the run ends it with `Wellfound showed a second check in this run.` (`error: ...` on the Runs page). |
 | `Indeed asked for "I'm not a robot" again after an earlier box went unticked`, `Wellfound asked for "I'm not a robot" a second time`, `Wellfound disabled the application form of two jobs in a row` | See the table above. |
 | `error: ...` | On the Runs page only: the run ended with an error, which the terminal printed. |
 
@@ -475,7 +487,7 @@ A failed job's reason shows in the log line, in the Reason column of Application
 | `submit_disabled` | Indeed: Submit stayed disabled with no "I'm not a robot" box in sight. Nothing was sent. |
 | `unknown_step: ...` | A form step the tool does not know with something required on it (Indeed), or a Wellfound form it could not get through. A copy is in `data/indeed/captures/` or `data/wellfound/captures/`. |
 | `no_outcome` | Shown as Outcome unknown: Apply or Submit was pressed and no confirmation came. Counted toward the limits and never tried again. Check the job on its site. |
-| `session_lost` | The site's login or check came back on the same job after you had put it right once. |
+| `session_lost` | Naukri and Indeed: the site's login or check came back on the same job after you had put it right once, and the run goes on; or it could not be put right, and the run stops (`stopped by user`). On Wellfound, a login lost again on the same job after you logged in once fails the job as `unexpected error: ...` instead, and the run goes on. |
 | `apply_refused: ...` | The site refused the application with the message after the colon. Nothing was sent. |
 | `error: ...`, `unexpected error: ...` | Something the tool did not expect; the message says what. A screenshot is in `data/screenshots/` when the browser could take one. |
 
@@ -566,7 +578,14 @@ The AI scores from 0 to 100 on this scale:
 
 The default of 60 keeps every job where your resume fits the role and most of its must-haves, and drops jobs in another field, another role, or missing a hard requirement. Choose 70 if you want only jobs whose must-haves are all met.
 
-To pick a threshold, do a dry run with the flag on (`DRY_RUN=true AI_MATCH_JOBS=true`, and a small cap on the site's own per-run line, such as `MAX_APPLICATIONS_PER_RUN=3`, `INDEED_MAX_APPLICATIONS_PER_RUN=3`, or `WELLFOUND_MAX_APPLICATIONS_PER_RUN=3`). A dry run scores and records exactly as a live run does: the log has one line per job, such as `match 72 of 100 for <title> at <company> (groq): <one sentence>`, and the Skipped page shows the score and the AI's reason for each job below the threshold. Raise or lower `AI_MATCH_MIN_SCORE` until it keeps the jobs you would have wanted.
+To pick a threshold, do a dry run with the flag on and a small cap on the site's own per-run line, for example on Naukri:
+
+```
+DRY_RUN=true AI_MATCH_JOBS=true MAX_APPLICATIONS_PER_RUN=3 npm run apply                                 # macOS, Linux, or Git Bash
+$env:DRY_RUN='true'; $env:AI_MATCH_JOBS='true'; $env:MAX_APPLICATIONS_PER_RUN='3'; npm run apply      # Windows PowerShell
+```
+
+On Indeed or Wellfound, cap `INDEED_MAX_APPLICATIONS_PER_RUN` or `WELLFOUND_MAX_APPLICATIONS_PER_RUN` instead, and run `apply:indeed` or `apply:wellfound`. These settings take the place of the same lines in `.env` for that command; in PowerShell they stay for the rest of that terminal's session, until you close it or remove each one (`Remove-Item Env:AI_MATCH_JOBS`). A dry run scores and records exactly as a live run does: the log has one line per job, such as `match 72 of 100 for <title> at <company> (groq): <one sentence>`, and the Skipped page shows the score and the AI's reason for each job below the threshold. Raise or lower `AI_MATCH_MIN_SCORE` until it keeps the jobs you would have wanted.
 
 - What goes to the AI is the resume text it always reads, plus the job's title, company, and description. The description has its email addresses, phone numbers, and other contact details replaced first.
 - The cost is one request to your AI providers for each job that reaches the apply step. Jobs your exclusions, the company limit, or the applied list leave out, and company-site jobs, cost none (`AI_MATCH_COMPANY_SITE_JOBS` spends requests of its own, within a limit of its own, below). The requests share each provider's free quota with the answers, and a job skipped as `low_match` does not count toward the site's own per-run cap (`MAX_APPLICATIONS_PER_RUN`, `INDEED_MAX_APPLICATIONS_PER_RUN`, `WELLFOUND_MAX_APPLICATIONS_PER_RUN`), so a run can score every job its search reaches. Keep the site's page limit at 1 (`NAUKRI_MAX_PAGES`, `INDEED_MAX_PAGES`, `WELLFOUND_MAX_PAGES`) on a first run so the requests stay few.
@@ -591,7 +610,7 @@ Nothing is pressed on any site to score a job. The AI reads the description the 
 
 `AI_MATCH_COMPANY_SITE_MAX_PER_RUN` (30 by default, `0` for no limit) is the most company-site jobs one run sends to the AI, of both kinds together; a job whose first reply is unusable is asked about once more. A stored score costs none and does not count. The jobs left when the limit is reached wait for a later run. These requests come out of the same daily free quota of your AI providers as the applications' own scores and the answers to their questions.
 
-The scoring ends for the rest of the run when its limit is reached, on Ctrl+C, when no AI provider can score a job, after three jobs in a row that gave no description or no score, and on a page only you can deal with. On Naukri a lost login or a captcha asks you in the window, as during the applications, and ends the scoring only when it cannot be put right; on Indeed a sign-in page or a check ends it at once, without waiting for you. The scoring never changes the run's applied, skipped, and failed counts, never fails a job, and never stops the applications: a job that cannot be scored stays as it was, for a later run. A Ctrl+C while the pages are read stops the run as one during its applications does, and nothing is pressed after it: the run's stop reads `company-site scores interrupted`, after the limit's reason (`cap reached; company-site scores interrupted`) when the run had reached its cap or the day's limit. A Ctrl+C during the presses reads `interrupted`, or the limit's reason and `company-site opens interrupted`. A dry run scores as a live one does, since reading a page and asking the AI apply to nothing. During a run shows the lines it prints.
+The scoring ends for the rest of the run when its limit is reached, on Ctrl+C, when no AI provider can score a job, after three jobs in a row that gave no description or no score, and on a page only you can deal with. On Naukri a lost login or a captcha asks you in the window, as during the applications, and ends the scoring only when it cannot be put right; on Indeed a sign-in page or a check ends it at once, without waiting for you. The scoring never changes the run's applied, skipped, and failed counts, never fails a job, and never stops the applications: a job that cannot be scored stays as it was, for a later run. A Ctrl+C while the pages are read stops the run as one during its applications does, and nothing is pressed after it: the run's stop reads `company-site scores interrupted`, after the limit's reason (`cap reached; company-site scores interrupted`) when the run had reached its cap or the day's limit. A Ctrl+C at another moment after the applications reads `interrupted`, or the limit's reason and `company-site opens interrupted`: one while the run presses buttons, and, on a site `AI_MATCH_COMPANY_SITE_JOBS` lists with an AI provider set, one before or after the scores, even in a run that then presses nothing, such as a dry run. A dry run scores as a live one does, since reading a page and asking the AI apply to nothing. During a run shows the lines it prints.
 
 On a listed site, a live run presses the site's own "Apply on company site" (`OPEN_COMPANY_SITE_JOBS`) only for an opening whose score from your current resume text is at or above `AI_MATCH_MIN_SCORE`. An opening scored lower, or not scored yet, is not pressed, and one line counts both. On Naukri each press is an application in Naukri's list and one of the day's 50, so the presses go to the jobs that fit. This holds with `AI_PROVIDERS=none` too: nothing is scored then, so only an opening an earlier run scored at or above the threshold from your current resume text is pressed. On a site not listed, the score plays no part in the presses.
 
@@ -615,14 +634,14 @@ A file holds at most 20,000 characters of description and a few lines about the 
 
 Every line of `.env`. A line that is left out, or left empty, takes its default.
 
-Every command reads them as it starts, and refuses a value it cannot use with `Invalid configuration:` and the line's name. A yes-or-no line takes `true` or `false`, in lower case. A number line takes a whole number, 0 or more unless its row says otherwise; a list takes its values separated by commas. Two pauses given as a pair (`MIN_DELAY_MS` and `MAX_DELAY_MS`, and the `INDEED_`, `WELLFOUND_`, and `EMAIL_` pairs) need the first no larger than the second. The dashboard reads them when it starts, so restart it after a change (the two `GMAIL_` lines aside).
+Every command reads them as it starts, and refuses a value it cannot use with `Invalid configuration:` and the line's name. A yes-or-no line takes `true` or `false`, in lower case. A number line takes a whole number, 0 or more, unless its row says otherwise (`NAUKRI_SALARY_MIN_LPA` and `AI_MIN_CONFIDENCE` take fractions); a list takes its values separated by commas. Two pauses given as a pair (`MIN_DELAY_MS` and `MAX_DELAY_MS`, and the `INDEED_`, `WELLFOUND_`, and `EMAIL_` pairs) need the first no larger than the second. The dashboard reads them when it starts, so restart it after a change (the two `GMAIL_` lines aside).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `NAUKRI_KEYWORDS` | none, required | The job titles to search for, separated by commas. Required for a Naukri run while `search` is in `NAUKRI_SOURCES`; the other commands do not need it. |
 | `NAUKRI_LOCATIONS` | any | Cities, and `remote`, separated by commas. |
 | `NAUKRI_EXPERIENCE_YEARS` | any | Your years of experience, a whole number, for Naukri's experience filter. |
-| `NAUKRI_SALARY_MIN_LPA` | none | Optional. The lowest yearly salary in lakhs, for Naukri's salary filter. |
+| `NAUKRI_SALARY_MIN_LPA` | none | Optional. The lowest yearly salary in lakhs, for Naukri's salary filter. Any number, a fraction such as 4.5 included. |
 | `NAUKRI_JOB_AGE_DAYS` | any | Only jobs posted within this many days. |
 | `NAUKRI_MAX_PAGES` | 3 | Result pages read for each keyword, 20 jobs to a page. |
 | `NAUKRI_EXCLUDE_TITLE_KEYWORDS` | none | Skip jobs whose title has one of these words. |
@@ -633,7 +652,7 @@ Every command reads them as it starts, and refuses a value it cannot use with `I
 | `INDEED_DOMAIN` | `in.indeed.com` | The Indeed site of your account. |
 | `INDEED_KEYWORDS` | none, required for Indeed | The job titles to search for on Indeed, separated by commas. Indeed's own: it never takes `NAUKRI_KEYWORDS`. |
 | `INDEED_LOCATIONS` | any | Cities, and `remote`, for Indeed's search. Indeed searches one place at a time. |
-| `INDEED_JOB_AGE_DAYS` | any | Only Indeed jobs posted within this many days. Indeed offers 1, 3, 7, and 14 days; other values round up to the next. |
+| `INDEED_JOB_AGE_DAYS` | any | Only Indeed jobs posted within this many days. Indeed offers 1, 3, 7, and 14 days; other values up to 14 round up to the next, and a value above 14 searches Indeed with no age filter at all. |
 | `INDEED_MAX_PAGES` | 3 | Result pages read for each keyword and place on Indeed. |
 | `INDEED_EXCLUDE_TITLE_KEYWORDS`, `INDEED_REQUIRE_TITLE_KEYWORDS`, `INDEED_EXCLUDE_COMPANIES` | none | As on Naukri, for Indeed's jobs only. Each site's lines are its own: an empty one excludes nothing, whatever the `NAUKRI_*` lines say. |
 | `INDEED_LIST_COMPANY_SITE_JOBS` | true | `true` lists the Indeed jobs that apply on the company's own site on the Skipped page, once each, with their link; `false` leaves them out. Only "Easily apply" jobs are applied to either way. |
@@ -676,7 +695,7 @@ Every command reads them as it starts, and refuses a value it cannot use with `I
 | `AI_<NAME>_API_KEY`, `AI_<NAME>_MODEL` | none | The key and model of each listed service, for example `AI_GROQ_API_KEY` and `AI_GROQ_MODEL`. |
 | `AI_<NAME>_BASE_URL` | known for groq, gemini, openrouter, nvidia, cerebras, mistral, and huggingface; built from `AI_CLOUDFLARE_ACCOUNT_ID` for cloudflare | The web address of a service the tool does not know. |
 | `AI_CLOUDFLARE_ACCOUNT_ID` | none | Your Cloudflare account ID, needed when `AI_PROVIDERS` lists `cloudflare`: Cloudflare's address names your account. `AI_CLOUDFLARE_BASE_URL`, a full address, takes its place when set. |
-| `AI_MIN_CONFIDENCE` | 0.6 | An AI answer less sure than this is not trusted: it is used as a guess (with `AI_GUESS_WHEN_UNSURE=true`) or not at all. |
+| `AI_MIN_CONFIDENCE` | 0.6 | A decimal from 0 to 1 (60 is refused). An AI answer less sure than this is not trusted: it is used as a guess (with `AI_GUESS_WHEN_UNSURE=true`) or not at all. |
 | `AI_GUESS_WHEN_UNSURE` | true | `true` uses the AI's best guess when it is not sure of an answer or cannot give a valid one, and applies anyway, so no job is dropped for a question; with no AI provider answering, the plain guess answers, whatever `GUESS_UNKNOWN_ANSWERS` says. `false` drops an unsure AI answer, and the question goes on to the plain guess or to you. |
 | `AI_MATCH_JOBS` | false | `true` scores each job's description against your resume, 0 to 100, before applying, and skips a job scoring below `AI_MATCH_MIN_SCORE` as `low_match`. Needs an AI provider in `AI_PROVIDERS`. A dry run scores too, so run one first. |
 | `AI_MATCH_MIN_SCORE` | 60 | The lowest score, a whole number from 0 to 100, a job may get and still be applied to, and that a company-site opening needs to be pressed on the sites in `AI_MATCH_COMPANY_SITE_JOBS`. 60 keeps the right role with most of its must-haves; use 70 only when you want every must-have met. |
@@ -1024,7 +1043,7 @@ The sync does not read page layouts. It asks Naukri for the same information its
   - `annotations.jsonl`: what you set on the dashboard: stages, notes, tags, follow-up dates, stars, answers you flagged as wrong, and skipped jobs you marked as applied by hand.
   - `company-site-opens.jsonl`: each company-site job a live run opened on its job site (`OPEN_COMPANY_SITE_JOBS`), and what came of it: `marked` (the site now lists it as applied), `opened` (the company's page opened, the site does not mark it), `already_applied`, `no_button`, or `failed`.
   - `screenshots/`: screenshots of failed jobs. Indeed's start with `indeed-`.
-  - `drawer-captures/`: copies the tool saves for checking: application forms with a checkbox, dropdown, or date question, and pages where it did not see how an application ended.
+  - `drawer-captures/`: copies the tool saves for checking: Naukri application forms with a dropdown or date question, and pages where it did not see how an application ended.
   - `browser-profile/`: the saved Naukri login.
   - `fixtures-raw/`: captures from `npm run spike:naukri`.
   - `indeed/`: Indeed's own files: `browser-profile/`, its saved login; `captures/`, copies of form steps the tool could not place or get past, and of My jobs pages a sync could not read; and `study/`, the captures from `npm run spike:indeed`.
