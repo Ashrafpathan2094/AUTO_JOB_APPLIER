@@ -618,7 +618,10 @@ async function emailsAdd({ deps, req, json }: RouteContext): Promise<void> {
   json(200, result);
 }
 
-/** Deletes addresses added by hand: `{ addresses }`. Answers how many were deleted and each address refused with why; 409 while a job is going. */
+/**
+ * Deletes addresses added by hand: `{ addresses }`. Answers how many were deleted, each address refused with why, and the ones
+ * deleted that stay listed because a job description holds them too; 409 while a job is going.
+ */
 async function emailsDelete({ deps, req, json }: RouteContext): Promise<void> {
   if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
   const body = await readWriteBody(req);
@@ -666,11 +669,13 @@ async function emailsDelete({ deps, req, json }: RouteContext): Promise<void> {
  *   going.
  * - `POST /api/emails/add` takes `{ "addresses": [...], "name"?, "company"?, "role"? }` (1 to 100 addresses; a name with one
  *   only) and answers `{ added, updated, refused: [{ address, why }] }`; `POST /api/emails/delete` takes `{ "addresses": [...] }`
- *   (the ones added by hand) and answers `{ deleted, refused: [{ address, why }] }`. Both are 409 while a job is going.
+ *   (the ones added by hand) and answers `{ deleted, refused: [{ address, why }], kept: [addresses] }`, `kept` naming the ones
+ *   deleted that stay listed because a job description on any site holds them too (removed, or still refused if Gmail refused
+ *   them for good). Both are 409 while a job is going.
  * - `GET /api/contacts`: `kind` (link or email), `site`, `from`, `to`, `search`, `page`, `pageSize`, `format=csv`, and, for
  *   the email rows, `state` (active, the default, removed, or all). An email row's `outreach` is its address's state in the
- *   emailing, and `added` the details of an address added by hand (see contacts.ts ContactRow); an address added by hand is
- *   listed whatever `site` asks for.
+ *   emailing, `added` the details of an address added by hand, and `foundToo` whether a job description on any site holds it,
+ *   whatever `site` asks for (see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for.
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },

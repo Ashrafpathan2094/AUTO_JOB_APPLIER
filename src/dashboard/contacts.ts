@@ -34,6 +34,11 @@ export interface ContactRow {
    * not added by hand. Link rows have none.
    */
   added?: { name: string | null; company: string | null; role: string | null } | null;
+  /**
+   * For an email row, whether a job description on any site holds the address, whatever sites and days the query keeps: an
+   * address added by hand whose jobs the site switch hides is still one a job description holds. Link rows have none.
+   */
+  foundToo?: boolean;
 }
 
 export interface ContactsQuery {
@@ -56,10 +61,16 @@ export interface ContactsQuery {
  * found. The site filter keeps lines of that site; the date range keeps values first found in it; the search matches the
  * value, its text, and its jobs' titles and companies. On the Emails page, each address added by hand (`added`) is a row too,
  * whatever sites the query asks for (it belongs to none), first seen when its newest line was written, its name, company, and
- * role matched by the search; an address also found in a job description is one row, with its jobs and `added` both.
+ * role matched by the search; an address also found in a job description is one row, with its jobs and `added` both. Each email
+ * row says whether a job description on any site holds it (`foundToo`), whatever the query keeps.
  */
 export function contactRows(lines: readonly JdContactLine[], query: ContactsQuery, dayKey: (iso: string) => string, added?: ReadonlyMap<string, AddedAddress>): ContactRow[] {
   const groups = new Map<string, ContactRow & { firstTime: number }>();
+  // Every address a job description held, on every site and day, in lower case.
+  const foundAnywhere = new Set<string>();
+  if (query.kind === 'email') {
+    for (const line of lines) if (line.kind === 'email') foundAnywhere.add(line.value.trim().toLowerCase());
+  }
   const timeOf = (at: string): number => {
     const time = Date.parse(at);
     return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
@@ -71,7 +82,10 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
     let row = groups.get(line.value);
     if (row === undefined) {
       row = { value: line.value, kind: line.kind, text: line.text ?? null, firstSeenAt: line.at, sites: [], jobs: [], firstTime: timeOf(line.at) };
-      if (line.kind === 'email') row.added = null;
+      if (line.kind === 'email') {
+        row.added = null;
+        row.foundToo = true;
+      }
       groups.set(line.value, row);
     } else if (!Number.isNaN(time) && time < row.firstTime) {
       row.firstTime = time;
@@ -91,7 +105,9 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
       const details = { name: entry.name ?? null, company: entry.company ?? null, role: entry.role ?? null };
       const row = byAddress.get(entry.address);
       if (row === undefined) {
-        groups.set(entry.address, { value: entry.address, kind: 'email', text: null, firstSeenAt: entry.at, sites: [], jobs: [], added: details, firstTime: timeOf(entry.at) });
+        // No job of the sites asked for holds it; one of another site may.
+        const foundToo = foundAnywhere.has(entry.address);
+        groups.set(entry.address, { value: entry.address, kind: 'email', text: null, firstSeenAt: entry.at, sites: [], jobs: [], added: details, foundToo, firstTime: timeOf(entry.at) });
         continue;
       }
       row.added = details;
@@ -144,10 +160,10 @@ export const contactsCsvHeader = (kind: ContactsQuery['kind']): readonly string[
 
 const unique = (values: string[]): string[] => [...new Set(values.filter((value) => value !== ''))];
 
-/** Where an address came from: a job description, the owner's hand, or both. */
+/** Where an address came from: a job description, the owner's hand, or both (a job description on any site, shown or not). */
 function sourceOf(row: ContactRow): string {
   if (row.added === undefined || row.added === null) return 'job description';
-  return row.jobs.length > 0 ? 'both' : 'added by hand';
+  return row.foundToo === true || row.jobs.length > 0 ? 'both' : 'added by hand';
 }
 
 /**

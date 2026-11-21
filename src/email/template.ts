@@ -43,11 +43,14 @@ function trimEnd(lines: string[]): string[] {
 }
 
 /**
- * Reads a template's text: the subject and the body as written, or the first problem that keeps it from being used (no
- * "Subject:" line first, an empty or too long subject or body, a braced word that is no placeholder, a stray brace, or a part
- * still in square brackets).
+ * Reads a template's text: the subject and the body as written, or the first problem that keeps it from being used (text not
+ * read as UTF-8, no "Subject:" line first, an empty or too long subject or body, a braced word that is no placeholder, a stray
+ * brace, or a part still in square brackets).
  */
 export function parseTemplate(raw: string): TemplateRead {
+  // A file saved in another encoding, read as UTF-8, holds U+FFFD where a Windows-1252 character such as a curly quote was, or
+  // a NUL beside every letter of UTF-16: either would go into the email as it is, or fail a later check for the wrong reason.
+  if (raw.includes('\uFFFD') || raw.includes('\u0000')) return refuse('the template is not saved as UTF-8: save it as UTF-8 and press Write emails again');
   // A byte order mark (some editors write one) would hide a first note's "#" or the "Subject:" line.
   const lines = raw
     .replace(/^\uFEFF/, '')

@@ -107,10 +107,11 @@ export interface OutreachService {
   add(input: { addresses: readonly string[]; name?: string; company?: string; role?: string }): Promise<{ added: number; updated: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
   /**
    * Deletes addresses added by hand, with any email written for them and not sent. One already emailed, or that may have been,
-   * is kept so it is never emailed twice. One also found in a job description stays listed as found, removed or refused for
-   * good still if it was. The whole call is refused while a job is going.
+   * is kept so it is never emailed twice. One also found in a job description, on any site, stays listed as found and removed
+   * (refused for good still if Gmail refused it), so deleting never leaves it in line for an email; `kept` names these. The whole
+   * call is refused while a job is going.
    */
-  deleteAdded(addresses: readonly string[]): Promise<{ deleted: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
+  deleteAdded(addresses: readonly string[]): Promise<{ deleted: number; refused: Array<{ address: string; why: string }>; kept: string[] } | { error: string }>;
   /**
    * Every address the page can write to, with its state: its outbox state, `waiting` for one with no email written yet, or
    * `needs_detail` for one added by hand with none written whose details lack one the template asks for (with no fallback
@@ -141,6 +142,8 @@ const OWN_ADDRESS = 'your own address';
 const ROLE_ADDRESS = 'an address no one reads for applications';
 const FOUND = 'already listed, found in a job description';
 const HAS_EMAIL = 'it has an email written, or is removed: delete the address and add it again to change it';
+/** The same for one a job description holds too: deleted, it stays listed as found (removed, or refused still), so it cannot be added again. */
+const HAS_EMAIL_FOUND = 'it has an email written, or is removed, and a job description holds it too, so it can no longer be changed';
 /** Why deleting one address was refused. */
 const NOT_ADDED = 'not an address you added';
 const KEPT = 'already emailed, or may have been, so it is kept';
@@ -196,19 +199,18 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
 
   /**
    * What deleting an added address does to its email (one not sent, nor that may have been). One only added by hand leaves
-   * every list, so its entry is cleared whatever it is. One also found in a job description stays listed, and deleting the
-   * typed details must not undo what the owner or Gmail decided about it: removed stays removed, without the text written from
-   * those details; refused for good stays so; a draft, failed, or ticked-out email is cleared, so the address waits for an
-   * email about its job, as any found one does.
+   * every list, so its entry, if any, is cleared whatever it is. One also found in a job description stays listed, and a
+   * delete never leaves it in line for an email: with no entry, or a draft, failed, ticked-out, or removed one, it ends removed,
+   * without the text written from the typed details, and Put back hands it to the AI as any found address; refused for good
+   * stays as it is.
    */
-  const forgetEmail = async (entry: OutboxEntry, found: boolean): Promise<void> => {
-    if (!found) return outbox.clear(entry.address);
-    if (entry.status === 'removed') {
-      await outbox.put({ address: entry.address, status: 'removed', subject: '', body: '' });
+  const forgetEmail = async (address: string, entry: OutboxEntry | undefined, found: boolean): Promise<void> => {
+    if (!found) {
+      if (entry !== undefined) await outbox.clear(address);
       return;
     }
-    if (entry.status === 'rejected') return;
-    await outbox.clear(entry.address);
+    if (entry?.status === 'rejected') return;
+    await outbox.put({ address, status: 'removed', subject: '', body: '' });
   };
 
   const recipients = async () => {
@@ -362,8 +364,9 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           // One added by hand that Gmail refused has its entry, so it is told to be deleted and added again, below.
           else if (status === 'rejected' && !before) why = GMAIL_REFUSED;
           // An address added before is the owner's own entry, whether or not a job description holds it too: its details are
-          // replaced while it has no email written and is not removed. Only one never added by hand is refused as found.
-          else if (before && status !== undefined) why = HAS_EMAIL;
+          // replaced while it has no email written and is not removed. Only one never added by hand is refused as found. Delete
+          // and add again is offered only where it works: a deleted address a job description holds stays listed as found.
+          else if (before && status !== undefined) why = found.has(address) ? HAS_EMAIL_FOUND : HAS_EMAIL;
           else if (!before && found.has(address)) why = FOUND;
           if (why !== undefined) {
             refused.push({ address, why });
@@ -382,19 +385,21 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
         const found = foundAddresses(contacts);
         let deleted = 0;
         const refused: Array<{ address: string; why: string }> = [];
+        const kept: string[] = [];
         for (const address of new Set(addresses.map((value) => value.trim().toLowerCase()))) {
           const entry = entries.get(address);
           if (!added.has(address)) refused.push({ address, why: NOT_ADDED });
           else if (entry !== undefined && WENT_OUT.has(entry.status)) refused.push({ address, why: KEPT });
           else {
             // The email goes first: an address deleted with its email left in the outbox would still go out with Send all.
-            if (entry !== undefined) await forgetEmail(entry, found.has(address));
+            await forgetEmail(address, entry, found.has(address));
             await options.added.remove(address);
             deleted += 1;
+            if (found.has(address)) kept.push(address);
           }
         }
-        log.info(`emails: deleted ${plural(deleted, 'address', 'addresses')} added by hand, ${refused.length} refused`);
-        return { deleted, refused };
+        log.info(`emails: deleted ${plural(deleted, 'address', 'addresses')} added by hand (${kept.length} still listed, found in a job description), ${refused.length} refused`);
+        return { deleted, refused, kept };
       }),
     write: () => outreach.startWriting(),
     send: () => outreach.startSending(),

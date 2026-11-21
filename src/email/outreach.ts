@@ -63,6 +63,8 @@ export interface OutreachStatus {
   message?: string;
   /** When the next email goes, while sending waits between two. */
   nextAt?: string;
+  /** While writing, the AI is being set up (its settings read, its providers made ready): true only then. */
+  settingUpAi?: boolean;
 }
 
 /**
@@ -225,7 +227,8 @@ export class EmailOutreach {
     if (this.current.state !== 'idle') return { error: 'emails are being written or sent already' };
     if (this.changing > 0) return { error: CHANGING };
     this.stopRequested = false;
-    this.current = { state: 'writing', done: 0, total: 0, message: 'getting the AI ready' };
+    // The AI is named only once it is being set up: the emails may all be the template's.
+    this.current = { state: 'writing', done: 0, total: 0, message: 'writing emails' };
     void this.writeAll().catch((err) => this.finish(`writing stopped: ${describeFailure(err)}`));
     return { started: true };
   }
@@ -287,7 +290,10 @@ export class EmailOutreach {
     // The AI is set up only when a found address needs it, so the template's emails never wait for a provider.
     if (found.length === 0) return this.finishWriting(tally);
     if (this.stopRequested) return this.finish(`stopped: ${this.current.done} written`);
+    const writing = this.current.message;
+    this.current = { ...this.current, message: 'getting the AI ready', settingUpAi: true };
     const writer = await this.deps.writer();
+    this.current = { ...this.current, message: writing, settingUpAi: undefined };
     if ('error' in writer) return this.finishWriting(tally, writer.error);
     for (const recipient of found) {
       if (this.stopRequested) return this.finish(`stopped: ${this.current.done} written`);
@@ -343,7 +349,7 @@ export class EmailOutreach {
     if (tally.unusable > 0) parts.push(`${tally.unusable} could not be written from your template (${tally.unusableProblem ?? 'the email filled in cannot be sent'})`);
     if (tally.left > 0) parts.push(`${tally.left} could not be written by the AI, press Write emails again later`);
     const counts = [
-      `wrote ${written} email${written === 1 ? '' : 's'} (${tally.fromTemplate} from the template)`,
+      `wrote ${written} email${written === 1 ? '' : 's'}${tally.fromTemplate > 0 ? ` (${tally.fromTemplate} from the template)` : ''}`,
       tally.waiting > 0 ? `${tally.waiting} added by hand wait for the template, which cannot be used` : '',
       tally.needDetail > 0 ? `${tally.needDetail} added by hand need a detail the template asks for` : '',
       tally.unusable > 0 ? `${tally.unusable} added by hand could not be written from the template` : '',
@@ -489,7 +495,7 @@ export class EmailOutreach {
 
   /**
    * Ticks a written email in (`send`) or out. One that was sent, may have been, or was refused for good cannot be changed, nor
-   * can a removed one (Put back gives it back as a draft). It runs after the changes before it, as every change does, so a tick
+   * can a removed one (Put back gives it back as it was). It runs after the changes before it, as every change does, so a tick
    * pressed with a removal can never undo it.
    */
   async setSend(address: string, send: boolean): Promise<{ ok: true } | { error: string }> {
@@ -534,9 +540,11 @@ export class EmailOutreach {
   /**
    * Removes addresses from the emailing (`removed`), or puts them back. A removed address gets no email written and none sent.
    * Removing: an address with no email gets an entry of its own, so Write emails passes it by; one with an email written and not
-   * sent keeps its text. An address the Emails page does not list, one already emailed (or that may have been), and one Gmail
-   * refused for good are refused. Putting back: one removed with its email written is a draft again; one removed before any
-   * was written is cleared, so the next Write emails writes it; one not removed is refused. A change (see `change`).
+   * sent keeps its text and the state it had (`removedFrom`). An address the Emails page does not list, one already emailed (or
+   * that may have been), and one Gmail refused for good are refused. Putting back: one removed with its email written gets it
+   * back as it was, ticked out if it was (`skipped`), else a draft (a failed one too, and one removed before `removedFrom` was
+   * kept); one removed before any was written is cleared, so the next Write emails writes it; one not removed is refused. A
+   * change (see `change`).
    */
   async setRemoved(addresses: readonly string[], removed: boolean): Promise<{ changed: number; refused: Array<{ address: string; why: string }> } | { error: string }> {
     return this.change(async () => {
@@ -558,7 +566,7 @@ export class EmailOutreach {
           } else if (entry.status === 'removed') {
             continue;
           } else if (REMOVABLE.has(entry.status)) {
-            await this.deps.outbox.put({ ...entry, status: 'removed' }, this.now());
+            await this.deps.outbox.put({ ...entry, status: 'removed', removedFrom: entry.status }, this.now());
           } else {
             refused.push({ address, why: entry.status === 'rejected' ? GMAIL_REFUSED : ALREADY_EMAILED });
             continue;
@@ -568,8 +576,12 @@ export class EmailOutreach {
             refused.push({ address, why: NOT_REMOVED });
             continue;
           }
-          if (typeof entry.body === 'string' && entry.body.trim() !== '') await this.deps.outbox.put({ ...entry, status: 'draft' }, this.now());
-          else await this.deps.outbox.clear(address, this.now());
+          if (typeof entry.body === 'string' && entry.body.trim() !== '') {
+            // The owner's untick outlasts a Remove and a Put back (a Remove all, say); the line drops what it was removed from.
+            await this.deps.outbox.put({ ...entry, status: entry.removedFrom === 'skipped' ? 'skipped' : 'draft', removedFrom: undefined }, this.now());
+          } else {
+            await this.deps.outbox.clear(address, this.now());
+          }
         }
         changed += 1;
       }

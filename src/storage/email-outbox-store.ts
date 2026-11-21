@@ -36,12 +36,25 @@ export interface OutboxEntry {
   messageId?: string;
   /** Why a send failed, in one line. */
   error?: string;
+  /**
+   * On a removed entry, the state its email had when the address was removed (`draft`, `failed`, or `skipped`), so Put back
+   * gives a ticked-out email back ticked out. An entry removed with no email written, or before this was kept, has none.
+   */
+  removedFrom?: OutboxStatus;
 }
 
-/** A line that takes an address back to having no entry at all, as if the outbox had never held it. */
+/**
+ * A line that takes an address back to having no entry at all, as if the outbox had never held it. It carries a `removed`
+ * status with an empty subject and body as well: code from before this line existed passes over a line with no status, so the
+ * line before it (a draft, say) would stand again there, and that code's Send all would send it. A `removed` status it never
+ * sends and never writes over.
+ */
 interface ClearedLine {
   address: string;
   cleared: true;
+  status: 'removed';
+  subject: '';
+  body: '';
   at: string;
 }
 
@@ -74,9 +87,12 @@ export class OutboxStore {
     return latest;
   }
 
-  /** Forgets the address: from this line on it has no entry, so it reads as one with no email written. */
+  /**
+   * Forgets the address: from this line on it has no entry, so it reads as one with no email written. The line reads as
+   * removed, never as sendable, to code that does not know `cleared` (see ClearedLine).
+   */
   async clear(address: string, at: Date = new Date()): Promise<void> {
-    const line: ClearedLine = { address: address.toLowerCase(), cleared: true, at: at.toISOString() };
+    const line: ClearedLine = { address: address.toLowerCase(), cleared: true, status: 'removed', subject: '', body: '', at: at.toISOString() };
     await appendJsonl(this.path, line);
   }
 
