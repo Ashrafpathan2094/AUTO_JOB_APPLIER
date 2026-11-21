@@ -953,8 +953,10 @@ export interface Detail {
   job: JobView;
   naukri: NaukriView | null;
   /**
-   * The AI's match in full, with what the resume meets and misses (at most 5 each) and who scored it, all from the same score
-   * as `row.match`, with when it was made and whether it came from an earlier resume text; null as `row.match` is.
+   * The AI's match in full, with what the resume meets and misses (at most 5 each) and who scored it, all from one score, with
+   * when it was made and whether it came from an earlier resume text. It is the job's own (`row.match`) when it has one. A job
+   * with none that the Skipped page lists with other postings of its opening takes the newest score among them, the one its row
+   * shows, and `from` names the posting it was made for; `from` is null for the job's own score. Null when neither has one.
    */
   match: {
     score: number;
@@ -965,6 +967,7 @@ export interface Detail {
     gaps: string[];
     provider: string | null;
     model: string | null;
+    from: { applicationId: string } | null;
   } | null;
   qa: QaView[];
   timeline: TimelineItem[];
@@ -1006,17 +1009,20 @@ function jobView(entry: JobEntry): JobView {
   };
 }
 
-function matchView(entry: JobEntry): Detail['match'] {
+function matchView(dataset: Dataset, entry: JobEntry): Detail['match'] {
+  const source = scoredPostingOf(dataset, entry);
+  if (source === undefined) return null;
   // A row's match is made from the scores file's line when the entry keeps one, else from its record's usable match
   // (rowMatch), so the rest is taken from the same one.
-  const match = entry.matchLine ?? entry.record?.match;
-  if (entry.row.match === null || match === undefined) return null;
+  const match = source.matchLine ?? source.record?.match;
+  if (source.row.match === null || match === undefined) return null;
   return {
-    ...entry.row.match,
+    ...source.row.match,
     met: stringList(match.met, 5).map(redactContacts),
     gaps: stringList(match.gaps, 5).map(redactContacts),
     provider: textOrNull(match.provider),
     model: textOrNull(match.model),
+    from: source === entry ? null : { applicationId: source.row.id },
   };
 }
 
@@ -1151,7 +1157,7 @@ export function buildDetail(dataset: Dataset, id: string, runs: readonly RunEven
     row,
     job: jobView(entry),
     naukri: naukriView(entry),
-    match: matchView(entry),
+    match: matchView(dataset, entry),
     qa: answers.map((answer) => qaView(dataset, answer)),
     timeline: ordered,
     run: row.runId === null ? null : runInfoOf(row.runId, runs, dataset.records),
@@ -1979,11 +1985,23 @@ function newestOf<T>(items: readonly T[], at: (item: T) => string): T | null {
   return newest;
 }
 
+/** The postings of one opening, the newest skipped first, by id on a tie: the order its row takes them in. */
+const newestSkippedFirst = (postings: readonly SkippedJob[]): SkippedJob[] =>
+  [...postings].sort((a, b) => byNumber(timeOrLowest(b.skippedAt), timeOrLowest(a.skippedAt)) || a.id.localeCompare(b.id));
+
+/**
+ * The posting of an opening whose score is the newest, among postings in their row's order, the first of them on a tie; null when
+ * none has a score. One read from a record has no time, and gives way to any that has.
+ */
+const newestScoredOf = (ordered: readonly SkippedJob[]): SkippedJob | null =>
+  newestOf(
+    ordered.filter((posting) => posting.match !== null),
+    (posting) => posting.match?.at ?? '',
+  );
+
 /** The postings of one opening as one row: the newest posting's own fields, with what the postings add up to. */
 function openingRow(postings: readonly SkippedJob[]): SkippedJob {
-  const ordered = [...postings].sort(
-    (a, b) => byNumber(timeOrLowest(b.skippedAt), timeOrLowest(a.skippedAt)) || a.id.localeCompare(b.id),
-  );
+  const ordered = newestSkippedFirst(postings);
   // Each place once, compared without case, as the newest posting that has it writes it.
   const places = new Map<string, string>();
   for (const place of ordered.flatMap((posting) => posting.places)) {
@@ -1994,8 +2012,8 @@ function openingRow(postings: readonly SkippedJob[]): SkippedJob {
     postedAt: newestOf(present(ordered.map((posting) => posting.postedAt)), (at) => at),
     timesSkipped: ordered.reduce((sum, posting) => sum + posting.timesSkipped, 0),
     applied: newestOf(present(ordered.map((posting) => posting.applied)), (mark) => mark.at),
-    // The newest score among the postings; one read from a record has no time, and gives way to any that has.
-    match: newestOf(present(ordered.map((posting) => posting.match)), (match) => match.at ?? ''),
+    // The newest score among the postings, which the detail of any posting with none of its own shows too (scoredPostingOf).
+    match: newestScoredOf(ordered)?.match ?? null,
     postings: ordered.length,
     postingIds: ordered.map((posting) => posting.id),
     places: [...places.values()].slice(0, MAX_SKIPPED_PLACES),
@@ -2028,6 +2046,27 @@ function skippedOpenings(dataset: Dataset): SkippedOpening[] {
 /** Every skipped job the page lists, one row per opening, in no particular order. */
 export function skippedJobs(dataset: Dataset): SkippedJob[] {
   return skippedOpenings(dataset).map((opening) => opening.row);
+}
+
+/**
+ * The job whose score a job's detail shows, and whose kept description stands in for the job's own when it has none: the job
+ * itself when it has a score, however old, else, for a job the Skipped page lists, the posting of its opening (the page's own
+ * grouping: site, title, company, and reason) whose score is the newest, the one the opening's row shows. A run scores one
+ * posting per opening, so a newer posting of a scored opening has none of its own. Undefined when no posting has a score.
+ */
+export function scoredPostingOf(dataset: Dataset, entry: JobEntry): JobEntry | undefined {
+  if (entry.row.match !== null) return entry;
+  const own = skippedPostingOf(entry);
+  if (own === undefined) return undefined;
+  const key = openingKeyOf(own);
+  const scored: SkippedJob[] = [];
+  for (const other of dataset.byId.values()) {
+    if (other.row.match === null || other.row.portal !== entry.row.portal) continue;
+    const posting = skippedPostingOf(other);
+    if (posting !== undefined && openingKeyOf(posting) === key) scored.push(posting);
+  }
+  const newest = newestScoredOf(newestSkippedFirst(scored));
+  return newest === null ? undefined : dataset.byId.get(newest.id);
 }
 
 const SKIPPED_COMPARE: Record<SkippedSortKey, (a: SkippedJob, b: SkippedJob) => number> = {

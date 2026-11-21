@@ -27,6 +27,7 @@ import {
   resolveRange,
   runInProgressOf,
   runsInProgressOf,
+  scoredPostingOf,
   screenshotNameOf,
   siteCounts,
   sortRows,
@@ -218,10 +219,12 @@ async function skipped({ deps, url, json }: RouteContext): Promise<void> {
 
 /**
  * The description kept for a job when a run scored it (data/job-descriptions), for the detail panel's Job description section.
- * A job the dashboard lists with no description kept (most jobs: every one scored before descriptions were kept, and every one
- * not scored) is an answer like any other, `{ text: null, at: null }`, so the page asks without the browser logging a failed
- * request; 404 is for a job the dashboard does not list. The id is checked as the detail route checks it, and only the store
- * names the file it reads.
+ * A job with none of its own whose detail shows another posting's score (a newer posting of an opening a run scored once) gets
+ * the description kept for that posting, and `from` names it; `from` is null for the job's own. A job the dashboard lists with
+ * no description kept for it or for that posting (most jobs: every one scored before descriptions were kept, and every one not
+ * scored) is an answer like any other, `{ text: null, at: null, from: null }`, so the page asks without the browser logging a
+ * failed request; 404 is for a job the dashboard does not list. The id is checked as the detail route checks it, and only the
+ * store names the file it reads.
  */
 async function applicationDescription({ deps, params, json }: RouteContext): Promise<void> {
   const id = params.id;
@@ -230,16 +233,26 @@ async function applicationDescription({ deps, params, json }: RouteContext): Pro
     return;
   }
   const { dataset } = await loadDataset(deps);
-  const row = dataset.byId.get(id)?.row;
-  if (row === undefined) {
+  const entry = dataset.byId.get(id);
+  if (entry === undefined) {
     json(404, { error: 'not found' });
     return;
   }
+  const { row } = entry;
   let kept: KeptDescription | null;
+  let from: string | null = null;
   try {
-    // Asked by `<site>:<job id>`, the key its score is found by, not by the record's id, so a job's score and its description
-    // are always the same job's.
+    // Asked by `<site>:<job id>` of a row the dashboard lists, the key its score is found by, never by the request's id, so a
+    // job's score and its description are always the same job's.
     kept = await deps.descriptions.read(`${row.portal}:${row.jobId}`);
+    if (kept === null) {
+      // The posting the detail's score came from, when it is another one (aggregate.ts scoredPostingOf).
+      const source = scoredPostingOf(dataset, entry);
+      if (source !== undefined && source !== entry) {
+        kept = await deps.descriptions.read(`${source.row.portal}:${source.row.jobId}`);
+        if (kept !== null) from = source.row.id;
+      }
+    }
   } catch (err) {
     // A folder where the file should be, or a file the dashboard may not read: the log gets the error's code, never a path.
     const code = (err as NodeJS.ErrnoException | undefined)?.code;
@@ -248,11 +261,11 @@ async function applicationDescription({ deps, params, json }: RouteContext): Pro
     return;
   }
   if (kept === null) {
-    json(200, { text: null, at: null });
+    json(200, { text: null, at: null, from: null });
     return;
   }
   // Contact details are replaced, as in every text the dashboard sends.
-  json(200, { text: redactContacts(kept.text), at: kept.at });
+  json(200, { text: redactContacts(kept.text), at: kept.at, from });
 }
 
 async function companies({ deps, url, json }: RouteContext): Promise<void> {
@@ -681,11 +694,14 @@ async function emailsDraft({ deps, req, json }: RouteContext): Promise<void> {
  *   more than once or several split by commas; a company or status the data has counts as one name even when it holds a comma
  *   ("Acme, Inc."). The export ignores `page` and `pageSize`. The list's answer carries `aiMinScore` (AI_MATCH_MIN_SCORE).
  * - `GET /api/applications/:id`: the id as in a row, for example `naukri:123456`. The answer carries `aiMinScore`
- *   (AI_MATCH_MIN_SCORE) beside the detail.
- * - `GET /api/applications/:id/description`: the description kept when a run scored the job, `{ text, at }`, its contact
- *   details replaced; `{ text: null, at: null }` for a job the dashboard lists with none kept; 404 for a job it does not list;
- *   500 when the kept file cannot be read.
- * - `GET /api/skipped`: the jobs the tool skipped (dry runs left out), one row per opening: the postings of one site, title,
+ *   (AI_MATCH_MIN_SCORE) beside the detail. Its `match` is the job's own score, or for a job with none, the newest score among
+ *   the postings of its Skipped row, with `from: { applicationId }` naming the posting (null for the job's own).
+ * - `GET /api/applications/:id/description`: the description kept when a run scored the job, `{ text, at, from }`, its contact
+ *   details replaced; for a job with none of its own, the one kept for the posting its detail's score came from, which `from`
+ *   names (null for the job's own); `{ text: null, at: null, from: null }` for a job the dashboard lists with neither kept; 404
+ *   for a job it does not list; 500 when the kept file cannot be read.
+ * - `GET /api/skipped`: the jobs the tool skipped (the jobs a dry run would have applied to left out; a dry run's other skips,
+ *   its company-site scores among them, are listed), one row per opening: the postings of one site, title,
  *   and company skipped for the same reason are one row (SkippedJob), and the counts, the paging, and every filter go by rows.
  *   `state` (pending, the default, or applied), `reason` (reason keys such as external_apply or company_cap, several with
  *   commas), `search`, `from`, `to` (the day of the row's newest skip), `scoreMin` and `scoreMax` (the row's AI score, as
