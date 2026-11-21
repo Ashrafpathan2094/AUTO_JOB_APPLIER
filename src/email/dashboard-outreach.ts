@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parse as parseDotenv } from 'dotenv';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
@@ -24,7 +25,7 @@ import { EmailWriter } from './email-writer';
 import { ALREADY_EMAILED, EmailOutreach, GMAIL_REFUSED, sentOnDay, WENT_OUT, type MailTransport, type OutreachStatus } from './outreach';
 import { isRoleAddress, recipientsFrom } from './recipients';
 import { findResumePdf } from './resume-pdf';
-import { loadTemplate, renderTemplate, type TemplateRead } from './template';
+import { loadTemplate, readTemplateFile, renderTemplate, saveTemplate as saveTemplateFile, type TemplateRead } from './template';
 
 /** A line that names the owner or says how to reach them or their pages: a name, profile link, or contact line, by its label. */
 const IDENTITY_LINE = /^\s*(-\s*)?(full\s*name|name|linkedin|github|gitlab|portfolio|web\s*site|blog|e-?mail|phone|mobile|contact|address)\b\s*[:=-]/i;
@@ -61,7 +62,10 @@ export interface DraftView {
   writtenAt: string | null;
   sentAt: string | null;
   error: string | null;
-  /** Whether it was written from the owner's template (an address added by hand), not by the AI. */
+  /**
+   * Whether it was written from the owner's template (an address added by hand, or a found one when the AI could not write it),
+   * not by the AI.
+   */
   fromTemplate: boolean;
 }
 
@@ -75,7 +79,10 @@ export interface OutreachView {
     resume: { ok: boolean; filename: string | null; problem: string | null };
     maxPerDay: number;
     sentToday: number;
-    /** The owner's template for the addresses added by hand (EMAIL_TEMPLATE_PATH): whether it can be used, and why not. */
+    /**
+     * The owner's template (EMAIL_TEMPLATE_PATH), for the addresses added by hand and for the found ones when no AI provider
+     * answers: whether it can be used, and why not.
+     */
     template: { ok: boolean; path: string; problem: string | null };
   };
   status: OutreachStatus;
@@ -115,11 +122,26 @@ export interface OutreachService {
   /**
    * Every address the page can write to, with its state: its outbox state, `waiting` for one with no email written yet, or
    * `needs_detail` for one added by hand with none written whose details lack one the template asks for (with no fallback
-   * words), or whose email filled in from them cannot be sent (an empty or too long subject or body). An address left out of the emailing (a role address, the owner's own, or not one plain address) is not in it.
+   * words), or whose email filled in from them cannot be sent (an empty or too long subject or body). An address left out of the
+   * emailing (a role address found in a job description and not added by hand, the owner's own, or not one plain address) is
+   * not in it.
    */
   states(): Promise<Map<string, OutboxStatus | 'waiting' | 'needs_detail'>>;
   /** Marks a send left going when the dashboard last stopped as unknown; run once at start. */
   recover(): Promise<number>;
+  /**
+   * The owner's template as the Emails page edits it: the file EMAIL_TEMPLATE_PATH names (`path`, as set), whether it is there,
+   * its text (null when it is not there or cannot be read), the text of the example the repository ships (null when that cannot
+   * be read), and whether Write emails can use the template, with its problem when not.
+   */
+  template(): Promise<{ path: string; exists: boolean; text: string | null; example: string | null; ok: boolean; problem: string | null }>;
+  /**
+   * Saves the template's text to the file EMAIL_TEMPLATE_PATH names, and to no other (the file it replaces kept as
+   * `<file>.previous`), and answers whether Write emails can use it; a text that cannot be used yet is saved all the same. Not a
+   * change to the addresses, so it is allowed while a job is going: Write emails read the template when it was pressed. An error
+   * says why the file could not be written.
+   */
+  saveTemplate(text: string): Promise<{ ok: boolean; problem: string | null } | { error: string }>;
 }
 
 export interface OutreachServiceOptions {
@@ -136,10 +158,12 @@ export interface OutreachServiceOptions {
 
 const STATUSES: OutboxStatus[] = ['draft', 'skipped', 'sending', 'sent', 'failed', 'rejected', 'unknown', 'removed'];
 
-/** Why adding one address by hand was refused, in the order the checks are made (ALREADY_EMAILED and GMAIL_REFUSED among them). */
+/**
+ * Why adding one address by hand was refused, in the order the checks are made (ALREADY_EMAILED and GMAIL_REFUSED among them).
+ * A no-reply or support kind of address is not refused: one the owner types in is theirs to write to.
+ */
 const NOT_PLAIN = 'not one plain email address';
 const OWN_ADDRESS = 'your own address';
-const ROLE_ADDRESS = 'an address no one reads for applications';
 const FOUND = 'already listed, found in a job description';
 const HAS_EMAIL = 'it has an email written, or is removed: delete the address and add it again to change it';
 /** The same for one a job description holds too: deleted, it stays listed as found (removed, or refused still), so it cannot be added again. */
@@ -158,6 +182,18 @@ function foundAddresses(contacts: readonly JdContactLine[]): Set<string> {
 }
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+/** The example template the repository ships, found from this file's own folder, not the folder the dashboard was started in. */
+const EXAMPLE_TEMPLATE = new URL('../../profile/email-template.example.txt', import.meta.url);
+
+/** The example template's text, or null when it cannot be read. */
+async function exampleTemplate(): Promise<string | null> {
+  try {
+    return await readFile(EXAMPLE_TEMPLATE, 'utf8');
+  } catch {
+    return null;
+  }
+}
 
 const view = (entry: OutboxEntry): DraftView => ({
   address: entry.address,
@@ -233,15 +269,15 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
   const outreach = new EmailOutreach({
     outbox,
     recipients,
+    // An error says what is missing, in a few words: the closing message puts them in brackets after "the AI is not set up".
     writer: async () => {
       let withAi: Config;
       try {
         withAi = options.reloadConfig({ requireAi: true, requireKeywords: false });
       } catch (err) {
-        const problems = err instanceof ConfigError ? err.problems.join('; ') : describeFailure(err);
-        return { error: `the AI is not set up, so no email can be written (${problems})` };
+        return { error: err instanceof ConfigError ? err.problems.join('; ') : describeFailure(err) };
       }
-      if (withAi.ai.providers.length === 0) return { error: 'AI_PROVIDERS is none, so no email can be written: set an AI provider in .env' };
+      if (withAi.ai.providers.length === 0) return { error: 'AI_PROVIDERS is none: set an AI provider in .env' };
       const chain = new ProviderChain(withAi.ai.providers, new OpenAiCompatibleClient(), new ProviderStateStore(join(dataDir, 'ai-state.json')), chainOptionsFromConfig(withAi.ai, log));
       await chain.init();
       const resume = loadResumeText(withAi.resumePath, log);
@@ -359,7 +395,6 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           let why: string | undefined;
           if (!isPlainAddress(address)) why = NOT_PLAIN;
           else if (address === own) why = OWN_ADDRESS;
-          else if (isRoleAddress(address)) why = ROLE_ADDRESS;
           else if (status !== undefined && WENT_OUT.has(status)) why = ALREADY_EMAILED;
           // One added by hand that Gmail refused has its entry, so it is told to be deleted and added again, below.
           else if (status === 'rejected' && !before) why = GMAIL_REFUSED;
@@ -367,7 +402,9 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           // replaced while it has no email written and is not removed. Only one never added by hand is refused as found. Delete
           // and add again is offered only where it works: a deleted address a job description holds stays listed as found.
           else if (before && status !== undefined) why = found.has(address) ? HAS_EMAIL_FOUND : HAS_EMAIL;
-          else if (!before && found.has(address)) why = FOUND;
+          // Found, and one the page writes to: a found no-reply or support kind of address is never written to on its own, so
+          // the owner may add it by hand.
+          else if (!before && found.has(address) && !isRoleAddress(address)) why = FOUND;
           if (why !== undefined) {
             refused.push({ address, why });
             continue;
@@ -408,6 +445,33 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
     setSend: (address, send) => outreach.setSend(address, send),
     setRemoved: (addresses, removed) => outreach.setRemoved(addresses, removed),
     recover: () => outreach.recover(),
+    async template() {
+      const path = settingsNow().email.templatePath;
+      const file = readTemplateFile(path);
+      return {
+        path,
+        exists: file.exists,
+        text: file.text,
+        example: await exampleTemplate(),
+        ok: file.read.ok,
+        problem: file.read.ok ? null : file.read.problem,
+      };
+    },
+    // Not a change to the addresses, so not under their guard: Write emails reads the template once, when it is pressed. The
+    // path is the setting's, never one a request names; the log says neither the path nor a word of the text.
+    async saveTemplate(text) {
+      const path = settingsNow().email.templatePath;
+      let read: TemplateRead;
+      try {
+        read = await saveTemplateFile(path, text);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        log.warn(`emails: the template could not be saved (${code ?? 'refused'})`);
+        return { error: `the template could not be saved (${code ?? describeFailure(err)})` };
+      }
+      log.info(`emails: the template was saved, ${read.ok ? 'ready to use' : 'not ready to use yet'}`);
+      return read.ok ? { ok: true, problem: null } : { ok: false, problem: read.problem };
+    },
   };
 }
 

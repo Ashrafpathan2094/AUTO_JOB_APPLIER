@@ -44,9 +44,9 @@ const DONE: ReadonlySet<OutboxEntry['status']> = new Set(['sent', 'unknown', 'se
  * The addresses to email (design: Recipients): first the ones found in job descriptions, in the order the Emails page first
  * found them, one per address, about the latest job that held it; then the ones added by hand (`added`), in the order added.
  * An address both found and added is the added one. Left out, of both kinds: anything but one plain address (a kept value
- * holding two), role addresses, the owner's own, and addresses already emailed (or whose send ended unknown, or that Gmail
- * refused for good). A found address's description is the kept full text (`texts`, by `<site>:<jobId>`), else the record's
- * excerpt (`excerpts`); an added one has none.
+ * holding two), the owner's own, and addresses already emailed (or whose send ended unknown, or that Gmail refused for good).
+ * Of the found ones, role addresses too: one the owner typed in is theirs to write to, whatever its kind. A found address's
+ * description is the kept full text (`texts`, by `<site>:<jobId>`), else the record's excerpt (`excerpts`); an added one has none.
  */
 export function recipientsFrom(input: {
   contacts: readonly JdContactLine[];
@@ -58,7 +58,7 @@ export function recipientsFrom(input: {
 }): Recipient[] {
   const own = input.ownAddress?.trim().toLowerCase();
   const mayEmail = (address: string): boolean => {
-    if (!isPlainAddress(address) || address === own || isRoleAddress(address)) return false;
+    if (!isPlainAddress(address) || address === own) return false;
     const status = input.outbox.get(address)?.status;
     return status === undefined || !DONE.has(status);
   };
@@ -69,7 +69,7 @@ export function recipientsFrom(input: {
     // A line of the file that is no object at all (`null`) is passed over, so it cannot fail the Emails list.
     if (line === null || typeof line !== 'object' || line.kind !== 'email' || typeof line.value !== 'string') continue;
     const address = line.value.trim().toLowerCase();
-    if (added.has(address) || !mayEmail(address)) continue;
+    if (added.has(address) || isRoleAddress(address) || !mayEmail(address)) continue;
     const kept = latest.get(address);
     if (kept === undefined || Date.parse(line.at) > Date.parse(kept.at)) latest.set(address, line);
   }

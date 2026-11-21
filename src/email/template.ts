@@ -1,14 +1,19 @@
 import { readFileSync } from 'node:fs';
+import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { describeFailure } from '../core/failure-text';
 import { cutSignOff } from './email-writer';
 
 // The owner's own email for the addresses added by hand (profile/email-template.txt, copied from
-// profile/email-template.example.txt), written with no AI request. An address added by hand has no job description, so the
-// template is what its email is made from, with the name, company, and role typed with it.
+// profile/email-template.example.txt, or written on the Emails page), written with no AI request. An address added by hand has
+// no job description, so the template is what its email is made from, with the name, company, and role typed with it. It also
+// writes to the addresses found in job descriptions when the AI cannot (not set up, or no provider answering), with the job's
+// company and title and no name.
 //
 // The format: lines starting with "#" are notes and are never sent; the first line left is "Subject: ..."; the rest is the
-// body. {name}, {company}, and {role} are filled from what was typed; {company|your company} gives the words to use when
-// nothing was. A sign-off written at the end is cut, as an AI's is: the tool adds its own sign-off and signature.
+// body. {name}, {company}, and {role} are filled from what was typed (for a found address, from its job, never a name);
+// {company|your company} gives the words to use when there is nothing to fill one with. A sign-off written at the end is cut,
+// as an AI's is: the tool adds its own sign-off and signature.
 
 /** The template as written, its placeholders in. */
 export interface EmailTemplate {
@@ -18,11 +23,16 @@ export interface EmailTemplate {
 
 export type TemplateRead = { ok: true; template: EmailTemplate } | { ok: false; problem: string };
 
-/** What a placeholder is filled from: the name, company, and role typed with an address. */
+/**
+ * What a placeholder is filled from: the name, company, and role typed with an address added by hand, or a found address's job
+ * company and title (a found address has no name).
+ */
 export type TemplateField = 'name' | 'company' | 'role';
 
 /** The fields, in the order a missing one is named. */
 export const TEMPLATE_FIELDS: readonly TemplateField[] = ['name', 'company', 'role'];
+/** The longest template file the Emails page saves, notes and all, counted as the subject and body are (a string's length). */
+export const MAX_TEMPLATE_FILE_CHARS = 10000;
 const MAX_SUBJECT_CHARS = 150;
 const MAX_BODY_CHARS = 5000;
 const SUBJECT_LINE = /^subject:/i;
@@ -80,17 +90,59 @@ export function parseTemplate(raw: string): TemplateRead {
   return { ok: true, template: { subject, body } };
 }
 
-/** The template at `path`, read each time it is asked for; a missing file or one that cannot be read gives what to do. */
-export function loadTemplate(path: string): TemplateRead {
+/**
+ * The template file at `path` as it is, for the Emails page to edit, and what it reads as (see loadTemplate). A missing file has
+ * no text (`exists` false); one that is there but cannot be read has none either, and says why.
+ */
+export function readTemplateFile(path: string): { exists: boolean; text: string | null; read: TemplateRead } {
   let raw: string;
   try {
     raw = readFileSync(path, 'utf8');
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return refuse(`no template yet: copy profile/email-template.example.txt to ${path} and write your email`);
-    return refuse(`the template could not be read (${code ?? describeFailure(err)})`);
+    if (code === 'ENOENT') return { exists: false, text: null, read: refuse(`no template yet: copy profile/email-template.example.txt to ${path} and write your email`) };
+    return { exists: true, text: null, read: refuse(`the template could not be read (${code ?? describeFailure(err)})`) };
   }
-  return parseTemplate(raw);
+  return { exists: true, text: raw, read: parseTemplate(raw) };
+}
+
+/** The template at `path`, read each time it is asked for; a missing file or one that cannot be read gives what to do. */
+export function loadTemplate(path: string): TemplateRead {
+  return readTemplateFile(path).read;
+}
+
+/** This process's saves so far, so two saves at once never share a temp file. */
+let saves = 0;
+
+/**
+ * Writes `text` as the template at `path` (the Emails page's Save) and answers what it reads as. A text that cannot be used yet is
+ * saved all the same, since the owner may be part way through; Write emails passes it by until it can be. The folder is made
+ * when missing, and the file it replaces is kept beside it as `<path>.previous` (an older one replaced). The text is written
+ * beside the file under a name of this process and this save, then moved over it, so the file is never half written. A text
+ * over MAX_TEMPLATE_FILE_CHARS characters, or holding a NUL, is refused with an error and nothing is written.
+ */
+export async function saveTemplate(path: string, text: string): Promise<TemplateRead> {
+  if (text.length > MAX_TEMPLATE_FILE_CHARS) throw new Error(`the template has ${text.length} characters, more than ${MAX_TEMPLATE_FILE_CHARS}`);
+  if (text.includes('\u0000')) throw new Error('the template holds a NUL character');
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    await copyFile(path, `${path}.previous`);
+  } catch (err) {
+    // No file yet: there is nothing to keep.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  saves += 1;
+  const temp = `${path}.${process.pid}-${saves}.tmp`;
+  let moved = false;
+  try {
+    await writeFile(temp, text, 'utf8');
+    await rename(temp, path);
+    moved = true;
+  } finally {
+    // A write or move that failed leaves no temp file behind.
+    if (!moved) await rm(temp, { force: true }).catch(() => {});
+  }
+  return parseTemplate(text);
 }
 
 /** A detail given: one typed and not blank. */

@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import { ANNOTATION_STAGES, type Annotation, type AnnotationStage } from '../core/types';
+import { MAX_TEMPLATE_FILE_CHARS } from '../email/template';
 import { isCalendarDay } from './aggregate';
 
 // Everything the dashboard writes comes through here. A request that changes data must say so with a header a browser page
@@ -28,20 +29,26 @@ export const MAX_ADDRESS_CHARS = 254;
 export const MAX_ADDED_NAME_CHARS = 80;
 export const MAX_ADDED_COMPANY_CHARS = 120;
 export const MAX_ADDED_ROLE_CHARS = 160;
+/**
+ * The most a request saving the template may carry: its 10,000 characters as JSON writes them, six bytes at most each (a
+ * control character such as `\u001f`), so a template within its limit is never refused for its size in bytes.
+ */
+export const MAX_TEMPLATE_BODY_BYTES = 64 * 1024;
 
 /**
  * Reads the JSON body of a request that writes. In this order: the `X-Requested-With: job-auto-applier` header is there
- * (else 400), the content type is `application/json` (else 415), the body is at most 16 KB (else 413), and it is JSON (else
- * 400). With `allowEmpty` a request with no body at all gives undefined.
+ * (else 400), the content type is `application/json` (else 415), the body is at most 16 KB, or `maxBytes` (else 413), and it is
+ * JSON (else 400). With `allowEmpty` a request with no body at all gives undefined.
  */
-export function readWriteBody(req: IncomingMessage, options: { allowEmpty?: boolean } = {}): Promise<WriteResult<unknown>> {
+export function readWriteBody(req: IncomingMessage, options: { allowEmpty?: boolean; maxBytes?: number } = {}): Promise<WriteResult<unknown>> {
+  const maxBytes = options.maxBytes ?? MAX_BODY_BYTES;
   if (req.headers['x-requested-with'] !== WRITE_HEADER_VALUE) {
     return Promise.resolve(fail(400, 'the X-Requested-With header is required'));
   }
   const mediaType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   if (mediaType !== 'application/json') return Promise.resolve(fail(415, 'the content type must be application/json'));
   const declared = Number(req.headers['content-length']);
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return Promise.resolve(fail(413, 'the body is too large'));
+  if (Number.isFinite(declared) && declared > maxBytes) return Promise.resolve(fail(413, 'the body is too large'));
 
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
@@ -60,7 +67,7 @@ export function readWriteBody(req: IncomingMessage, options: { allowEmpty?: bool
     };
     const onData = (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) settle(fail(413, 'the body is too large'));
+      if (size > maxBytes) settle(fail(413, 'the body is too large'));
       else chunks.push(chunk);
     };
     const onEnd = () => {
@@ -269,4 +276,21 @@ export function parseRemoveBody(body: unknown): WriteResult<{ addresses: string[
   if (!addresses.ok) return addresses;
   if (typeof body.removed !== 'boolean') return fail(400, 'invalid removed');
   return succeed({ addresses: addresses.value, removed: body.removed });
+}
+
+/**
+ * Checks the body of a request to save the template: `{ "text": ... }` and nothing else (a path least of all: the file is the
+ * one EMAIL_TEMPLATE_PATH names). The text is kept exactly as sent, its line breaks and spaces being the owner's own, at most
+ * 10,000 characters (counted as a string's length) and with no NUL.
+ */
+export function parseTemplateBody(body: unknown): WriteResult<{ text: string }> {
+  if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
+  for (const name of Object.keys(body)) {
+    if (name !== 'text') return fail(400, `unknown field ${describeField(name)}`.trim());
+  }
+  const { text } = body;
+  if (typeof text !== 'string') return fail(400, 'invalid text');
+  if (text.length > MAX_TEMPLATE_FILE_CHARS) return fail(400, `the template is longer than ${MAX_TEMPLATE_FILE_CHARS} characters`);
+  if (text.includes('\u0000')) return fail(400, 'the template holds a NUL character');
+  return succeed({ text });
 }

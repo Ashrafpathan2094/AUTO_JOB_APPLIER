@@ -25,8 +25,8 @@ export interface ContactRow {
   /**
    * For an email row, where the address stands in the Emails page's emailing: its outbox state, `waiting` when no email is
    * written for it yet, `needs_detail` for one added by hand with none written that lacks a detail the template asks for (or
-   * whose email filled in cannot be sent), or null for an address that is never written to (a role address, the owner's own,
-   * or not one plain address). Link rows have none.
+   * whose email filled in cannot be sent), or null for an address that is never written to (a role address found in a job
+   * description and not added by hand, the owner's own, or not one plain address). Link rows have none.
    */
   outreach?: OutboxStatus | 'waiting' | 'needs_detail' | null;
   /**
