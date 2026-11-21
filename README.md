@@ -499,7 +499,7 @@ You can hand this project to an AI coding assistant and ask it to set it up. It 
 - Make `.env`, `profile/profile.yaml`, and `profile/resume.txt` from their templates. They are gitignored on purpose: never commit them, and never print their contents back.
 - Ask the person for their search settings, their details, and their resume. Have them paste their AI keys into `.env` themselves. Never write a key into any other file, a commit, or a message.
 - The person logs in to Naukri themselves, in the browser window that `npm run check-login` opens, because it may ask for a one-time code that only they receive. Wait for them to press Enter.
-- Keep `HEADLESS=false`. Keep `DRY_RUN=true` until a dry run has worked and the person agrees to apply for real, then start with `MAX_APPLICATIONS_PER_RUN=1`.
+- Keep `HEADLESS=false`. Keep `DRY_RUN=true` until a dry run has worked and the person agrees to apply for real, then start with `MAX_APPLICATIONS_PER_RUN=1` and `OPEN_COMPANY_SITE_JOBS=none`: a run that reaches its cap goes on to press "Apply on company site" for the company-site jobs it met, and the first live run is meant to make exactly one application.
 - Never delete the `data/` folder. It holds the saved Naukri login and the record of every application.
 - The setup is done when `npm run typecheck` shows no errors, `npm run test-ai` shows an answer, `npm run check-login` says the session is valid, and a dry run lists jobs with `would click Apply`.
 - The terminal logs, the dashboard, and the files listed under Where things are show what happened.
