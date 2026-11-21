@@ -1,10 +1,13 @@
-// What the detail panel shows under its tabs, built from the detail the API returns: the facts and skills, the questions and
-// answers, and the timeline. Everything is set as text.
+// What the detail panel shows under its tabs, built from the detail the API returns: the facts and skills, the AI's match, the
+// job's kept description, the questions and answers, and the timeline. Everything is set as text.
 
-import { el, icon } from '../dom.js';
+import { api, isAbort } from '../api.js';
+import { el, icon, uid } from '../dom.js';
 import { exactTime, formatDateTime, keywordForm, NO_VALUE, number, parseTime, percent, plural, relativeTime } from '../format.js';
 import { siteName } from '../sites.js';
-import { chip, matchBar, sourceChip, stageChip, statusChip } from './chip.js';
+import { chip, matchBar, scoreChip, sourceChip, stageChip, statusChip } from './chip.js';
+import { errorCard } from './empty.js';
+import { skeletonLines } from './skeleton.js';
 
 const muted = (text) => el('span', { class: 'muted', text });
 const orMuted = (value) => (value === null || value === undefined || value === '' ? muted(NO_VALUE) : value);
@@ -84,25 +87,103 @@ function skillsBlock(job, profileSkills) {
   ];
 }
 
-/** The AI's match of the resume against the job, for a job the run scored: the score, its reason, and what the resume meets and misses. */
-function aiMatchSection(match) {
+/**
+ * The AI's match of the resume against the job, for a job a run scored: the job's latest score, toned against your score
+ * (`minScore`, AI_MATCH_MIN_SCORE, or null while it is not known), when it was made, whether it came from an earlier resume text,
+ * its reason, and what the resume meets and misses.
+ */
+function aiMatchSection(match, minScore) {
   if (!match) return null;
   const items = [
     ...match.met.map((item) => chip(item, { tone: 'ok', iconName: 'check' })),
     ...match.gaps.map((item) => chip(item, { iconName: 'close' })),
   ];
+  // A score read from an application record of before the scores were kept has no time.
+  const made = parseTime(match.at);
+  const when = Number.isNaN(made)
+    ? muted('When it was made was not recorded.')
+    : el('span', { class: 'muted', title: exactTime(match.at), text: `Scored ${relativeTime(match.at)}` });
   return section(
     'AI match',
-    matchBar(match.score, 'The AI\u2019s score of your resume against this job'),
+    el('div', { class: 'cell' }, [scoreChip(match, minScore), when]),
+    match.stale
+      ? el('p', { class: 'hint', text: 'Made from an earlier resume text. A run scores the job again from your resume as it is now the next time it meets the job.' })
+      : null,
     el('p', { class: 'hint', text: match.summary }),
     items.length > 0 ? el('div', { class: 'chips', style: { marginTop: '8px' } }, items) : null,
     match.provider ? el('p', { class: 'hint' }, muted(`via ${match.provider}${match.model ? ` \u00b7 ${match.model}` : ''}`)) : null,
   );
 }
 
-/** The Overview tab: what the application is, how Naukri rates it, the AI's match, the skills against the profile, and the description. */
-export function overviewSection(detail, profileSkills) {
+const descriptionPath = (id) => `/api/applications/${encodeURIComponent(id)}/description`;
+
+/**
+ * The Job description section: the description kept when a run scored the job (data/job-descriptions), closed at first. Opened,
+ * it asks for the text once and shows it as plain text that wraps, so nothing in it (markup, a link) is ever more than text. The
+ * section keeps what it has: the detail panel builds it once for each application it shows and puts the same one back whenever
+ * the Overview is drawn again. `signal` is the panel's for this application: once it aborts (the panel closed, or shows another
+ * application) the request is cancelled and the section writes nothing more.
+ */
+export function descriptionSection(applicationId, { signal } = {}) {
+  const bodyId = uid('job-description');
+  const toggle = el('button', { type: 'button', class: 'section__toggle', 'aria-expanded': 'false', 'aria-controls': bodyId }, [icon('chevron'), el('span', { text: 'Job description' })]);
+  const body = el('div', { class: 'description', id: bodyId, hidden: true });
+  let asked = false;
+
+  function showKept(kept) {
+    // A job the dashboard lists with no description kept answers with no text.
+    if (typeof kept?.text !== 'string') {
+      body.replaceChildren(el('p', { class: 'muted', text: 'No description is kept for this job.' }));
+      return;
+    }
+    const at = parseTime(kept.at);
+    body.replaceChildren(
+      el('p', { class: 'hint description__kept', title: exactTime(kept.at) || undefined, text: Number.isNaN(at) ? 'Kept when a run scored the job' : `Kept ${relativeTime(kept.at)}` }),
+      el('p', { class: 'excerpt description__text', text: kept.text }),
+      el('p', { class: 'hint', text: 'Email addresses and phone numbers show as [email] and [phone] here. The Emails and Links pages list the addresses and links found in job descriptions.' }),
+    );
+  }
+
+  async function ask() {
+    body.setAttribute('aria-busy', 'true');
+    body.replaceChildren(skeletonLines(4, { height: 14, gap: 8 }));
+    try {
+      const kept = await api.get(descriptionPath(applicationId), undefined, { signal });
+      if (signal?.aborted) return;
+      showKept(kept);
+    } catch (error) {
+      if (isAbort(error) || signal?.aborted) return;
+      // The server's own words when it gave some (the kept file could not be read), else what went wrong on the way.
+      const words = typeof error.data?.error === 'string' ? error.data.error : '';
+      const message = words === '' ? error.message : words.charAt(0).toUpperCase() + words.slice(1) + '.';
+      body.replaceChildren(errorCard({ title: 'Could not load the job description', message, onRetry: () => void ask() }));
+    } finally {
+      if (!signal?.aborted) body.removeAttribute('aria-busy');
+    }
+  }
+
+  toggle.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(open));
+    body.hidden = !open;
+    // Asked once, the first time it is opened; a failure offers Retry in its place.
+    if (open && !asked) {
+      asked = true;
+      void ask();
+    }
+  });
+
+  return el('section', { class: 'section' }, [el('h3', { class: 'section__title' }, toggle), body]);
+}
+
+/**
+ * The Overview tab: what the application is, how Naukri rates it, the AI's match (toned against the detail's `aiMinScore`,
+ * AI_MATCH_MIN_SCORE), the skills against the profile, the description's first lines, and `description`, the job description
+ * section the panel keeps for the application.
+ */
+export function overviewSection(detail, profileSkills, { description = null } = {}) {
   const { row, naukri, job } = detail;
+  const minScore = Number.isInteger(detail.aiMinScore) ? detail.aiMinScore : null;
   const parts = MATCH_PARTS.flatMap(([key, label]) => {
     const value = naukri?.matching?.[key];
     if (value === null || value === undefined) return [];
@@ -115,9 +196,10 @@ export function overviewSection(detail, profileSkills) {
     kindNote(row),
     section('At a glance', factsList(detail)),
     parts.length > 0 ? section('Where the profile matches', el('div', { class: 'chips' }, parts)) : null,
-    aiMatchSection(detail.match),
+    aiMatchSection(detail.match, minScore),
     section('Skills', skillsBlock(job, profileSkills)),
-    section('Description', job.descriptionExcerpt ? el('p', { class: 'excerpt', text: job.descriptionExcerpt }) : muted('No description was captured.')),
+    section('Description (first lines)', job.descriptionExcerpt ? el('p', { class: 'excerpt', text: job.descriptionExcerpt }) : muted('No description was captured.')),
+    description,
     screenshot,
   ];
 }
