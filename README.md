@@ -261,7 +261,7 @@ Then, on the Emails page:
 
 1. **Write emails** writes an email for each address that has none yet and is not removed: first the addresses you added by hand, from your template, then the ones found in job descriptions, by the AI. The AI gets the job's title, company, and description with every email address and phone number taken out, and your resume text without your name, your profile links, and your contact details (the signature adds those); the address it writes to never goes to the AI. Each email names the role, makes two or three points where your resume meets the job, says nothing your resume does not, mentions the attached resume, and asks for a conversation. One that breaks a rule is asked for once more; still wrong, that address waits for the next press. Each email shows its address, its job, its subject, and its text (click the subject).
 2. Untick an email to leave it out. Tick it again to put it back. While emails are being sent, press Stop first.
-3. **Send me a test** sends the first email to your own Gmail, marked `[Test]` and with your resume attached, so you see what recipients get. It counts for no one.
+3. **Send me a test** sends the first email to your own Gmail, marked `[Test]` and with your resume attached, so you see what recipients get. It counts for no one. To test one email in particular, such as one written from your template, click its subject and press **Send me this one** under its text.
 4. **Send all** sends every ticked email, after you confirm it: one every 1 to 2 minutes (`EMAIL_MIN_DELAY_MS`, `EMAIL_MAX_DELAY_MS`), at most `EMAIL_MAX_PER_DAY` (20) a day, India time; the rest wait for the next day's press. **Stop** ends it after the email being sent. Each email ends with the tool's own signature: "Best regards," your name, your phone, and your Gmail address, from `profile/profile.yaml`.
 
 Each address gets one email, ever. Left out: addresses that say no one reads them or that are not for applications (no-reply, privacy, legal, abuse, security, unsubscribe, postmaster, mailer-daemon, support, billing), your own, and anything that is not one plain address (two run together, for example). An address found in several jobs is written to about the latest.
@@ -269,7 +269,7 @@ Each address gets one email, ever. Left out: addresses that say no one reads the
 When Gmail does not take an email:
 
 - It refuses the address for now (a full mailbox, say): the email shows as "Refused for now" and is tried again on the next Send all.
-- It refuses the address for good (one that does not exist): the email shows as "Address refused" and is never tried again.
+- It refuses the address for good (one that does not exist): the email shows as "Address refused" and is never tried again, unless you added the address by hand, no job description holds it, and you delete it and add it again.
 - It refuses the login, says the account's sending limit is reached, blocks the email itself (its words or the resume attached, not the address), or cannot be reached: sending stops at once and nothing changes for the emails, so the next Send all picks them up. Check the two `GMAIL_` lines, send the rest later, or read Gmail's reason in the dashboard's window.
 - The connection to Gmail is lost while an email is being sent, or the dashboard stops then: that email shows as Unknown and is never sent again, since it may have gone out. It counts toward the day's limit, and sending stops.
 
@@ -281,7 +281,7 @@ Write emails writes to every address on the list. To leave some out, remove them
 
 - **Remove**, in an address's Emailing column, takes it out of the emailing: no email is written for it and none is sent. It moves to the Removed view.
 - **Remove all … shown**, beside the search box (it names how many), removes every address the list holds under the search, the site switch, and the date range, on every page of the list, not only the rows on screen. It asks first, says how many it removes, and leaves as they are the ones that cannot be removed (below). Search for a company or a job title first to remove just those.
-- An address whose email is written and not sent can be removed too: its email is kept, leaves the panel, and is never sent while the address is removed. An address already emailed, or whose email may have gone out (Unknown), cannot be removed, and neither can one Gmail refused for good; none of them is ever emailed again anyway.
+- An address whose email is written and not sent can be removed too: its email is kept, leaves the panel, and is never sent while the address is removed. An address already emailed, or whose email may have gone out (Unknown), cannot be removed, and neither can one Gmail refused for good; none of them is ever emailed again, unless it is one you added by hand that Gmail refused, no job description holds it, and you delete it and add it again (see Adding addresses by hand).
 - **Put back**, in the Removed view, gives an address back. One with an email written shows it in the panel again as Ready, ticked to go with the next Send all; one removed before its email was written gets one at the next Write emails.
 - The two buttons over the list, **In play** and **Removed**, show the addresses still in the emailing (the list opens on these) or the removed ones. The number on Removed counts the removed addresses the search, the site switch, and the date range keep. The panel's line of addresses with no email written says how many are removed, for example "3 addresses have no email written yet, 2 removed."
 - While emails are being written or sent, Remove, Remove all shown, Put back, Delete, and the form's Add are greyed out, and their tooltip says "Press Stop first".
@@ -293,19 +293,20 @@ Write emails writes to every address on the list. To leave some out, remove them
 - **Email addresses**: one or more, one to a line, or separated by commas, semicolons, or spaces. Paste as many as you like; the page sends them 100 at a time.
 - **Company**, **Role**, and **Name of the person**: optional, and the same for every address typed with them. They fill `{company}`, `{role}`, and `{name}` in your template. A name goes with one address, so its box is disabled while more than one is typed.
 
-**Add** adds them, and a message says how many were added and how many changed. An address that is refused stays in the box, with why under the form; with none refused, the form closes. **Cancel**, or Escape, closes the form and empties it. These are refused:
+**Add** adds them, and a message says how many were added and how many changed. An address that is refused stays in the box, with why under the form; with none refused, the form closes and empties. **Cancel** closes the form and empties it; Escape, or Add email again, closes it and keeps what you typed for when you open it next. These are refused:
 
 - anything that is not one plain email address, including one longer than 254 characters;
 - your own address, `GMAIL_ADDRESS`;
 - an address no one reads for applications (no-reply, privacy, legal, abuse, security, unsubscribe, postmaster, mailer-daemon, support, billing), as such addresses found in job descriptions are left out;
-- an address already emailed, or whose email may have gone out, and one Gmail refused for good;
+- an address already emailed, or whose email may have gone out;
+- an address Gmail refused for good, unless you added it by hand, no job description holds it, and you delete it and add it again (it is then written and sent again);
 - an address already on the list from a job description.
 
 Each address you add shows on the list with **Added by hand** in its Found in column, followed by the role, the company, and the name you typed. It belongs to no job, so it shows whichever site the site switch is on, and it counts as first found when you last added it. Remove and Put back work on it as on the others. If a job description later holds an address you added, it keeps your details and is still written from your template.
 
-To change an address's company, role, or name, add it again with them. The new ones replace all three, so type again each one you want to keep; a box left empty clears that detail. That works while no email is written for the address and it is not removed; after that, the form refuses it and says to delete the address and add it again.
+To change an address's company, role, or name, add it again with them. The new ones replace all three, so type again each one you want to keep; a box left empty clears that detail. That works while no email is written for the address and it is not removed, whether or not a job description holds it too; after that, the form refuses it and says to delete the address and add it again. Deleting and adding again works only for an address no job description holds: one a job description holds too stays on the list once deleted, as a found address, cannot be added again, and is written by the AI (see Delete, next).
 
-**Delete**, on an address you added, takes it off the list for good, with any email written for it and not sent. It asks first. An address already emailed, or whose email may have gone out, has no Delete: it is kept, so it is never emailed twice. If a job description holds the address too, it stays on the list as a found address: still removed if you had removed it, still refused if Gmail refused it for good, and otherwise written to by the AI, about that job, at the next Write emails.
+**Delete**, on an address you added, takes it off the list for good, with any email written for it and not sent. It asks first. An address already emailed, or whose email may have gone out, has no Delete: it is kept, so it is never emailed twice. If a job description holds the address too, it stays on the list as a found address and cannot be added again: still removed if you had removed it, still refused if Gmail refused it for good, and otherwise written to by the AI, about that job, at the next Write emails.
 
 The addresses you add, like the found ones, stay on this computer: they are kept in `data/email-added.jsonl`, they never go to an AI, and the log only counts them.
 
@@ -323,7 +324,7 @@ The panel's Template line names the file when it is ready, or says what is wrong
 
 Write emails asks no AI for these emails: it fills in the template before the AI writes to the found addresses, and does so even when no AI provider is set or answering. It reads the template each time you press it. An address whose email would lack a detail the template asks for (a placeholder with no bar), or come out with an empty subject or body, or a subject over 150 characters or a body over 5,000, gets no email: its row shows **Needs a detail**, and Write emails names the placeholders missing, or says what would be wrong with the email. Add the address again with the detail, or give the placeholder words after a bar.
 
-The emails written show in the panel marked **From your template**, and can be read, unticked, removed, and sent like the AI's. They go as you wrote them, without the checks the AI's emails get (their length, no links, no email addresses or phone numbers). Changing the template does not change emails already written: to have one written again, delete the address and add it again.
+The emails written show in the panel marked **From your template**, and can be read, unticked, tested with Send me this one, removed, and sent like the AI's. They go as you wrote them, without the checks the AI's emails get (their length, no links, no email addresses or phone numbers). Changing the template does not change emails already written: to have one written again, delete the address and add it again. An address a job description holds too cannot be: once deleted it stays listed as a found address, and the AI writes its email.
 
 ## Updating
 
@@ -708,7 +709,7 @@ Each row shows how many jobs held the value, up to three of those jobs with thei
 On Emails:
 
 - Two buttons over the list show the addresses **In play**, still in the emailing, which the page opens on, or the **Removed** ones, with their number. Export downloads the rows of the one you are on.
-- The Emailing column shows where an address stands, where that helps: **Needs a detail** (your template asks for a detail the address was added without; its tooltip says what to do), **Removed**, **Sent**, **Address refused** (by Gmail, for good), or **Unknown** (its email may have gone out). Beside it are the address's **Remove**, **Put back**, or **Delete** (see Removing addresses and Adding addresses by hand). An address the tool never writes to, such as a no-reply one, has nothing there. In a narrow window the Jobs and First found columns give way first.
+- The Emailing column shows where an address stands, where that helps: **Needs a detail** (your template cannot be filled in for the address; its tooltip says why and what to do), **Removed**, **Sent**, **Address refused** (by Gmail, for good), or **Unknown** (its email may have gone out). Beside it are the address's **Remove**, **Put back**, or **Delete** (see Removing addresses and Adding addresses by hand). An address the tool never writes to, such as a no-reply one, has nothing there. In a narrow window the Jobs and First found columns give way first.
 - An address you added reads **Added by hand** in its Found in column, followed by the role, the company, and the name you typed. It has no job, so its Jobs count is 0 and clicking its row opens nothing.
 - The Emails export ends with one more column, `source`: `job description`, `added by hand`, or `both`. An address you added gives its role as its title and its company as its company. The Links export keeps the seven columns above.
 
