@@ -80,10 +80,10 @@ export interface OutreachView {
   };
   status: OutreachStatus;
   /**
-   * Addresses with no email written yet (`waiting`, of both kinds; `waitingAdded`, those added by hand), and the others by state
-   * (`removed` counts the addresses the owner took off).
+   * Addresses with no email written yet (`waiting`, of both kinds; `waitingAdded`, those added by hand), the addresses added by
+   * hand whatever their state (`added`), and the others by state (`removed` counts the addresses the owner took off).
    */
-  counts: { waiting: number; waitingAdded: number } & Record<OutboxStatus, number>;
+  counts: { waiting: number; waitingAdded: number; added: number } & Record<OutboxStatus, number>;
   /** The written emails; a removed address is left out, written or not. */
   drafts: DraftView[];
 }
@@ -290,8 +290,8 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       // The job's state is read before the emails: a job that ends while they are read then still reads as going, so the page
       // reads again, rather than saying it ended over emails read before its last ones were written.
       const status = outreach.status();
-      const [entries, waiting, resume] = await Promise.all([outbox.latest(), recipients(), findResumePdf(now.email.resumeDir)]);
-      const counts = { waiting: 0, waitingAdded: 0, ...Object.fromEntries(STATUSES.map((status) => [status, 0])) } as OutreachView['counts'];
+      const [entries, waiting, resume, added] = await Promise.all([outbox.latest(), recipients(), findResumePdf(now.email.resumeDir), options.added.latest()]);
+      const counts = { waiting: 0, waitingAdded: 0, added: added.size, ...Object.fromEntries(STATUSES.map((state) => [state, 0])) } as OutreachView['counts'];
       for (const entry of entries.values()) counts[entry.status] += 1;
       const unwritten = waiting.filter((recipient) => !entries.has(recipient.address));
       counts.waiting = unwritten.length;
@@ -361,8 +361,10 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           else if (status !== undefined && WENT_OUT.has(status)) why = ALREADY_EMAILED;
           // One added by hand that Gmail refused has its entry, so it is told to be deleted and added again, below.
           else if (status === 'rejected' && !before) why = GMAIL_REFUSED;
-          else if (found.has(address)) why = FOUND;
+          // An address added before is the owner's own entry, whether or not a job description holds it too: its details are
+          // replaced while it has no email written and is not removed. Only one never added by hand is refused as found.
           else if (before && status !== undefined) why = HAS_EMAIL;
+          else if (!before && found.has(address)) why = FOUND;
           if (why !== undefined) {
             refused.push({ address, why });
             continue;
