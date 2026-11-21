@@ -1,8 +1,8 @@
 // Chips, badges, and the small marks that stand for a company or an answer's source. Colour means status: the tone of a chip
 // says how far the application got, never decoration.
 
-import { el, icon } from '../dom.js';
-import { initials } from '../format.js';
+import { el, icon, srOnly } from '../dom.js';
+import { initials, parseTime, shortDate } from '../format.js';
 import { siteName, siteShort } from '../sites.js';
 
 /** A small pill. `tone` is neutral (default), accent, ok, warn, danger, or info. */
@@ -79,6 +79,23 @@ export function sourceDot(source) {
 /** The company's first letters on a muted circle. There are no remote logos. */
 export function monogram(name, { large = false } = {}) {
   return el('span', { class: ['monogram', large && 'monogram--lg'], 'aria-hidden': 'true', text: initials(name) });
+}
+
+/**
+ * The AI's score of the resume against a job (a row's `match`), the one way the pages show it: the number out of 100, green
+ * (`ok`) at or above `minScore` (AI_MATCH_MIN_SCORE) and plain below it or while `minScore` is not known, with when it was made
+ * and the AI's one-line reason in its title. A score made from an earlier resume text has a dashed outline and says so in its
+ * title and to a screen reader, so it is told apart by more than colour.
+ */
+export function scoreChip(match, minScore) {
+  const score = Math.round(Math.max(0, Math.min(100, match.score)));
+  const passes = Number.isInteger(minScore) && score >= minScore;
+  const made = parseTime(match.at);
+  const when = Number.isNaN(made) ? '' : ', ' + shortDate(made);
+  const title = `AI score ${score} of 100${when}: ${match.summary}${match.stale ? ' (made from an earlier resume text)' : ''}`;
+  const node = chip(String(score), { tone: passes ? 'ok' : 'neutral', title, className: match.stale ? 'score-chip chip--stale' : 'score-chip' });
+  node.append(srOnly(match.stale ? ' of 100, from an earlier resume text' : ' of 100'));
+  return node;
 }
 
 /** A 0 to 100 match as a short bar and the number: Naukri's own, unless `title` names another scorer. */

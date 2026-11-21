@@ -8,7 +8,7 @@ import type { Logger } from '../../core/logger';
 import { descriptionText } from '../../core/jd-contacts';
 import type { JobMatch, JobRef, QuestionAnswerer } from '../../core/types';
 import type { MatchJob } from '../../matching/job-matcher';
-import { skipForMatch } from '../match-gate';
+import { companySiteSkip, skipForMatch } from '../match-gate';
 import { DRY_RUN_REASON, FatalPortalError, type ApplyOutcome } from '../portal';
 import { descriptionHtmlOf, enrichJobFromApi, listenForJobReply, readJobReply } from './job-details';
 import {
@@ -52,6 +52,11 @@ export interface ApplyOptions {
   requireTrustedLanding?: boolean;
   /** Scores the job against the resume before its Apply click. Left undefined, no job is scored. */
   matchJob?: MatchJob;
+  /**
+   * Scores a job whose page shows it is applied to on the company's own site, from the description the page already gave
+   * (AI_MATCH_COMPANY_SITE_JOBS). Nothing is pressed for it, and the job is skipped as before. Left undefined, none is scored.
+   */
+  scoreCompanySite?: MatchJob;
 }
 
 export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutcome {
@@ -201,11 +206,16 @@ async function applyOnPage(
       options.log?.debug(`naukri: the details reply for job ${job.id} held nothing that could be read (${describeKeys(reply)})`);
     }
 
+    // The description as plain text, for the company-site score and the gate alike.
+    const description = read.description === undefined ? '' : descriptionText({ html: read.description });
     const state = await detectJobPageState(page);
+    if (state === 'external_apply') {
+      // Never applied to: scored only when Naukri is listed in AI_MATCH_COMPANY_SITE_JOBS, from the description already read.
+      return await companySiteSkip({ job: detailed, description, runId: options.runId, score: options.scoreCompanySite });
+    }
     if (state !== 'can_apply') return { status: 'skipped', reason: state, qa: [], job: detailed };
 
     if (options.matchJob) {
-      const description = read.description === undefined ? '' : descriptionText({ html: read.description });
       const verdict = await options.matchJob({ job: detailed, description, runId: options.runId });
       const skip = skipForMatch(verdict, detailed);
       if (skip) return skip;

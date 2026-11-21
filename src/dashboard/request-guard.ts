@@ -112,6 +112,24 @@ export function parseSiteQuery(params: URLSearchParams): Parsed<{ portals?: Read
   return { value: { portals: site.value === undefined ? undefined : new Set([site.value]) } };
 }
 
+/** A bound of the AI score filter: a whole number from 0 to 100, or none when the parameter is absent. */
+function scoreOf(params: URLSearchParams, name: string): Parsed<number | undefined> {
+  const raw = (params.get(name) ?? '').trim();
+  if (raw === '') return { value: undefined };
+  if (!/^\d{1,3}$/.test(raw) || Number(raw) > 100) return { error: `invalid ${name}` };
+  return { value: Number(raw) };
+}
+
+/** The least and the most AI score a request asks for (`<prefix>Min`, `<prefix>Max`), the least no more than the most. */
+function scoreRangeOf(params: URLSearchParams, prefix: string): Parsed<{ min?: number; max?: number }> {
+  const min = scoreOf(params, `${prefix}Min`);
+  if ('error' in min) return min;
+  const max = scoreOf(params, `${prefix}Max`);
+  if ('error' in max) return max;
+  if (min.value !== undefined && max.value !== undefined && min.value > max.value) return { error: `${prefix}Min is above ${prefix}Max` };
+  return { value: { min: min.value, max: max.value } };
+}
+
 function integerOf(params: URLSearchParams, name: string, fallback: number, min: number, max: number): Parsed<number> {
   const raw = (params.get(name) ?? '').trim();
   if (raw === '') return { value: fallback };
@@ -161,6 +179,12 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
     if (Number.isNaN(matchMin) || matchMin > 100) return { error: 'invalid matchMin' };
   }
 
+  // The AI's score, apart from Naukri's own match above: `aiMin` and `aiMax`, and `ai` (scored or unscored).
+  const ai = scoreRangeOf(params, 'ai');
+  if ('error' in ai) return ai;
+  const aiRaw = (params.get('ai') ?? '').trim();
+  if (aiRaw !== '' && aiRaw !== 'scored' && aiRaw !== 'unscored') return { error: 'invalid ai' };
+
   const sortRaw = (params.get('sort') ?? '').trim() || 'appliedAt';
   if (!(SORT_KEYS as readonly string[]).includes(sortRaw)) return { error: 'invalid sort' };
   const dirRaw = (params.get('dir') ?? '').trim() || 'desc';
@@ -189,6 +213,9 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
         questions: questions.value,
         starred: starred.value,
         followUpDue: followUp === 'due' ? true : undefined,
+        aiMin: ai.value.min,
+        aiMax: ai.value.max,
+        aiScored: aiRaw === '' ? undefined : aiRaw === 'scored',
       },
       companyValues: valuesOf(params, 'company'),
       statusValues: valuesOf(params, 'status'),
@@ -262,6 +289,10 @@ export function parseSkippedQuery(params: URLSearchParams): Parsed<SkippedQuery>
   const to = dayOf(params, 'to');
   if ('error' in to) return to;
   if (from.value !== undefined && to.value !== undefined && from.value > to.value) return { error: 'from is after to' };
+  const score = scoreRangeOf(params, 'score');
+  if ('error' in score) return score;
+  const scored = flagOf(params, 'scored');
+  if ('error' in scored) return scored;
   const sortRaw = (params.get('sort') ?? '').trim() || 'skippedAt';
   if (!(SKIPPED_SORT_KEYS as readonly string[]).includes(sortRaw)) return { error: 'invalid sort' };
   const dirRaw = (params.get('dir') ?? '').trim() || 'desc';
@@ -279,6 +310,9 @@ export function parseSkippedQuery(params: URLSearchParams): Parsed<SkippedQuery>
       search: search === '' ? undefined : search,
       from: from.value,
       to: to.value,
+      scoreMin: score.value.min,
+      scoreMax: score.value.max,
+      scored: scored.value,
       sort: sortRaw as SkippedSortKey,
       dir: dirRaw,
       page: page.value,

@@ -449,6 +449,20 @@ input[type="radio"] {
 .chip--plain {
   background: transparent;
 }
+
+/* The AI's score: a number out of 100, its digits lined up in a column */
+.score-chip {
+  justify-content: center;
+  min-width: 32px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A score made from an earlier resume text: a dashed outline in the chip's own text colour, so it shows in either theme and in
+   any tone, and is not told apart by colour alone */
+.chip--stale {
+  border-style: dashed;
+  border-color: currentColor;
+}
 /* Site chips: the site's own colour, the same on every page */
 .site-chip--naukri {
   border-color: var(--site-naukri-line);
@@ -1719,6 +1733,44 @@ select option,
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* A section that opens and closes (the detail panel's Job description): its title is the button, with a chevron that turns */
+.section__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+.section__toggle:hover {
+  color: var(--text);
+}
+
+.section__toggle .icon {
+  width: 12px;
+  height: 12px;
+  transition: transform var(--motion);
+}
+
+.section__toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.description__kept {
+  margin: 0 0 var(--space-2);
+}
+
+.description__text {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 
 .hint {

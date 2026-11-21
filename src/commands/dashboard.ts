@@ -3,6 +3,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { candidateFor } from '../ai/prompt';
 import { ProviderStateStore } from '../ai/provider-state';
 import type { CommandContext } from '../cli';
 import { listConfiguredProviders, loadConfig, siteRunSettings, type Config, type ConfigOptions } from '../config/env';
@@ -14,10 +15,13 @@ import type { PortalId } from '../core/types';
 import type { ProfileTerms } from '../dashboard/aggregate';
 import { createDashboardServer, type DashboardDeps, type DashboardSettings } from '../dashboard/server';
 import { checkLoginCommand, SyncRunner } from '../dashboard/sync-runner';
+import { resumeHashOf } from '../matching/resume-state';
 import { browserProfileDir, siteInfo, SITES } from '../portals/sites';
 import { ADDED_EMAILS_FILE, AddedEmailsStore } from '../storage/added-emails-store';
 import { AnnotationStore } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
+import { JOB_DESCRIPTIONS_DIR, JobDescriptionStore } from '../storage/job-description-store';
+import { JOB_MATCH_FILE, JobMatchStore } from '../storage/job-match-store';
 import { StatusStore, statusFileName } from '../storage/naukri-status-store';
 import { PerformanceStore } from '../storage/performance-store';
 import { QaStore } from '../storage/qa-store';
@@ -64,6 +68,13 @@ export function dashboardSettings(config: Config, env: NodeJS.ProcessEnv = proce
         profileExists: existsSync(browserProfileDir(config.run.dataDir, site.id)),
       };
     }),
+    aiMatch: {
+      on: config.ai.matchJobs,
+      minScore: config.ai.matchMinScore,
+      companySiteSites: [...config.ai.matchCompanySiteJobs],
+      companySiteMaxPerRun: config.ai.matchCompanySiteMaxPerRun,
+      keepDescriptions: config.ai.keepDescriptions,
+    },
   };
 }
 
@@ -135,6 +146,23 @@ function profileTermsReader(profilePath: string, resumePath: string, log: Logger
   };
 }
 
+/**
+ * Works out, each time it is asked, the hash a run gives the resume text it reads: `resumeHashOf(candidateFor(profile,
+ * resume).text)` over the profile and the filled resume text, as the apply command does, so a score a run made from the text as
+ * it is now reads as current. The files are read afresh each time, since the owner may edit them while the dashboard runs. Null
+ * when the profile cannot be read: then no score is marked as from an earlier resume.
+ */
+export function resumeHashReader(profilePath: string, resumePath: string, log: Logger): () => string | null {
+  return () => {
+    try {
+      return resumeHashOf(candidateFor(loadProfile(profilePath), loadResumeText(resumePath)).text);
+    } catch {
+      log.debug('dashboard: the profile could not be read, so no score is marked as from an earlier resume');
+      return null;
+    }
+  };
+}
+
 function readVersion(): string {
   try {
     const parsed: unknown = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -158,6 +186,9 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     performance: new PerformanceStore(join(dataDir, 'naukri-performance.jsonl'), log),
     runs: new RunStore(join(dataDir, 'runs.jsonl'), log),
     jdContacts,
+    matches: new JobMatchStore(join(dataDir, JOB_MATCH_FILE), log),
+    resumeHash: resumeHashReader(config.profilePath, config.resumePath, log),
+    descriptions: new JobDescriptionStore(join(dataDir, JOB_DESCRIPTIONS_DIR), log),
     annotations: new AnnotationStore(join(dataDir, 'annotations.jsonl'), log),
     providerState: new ProviderStateStore(join(dataDir, 'ai-state.json')),
     publicDir: join(fileURLToPath(new URL('.', import.meta.url)), '..', 'dashboard', 'public'),

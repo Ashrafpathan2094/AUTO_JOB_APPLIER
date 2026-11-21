@@ -7,10 +7,18 @@ import type { MatchJob } from '../../matching/job-matcher';
 import { ApplicationStore } from '../../storage/application-store';
 import { NaukriStatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { PerformanceStore } from '../../storage/performance-store';
-import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type CompanySiteOutcome, type Portal, type SyncSummary } from '../portal';
+import {
+  FatalPortalError,
+  type ApplyOutcome,
+  type ApplyRunContext,
+  type CompanySiteOutcome,
+  type CompanySiteRead,
+  type Portal,
+  type SyncSummary,
+} from '../portal';
 import { browserProfileDir } from '../sites';
 import { applyToJob, describeFailure } from './apply';
-import { openNaukriCompanySite } from './company-site';
+import { openNaukriCompanySite, readNaukriCompanySiteJob } from './company-site';
 import { syncNaukri, type SyncDeps } from './history';
 import { isNaukriJobUrl, SessionLostError } from './page-state';
 import { searchSources } from './search';
@@ -31,6 +39,8 @@ export interface NaukriPortalDeps {
   syncStores?: ReturnType<typeof naukriSyncStores>;
   /** Scores a job before its Apply click. Left undefined (AI_MATCH_JOBS off), no job is scored. */
   matchJob?: MatchJob;
+  /** Scores a company-site job, pressing nothing to do so. Left undefined (Naukri not in AI_MATCH_COMPANY_SITE_JOBS), none is scored. */
+  scoreCompanySite?: MatchJob;
 }
 
 /** Where the Naukri portal keeps its browser profile and failure screenshots. The login commands use the same profile. */
@@ -130,6 +140,7 @@ export class NaukriPortal implements Portal {
       // The link is trusted, but a redirect can still land off naukri.com: such a page is skipped before any click.
       requireTrustedLanding: true,
       matchJob: this.deps.matchJob,
+      scoreCompanySite: this.deps.scoreCompanySite,
     };
 
     let clickedEarlier = false;
@@ -194,6 +205,38 @@ export class NaukriPortal implements Portal {
       if (!(err instanceof SessionLostError)) throw err;
       this.deps.log.warn(`naukri: lost the session again while opening job ${job.id} on its company site (${err.kind}), so it is not opened in this run`);
       return { result: 'failed', detail: lost(pressedEarlier || err.submitAttempted) };
+    }
+  }
+
+  /**
+   * Reads one company-site job's page on Naukri for its description (company-site.ts), pressing nothing. A lost session or a
+   * captcha is handed to the person once and the job is read again, as `openCompanySite` does; a second loss leaves it unread.
+   * When the session cannot be put right, the read says so with `stop`, since every later read would meet the same wall. A
+   * fatal portal error, such as Naukri refusing the browser, reaches the runner.
+   */
+  async readCompanySiteJob(job: JobRef, _run: ApplyRunContext): Promise<CompanySiteRead> {
+    const page = this.requirePage();
+    const options = { log: this.deps.log };
+    try {
+      return await readNaukriCompanySiteJob(page, job, options);
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      this.deps.log.warn(`naukri: lost the session while reading company-site job ${job.id} (${err.kind}), asking you to deal with it`);
+      try {
+        await this.restoreSession(err);
+      } catch (cause) {
+        if (cause instanceof FatalPortalError) throw cause;
+        this.deps.log.warn(`naukri: could not restore the session (${describeFailure(cause)}), reading no more company-site jobs`);
+        return { job, detail: `session_lost: ${describeFailure(cause)}`, stop: true };
+      }
+    }
+
+    try {
+      return await readNaukriCompanySiteJob(page, job, options);
+    } catch (err) {
+      if (!(err instanceof SessionLostError)) throw err;
+      this.deps.log.warn(`naukri: lost the session again while reading company-site job ${job.id} (${err.kind}), so it is not read in this run`);
+      return { job, detail: 'session_lost' };
     }
   }
 

@@ -1,6 +1,7 @@
-// The health page: whether the tool can do its work. The AI providers and what each has done, each site's profile refresh, the
-// last sync, the data files and their sizes, the settings in use, and what this copy is. Nothing secret is here: the API never
-// sends a key, a login, or a contact detail, and the page shows only what it is sent.
+// The health page: whether the tool can do its work. The AI providers and what each has done, the AI match and the resume text
+// it reads, each site's profile refresh, the last sync, the data files and their sizes, the settings in use, and what this copy
+// is. Nothing secret is here: the API never sends a key, a login, a contact detail, or the resume text's hash, and the page shows
+// only what it is sent.
 
 import { api, createLoader } from '../api.js';
 import { chip, siteChip } from '../components/chip.js';
@@ -97,6 +98,55 @@ function filesCard(files) {
     { label: 'Lines', width: 90, render: (file) => (file.lines === null ? muted(NO_VALUE) : el('span', { class: 'num', text: number(file.lines) })) },
   ];
   return card('Data files', { id: 'health-files', flush: true, body: simpleTable({ caption: 'Data files with their sizes and line counts', columns, rows: files }) });
+}
+
+/**
+ * The AI match: whether applying is gated by the score, your score, which sites' company-site jobs are scored and how many a run
+ * may score, whether descriptions are kept, when the resume text last changed, and how many jobs' scores come from it and from
+ * earlier texts, with a line when the text changed after the last run. The settings are .env's, named at the foot.
+ */
+function aiMatchCard(aiMatch) {
+  if (!aiMatch) return null;
+  const { on, minScore, companySiteSites, companySiteMaxPerRun, keepDescriptions, resumeSince, resumeChangedSinceLastRun, scores } = aiMatch;
+  const sites = el(
+    'div',
+    { class: 'chips' },
+    companySiteSites.map((site) => chip(siteName(site.id) + (site.on ? ': scored' : ': not scored'), { tone: site.on ? 'ok' : 'neutral' })),
+  );
+  const body = [
+    el('dl', { class: 'facts' }, [
+      fact('Applying', on ? 'Only to jobs scored ' + minScore + ' or more' : 'Not held back by the score'),
+      fact('Your score', minScore + ' of 100'),
+      fact('Company-site jobs', sites),
+      fact('Company-site scores a run', companySiteMaxPerRun === 0 ? 'No limit' : 'At most ' + number(companySiteMaxPerRun)),
+      fact('Job descriptions kept', keepDescriptions ? 'Yes, for each scored job' : 'No'),
+      fact(
+        'Resume text last changed',
+        resumeSince ? el('span', { title: 'When a run first read the resume text the last run read: ' + exactTime(resumeSince) }, [formatDateTime(resumeSince), ' ', muted('(' + relativeTime(resumeSince) + ')')]) : muted('No run has read it yet'),
+      ),
+      fact('Scores from this resume text', plural(scores.current, 'job')),
+      fact('Scores from earlier texts', plural(scores.earlier, 'job')),
+    ]),
+    resumeChangedSinceLastRun
+      ? el('p', { class: 'callout', style: { marginTop: 'var(--space-4)' } }, 'Your resume text changed after the last run. Scores made from the earlier text stay on the dashboard, marked as from an earlier resume, and a run scores each job again the next time it meets it.')
+      : null,
+    el('p', { class: 'hint' }, [
+      'Set in ',
+      code('.env'),
+      ': ',
+      code('AI_MATCH_JOBS'),
+      ', ',
+      code('AI_MATCH_MIN_SCORE'),
+      ', ',
+      code('AI_MATCH_COMPANY_SITE_JOBS'),
+      ', ',
+      code('AI_MATCH_COMPANY_SITE_MAX_PER_RUN'),
+      ' and ',
+      code('AI_MATCH_KEEP_DESCRIPTIONS'),
+      '.',
+    ]),
+  ];
+  return card('AI match', { id: 'health-ai-match', body });
 }
 
 function settingsCard(config) {
@@ -343,6 +393,7 @@ export function mount(root, ctx) {
     const nodes = [
       note,
       card('Providers', { id: 'health-providers', flush: true, aside: plural(health.providers.length, 'provider'), body: providers }),
+      aiMatchCard(health.aiMatch),
       sitesCard(health.config?.sites, health.running, health.lastSyncBySite, ctx),
       refreshCard(health.profileRefresh),
       el('div', { class: 'card-grid' }, [lastSyncCard(health.lastSync, ctx), aboutCard(health)]),

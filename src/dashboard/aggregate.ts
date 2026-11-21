@@ -17,6 +17,7 @@ import {
   type RunFilters,
   type StatusSnapshot,
 } from '../core/types';
+import type { ResumeState } from '../matching/resume-state';
 import { hasRecruiterAction, naukriTimeMs, newestStatus } from '../portals/naukri/history-parse';
 import { indiaDay, isSiteId, SITES } from '../portals/sites';
 import { HEARTBEAT_INTERVAL_MS } from '../runner/heartbeat';
@@ -24,6 +25,7 @@ import { reasonKey } from '../runner/run';
 import { annotationKey } from '../storage/annotation-store';
 import { countAppliedByDay } from '../storage/application-store';
 import type { CompanySiteOpen, CompanySiteResult } from '../storage/company-site-store';
+import type { JobMatchLine } from '../storage/job-match-store';
 import type { NaukriRefreshFacts, ProfileRefreshRecord, RefreshResult } from '../storage/profile-refresh-store';
 import { flaggedAnswerKey } from '../storage/qa-store';
 import type { RunState } from './records';
@@ -311,8 +313,12 @@ export interface Row {
   sources: Record<AnswerSource, number>;
   /** The question the application stopped at, when it failed because no tier could answer one. */
   blockedBy: { text: string; type: string; options: string[] | null } | null;
-  /** The AI's score of the resume against the job, 0 to 100, and its one-line reason, when the run scored it (`AI_MATCH_JOBS`). */
-  match: { score: number; summary: string } | null;
+  /**
+   * The AI's score of the resume against the job, 0 to 100, and its one-line reason, when a run scored it: the newest line of
+   * the scores file (job-matches.jsonl) for the job, else the match on its record. `at` is when the score was made (null for one
+   * read from a record), and `stale` is true when it was made from an earlier resume text than the one the AI reads now.
+   */
+  match: { score: number; summary: string; at: string | null; stale: boolean } | null;
   stage: Stage;
   reached: Reached;
   closed: boolean;
@@ -338,6 +344,8 @@ export interface JobEntry {
   annotation?: MergedAnnotation;
   /** Every time a run opened the job's company site through the job site's own button, oldest first; empty when none has. */
   companySiteOpens: CompanySiteOpen[];
+  /** The scores file's newest line for the job, when the row's match is made from it. */
+  matchLine?: JobMatchLine;
 }
 
 /** What the records of one request add up to. */
@@ -367,6 +375,13 @@ export interface DashboardData {
   annotations: ReadonlyMap<string, MergedAnnotation>;
   /** Every company-site job the runs opened on its own site (company-site-opens.jsonl), in the order made. */
   companySiteOpens: readonly CompanySiteOpen[];
+  /** The newest score of each job (job-matches.jsonl), by application id. */
+  matches: ReadonlyMap<string, JobMatchLine>;
+  /**
+   * The hash of the resume text the AI reads now, as a run works it out; a score made from another text is from an earlier
+   * resume. Null when the profile cannot be read, and then no score is taken as from an earlier one.
+   */
+  resumeHash: string | null;
 }
 
 /**
@@ -462,6 +477,12 @@ function rowBlockedBy(record: ApplicationRecord | undefined): Row['blockedBy'] {
   return { text: redactContacts(blocked.text), type: blocked.type, options: options.length > 0 ? options : null };
 }
 
+/** A score as the pages show it: a whole number from 0 to 100. */
+const wholeScore = (value: number): number => Math.round(Math.max(0, Math.min(100, value)));
+
+/** True when a score was made from another resume text than the one the AI reads now; never while that text is unknown. */
+const isStale = (lineHash: string, resumeHash: string | null): boolean => resumeHash !== null && lineHash !== resumeHash;
+
 /** The AI's match of the record, or null: a record from before the match, or one whose match has no number or no summary. */
 function rowMatch(record: ApplicationRecord | undefined): Row['match'] {
   const match: unknown = record?.match;
@@ -470,7 +491,17 @@ function rowMatch(record: ApplicationRecord | undefined): Row['match'] {
   const value = numberOrNull(score);
   const text = redactedOrNull(summary);
   if (value === null || text === null) return null;
-  return { score: Math.round(Math.max(0, Math.min(100, value))), summary: text };
+  // A record does not say which resume text its score came from, so it is not marked as an earlier one.
+  return { score: wholeScore(value), summary: text, at: null, stale: false };
+}
+
+/** A line of the scores file as a row's match, or null for none or one with no summary to show. */
+function lineMatch(line: JobMatchLine | undefined, resumeHash: string | null): Row['match'] {
+  if (line === undefined) return null;
+  const value = numberOrNull(line.score);
+  const text = redactedOrNull(line.summary);
+  if (value === null || text === null) return null;
+  return { score: wholeScore(value), summary: text, at: isoOrNull(line.at), stale: isStale(line.resumeHash, resumeHash) };
 }
 
 const jobKey = (portal: string, jobId: string): string => `${portal}:${jobId}`;
@@ -554,6 +585,10 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
     const kind: RowKind =
       botKind === 'application' || botKind === 'unknown' ? botKind : snapshot && !pressedByTool ? 'site_only' : (botKind ?? 'skipped');
     const botRow = kind !== 'site_only' && record !== undefined;
+    // The job's score is the newest line of the scores file, whatever the row's kind, so a score made after the record (the
+    // resume changed and a run scored the job again) is the one shown. A record's own match stands in when the file has none.
+    const matchLine = data.matches.get(jobKey(portal, jobId));
+    const scored = lineMatch(matchLine, data.resumeHash);
 
     // Naukri's status times, as ISO text in UTC from here on: the stage rules, the order, and everything returned use these.
     const statuses = isoStatuses(snapshot?.statuses ?? []);
@@ -586,7 +621,7 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
       questionsAsked: botRow && Number.isFinite(record.questionsAsked) ? Math.max(0, record.questionsAsked) : 0,
       sources: countSources(answers),
       blockedBy: botRow ? rowBlockedBy(record) : null,
-      match: botRow ? rowMatch(record) : null,
+      match: scored ?? (botRow ? rowMatch(record) : null),
       stage,
       reached,
       closed,
@@ -616,7 +651,7 @@ export function buildDataset(data: DashboardData, options: { now: Date; timeZone
       job: rowJob(record?.job, snapshot?.logoUrl),
     };
     rows.push(row);
-    byId.set(id, { row, attempts, record, snapshots, annotation, companySiteOpens });
+    byId.set(id, { row, attempts, record, snapshots, annotation, companySiteOpens, ...(scored === null ? {} : { matchLine }) });
   }
 
   const flagged = new Set<string>();
@@ -665,6 +700,11 @@ export interface RowFilter {
   starred?: boolean;
   /** Rows whose follow-up date is today or past. */
   followUpDue?: boolean;
+  /** The least and the most AI score (`Row.match`), 0 to 100: a row with no score is outside either. */
+  aiMin?: number;
+  aiMax?: number;
+  /** True for rows the AI scored, false for rows it did not. */
+  aiScored?: boolean;
 }
 
 function questionTexts(dataset: Dataset, row: Row): string {
@@ -676,6 +716,17 @@ function questionTexts(dataset: Dataset, row: Row): string {
     .map((answer) => answer.question.text)
     .join('\n')
     .toLowerCase();
+}
+
+/**
+ * Whether an AI score passes a score filter, on Applications and Skipped alike: at least `min` and at most `max` (a job with no
+ * score passes neither), and scored or not as `scored` asks. Nothing asked passes everything.
+ */
+function scoreFits(match: Row['match'], min: number | undefined, max: number | undefined, scored: boolean | undefined): boolean {
+  if (scored !== undefined && (match !== null) !== scored) return false;
+  if (min !== undefined && (match === null || match.score < min)) return false;
+  if (max !== undefined && (match === null || match.score > max)) return false;
+  return true;
 }
 
 function matchesFilter(dataset: Dataset, row: Row, filter: RowFilter): boolean {
@@ -695,6 +746,7 @@ function matchesFilter(dataset: Dataset, row: Row, filter: RowFilter): boolean {
   if (filter.runs && (row.runId === null || !filter.runs.has(row.runId))) return false;
   if (filter.sources && ![...filter.sources].some((source) => row.sources[source] > 0)) return false;
   if (filter.matchMin !== undefined && filter.matchMin > 0 && (row.naukri?.arsScore ?? -1) < filter.matchMin) return false;
+  if (!scoreFits(row.match, filter.aiMin, filter.aiMax, filter.aiScored)) return false;
   if (filter.questions !== undefined && row.questionsAsked > 0 !== filter.questions) return false;
   if (filter.starred !== undefined && (row.annotation?.starred === true) !== filter.starred) return false;
   if (filter.followUpDue) {
@@ -738,7 +790,7 @@ export function siteCounts(dataset: Dataset): Array<{ id: PortalId; name: string
   }));
 }
 
-export const SORT_KEYS = ['appliedAt', 'title', 'company', 'location', 'stage', 'match', 'questions', 'followUp', 'statusAt'] as const;
+export const SORT_KEYS = ['appliedAt', 'title', 'company', 'location', 'stage', 'match', 'questions', 'followUp', 'statusAt', 'aiScore'] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
 
 function sortValue(row: Row, key: SortKey): number | string | null {
@@ -763,6 +815,8 @@ function sortValue(row: Row, key: SortKey): number | string | null {
       const time = timeOf(row.status?.at ?? '');
       return Number.isNaN(time) ? null : time;
     }
+    case 'aiScore':
+      return row.match?.score ?? null;
   }
 }
 
@@ -898,8 +952,23 @@ export interface Detail {
   row: Row;
   job: JobView;
   naukri: NaukriView | null;
-  /** The AI's match in full, with what the resume meets and misses (at most 5 each) and who scored it; null as `row.match` is. */
-  match: { score: number; summary: string; met: string[]; gaps: string[]; provider: string | null; model: string | null } | null;
+  /**
+   * The AI's match in full, with what the resume meets and misses (at most 5 each) and who scored it, all from one score, with
+   * when it was made and whether it came from an earlier resume text. It is the job's own (`row.match`) when it has one. A job
+   * with none that the Skipped page lists with other postings of its opening takes the newest score among them, the one its row
+   * shows, and `from` names the posting it was made for; `from` is null for the job's own score. Null when neither has one.
+   */
+  match: {
+    score: number;
+    summary: string;
+    at: string | null;
+    stale: boolean;
+    met: string[];
+    gaps: string[];
+    provider: string | null;
+    model: string | null;
+    from: { applicationId: string } | null;
+  } | null;
   qa: QaView[];
   timeline: TimelineItem[];
   run: RunInfo | null;
@@ -940,16 +1009,20 @@ function jobView(entry: JobEntry): JobView {
   };
 }
 
-function matchView(entry: JobEntry): Detail['match'] {
-  // A row has a match only when its record has a usable one (rowMatch), so the record's match is an object here.
-  const match = entry.record?.match;
-  if (entry.row.match === null || match === undefined) return null;
+function matchView(dataset: Dataset, entry: JobEntry): Detail['match'] {
+  const source = scoredPostingOf(dataset, entry);
+  if (source === undefined) return null;
+  // A row's match is made from the scores file's line when the entry keeps one, else from its record's usable match
+  // (rowMatch), so the rest is taken from the same one.
+  const match = source.matchLine ?? source.record?.match;
+  if (source.row.match === null || match === undefined) return null;
   return {
-    ...entry.row.match,
+    ...source.row.match,
     met: stringList(match.met, 5).map(redactContacts),
     gaps: stringList(match.gaps, 5).map(redactContacts),
     provider: textOrNull(match.provider),
     model: textOrNull(match.model),
+    from: source === entry ? null : { applicationId: source.row.id },
   };
 }
 
@@ -1084,7 +1157,7 @@ export function buildDetail(dataset: Dataset, id: string, runs: readonly RunEven
     row,
     job: jobView(entry),
     naukri: naukriView(entry),
-    match: matchView(entry),
+    match: matchView(dataset, entry),
     qa: answers.map((answer) => qaView(dataset, answer)),
     timeline: ordered,
     run: row.runId === null ? null : runInfoOf(row.runId, runs, dataset.records),
@@ -1742,9 +1815,12 @@ export interface SkippedJob {
   reason: string;
   reasonKey: string;
   reasonDetail: string | null;
-  /** The AI's score and its one-line reason, when the run scored the job (`low_match` among them), or null. */
-  match: { score: number; summary: string } | null;
-  /** When the job was last skipped, how many times its postings were skipped across runs, all together, and in which run last. */
+  /**
+   * The AI's score and its one-line reason, when a run scored the job (`low_match` among them, and the company-site jobs it
+   * scored), as on the job's row; on a row of several postings, the newest score among them. Null when none was scored.
+   */
+  match: Row['match'];
+  /** When the job was last skipped, how many runs skipped its postings, all together, and in which run last. */
   skippedAt: string;
   timesSkipped: number;
   runId: string;
@@ -1771,7 +1847,7 @@ export interface SkippedJob {
 }
 
 export type SkippedState = 'pending' | 'applied';
-export const SKIPPED_SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt'] as const;
+export const SKIPPED_SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt', 'score'] as const;
 export type SkippedSortKey = (typeof SKIPPED_SORT_KEYS)[number];
 
 export interface SkippedQuery {
@@ -1782,6 +1858,11 @@ export interface SkippedQuery {
   search?: string;
   from?: string;
   to?: string;
+  /** The least and the most AI score of a row, 0 to 100: a row with no score is outside either. */
+  scoreMin?: number;
+  scoreMax?: number;
+  /** True for rows the AI scored, false for rows it did not. */
+  scored?: boolean;
   sort: SkippedSortKey;
   dir: 'asc' | 'desc';
   page: number;
@@ -1825,6 +1906,22 @@ function companyPageOf(opens: readonly CompanySiteOpen[]): SkippedJob['companyPa
   return null;
 }
 
+/**
+ * How many runs skipped a posting: the distinct run ids of its skipped records. A run that left a company-site job out and then
+ * scored it writes a second record for it, and that is still one skip; a record with no run id counts as its own.
+ */
+function runsSkipped(attempts: readonly ApplicationRecord[]): number {
+  const runs = new Set<string>();
+  let unnamed = 0;
+  for (const attempt of attempts) {
+    if (attempt.status !== 'skipped') continue;
+    const runId = textOrNull(attempt.runId);
+    if (runId === null) unnamed += 1;
+    else runs.add(runId);
+  }
+  return runs.size + unnamed;
+}
+
 /** One posting as the Skipped page lists it, alone, or undefined when its newest record is not a skip the page lists. */
 function skippedPostingOf(entry: JobEntry): SkippedJob | undefined {
   const record = entry.record;
@@ -1857,7 +1954,7 @@ function skippedPostingOf(entry: JobEntry): SkippedJob | undefined {
     reasonDetail: colon === -1 ? null : textOrNull(reason.slice(colon + 1)),
     match: entry.row.match,
     skippedAt: textOrNull(record.finishedAt) ?? textOrNull(record.startedAt) ?? '',
-    timesSkipped: entry.attempts.filter((attempt) => attempt.status === 'skipped').length,
+    timesSkipped: runsSkipped(entry.attempts),
     runId: record.runId,
     applied,
     postings: 1,
@@ -1888,11 +1985,23 @@ function newestOf<T>(items: readonly T[], at: (item: T) => string): T | null {
   return newest;
 }
 
+/** The postings of one opening, the newest skipped first, by id on a tie: the order its row takes them in. */
+const newestSkippedFirst = (postings: readonly SkippedJob[]): SkippedJob[] =>
+  [...postings].sort((a, b) => byNumber(timeOrLowest(b.skippedAt), timeOrLowest(a.skippedAt)) || a.id.localeCompare(b.id));
+
+/**
+ * The posting of an opening whose score is the newest, among postings in their row's order, the first of them on a tie; null when
+ * none has a score. One read from a record has no time, and gives way to any that has.
+ */
+const newestScoredOf = (ordered: readonly SkippedJob[]): SkippedJob | null =>
+  newestOf(
+    ordered.filter((posting) => posting.match !== null),
+    (posting) => posting.match?.at ?? '',
+  );
+
 /** The postings of one opening as one row: the newest posting's own fields, with what the postings add up to. */
 function openingRow(postings: readonly SkippedJob[]): SkippedJob {
-  const ordered = [...postings].sort(
-    (a, b) => byNumber(timeOrLowest(b.skippedAt), timeOrLowest(a.skippedAt)) || a.id.localeCompare(b.id),
-  );
+  const ordered = newestSkippedFirst(postings);
   // Each place once, compared without case, as the newest posting that has it writes it.
   const places = new Map<string, string>();
   for (const place of ordered.flatMap((posting) => posting.places)) {
@@ -1903,6 +2012,8 @@ function openingRow(postings: readonly SkippedJob[]): SkippedJob {
     postedAt: newestOf(present(ordered.map((posting) => posting.postedAt)), (at) => at),
     timesSkipped: ordered.reduce((sum, posting) => sum + posting.timesSkipped, 0),
     applied: newestOf(present(ordered.map((posting) => posting.applied)), (mark) => mark.at),
+    // The newest score among the postings, which the detail of any posting with none of its own shows too (scoredPostingOf).
+    match: newestScoredOf(ordered)?.match ?? null,
     postings: ordered.length,
     postingIds: ordered.map((posting) => posting.id),
     places: [...places.values()].slice(0, MAX_SKIPPED_PLACES),
@@ -1937,16 +2048,40 @@ export function skippedJobs(dataset: Dataset): SkippedJob[] {
   return skippedOpenings(dataset).map((opening) => opening.row);
 }
 
+/**
+ * The job whose score a job's detail shows, and whose kept description stands in for the job's own when it has none: the job
+ * itself when it has a score, however old, else, for a job the Skipped page lists, the posting of its opening (the page's own
+ * grouping: site, title, company, and reason) whose score is the newest, the one the opening's row shows. A run scores one
+ * posting per opening, so a newer posting of a scored opening has none of its own. Undefined when no posting has a score.
+ */
+export function scoredPostingOf(dataset: Dataset, entry: JobEntry): JobEntry | undefined {
+  if (entry.row.match !== null) return entry;
+  const own = skippedPostingOf(entry);
+  if (own === undefined) return undefined;
+  const key = openingKeyOf(own);
+  const scored: SkippedJob[] = [];
+  for (const other of dataset.byId.values()) {
+    if (other.row.match === null || other.row.portal !== entry.row.portal) continue;
+    const posting = skippedPostingOf(other);
+    if (posting !== undefined && openingKeyOf(posting) === key) scored.push(posting);
+  }
+  const newest = newestScoredOf(newestSkippedFirst(scored));
+  return newest === null ? undefined : dataset.byId.get(newest.id);
+}
+
 const SKIPPED_COMPARE: Record<SkippedSortKey, (a: SkippedJob, b: SkippedJob) => number> = {
   skippedAt: (a, b) => byNumber(timeOrLowest(a.skippedAt), timeOrLowest(b.skippedAt)),
   title: (a, b) => a.title.localeCompare(b.title),
   company: (a, b) => a.company.localeCompare(b.company),
   postedAt: (a, b) => byNumber(timeOrLowest(a.postedAt), timeOrLowest(b.postedAt)),
+  // Two rows with no score are equal here; buildSkipped puts a row with none after every row with one.
+  score: (a, b) => byNumber(a.match?.score ?? 0, b.match?.score ?? 0),
 };
 
 /**
  * The page of skipped jobs the query asks for, with the counts its tabs and reason filter show. A row is in the date range when
- * its newest skip is, and matches the search when any of its postings' title, company, or place does.
+ * its newest skip is, matches the search when any of its postings' title, company, or place does, and passes the score filter
+ * by its own score (the newest among its postings).
  */
 export function buildSkipped(dataset: Dataset, query: SkippedQuery): SkippedList {
   const needle = query.search?.toLowerCase();
@@ -1957,6 +2092,7 @@ export function buildSkipped(dataset: Dataset, query: SkippedQuery): SkippedList
         if (query.from !== undefined && day < query.from) return false;
         if (query.to !== undefined && day > query.to) return false;
       }
+      if (!scoreFits(row.match, query.scoreMin, query.scoreMax, query.scored)) return false;
       if (needle === undefined) return true;
       return postings.some((job) => `${job.title} ${job.company} ${job.location ?? ''}`.toLowerCase().includes(needle));
     })
@@ -1970,10 +2106,14 @@ export function buildSkipped(dataset: Dataset, query: SkippedQuery): SkippedList
     if (stateOf(job) === query.state) reasons.set(job.reasonKey, (reasons.get(job.reasonKey) ?? 0) + 1);
   }
   const sign = query.dir === 'asc' ? 1 : -1;
+  // By score, a row with no score comes last whichever way the column runs, as on the Applications table.
+  const unscoredLast = (a: SkippedJob, b: SkippedJob): number =>
+    query.sort !== 'score' || (a.match === null) === (b.match === null) ? 0 : a.match === null ? 1 : -1;
   const matched = inScope
     .filter((job) => stateOf(job) === query.state && reasonFits(job))
     .sort(
       (a, b) =>
+        unscoredLast(a, b) ||
         sign * SKIPPED_COMPARE[query.sort](a, b) ||
         byNumber(timeOrLowest(b.skippedAt), timeOrLowest(a.skippedAt)) ||
         a.id.localeCompare(b.id),
@@ -3092,4 +3232,68 @@ export function buildProviders(
       lastSuccessAt: textOrNull(entry?.lastSuccessAt),
     };
   });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The AI match on the health page
+
+/** The AI match settings the dashboard shows (AI_MATCH_* in .env). */
+export interface AiMatchSettings {
+  /** AI_MATCH_JOBS: whether a job scoring below `minScore` is skipped instead of applied to. */
+  on: boolean;
+  minScore: number;
+  /** AI_MATCH_COMPANY_SITE_JOBS: the sites whose company-site jobs are scored. */
+  companySiteSites: PortalId[];
+  /** AI_MATCH_COMPANY_SITE_MAX_PER_RUN: the most company-site jobs a run scores; 0 for no limit. */
+  companySiteMaxPerRun: number;
+  /** AI_MATCH_KEEP_DESCRIPTIONS: whether each scored job's description is kept for the detail panel. */
+  keepDescriptions: boolean;
+}
+
+/** The health page's AI match block. It holds no hash of the resume text, only what the hashes say. */
+export interface AiMatchHealth {
+  on: boolean;
+  minScore: number;
+  /** Every site, and whether its company-site jobs are scored. */
+  companySiteSites: Array<{ id: PortalId; on: boolean }>;
+  companySiteMaxPerRun: number;
+  keepDescriptions: boolean;
+  /** When a run first read the resume text the last run read (resume-state.json), or null when no run has recorded one. */
+  resumeSince: string | null;
+  /** The resume text the AI reads now is not the one the last run read: the owner changed it since. */
+  resumeChangedSinceLastRun: boolean;
+  /**
+   * The jobs on the dashboard whose score, from the scores file, was made from the resume text the AI reads now, and from an
+   * earlier one.
+   */
+  scores: { current: number; earlier: number };
+}
+
+/**
+ * The AI match block: the settings, when the resume text last changed, whether it changed since the last run, and how many jobs'
+ * newest scores came from the text the AI reads now and how many from an earlier one. The jobs counted are the dataset's, one per
+ * row with a score from the scores file, by the mark its row shows, so the counts agree with the rows: a line of the file for a
+ * job no row stands for is not counted. While the text the AI reads now is unknown (`resumeHash` null), no row is marked as from
+ * an earlier resume, so every score counts as current.
+ */
+export function buildAiMatchHealth(
+  settings: AiMatchSettings,
+  input: { dataset: Pick<Dataset, 'byId'>; resumeHash: string | null; state: Pick<ResumeState, 'hash' | 'since'> | null },
+): AiMatchHealth {
+  const scores = { current: 0, earlier: 0 };
+  for (const entry of input.dataset.byId.values()) {
+    // An entry keeps the scores file's line only when its row's match was made from it.
+    if (entry.matchLine === undefined || entry.row.match === null) continue;
+    scores[entry.row.match.stale ? 'earlier' : 'current'] += 1;
+  }
+  return {
+    on: settings.on,
+    minScore: settings.minScore,
+    companySiteSites: SITES.map((site) => ({ id: site.id, on: settings.companySiteSites.includes(site.id) })),
+    companySiteMaxPerRun: settings.companySiteMaxPerRun,
+    keepDescriptions: settings.keepDescriptions,
+    resumeSince: isoOrNull(input.state?.since),
+    resumeChangedSinceLastRun: input.resumeHash !== null && input.state !== null && input.state.hash !== input.resumeHash,
+    scores,
+  };
 }

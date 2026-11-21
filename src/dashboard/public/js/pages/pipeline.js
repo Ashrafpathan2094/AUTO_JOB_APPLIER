@@ -1,11 +1,12 @@
 // The pipeline: every tracked application as a card in the column of its stage, Applied through Offer, then Rejected and Withdrawn
 // as muted columns that start collapsed. A card's menu moves it to another stage (the owner's own stage is saved and the board is
-// drawn again from the server's answer). The detail panel opens over the board, and the open application is in the address.
+// drawn again from the server's answer). The detail panel opens over the board, and the open application is in the address. A
+// card shows the AI's score of the job when a run scored it, beside Naukri's own match.
 
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, listOfQuery } from '../address.js';
 import { loadTrackedApplications } from '../applications-data.js';
-import { chip, matchBar, siteChip, stageLabel, STAGE_LABELS } from '../components/chip.js';
+import { chip, matchBar, scoreChip, siteChip, stageLabel, STAGE_LABELS } from '../components/chip.js';
 import { iconButton } from '../components/controls.js';
 import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
@@ -37,6 +38,8 @@ export function mount(root, ctx) {
   const { signal } = ctx;
   const loader = createLoader(signal);
   let rows = [];
+  // AI_MATCH_MIN_SCORE, from the list's answer, which each card's AI score is toned against.
+  let minScore = null;
   let loaded = false;
   let currentId = null;
   let renderedExpand = null;
@@ -194,6 +197,7 @@ export function mount(root, ctx) {
             ? el('span', { title: `${siteName(row.portal)} gives no date for this application. A sync first listed it ${exactTime(row.appliedAt)}.`, text: 'applied, date not known' })
             : el('span', { title: exactTime(row.appliedAt), text: appliedText(row.appliedAt) }),
           naukri?.arsScore === null || naukri?.arsScore === undefined ? null : matchBar(naukri.arsScore),
+          row.match ? scoreChip(row.match, minScore) : null,
         ]),
         el('div', { class: 'kanban__status', title: site?.at ? site.text + ', ' + exactTime(site.at) : status, text: status }),
         row.stage === 'unknown'
@@ -386,6 +390,7 @@ export function mount(root, ctx) {
       const result = await loader.run((s) => loadTrackedApplications({ params: siteParams(), signal: s }));
       if (result === null) return;
       rows = result.value.rows;
+      minScore = result.value.aiMinScore;
       loaded = true;
       if (rows.length === 0) {
         count.textContent = '';

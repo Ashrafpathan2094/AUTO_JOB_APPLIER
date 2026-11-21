@@ -21,10 +21,15 @@ export function setKnownSites(ids) {
 }
 
 export const isKnownSite = (value) => typeof value === 'string' && knownSiteIds.has(value);
-export const SORT_KEYS = ['appliedAt', 'title', 'company', 'location', 'stage', 'match', 'questions', 'followUp', 'statusAt'];
+export const SORT_KEYS = ['appliedAt', 'title', 'company', 'location', 'stage', 'match', 'questions', 'followUp', 'statusAt', 'aiScore'];
 export const PAGE_SIZES = [25, 50, 100];
 export const RANGE_PRESETS = ['7d', '30d', '90d', 'all', 'custom'];
-export const OPTIONAL_COLUMNS = ['location', 'applied', 'status', 'match', 'questions', 'stage', 'followUp'];
+export const OPTIONAL_COLUMNS = ['location', 'applied', 'status', 'match', 'ai', 'questions', 'stage', 'followUp'];
+/**
+ * The choices of the AI score filter on Applications and Skipped, apart from any score: at or above your score
+ * (AI_MATCH_MIN_SCORE), below it, 85 or more, 70 or more, and not scored.
+ */
+export const AI_SCORE_FILTERS = ['pass', 'below', '85', '70', 'none'];
 
 const MAX_LIST = 100;
 const MAX_TEXT = 200;
@@ -38,6 +43,7 @@ export function defaultApplications() {
     runs: [],
     sources: [],
     matchMin: 0,
+    ai: null,
     questions: null,
     starred: null,
     followUp: null,
@@ -100,6 +106,7 @@ function cleanApplications(value) {
     runs: textList(input.runs),
     sources: textList(input.sources, ['ai', 'note', 'rule', 'cache', 'human', 'guess']),
     matchMin: Number.isFinite(match) ? Math.min(100, Math.max(0, Math.round(match))) : 0,
+    ai: oneOf(input.ai, AI_SCORE_FILTERS, null),
     questions: oneOf(input.questions, ['yes', 'no'], null),
     starred: oneOf(input.starred, ['yes', 'no'], null),
     followUp: oneOf(input.followUp, ['due'], null),

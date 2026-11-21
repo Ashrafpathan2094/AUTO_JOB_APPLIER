@@ -11,8 +11,10 @@ import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
 import type { QaStore } from '../storage/qa-store';
 import type { JdContactsStore } from '../storage/jd-contacts-store';
+import type { JobDescriptionStore } from '../storage/job-description-store';
+import type { JobMatchStore } from '../storage/job-match-store';
 import type { RunStore } from '../storage/run-store';
-import type { ProfileTerms } from './aggregate';
+import type { AiMatchSettings, ProfileTerms } from './aggregate';
 import { isAllowedRequest } from './request-guard';
 import { ROUTES } from './routes';
 import type { SyncRunner } from './sync-runner';
@@ -53,6 +55,8 @@ export interface DashboardSettings {
     locations: string[];
     profileExists: boolean;
   }>;
+  /** The AI match settings: whether applying is gated by the score, the threshold, the company-site sites, and the rest. */
+  aiMatch: AiMatchSettings;
 }
 
 export interface DashboardDeps {
@@ -64,6 +68,15 @@ export interface DashboardDeps {
   runs: Pick<RunStore, 'readAll'>;
   /** The links and email addresses found in job descriptions (jd-contacts.jsonl), for the Links and Emails pages. */
   jdContacts: Pick<JdContactsStore, 'readAll'>;
+  /** The AI's scores (job-matches.jsonl): the newest of each job is the score every page shows. */
+  matches: Pick<JobMatchStore, 'latestById'>;
+  /**
+   * The hash of the resume text the AI reads now, worked out as a run works it out, from the profile and resume files as they are
+   * when asked; null when the profile cannot be read. It only marks scores from an earlier text, and is never sent.
+   */
+  resumeHash: () => string | null;
+  /** The description kept for each scored job (job-descriptions), read when the detail panel asks for one. */
+  descriptions: Pick<JobDescriptionStore, 'read'>;
   /** The owner's notes. The dashboard reads them and, on a POST, appends a line. */
   annotations: Pick<AnnotationStore, 'readAll' | 'append'>;
   providerState: Pick<ProviderStateStore, 'load'>;

@@ -3,9 +3,9 @@ import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef } from '../../core/types';
 import { pressCompanySiteControl, watchTabs } from '../naukri/company-site';
-import { FatalPortalError, type CompanySiteOutcome } from '../portal';
+import { FatalPortalError, type CompanySiteOutcome, type CompanySiteRead } from '../portal';
 import { confirmAppliedAfterReload } from './apply';
-import { detectJobPageState, firstVisible, isCheckPage, isIndeedHost, isIndeedUrl, isLoginPage } from './page-state';
+import { detectJobPageState, firstVisible, isCheckPage, isIndeedHost, isIndeedUrl, isLoginPage, readDescriptionHtml } from './page-state';
 import { INDEED_HOSTS, SELECTORS } from './selectors';
 
 const NAVIGATION_TIMEOUT_MS = 30000;
@@ -108,6 +108,44 @@ export async function openIndeedCompanySite(page: Page, job: JobRef, options: In
     return { result: 'failed', detail: describeFailure(err) };
   } finally {
     await tabs.close();
+    if (!keepPage) await page.goto('about:blank').catch(() => {});
+  }
+}
+
+/**
+ * Reads one company-site job's page on Indeed for its description, so the job can be scored (AI_MATCH_COMPANY_SITE_JOBS). The
+ * job page is loaded as `openIndeedCompanySite` loads it: a sign-in page or a check comes back with `stop` (the page is left in
+ * front of the owner, and nothing is waited for), and a redirect off Indeed is not read. Then its description is read as the
+ * apply flow reads it. Nothing on the page is pressed. The job comes back as it was given (Indeed's page adds nothing to it), and
+ * any failure but a fatal portal error comes back as `detail`, with nothing read.
+ */
+export async function readIndeedCompanySiteJob(page: Page, job: JobRef, options: IndeedCompanySiteOptions): Promise<CompanySiteRead> {
+  // The link came from a results page, so it is checked before the browser is pointed at it.
+  if (!isIndeedUrl(job.url, options.domain)) return { job, detail: 'its link is not an https Indeed address' };
+  let keepPage = false;
+  try {
+    await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: options.navigationTimeoutMs ?? NAVIGATION_TIMEOUT_MS });
+    if (await isLoginPage(page)) {
+      keepPage = true;
+      return { job, detail: 'Indeed asked for a sign-in', stop: true };
+    }
+    if (await isCheckPage(page)) {
+      keepPage = true;
+      return { job, detail: 'Indeed is showing a check', stop: true };
+    }
+    // A redirect can still land off Indeed: nothing there is read.
+    if (!isIndeedUrl(page.url(), options.domain)) return { job, detail: 'the job link left Indeed' };
+    await page.locator(JOB_PAGE_MARKERS).filter({ visible: true }).first().waitFor({ timeout: MARKER_WAIT_MS }).catch(() => {});
+    const html = await readDescriptionHtml(page);
+    if (html === undefined) return { job, detail: 'the page gave no description' };
+    return { job, description: { html } };
+  } catch (err) {
+    if (err instanceof FatalPortalError) {
+      keepPage = true;
+      throw err;
+    }
+    return { job, detail: describeFailure(err) };
+  } finally {
     if (!keepPage) await page.goto('about:blank').catch(() => {});
   }
 }

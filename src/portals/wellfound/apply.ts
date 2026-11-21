@@ -13,8 +13,8 @@ import { SessionLostError } from '../indeed/page-state';
 import type { CheckCounter } from '../indeed/session';
 import { captureScreenshot } from '../naukri/apply';
 import { excerptOf } from '../naukri/job-details';
-import { skipForMatch } from '../match-gate';
-import { DRY_RUN_REASON, EXTERNAL_APPLY_REASON, type ApplyOutcome, type QaPair } from '../portal';
+import { companySiteSkip, skipForMatch } from '../match-gate';
+import { DRY_RUN_REASON, type ApplyOutcome, type QaPair } from '../portal';
 import {
   awaitSubmitOutcome,
   capturePopup,
@@ -87,6 +87,11 @@ export interface WellfoundApplyOptions {
   recordWaitMs?: number;
   /** Scores the job against the resume before its form is filled. Left undefined, no job is scored. */
   matchJob?: MatchJob;
+  /**
+   * Scores a job whose popup shows it is applied to on the company's own site, from the description the popup's record gave
+   * (AI_MATCH_COMPANY_SITE_JOBS). Nothing is pressed for it, and the job is skipped as before. Left undefined, none is scored.
+   */
+  scoreCompanySite?: MatchJob;
 }
 
 /** True only for an https address on wellfound.com: a link read from a page is not opened unless it passes. */
@@ -242,7 +247,14 @@ async function applyInPopup(
     options.log?.info(`wellfound: job ${job.id} is closed (no longer live), so it is skipped`);
     return leave({ status: 'skipped', reason: 'no_apply_button', qa, job });
   }
-  if (record.offsiteUrl !== undefined) return leave({ status: 'skipped', reason: EXTERNAL_APPLY_REASON, qa, job });
+  // The job as the gate is handed it: the record's own text, else its markup as plain text.
+  const description = read.text ?? (read.html === undefined ? '' : plainText(read.html));
+  if (record.offsiteUrl !== undefined) {
+    // Never applied to: scored only when Wellfound is listed in AI_MATCH_COMPANY_SITE_JOBS, with the popup still open as for
+    // the gate, and nothing in it pressed.
+    const minYears = record.yearsExperienceMin;
+    return leave(await companySiteSkip({ job, description, runId: options.runId, score: options.scoreCompanySite, qa, minYears }));
+  }
   const maxYears = options.maxYearsRequired;
   if (maxYears !== undefined && record.yearsExperienceMin !== undefined && record.yearsExperienceMin > maxYears) {
     options.log?.info(`wellfound: job ${job.id} asks ${record.yearsExperienceMin} years or more, above ${maxYears}, so it is skipped`);
@@ -289,8 +301,6 @@ async function applyInPopup(
     return leave({ status: 'skipped', reason: FORM_DISABLED_REASON, qa, job, ...stop });
   }
   if (options.formDisabled) options.formDisabled.inARow = 0;
-
-  const description = read.text ?? (read.html === undefined ? '' : plainText(read.html));
 
   if (options.matchJob) {
     const verdict = await options.matchJob({ job, description, minYears: record.yearsExperienceMin, runId: options.runId });

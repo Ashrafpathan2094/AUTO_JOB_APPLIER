@@ -1,17 +1,20 @@
 // The skipped page: every job the tool skipped, with what it is, why it was skipped, and a link to its page on its site, so the
 // owner can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. Only
-// that mark counts, never what a site says, since the owner may apply elsewhere. Dry runs are not listed: a live run applies to those
-// jobs itself. The date range limits which skips are shown.
+// that mark counts, never what a site says, since the owner may apply elsewhere. The jobs a dry run would have applied to are not
+// listed, since a live run applies to those itself; a dry run's other skips, its company-site scores among them, are. The date
+// range limits which skips are shown.
 //
 // A site may list one job many times over, once per city or experience band, each under an id of its own. Such postings are one
 // row, which stands for the newest of them and says how many there are; Mark applied and Undo mark or clear every one. A row
-// also says when the tool opened the job's company site through the site's own button, and what came of it.
+// also says when the tool opened the job's company site through the site's own button, and what came of it, and shows the AI's
+// newest score among its postings, which the list can be sorted and filtered by.
 
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, rangePhrase } from '../address.js';
-import { chip, monogram, siteChip } from '../components/chip.js';
+import { chip, monogram, scoreChip, siteChip } from '../components/chip.js';
 import { button, selectControl } from '../components/controls.js';
 import { emptyState, errorCard, runCommands } from '../components/empty.js';
+import { aiScoreBounds, aiScoreOptions, aiScoreToken, appliedBar, filterChip, singleSelectContent } from '../components/filters.js';
 import { createPanelLink } from '../components/panel-link.js';
 import { skeleton } from '../components/skeleton.js';
 import { DataTable } from '../components/table.js';
@@ -20,12 +23,12 @@ import { el, icon, keepFocus } from '../dom.js';
 import { exactTime, NO_VALUE, number, plural, relativeTime } from '../format.js';
 import { detailHref } from '../router.js';
 import { siteName } from '../sites.js';
-import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
+import { AI_SCORE_FILTERS, rangeLabel, rangeParams, siteParams, state } from '../state.js';
 
 const STATES = ['pending', 'applied'];
-const SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt'];
+const SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt', 'score'];
 const DEFAULT_SORT = 'skippedAt';
-const DEFAULT_DIR = { skippedAt: 'desc', title: 'asc', company: 'asc', postedAt: 'desc' };
+const DEFAULT_DIR = { skippedAt: 'desc', title: 'asc', company: 'asc', postedAt: 'desc', score: 'desc' };
 const PAGE_SIZES = [25, 50, 100];
 const DEFAULT_PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 250;
@@ -62,9 +65,13 @@ const REASONS = {
     label: 'Wellfound disabled the form',
     text: () => "Wellfound turned this job's form off, often until your Wellfound profile is complete, so nothing was sent. A later run tries the job again.",
   },
+  // The score itself is in the row's AI score column, so a row with one does not show it twice.
   low_match: {
     label: 'Low AI match',
-    text: (detail, site, row) => `The AI scored your resume against the job description at ${detail} of 100, below AI_MATCH_MIN_SCORE.${row.match ? ' ' + row.match.summary : ''}`,
+    text: (detail, site, row) =>
+      row.match
+        ? 'The AI scored your resume against the job description below AI_MATCH_MIN_SCORE. The AI score column has its score and its reason.'
+        : `The AI scored your resume against the job description at ${detail} of 100, below AI_MATCH_MIN_SCORE.`,
   },
   match_unscored: { label: 'Not scored by the AI', text: (detail) => `The AI could not score this job (${detail}), so nothing was sent. A later run tries it again.` },
   redirected_off_site: { label: 'Left the site', text: () => 'The job link led away from the job site, so the tool did not touch the page.' },
@@ -190,6 +197,22 @@ function reasonCell(row) {
   return open === null ? reason : el('div', { class: 'job__text' }, [reason, open]);
 }
 
+/** The AI's score of the job (the newest among its postings), toned against your score (AI_MATCH_MIN_SCORE). */
+const scoreCell = (row, minScore) => (row.match ? scoreChip(row.match, minScore) : muted(NO_VALUE, { title: 'Not scored by the AI' }));
+
+/** Names in a sentence: "Naukri", "Naukri and Indeed", "Naukri, Indeed and Wellfound". */
+const namesText = (names) => (names.length <= 1 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]);
+
+/** The line that says which sites' company-site jobs are scored (AI_MATCH_COMPANY_SITE_JOBS), or which line of .env turns it on. */
+function companySiteLine(sites) {
+  const setting = el('code', { text: 'AI_MATCH_COMPANY_SITE_JOBS' });
+  const env = el('code', { text: '.env' });
+  if (!Array.isArray(sites) || sites.length === 0) {
+    return ['Company-site jobs are not scored. To score them, set ', setting, ' in ', env, ' to the sites, for example ', el('code', { text: 'naukri' }), '.'];
+  }
+  return ['Company-site jobs are scored on ' + namesText(sites.map(siteName)) + ' (', setting, ' in ', env, ').'];
+}
+
 function skippedCell(row) {
   const when = relativeTime(row.skippedAt);
   if (when === NO_VALUE) return muted(NO_VALUE);
@@ -243,6 +266,8 @@ export function mount(root, ctx) {
   let loaded = false;
   let searchTimer = 0;
   let queryKey = null;
+  // AI_MATCH_MIN_SCORE, from the list's answer: each AI score is toned against it, and the filter's "your score" choices go by it.
+  let minScore = null;
   /** The rows being marked or cleared, by row id, with how many of their postings are done. */
   const saving = new Map();
 
@@ -257,6 +282,7 @@ export function mount(root, ctx) {
         status: STATES.includes(query.get('status')) ? query.get('status') : 'pending',
         reason: /^[a-z_]{1,40}$/.test(query.get('reason') ?? '') ? query.get('reason') : null,
         q: (query.get('q') ?? '').trim().slice(0, 200),
+        ai: AI_SCORE_FILTERS.includes(query.get('ai')) ? query.get('ai') : null,
         sort,
         dir: ['asc', 'desc'].includes(query.get('dir')) ? query.get('dir') : DEFAULT_DIR[sort],
         page: Number.isInteger(page) && page >= 1 ? page : 1,
@@ -268,6 +294,7 @@ export function mount(root, ctx) {
       status: view.status === 'pending' ? undefined : view.status,
       reason: view.reason ?? undefined,
       q: view.q || undefined,
+      ai: view.ai ?? undefined,
       sort: view.sort === DEFAULT_SORT ? undefined : view.sort,
       dir: view.dir === DEFAULT_DIR[view.sort] ? undefined : view.dir,
       page: view.page > 1 ? view.page : undefined,
@@ -277,12 +304,13 @@ export function mount(root, ctx) {
     onView: (view, source) => {
       table.setSort({ key: view.sort, dir: view.dir });
       if (source === 'address' && search.value.trim() !== view.q) search.value = view.q;
+      renderScoreFilter();
       // Opening or closing the detail panel changes the address but not the list, so the list is read again only when it changes.
       if (keyOf(view) !== queryKey) void load();
       panel.sync(view.open, source);
     },
   });
-  const keyOf = (view) => [view.status, view.reason, view.q, view.sort, view.dir, view.page, view.pageSize].join('|');
+  const keyOf = (view) => [view.status, view.reason, view.q, view.ai, view.sort, view.dir, view.page, view.pageSize].join('|');
   // The panel can change the job (a note, a stage), so the list is read again, quietly, when it closes.
   const panel = createPanelLink(ctx, address, { onClosed: () => load({ quiet: true }) });
 
@@ -389,6 +417,8 @@ export function mount(root, ctx) {
     { key: 'salary', label: 'Salary', width: 120, optional: true, priority: 20, render: (row) => textCell(row.salary) },
     { key: 'posted', label: 'Posted', width: 96, optional: true, priority: 30, sort: 'postedAt', render: (row) => timeCell(row.postedAt, 'Posted') },
     { key: 'reason', label: 'Why skipped', width: 168, render: reasonCell },
+    // Not one that drops out for room: a low-match skip's reason leaves its score to this column.
+    { key: 'score', label: 'AI score', width: 84, sort: 'score', render: (row) => scoreCell(row, minScore), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
     { key: 'skipped', label: 'Skipped', width: 96, optional: true, priority: 60, sort: 'skippedAt', render: skippedCell },
     { key: 'link', label: 'Link', width: 112, render: linkCell },
     { key: 'action', label: 'Applied?', width: 196, render: actionCell, skeleton: () => skeleton({ width: 96, height: 24 }) },
@@ -452,18 +482,47 @@ export function mount(root, ctx) {
   });
   signal.addEventListener('abort', () => window.clearTimeout(searchTimer), { once: true });
 
+  // The AI score filter, as on Applications: a chip with its choices, and a token for the choice made.
+  const scoreFilter = filterChip({
+    label: 'AI score',
+    build: () =>
+      singleSelectContent({
+        label: 'AI score',
+        selected: address.view.ai ?? '',
+        options: aiScoreOptions(minScore),
+        onChange: (value) => address.set({ ai: value === '' ? null : value, page: 1 }),
+      }),
+  });
+  const appliedHost = el('div');
+  function renderScoreFilter() {
+    const { ai } = address.view;
+    scoreFilter.setCount(ai === null ? 0 : 1);
+    const clearScore = () => address.set({ ai: null, page: 1 });
+    keepFocus(
+      appliedHost,
+      () => {
+        const bar = ai === null ? null : appliedBar({ tokens: [{ label: aiScoreToken(ai, minScore), remove: clearScore }], onClearAll: clearScore });
+        appliedHost.replaceChildren(...(bar ? [bar] : []));
+      },
+      { fallback: () => scoreFilter.root.focus({ preventScroll: true }) },
+    );
+  }
+
   const reasonHost = el('div', { class: 'segmented segmented--wrap', role: 'group', 'aria-label': 'Why skipped' });
   const summary = el('span', { class: 'toolbar__note', 'aria-live': 'polite' });
   const note = el('p', { class: 'page-note' });
+  const companySiteNote = el('p', { class: 'page-note', hidden: true });
   const footerHost = el('div', { class: 'table-footer', hidden: true });
   root.replaceChildren(
     el('div', { class: 'apps' }, [
       el('p', {
         class: 'page-note',
-        text: "Jobs the tool skipped, and why: one row for each job, however many times its site lists it. Open a job, apply on its page, then mark it applied: the tool will never apply to it. Dry runs are not listed, since a live run applies to those jobs itself.",
+        text: "Jobs the tool skipped, and why: one row for each job, however many times its site lists it. Open a job, apply on its page, then mark it applied: the tool will never apply to it. Jobs a dry run would have applied to are not listed, since a live run applies to those itself.",
       }),
-      el('div', { class: 'toolbar' }, [stateRow, el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]), summary]),
+      companySiteNote,
+      el('div', { class: 'toolbar' }, [stateRow, el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]), scoreFilter.root, summary]),
       reasonHost,
+      appliedHost,
       note,
       el('div', { class: 'table-card' }, [table.element, footerHost]),
     ]),
@@ -534,16 +593,20 @@ export function mount(root, ctx) {
   }
 
   function emptyMessage() {
-    const { status, reason, q } = address.view;
+    const { status, reason, q, ai } = address.view;
     const range = state.get('range');
     const everything = data.counts.pending + data.counts.applied;
-    if (q !== '' || reason !== null) {
+    if (q !== '' || reason !== null || ai !== null) {
       const clear = () => {
         search.value = '';
-        address.set({ q: '', reason: null, page: 1 });
+        address.set({ q: '', reason: null, ai: null, page: 1 });
       };
-      const what = q !== '' ? 'No skipped job matches ' + quoted(q) : 'No ' + (status === 'pending' ? 'pending' : 'applied') + ' job was skipped for this reason';
-      return emptyState({ icon: 'search', title: what, text: 'Clear the search and the reason to see every skipped job.', actions: [button({ text: 'Clear filters', variant: 'primary', onClick: clear })] });
+      const which = status === 'pending' ? 'pending' : 'applied';
+      let what = 'No ' + which + ' job has an AI score that fits this filter';
+      if (q !== '') what = 'No skipped job matches ' + quoted(q);
+      else if (reason !== null) what = 'No ' + which + ' job was skipped for this reason';
+      const text = ai === null ? 'Clear the search and the reason to see every skipped job.' : 'Clear the search, the reason, and the AI score to see every skipped job.';
+      return emptyState({ icon: 'search', title: what, text, actions: [button({ text: 'Clear filters', variant: 'primary', onClick: clear })] });
     }
     if (status === 'applied') {
       return emptyState({
@@ -578,12 +641,16 @@ export function mount(root, ctx) {
     note.textContent = limited ? 'Date range: ' + rangeLabel(state.get('range')) + '. Jobs skipped in that period.' : 'All time.';
     if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
     try {
+      const bounds = aiScoreBounds(view.ai, minScore) ?? {};
       const params = {
         ...rangeParams(),
         ...siteParams(),
         state: view.status,
         reason: view.reason ?? undefined,
         search: view.q || undefined,
+        scoreMin: bounds.min,
+        scoreMax: bounds.max,
+        scored: bounds.scored === undefined ? undefined : bounds.scored ? 'yes' : 'no',
         sort: view.sort,
         dir: view.dir,
         page: view.page,
@@ -593,6 +660,22 @@ export function mount(root, ctx) {
       if (result === null) return;
       data = result.value;
       loaded = true;
+      const answered = Number.isInteger(data.aiMinScore) ? data.aiMinScore : null;
+      if (answered !== null && answered !== minScore) {
+        minScore = answered;
+        // A filter by your score asks again with the score the answer carries: the first answer of a view opened with one (asked
+        // without it, as the score was not known yet; its rows are never shown), or the dashboard started again with another
+        // AI_MATCH_MIN_SCORE.
+        if (view.ai === 'pass' || view.ai === 'below') {
+          // Its rows are not shown, so a failure of the next request shows the error card, not this one's loading rows.
+          loaded = false;
+          void load({ quiet: true });
+          return;
+        }
+      }
+      companySiteNote.replaceChildren(...companySiteLine(data.companySiteScored));
+      companySiteNote.hidden = false;
+      renderScoreFilter();
       // A page past the end, after jobs moved to Applied, goes back to the last page that has rows.
       const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
       if (data.total > 0 && view.page > lastPage) {
@@ -619,6 +702,7 @@ export function mount(root, ctx) {
   state.subscribe('site', () => (address.view.page > 1 ? address.set({ page: 1 }, { replace: true }) : load()), { signal });
   ctx.onDataChanged(() => load({ quiet: true }));
   renderStates();
+  renderScoreFilter();
   void load();
   panel.sync(address.view.open, 'initial');
 

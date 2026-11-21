@@ -9,10 +9,18 @@ import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
 import type { MatchJob } from '../../matching/job-matcher';
 import { randomDelayMs, sleep } from '../../runner/delays';
 import { StatusStore, statusFileName } from '../../storage/naukri-status-store';
-import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type CompanySiteOutcome, type Portal, type SyncSummary } from '../portal';
+import {
+  FatalPortalError,
+  type ApplyOutcome,
+  type ApplyRunContext,
+  type CompanySiteOutcome,
+  type CompanySiteRead,
+  type Portal,
+  type SyncSummary,
+} from '../portal';
 import { browserProfileDir } from '../sites';
 import { applyToJob, confirmAppliedAfterReload, type ApplyOptions } from './apply';
-import { openIndeedCompanySite } from './company-site';
+import { openIndeedCompanySite, readIndeedCompanySiteJob } from './company-site';
 import { isIndeedUrl, SessionLostError } from './page-state';
 import { searchJobs } from './search';
 import { ensureLoggedIn, launchIndeed, passCheck, type CheckCounter } from './session';
@@ -33,6 +41,8 @@ export interface IndeedPortalDeps {
   probe?: () => Promise<boolean>;
   /** Scores a job before Apply now. Left undefined (AI_MATCH_JOBS off), no job is scored. */
   matchJob?: MatchJob;
+  /** Scores a company-site job, pressing nothing to do so. Left undefined (Indeed not in AI_MATCH_COMPANY_SITE_JOBS), none is scored. */
+  scoreCompanySite?: MatchJob;
 }
 
 /**
@@ -151,6 +161,7 @@ export class IndeedPortal implements Portal {
       boxAway: this.boxAway,
       shouldStop: run.shouldStop,
       matchJob: this.deps.matchJob,
+      scoreCompanySite: this.deps.scoreCompanySite,
       onBox: async (formPage) => {
         await formPage.bringToFront().catch(() => {});
         process.stdout.write('\u0007');
@@ -216,6 +227,17 @@ export class IndeedPortal implements Portal {
       // The same pause as before Apply now (INDEED_STEP_DELAY_*), so the press does not follow the page's load at once.
       pace: () => sleep(randomDelayMs(this.deps.config.indeed.stepDelayMinMs, this.deps.config.indeed.stepDelayMaxMs)),
     });
+  }
+
+  /**
+   * Reads one company-site job's page on Indeed for its description (company-site.ts), pressing nothing. A sign-in page or a
+   * check is not handed to the person here, as in `openCompanySite`: the read comes back with `stop`, and the runner reads no
+   * more jobs in this run. Tabs an earlier job left open are closed first.
+   */
+  async readCompanySiteJob(job: JobRef, _run: ApplyRunContext): Promise<CompanySiteRead> {
+    const page = this.requirePage();
+    await this.closeStrayPages();
+    return readIndeedCompanySiteJob(page, job, { domain: this.domain, log: this.deps.log });
   }
 
   /**
