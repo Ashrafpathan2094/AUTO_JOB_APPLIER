@@ -207,3 +207,30 @@ Everything above was built and merged into `main` on 2026-11-21, each part after
 
 - The refresh types nothing unless the box holds exactly the headline the page shows, refuses when the box changes before it types, and reads the saved headline back off the reloaded page. A login, a check, or a closed window met while it looks for the headline is reported as itself.
 - The new layout was run live many times. The old layout stopped being served during the checks, so its path was last run live before the two flows were joined, and is checked on a made-up page since.
+
+## 9. The owner's answers of 2026-11-21
+
+Asked the three questions left in section 7, the owner answered yes to each: the template is also editable on the Emails page; an address the owner types in is accepted even when it is a no-reply or support kind of address; and when no AI provider answers, the template writes the emails for addresses found in job descriptions too. The owner also asked to have `.env` updated: `AI_MATCH_COMPANY_SITE_JOBS=naukri,indeed,wellfound`, `AI_MATCH_COMPANY_SITE_MAX_PER_RUN=30`, and `AI_MATCH_KEEP_DESCRIPTIONS=true` were added by key, the file before them kept in `data/backups/`.
+
+### 9.1 The template on the Emails page
+
+- The panel gets a **Template** part: the template's text in a box the owner can edit, **Save**, and **Cancel** (back to what is saved). When no template file exists yet, **Start from the example** puts the example's text in the box; nothing is saved until Save.
+- Save writes the text to the file `EMAIL_TEMPLATE_PATH` names, the same file the owner can still edit by hand. The file it replaces is kept beside it as `<file>.previous`. The page then says whether the template can be used and, when it cannot, its problem in the words Write emails gives. A template that cannot be used yet is still saved, since the owner may be part way through; Write emails does not use it until it can.
+- At most 10,000 characters. Only that one file is ever written: the request carries text, never a path.
+- Saving is allowed while emails are being written or sent, and changes no email already written: Write emails reads the template once, when it is pressed.
+
+### 9.2 Addresses typed in by hand
+
+- An address the owner adds by hand is no longer refused for being a no-reply or support kind of address; it gets its email from the template like any other address added by hand.
+- Such an address found in a job description is still never written to on its own, as before. The owner can now add it by hand: adding it is no longer refused as already listed, since the page would never write to it otherwise.
+- The other refusals stand: not one plain address, the owner's own, already emailed, refused by Gmail for good, and already listed for a found address the page writes to.
+
+### 9.3 The template for addresses found in job descriptions, when no AI provider answers
+
+- Write emails asks the AI for the addresses found in job descriptions, as before. When the AI cannot be used at all (no provider set, or its settings not set up), or no provider answers, the found addresses it has not written are written from the template instead, with the job's company and title as `{company}` and `{role}`. `{name}` has no value for them: its fallback words are used, or that address waits as needing a detail.
+- An email the AI wrote that failed its checks twice is not this case: that address waits for a later press, as before.
+- These emails are marked "From your template", as the hand-added ones are. The closing message says how many the template wrote for addresses found in job descriptions, and why. When the template cannot be used either, those addresses wait, as before, and the message says both.
+
+### 9.4 Not built
+
+A preview of a filled-in template, more than one template, and a setting to turn 9.3 off.

@@ -526,3 +526,47 @@ A scratch script counts: every `package.json` script name and every `createEnvSc
 git add README.md
 git commit -m "docs: the README checked against the code and filled in: every command, setting, dashboard page, data file, and stop"
 ```
+
+---
+
+## Part E: the owner's answers of 2026-11-21 (branch `feat/email-template-page`)
+
+The design's section 9 is the requirement. Same Global Constraints. The owner's `.env` was updated by the controller (section 9); no task touches it.
+
+### Task 16: The template's file routes, addresses typed by hand, and the template when no AI provider answers
+
+**Files:**
+- Modify: `src/email/template.ts`, `src/email/recipients.ts`, `src/email/outreach.ts`, `src/email/dashboard-outreach.ts`, `src/dashboard/routes.ts`, `src/dashboard/write-guard.ts`, `src/dashboard/contacts.ts` (only if a row's state for a hand-added role address needs it)
+
+**Interfaces:**
+- Produces, in `template.ts`:
+  - `export const MAX_TEMPLATE_FILE_CHARS = 10000`
+  - `export function readTemplateFile(path: string): { exists: boolean; text: string | null; read: TemplateRead }` (a missing file: `exists: false`, `text: null`, and `loadTemplate`'s missing-file problem; a file that cannot be read: `exists: true`, `text: null`, its problem)
+  - `export async function saveTemplate(path: string, text: string): Promise<TemplateRead>`: makes the folder if missing; when a file is there, copies it to `<path>.previous` first (replacing an older `.previous`); writes the text beside the file and renames it over; answers `parseTemplate(text)`. Refuses (throws) a text over `MAX_TEMPLATE_FILE_CHARS` or holding a NUL.
+- Produces, on `OutreachService`:
+  - `template(): Promise<{ path: string; exists: boolean; text: string | null; example: string | null; ok: boolean; problem: string | null }>` (`example` is the text of `profile/email-template.example.txt` found from the project's own folder, as `src/commands/dashboard.ts` finds `package.json`; null when it cannot be read)
+  - `saveTemplate(text: string): Promise<{ ok: boolean; problem: string | null } | { error: string }>` (the path is `settingsNow().email.templatePath`, never one from the request)
+- Produces, in `write-guard.ts`: `export function parseTemplateBody(body: unknown): WriteResult<{ text: string }>` (`text` a string of at most `MAX_TEMPLATE_FILE_CHARS` characters with no NUL; anything else refused, an unknown field included).
+- Routes: `GET /api/emails/template` answers the service's `template()`; `POST /api/emails/template` of `{ "text": ... }` through the write guard answers `{ saved: true, ok, problem }`. Both listed in the route comment.
+- `recipientsFrom`: the no-reply or support kind of address (`isRoleAddress`) is left out only for an address found in a job description; an address added by hand passes.
+- `add`: no refusal for a no-reply or support kind of address (`ROLE_ADDRESS` goes); the refusal `FOUND` applies only when the found address is one the page writes to (so a found no-reply or support address can be added by hand). Every other refusal and its order stand.
+- `writeAll`: when the writer cannot be set up (`'error' in writer`) or no provider answers (`writer.unavailable`), every found address not yet written is written from the template read at the start of the press (the same read the hand-added ones used, or one read then when there were none), with `{ company: recipient.company, role: recipient.title }` (no name), through `renderTemplate`, stored as a draft with `provider: 'template'`. A found address whose render is not ok waits and is counted with its reason, as a hand-added one is. An email the AI wrote that failed its checks stays as before (it waits for a later press). The closing message adds, only when not zero: `your template wrote <k> for addresses found in job descriptions, since no AI provider answered (<why>)` or `your template wrote <k> for addresses found in job descriptions, since the AI is not set up (<why>)`; when the template cannot be used, the found addresses wait and the message keeps the AI's reason and adds the template's problem. The log line counts and names no address.
+
+- [ ] **Step 1: The template's file and its routes.**
+- [ ] **Step 2: Addresses typed by hand.**
+- [ ] **Step 3: The template when no AI provider answers.**
+- [ ] **Step 4: Verify.** `npm run typecheck`. Scratch checks (made-up `example.com` data, a fake writer and a fake transport, a scratch folder for the template file): `saveTemplate` writes the file, keeps the old one as `.previous`, refuses 10,001 characters and a NUL, and answers the template's problem for an unusable text; the two routes over a made-up data folder (GET with no file gives `exists: false` and the example's text; POST then GET round trip; POST without the write header, with a path field, and with 10,001 characters refused; nothing outside the template's path written); `support@example.com` and `no-reply@example.com` added by hand are accepted and written from the template, and a found `support@example.com` is still never written on its own and can now be added by hand; `writeAll` with a writer that errors, and with one whose every call answers unavailable after one email, writes the remaining found addresses from the template (`{company}` and `{role}` from the job, `{name}` with its fallback or the address waiting), marks them `provider: 'template'`, and says so in the closing message; with the template unusable too, the found addresses wait and the message gives both reasons; an AI email that fails its checks twice still waits; the earlier tasks' checks of this area still pass.
+- [ ] **Step 5: Commit.**
+
+### Task 17: The template on the Emails page, and the README
+
+**Files:**
+- Modify: `src/dashboard/public/js/pages/email-outreach.js` (or a new `pages/email-template.js` the panel calls, if that keeps the panel's file focused), `src/dashboard/public/css/pages.css`, `README.md`
+
+**Interfaces:**
+- Consumes: Task 16's routes and fields.
+
+- [ ] **Step 1: The Template part of the panel.** A heading `Your template`, the template's path, and its state (`Ready` or its problem); a button `Edit template` that opens a box holding the saved text (or, with no file, an empty box and `Start from the example`), with `Save` and `Cancel`. Save posts the text, then shows `Saved. Your template is ready.` or `Saved, but it cannot be used yet: <problem>.`, and the panel reloads. Cancel puts the saved text back and closes the box. Leaving the page or pressing Cancel with unsaved changes asks to confirm. The box shows how many characters are left of 10,000. The Template setup line now reads `Template: <path> writes the emails to the addresses you add by hand, and to the addresses found in job descriptions when no AI provider answers.`, shown always.
+- [ ] **Step 2: README.** The emailing section: the template can be written on the Emails page or in the file, Save keeps the old one as `.previous`; an address you type in is accepted even when it is a no-reply or support kind of address; when no AI provider answers, the template writes the emails for addresses found in job descriptions, with the job's company and title; every place that says otherwise brought in line.
+- [ ] **Step 3: Verify.** `npm run typecheck`; the headless walk in both themes over made-up data, no Gmail settings, `AI_PROVIDERS=none` (Send all, Send me a test, Send me this one never pressed): open the editor with no file, Start from the example, Save (the problem about square brackets shows), edit the brackets away, Save (ready), Cancel with changes asks; add `support@example.com` by hand and see it listed and written from the template; press Write emails with a found address and `AI_PROVIDERS=none` and see it written from the template and marked so; no console line. Stop the dashboard and confirm the port is free.
+- [ ] **Step 4: Commit.**
