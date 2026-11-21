@@ -175,3 +175,35 @@ The README is checked against the code, part by part: every command in `package.
 5. Include the Naukri refresh fix: yes (3.11).
 
 Left for the owner after the build: whether the template should also be editable on the Emails page; whether a no-reply or support kind of address typed by hand should be accepted; and whether the template should stand in for the AI when no provider answers.
+
+## 8. As built (2026-11-21)
+
+Everything above was built and merged into `main` on 2026-11-21, each part after its own reviews: the Naukri refresh fix (3.11), the Emails page's remove, add, and template (3.8 to 3.10), and company-site scores (3.1 to 3.7). Where the build differs from the sections above, the build is described here, and the README says the same to the owner.
+
+**Company-site scores (3.1 to 3.7)**
+
+- With a site listed in `AI_MATCH_COMPANY_SITE_JOBS`, "Apply on company site" is pressed only for an opening scored at or above `AI_MATCH_MIN_SCORE` from the current resume text, whether or not an AI provider is set. With no provider nothing is scored in the run, so only an opening an earlier run scored at or above the threshold is opened, and a warning says so. When the openings' scores cannot be read, nothing is pressed.
+- The limit of `AI_MATCH_COMPANY_SITE_MAX_PER_RUN` counts jobs sent to the AI (a job whose first reply cannot be used is asked about once more), across the jobs scored on an open page and the ones scored after the applications. These requests come from the same daily free quota as the applications' own scores and the answers.
+- One score per opening holds for the jobs the search left out, which are scored after the applications. A company-site job whose page or popup the run already had open is scored per posting.
+- On Naukri the scored record carries what the job's page said (skills, salary, experience). Indeed's page gives the description only.
+- A company-site job that cannot be scored never stops or fails the run: the scorer cannot throw, an error in the scoring step is one warning, and the run goes on to the opens. A Ctrl+C during the scores is recorded as `company-site scores interrupted`.
+- The links and email addresses of every description the scoring step reads are kept, scored or not.
+- A run with only company-site scoring on records no stored score on the jobs it applies to. A scored company-site job keeps the reason `external_apply`: a later run does not skip it beforehand as a low match.
+- A failure to record the resume's state is a warning and never stops a run.
+- Kept descriptions: the file is `data/job-descriptions/<site>/j-<job id>.json` (a job id that is not plain lower-case letters, digits, hyphens, and underscores is named by a hash instead). The detail panel shows the text with addresses and phone numbers masked, as every text the dashboard sends; the file itself is unchanged.
+- The dashboard: the column and filter are labelled "AI score" on both Applications and Skipped, apart from Naukri's own "Match". The detail panel's older excerpt section is headed "Description (first lines)". A job with no score of its own shows the score and the kept description of another posting of the same Skipped row, marked "Scored on another posting of this opening." The Skipped page's "skipped N times" counts runs. The Skipped line about which sites are scored, and the Health card, show `.env` as it was read when the dashboard started.
+- Not run live: the press by score itself. It is checked on a made-up portal and by dry runs, which print how many openings would and would not be opened.
+
+**The Emails page (3.8 to 3.10)**
+
+- Removing: Gmail-refused addresses are refused with `Gmail refused this address for good`. Put back restores a ticked-out email as ticked out. The line that clears an address carries the `removed` state too, so code from before this work never sends or writes to it.
+- The list shows the addresses found in the dashboard's date range, site, and search, while Write emails writes to every address in play: the page says "Showing n of m addresses in play" with a Show all button whenever some are hidden, and Remove all's confirmation names the search, site, and dates it covers.
+- Adding: an address the owner added before can be given new details by adding it again, also after a run found it in a job description, while no email is written for it. Deleting a hand-added address that a job description also holds leaves it on the list, removed (a Gmail-refused one stays refused); Put back hands it to the AI. A hand-added address Gmail refused can be deleted and added again.
+- The template: a filled-in email whose subject or body would be empty or too long is not written, and its address reads "Needs a detail", as one with a missing detail does. A template not saved as UTF-8 is refused. A placeholder with empty fallback words writes nothing in its place. Each written email has "Send me this one", which sends a test copy to the owner's own address only.
+- The Links page and its exported file are unchanged; only the Emails export gained a `source` column.
+- Not run live: no email was written or sent by any check.
+
+**The Naukri refresh (3.11)**
+
+- The refresh types nothing unless the box holds exactly the headline the page shows, refuses when the box changes before it types, and reads the saved headline back off the reloaded page. A login, a check, or a closed window met while it looks for the headline is reported as itself.
+- The new layout was run live many times. The old layout stopped being served during the checks, so its path was last run live before the two flows were joined, and is checked on a made-up page since.

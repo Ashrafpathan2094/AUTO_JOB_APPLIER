@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-20-company-site-scores-design.md`
 
+**Status:** carried out on 2026-11-20 and 2026-11-21 and merged into `main`, part by part. Where the build differs from the tasks below (the reviews changed several details), the design's section 8, "As built", says how it was built.
+
 ## Global Constraints
 
 - Four parts, each on its own branch and worktree, each merged on its own after a whole-branch review: Part A `feat/company-site-scores` (Tasks 1 to 9), Part B `feat/emails-by-hand` (Tasks 10 to 13), Part C `fix/naukri-refresh-timeout` (Task 14), Part D `docs/readme-in-depth` (Task 15, started only after A, B, and C are merged).
