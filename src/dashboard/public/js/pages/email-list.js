@@ -37,7 +37,8 @@ const STATE_CHIPS = {
   needs_detail: {
     label: 'Needs a detail',
     tone: 'warn',
-    title: 'Your template asks for a company, role, or name this address was added without: add it again with it, or give the placeholder fallback words',
+    title:
+      'Your template cannot be filled in for this address: it asks for a company, role, or name the address was added without, or the subject or body would come out empty or too long. Add the address again with the detail, or change the template.',
   },
   removed: { label: 'Removed', tone: 'neutral', title: 'No email is written or sent to it. Put back gives it back.' },
   sent: { label: 'Sent', tone: 'ok', title: 'Emailed: each address gets one email, ever' },
@@ -154,7 +155,10 @@ export function createEmailList(list) {
     return { answers, failure: null, unsent: [] };
   }
 
-  /** Runs one row's change, its buttons held while it goes, then reads the list and the panel again. */
+  /**
+   * Runs one row's change, its buttons held while it goes, then reads the list and the panel again. The row is drawn again at the
+   * end whether or not that reading worked, so its buttons are never left held.
+   */
   async function changeRow(row, work) {
     if (going || busy.has(row.value)) return;
     busy.add(row.value);
@@ -166,7 +170,11 @@ export function createEmailList(list) {
     } finally {
       busy.delete(row.value);
     }
-    if (!signal.aborted) await changed();
+    if (signal.aborted) return;
+    await changed();
+    // The row as the list now has it: read again when that worked, else as it was; gone from the list, nothing to draw.
+    const now = list.rows().find((candidate) => candidate.value === row.value);
+    if (now) list.redrawRow(now);
   }
 
   const setRemoved = (row, removed) =>
@@ -325,7 +333,7 @@ export function createEmailList(list) {
       field('Email addresses', addressBox, boxHint),
       el('div', { class: 'form__row' }, [field('Company', companyBox), field('Role', roleBox), field('Name of the person', nameBox, nameHint)]),
       el('p', { class: 'hint', text: 'Company, role, and name are optional: they fill {company}, {role}, and {name} in your template. Adding an address again gives it these instead.' }),
-      el('div', { class: 'add-email__actions' }, [addSubmit, button({ text: 'Cancel', onClick: () => closeForm() }), addNote]),
+      el('div', { class: 'add-email__actions' }, [addSubmit, button({ text: 'Cancel', onClick: () => closeForm({ empty: true }) }), addNote]),
       refusedList,
     ],
   );
@@ -356,14 +364,19 @@ export function createEmailList(list) {
     addressBox.focus();
   }
 
-  /** Closes the form, emptied, and gives focus back to Add email. */
-  function closeForm() {
+  /**
+   * Closes the form and gives focus back to Add email. Only Cancel and an Add with nothing refused empty it (`empty`): Escape and
+   * the Add email button keep what was typed, so one key never loses a long paste.
+   */
+  function closeForm({ empty = false } = {}) {
     form.hidden = true;
     addButton.setAttribute('aria-expanded', 'false');
-    for (const box of [addressBox, companyBox, roleBox, nameBox]) box.value = '';
-    renderNameBox();
-    addNote.textContent = '';
-    showRefused([]);
+    if (empty) {
+      for (const box of [addressBox, companyBox, roleBox, nameBox]) box.value = '';
+      renderNameBox();
+      addNote.textContent = '';
+      showRefused([]);
+    }
     addButton.focus();
   }
 
@@ -409,7 +422,7 @@ export function createEmailList(list) {
     }
     const left = [...refused.map((entry) => entry.address), ...outcome.unsent];
     if (left.length === 0) {
-      closeForm();
+      closeForm({ empty: true });
     } else {
       addressBox.value = left.join('\n');
       renderNameBox();

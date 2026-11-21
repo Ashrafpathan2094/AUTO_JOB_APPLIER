@@ -35,6 +35,9 @@ const LOCKED = {
  */
 const SHOWS_ERROR = new Set(['failed', 'rejected', 'unknown']);
 
+/** The statuses whose email can be sent to the owner as a test (EmailOutreach.sendTest): written and never sent. */
+const TESTABLE = new Set(['draft', 'failed', 'skipped']);
+
 /**
  * Mounts the panel into `root`. `onView(view)` is called with the panel's data each time it is read, so the list below knows
  * whether emails are being written or sent. Returns `reload()`, for the list to call after it changed an address.
@@ -48,7 +51,7 @@ export function mountOutreach(root, ctx, { onView } = {}) {
   const setup = el('ul', { class: 'outreach__setup' });
   const status = el('p', { class: 'outreach__status', 'aria-live': 'polite' });
   const writeButton = button({ text: 'Write emails', variant: 'primary', small: true, onClick: () => act('/api/emails/write', {}, 'Writing has started.') });
-  const testButton = button({ text: 'Send me a test', small: true, onClick: sendTest });
+  const testButton = button({ text: 'Send me a test', small: true, onClick: () => sendTest() });
   const sendButton = button({ text: 'Send all', iconName: 'emails', small: true, onClick: sendAll });
   const stopButton = button({ text: 'Stop', small: true, onClick: () => act('/api/emails/stop', {}, 'Stopping after the email in hand.') });
   const drafts = el('ul', { class: 'outreach__drafts' });
@@ -80,6 +83,24 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     return s.message ? s.message.charAt(0).toUpperCase() + s.message.slice(1) + '.' : '';
   }
 
+  /**
+   * Why no test can be sent now, for the setup or a job going, or null: Send me a test and each email's Send me this one are
+   * held for the same reasons and say so in the same words.
+   */
+  function testHeld() {
+    const { setup: s, status: job } = data;
+    if (job.state !== 'idle') return 'Emails are being written or sent: wait for it to end, or press Stop';
+    if (!s.gmail) return 'Gmail is not set: add GMAIL_ADDRESS and GMAIL_APP_PASSWORD to .env';
+    if (!s.resume.ok) return `No resume PDF to attach: ${s.resume.problem}`;
+    return null;
+  }
+
+  /** Sends one written email (the first, or `address`'s) to the owner's own Gmail, marked as a test. */
+  async function sendTest(address) {
+    const result = await act('/api/emails/test', address === undefined ? {} : { address });
+    if (result?.sentTo) toast.ok(`A test went to ${result.sentTo}. Check your inbox.`);
+  }
+
   function draftItem(d) {
     const meta = STATUS[d.status] ?? { label: d.status, tone: 'muted' };
     const locked = LOCKED[d.status];
@@ -95,6 +116,22 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     tick.addEventListener('change', () => act('/api/emails/draft', { address: d.address, send: tick.checked }));
     const job = [d.title, d.company ? 'at ' + d.company : ''].filter(Boolean).join(' ');
     const when = d.sentAt ? 'Sent ' + relativeTime(d.sentAt) : d.writtenAt ? 'Written ' + relativeTime(d.writtenAt) : '';
+    // Send me a test sends the first written email; this one sends the email it is under, a template one among them.
+    const held = testHeld();
+    const testThis = TESTABLE.has(d.status)
+      ? el(
+          'div',
+          { class: 'outreach__test' },
+          button({
+            text: 'Send me this one',
+            small: true,
+            label: 'Send me this one: the email to ' + d.address,
+            title: held ?? 'Send this email to your own Gmail, marked [Test], with your resume attached',
+            disabled: held !== null || acting,
+            onClick: () => sendTest(d.address),
+          }),
+        )
+      : null;
     return el('li', { class: 'outreach__draft' }, [
       el('div', { class: 'outreach__row' }, [
         tick,
@@ -108,6 +145,7 @@ export function mountOutreach(root, ctx, { onView } = {}) {
         el('summary', { class: 'outreach__subject', text: d.subject }),
         el('pre', { class: 'outreach__body', text: d.body }),
         d.error && SHOWS_ERROR.has(d.status) ? el('p', { class: 'outreach__error', text: d.error }) : null,
+        testThis,
       ]),
     ]);
   }
@@ -117,13 +155,12 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     const { setup: s, counts, status: job } = data;
     const sendable = counts.draft + counts.failed;
     const ready = s.gmail && s.resume.ok;
-    // The template's line shows once it matters: an address added by hand waits for it or has its email, or it is ready.
-    const byHand = counts.waitingAdded > 0 || data.drafts.some((d) => d.fromTemplate);
     const removed = counts.removed > 0 ? `, ${number(counts.removed)} removed` : '';
     fill(setup, [
       setupItem(s.gmail, s.gmail ? `Gmail: sending from ${s.address}.` : 'Gmail: not set. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD to .env (see the README), then reload this page.'),
       setupItem(s.resume.ok, s.resume.ok ? `Resume: ${s.resume.filename} goes with every email.` : `Resume: ${s.resume.problem}.`),
-      s.template.ok || byHand
+      // The template's line shows once it matters: an address is added by hand, in whatever state, or the template is ready.
+      s.template.ok || counts.added > 0
         ? setupItem(s.template.ok, s.template.ok ? `Template: ${s.template.path} is used for the addresses you add by hand.` : `Template: ${s.template.problem}.`)
         : null,
       setupItem(s.sentToday < s.maxPerDay, `Today: ${number(s.sentToday)} of ${number(s.maxPerDay)} sent.`),
@@ -134,7 +171,10 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     ]);
     const going = job.state !== 'idle';
     writeButton.disabled = going || acting || counts.waiting === 0;
-    testButton.disabled = going || acting || !ready || counts.draft + counts.failed + counts.skipped === 0;
+    const held = testHeld();
+    const written = counts.draft + counts.failed + counts.skipped > 0;
+    testButton.disabled = going || acting || !ready || !written;
+    testButton.title = held ?? (written ? 'Send the first written email to your own Gmail, marked [Test], with your resume attached' : 'No email is written yet: press Write emails first');
     sendButton.disabled = going || acting || !ready || sendable === 0;
     sendButton.lastElementChild?.replaceChildren(sendable > 0 ? `Send all ${number(sendable)}` : 'Send all');
     stopButton.hidden = !going;
@@ -174,11 +214,6 @@ export function mountOutreach(root, ctx, { onView } = {}) {
       acting = false;
       await load();
     }
-  }
-
-  async function sendTest() {
-    const result = await act('/api/emails/test', {});
-    if (result?.sentTo) toast.ok(`A test went to ${result.sentTo}. Check your inbox.`);
   }
 
   async function sendAll() {

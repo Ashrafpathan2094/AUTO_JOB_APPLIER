@@ -858,6 +858,10 @@
   font-size: var(--fs-sm);
 }
 
+.outreach__test {
+  margin-top: var(--space-2);
+}
+
 /* A setup line names a file: a long path without spaces wraps rather than running out of the card. */
 .outreach__setup li > span:last-child {
   min-width: 0;
