@@ -38,6 +38,9 @@ const SHOWS_ERROR = new Set(['failed', 'rejected', 'unknown']);
 /** The statuses whose email can be sent to the owner as a test (EmailOutreach.sendTest): written and never sent. */
 const TESTABLE = new Set(['draft', 'failed', 'skipped']);
 
+/** The controls of one email that keep the focus when the emails are drawn again: its tick, its subject, its Send me this one. */
+const FOCUS_PARTS = ['outreach__tick', 'outreach__subject', 'outreach__test-one'];
+
 /**
  * Mounts the panel into `root`. `onView(view)` is called with the panel's data each time it is read, so the list below knows
  * whether emails are being written or sent. Returns `reload()`, for the list to call after it changed an address.
@@ -47,6 +50,10 @@ export function mountOutreach(root, ctx, { onView } = {}) {
   let data = null;
   let timer = 0;
   let acting = false;
+  /** The addresses whose email the owner opened: the list of emails is drawn again on every read, and they stay open. */
+  const opened = new Set();
+  /** Each email's item and the address it is for, so a redraw finds the email that held the focus. */
+  const addressOfItem = new WeakMap();
 
   const setup = el('ul', { class: 'outreach__setup' });
   const status = el('p', { class: 'outreach__status', 'aria-live': 'polite' });
@@ -75,7 +82,9 @@ export function mountOutreach(root, ctx, { onView } = {}) {
   }
 
   function statusLine(s) {
-    if (s.state === 'writing') return s.total > 0 ? `Writing: ${number(s.done)} of ${number(s.total)} written.` : 'Getting the AI ready.';
+    // The AI is named only while it is being set up: the template's emails need none.
+    if (s.state === 'writing' && s.settingUpAi) return s.done > 0 ? `Getting the AI ready: ${number(s.done)} of ${number(s.total)} written.` : 'Getting the AI ready.';
+    if (s.state === 'writing') return s.total > 0 ? `Writing: ${number(s.done)} of ${number(s.total)} written.` : 'Writing emails.';
     if (s.state === 'sending') {
       const next = s.nextAt ? Math.max(0, Math.round((Date.parse(s.nextAt) - Date.now()) / 1000)) : null;
       return `Sending: ${number(s.done)} of ${number(s.total)} sent${next !== null ? `, the next in ${next} s` : ''}.`;
@@ -129,10 +138,21 @@ export function mountOutreach(root, ctx, { onView } = {}) {
             title: held ?? 'Send this email to your own Gmail, marked [Test], with your resume attached',
             disabled: held !== null || acting,
             onClick: () => sendTest(d.address),
+            className: 'outreach__test-one',
           }),
         )
       : null;
-    return el('li', { class: 'outreach__draft' }, [
+    const email = el('details', { class: 'outreach__email', open: opened.has(d.address) }, [
+      el('summary', { class: 'outreach__subject', text: d.subject }),
+      el('pre', { class: 'outreach__body', text: d.body }),
+      d.error && SHOWS_ERROR.has(d.status) ? el('p', { class: 'outreach__error', text: d.error }) : null,
+      testThis,
+    ]);
+    email.addEventListener('toggle', () => {
+      if (email.open) opened.add(d.address);
+      else opened.delete(d.address);
+    });
+    const item = el('li', { class: 'outreach__draft' }, [
       el('div', { class: 'outreach__row' }, [
         tick,
         el('span', { class: 'outreach__address', title: d.address, text: d.address }),
@@ -141,13 +161,28 @@ export function mountOutreach(root, ctx, { onView } = {}) {
         job ? el('span', { class: 'outreach__job muted', title: job, text: job }) : null,
         when ? el('span', { class: 'outreach__when muted', title: exactTime(d.sentAt ?? d.writtenAt), text: when }) : null,
       ]),
-      el('details', { class: 'outreach__email' }, [
-        el('summary', { class: 'outreach__subject', text: d.subject }),
-        el('pre', { class: 'outreach__body', text: d.body }),
-        d.error && SHOWS_ERROR.has(d.status) ? el('p', { class: 'outreach__error', text: d.error }) : null,
-        testThis,
-      ]),
+      email,
     ]);
+    addressOfItem.set(item, d.address);
+    return item;
+  }
+
+  /**
+   * Draws the written emails again: an email opened stays open, and the control that had the focus (an email's tick, subject,
+   * or Send me this one) has it again, or that email's subject while the control waits (Send me this one, while it goes).
+   */
+  function renderDrafts() {
+    const active = document.activeElement;
+    const from = active instanceof HTMLElement && drafts.contains(active) ? active.closest('.outreach__draft') : null;
+    const part = from ? FOCUS_PARTS.find((name) => active.classList.contains(name)) : undefined;
+    const address = from ? addressOfItem.get(from) : undefined;
+    const items = data.drafts.map(draftItem);
+    drafts.replaceChildren(...items);
+    if (part === undefined) return;
+    const item = items.find((node) => addressOfItem.get(node) === address);
+    const control = item?.querySelector('.' + part);
+    const target = control && !control.disabled ? control : item?.querySelector('.outreach__subject');
+    target?.focus({ preventScroll: true });
   }
 
   function render() {
@@ -179,7 +214,7 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     sendButton.lastElementChild?.replaceChildren(sendable > 0 ? `Send all ${number(sendable)}` : 'Send all');
     stopButton.hidden = !going;
     status.textContent = statusLine(job);
-    drafts.replaceChildren(...data.drafts.map(draftItem));
+    renderDrafts();
     if (going) schedule();
   }
 

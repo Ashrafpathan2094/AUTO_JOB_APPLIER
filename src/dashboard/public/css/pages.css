@@ -868,8 +868,8 @@
   overflow-wrap: anywhere;
 }
 
-/* The Emails page's list: each address's state and what can be done with it, the addresses added by hand, and the Add email
-   form (pages/contacts-page.js). */
+/* The Emails page's list: each address's state and what can be done with it, the addresses added by hand, the line of what the
+   list hides, and the Add email form (pages/email-list.js). */
 .contact__actions {
   display: flex;
   flex-wrap: wrap;
@@ -889,6 +889,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Under the toolbar while the list shows fewer addresses than are in play: the sentence, and Show all beside it or under it */
+.emails-hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.emails-hidden__text {
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 .add-email {

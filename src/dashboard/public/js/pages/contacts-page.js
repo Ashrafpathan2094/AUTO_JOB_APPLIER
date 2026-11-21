@@ -3,7 +3,8 @@
 // any other value is shown as text and never becomes a link.
 //
 // The Emails page lists the addresses the owner added by hand too, and adds its own parts from email-list.js: each address's
-// place in the emailing, the In play and Removed views, Remove all shown, and Add email. The Links page builds none of them.
+// place in the emailing, the In play and Removed views, Remove all shown, the line of what the list hides with Show all, and
+// Add email. The Links page builds none of them.
 
 import { api, createLoader, queryOf } from '../api.js';
 import { bindAddress } from '../address.js';
@@ -115,6 +116,20 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
           if (loaded && data.rows.length > 0) table.setRows(data.rows);
         },
         reload: () => load({ quiet: true }),
+        commitSearch: () => {
+          if (search.value.trim() !== address.view.q) commitSearch();
+          else window.clearTimeout(searchTimer);
+        },
+        // The dashboard's own date range and site switch, as their buttons in the top bar set them; focus goes to the search box,
+        // since Show all leaves with the line it is in.
+        showAll: () => {
+          window.clearTimeout(searchTimer);
+          search.value = '';
+          search.focus();
+          state.set('range', { preset: 'all', from: null, to: null });
+          state.set('site', 'all');
+          address.set({ q: '', page: 1 });
+        },
         onChanged,
       })
     : null;
@@ -143,7 +158,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     const shown = row.jobs.slice(0, SHOWN_JOBS);
     const more = row.jobs.length - shown.length;
     return el('ul', { class: 'contact__jobs' }, [
-      row.added ? addedLine(row.added) : null,
+      row.added ? addedLine(row) : null,
       ...shown.map((job) =>
         el('li', { class: 'contact__job' }, [
           siteChip(job.site),
@@ -244,6 +259,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
         emailList?.addButton,
         exportButton,
       ]),
+      emailList?.hiddenNote,
       emailList?.form,
       note,
       el('div', { class: 'table-card' }, [table.element, footerHost]),
@@ -310,12 +326,12 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
     try {
       const result = await loader.run(async (s) => {
-        const [list, removed] = await Promise.all([api.get('/api/contacts', params(), { signal: s }), emailList?.countRemoved(s) ?? null]);
-        return { list, removed: removed ?? list.total };
+        const [list, removed, inPlay] = await Promise.all([api.get('/api/contacts', params(), { signal: s }), emailList?.countRemoved(s) ?? null, emailList?.countInPlay(s) ?? null]);
+        return { list, removed: removed ?? list.total, inPlay };
       });
       if (result === null) return;
       data = result.value.list;
-      emailList?.update(result.value.removed);
+      emailList?.update(result.value.removed, result.value.inPlay);
       loaded = true;
       const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
       if (data.total > 0 && view.page > lastPage) {

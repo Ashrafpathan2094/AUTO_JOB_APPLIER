@@ -1,7 +1,8 @@
 // The Emails page's own parts of its list (contacts-page.js builds them for the email kind only, never for Links): each
 // address's place in the emailing, as a chip and the Remove, Put back, and Delete buttons of its Emailing column; the In play
-// and Removed views; Remove all shown; and the Add email form. A long list of addresses goes to the server in parts it takes.
-// An address goes to this computer's own server and nowhere else.
+// and Removed views; Remove all shown; the line that says how many addresses in play the date range, the site switch, or the
+// search hides, with Show all; and the Add email form. A long list of addresses goes to the server in parts it takes. An
+// address goes to this computer's own server and nowhere else.
 
 import { api } from '../api.js';
 import { chip } from '../components/chip.js';
@@ -11,6 +12,8 @@ import { skeleton } from '../components/skeleton.js';
 import { toast } from '../components/toast.js';
 import { el, fill, uid } from '../dom.js';
 import { number, plural } from '../format.js';
+import { siteName } from '../sites.js';
+import { rangeLabel, state } from '../state.js';
 
 /** The views, kept in the address as `state`: the addresses in play (the default) and the removed ones. */
 const VIEWS = ['active', 'removed'];
@@ -95,14 +98,30 @@ function refusalLines(refused, verb) {
 /** The view an address names: `state=removed`, or In play. */
 export const viewOfQuery = (query) => (VIEWS.includes(query.get('state')) ? query.get('state') : 'active');
 
-/** The first line of an address added by hand in the Found in column: the mark, and the role, the company, and the person's name typed with it. */
-export function addedLine(added) {
+/**
+ * The first line of an address added by hand in the Found in column: the mark, and the role, the company, and the person's name
+ * typed with it. An address a job description holds too says so when the site switch hides that job (`foundToo` comes from
+ * every site's lines).
+ */
+export function addedLine(row) {
+  const { added } = row;
   const job = [added.role, added.company ? 'at ' + added.company : ''].filter(Boolean).join(' ');
+  const elsewhere = row.foundToo === true && row.jobs.length === 0;
   return el('li', { class: 'contact__job contact__job--added' }, [
     chip('Added by hand', { title: 'You added this address on this page' }),
     job ? el('span', { class: 'contact__added', title: job, text: job }) : null,
     added.name ? el('span', { class: 'contact__added muted', title: 'Name of the person: ' + added.name, text: added.name }) : null,
+    elsewhere
+      ? el('span', { class: 'contact__added muted', title: 'A job description on a site the site switch hides holds this address too', text: 'Also in a job description on another site' })
+      : null,
   ]);
+}
+
+/** The date range in the words of a confirmation: "the last 30 days", "all time", "12 Oct – 30 Oct". */
+function rangeWords(range = state.get('range')) {
+  if (range.preset === 'all') return 'all time';
+  if (range.preset === 'custom') return rangeLabel(range);
+  return 'the ' + rangeLabel(range).toLowerCase();
 }
 
 /**
@@ -112,11 +131,14 @@ export function addedLine(added) {
  * - `view()`: the list's view now, its `state` being the view shown; `showView(state)` shows another.
  * - `params()`: the list's request now; `total()`: how many rows it lists; `rows()`: the rows it shows.
  * - `redrawRow(row)` and `redrawRows()`: draw one row, or every row, again; `reload()`: reads the list again, quietly.
+ * - `commitSearch()`: takes the search as its box holds it now, not as it will a moment later.
+ * - `showAll()`: empties the search and sets the dashboard's date range to All and its site switch to every site.
  * - `onChanged()`: an address was removed, put back, added, or deleted, so the panel above reads its counts again.
  *
- * Returns what the list places (`column`, `views`, `removeAllButton`, `addButton`, `form`) and what it calls: `countRemoved(signal)`
- * as it reads its rows, `update(removedTotal)` when it has them, `emptyRemoved(further)` for an empty Removed view, and
- * `setGoing(going)` when the panel says whether emails are being written or sent.
+ * Returns what the list places (`column`, `views`, `removeAllButton`, `addButton`, `hiddenNote`, `form`) and what it calls:
+ * `countRemoved(signal)` and `countInPlay(signal)` as it reads its rows, `update(removedTotal, inPlayTotal)` when it has them,
+ * `emptyRemoved(further)` for an empty Removed view, and `setGoing(going)` when the panel says whether emails are being written
+ * or sent.
  */
 export function createEmailList(list) {
   const { signal } = list;
@@ -124,6 +146,8 @@ export function createEmailList(list) {
   let going = false;
   /** How many addresses the Removed view holds, under the same search, site, and dates. */
   let removedTotal = 0;
+  /** In the In play view, how many addresses are in play with no search, site, or dates; null in the Removed view. */
+  let inPlayTotal = null;
   /** The addresses whose Remove, Put back, or Delete is on its way. */
   const busy = new Set();
   /** Remove all shown, or Add, is on its way. */
@@ -185,16 +209,24 @@ export function createEmailList(list) {
       else toast.ok(removed ? `${row.value} is removed: no email is written or sent to it.` : `${row.value} is back in the emailing.`);
     });
 
+  // What Delete does is said the same whatever the site switch shows; the server, which reads every site's job descriptions,
+  // says which addresses stay listed (`kept`). Gmail's refusal of an address outlasts a delete, so such a row is told so.
   function deleteRow(row) {
     if (going || busy.has(row.value)) return;
-    const found = row.jobs.length > 0 ? '\n\nA job description holds it too, so it stays on the list, as found there.' : '';
-    const ok = window.confirm(`Delete ${row.value}, which you added by hand?\n\nThe company, role, and name typed with it go, and so does any email written for it and not sent.${found}`);
+    const refusedByGmail = row.outreach === 'rejected';
+    const stays = refusedByGmail
+      ? 'if a job description holds it too, it stays on the list, still refused by Gmail'
+      : 'if a job description holds it too, it stays on the list, removed, and Put back hands it to the AI';
+    const ok = window.confirm(`Delete ${row.value}, which you added by hand?\n\nThe company, role, and name typed with it go, and so does any email written for it and not sent; ${stays}.`);
     if (!ok) return;
     void changeRow(row, async () => {
       const result = await api.post('/api/emails/delete', { addresses: [row.value] }, { signal });
       const refusal = result.refused[0];
+      const kept = Array.isArray(result.kept) && result.kept.length > 0;
       if (refusal) toast({ tone: 'warn', title: 'Not deleted', message: `${refusal.address}: ${refusal.why}` });
-      else toast.ok(`${row.value} is deleted.`);
+      else if (!kept) toast.ok(`${row.value} is deleted.`);
+      else if (refusedByGmail) toast.ok(`${row.value} is deleted. It stays on the list, still refused by Gmail, because a job description holds it too.`);
+      else toast.ok(`${row.value} is deleted. It stays on the list, removed, because a job description holds it too: Put back hands it to the AI.`);
     });
   }
 
@@ -248,10 +280,19 @@ export function createEmailList(list) {
     }
   }
 
+  /** What narrows the list, for a confirmation: the search words, the site, and the date range. */
+  function narrowing() {
+    const { q } = list.view();
+    const site = state.get('site');
+    return [q ? `search "${q}"` : null, site === 'all' ? 'every site' : siteName(site), rangeWords()].filter(Boolean).join(', ');
+  }
+
   // Every address the search lists in play is read, and the ones Remove takes are removed, after a confirmation that says how
-  // many; the others (emailed, refused by Gmail, or never written to) stay as they are.
+  // many and what narrows the list; the others (emailed, refused by Gmail, or never written to) stay as they are. The search is
+  // taken as its box holds it at the press, not a moment later.
   async function removeAllShown() {
     if (going || removingAll) return;
+    list.commitSearch();
     removingAll = true;
     render();
     let outcome = null;
@@ -263,9 +304,11 @@ export function createEmailList(list) {
         toast.info(`None of the ${plural(rows.length, 'address', 'addresses')} shown can be removed: each was emailed already, refused by Gmail, or is never written to.`);
         return;
       }
+      const one = removable.length === 1;
+      const which = others > 0 ? `${plural(removable.length, 'address', 'addresses')} of the ${number(rows.length)} shown` : `the ${plural(removable.length, 'address', 'addresses')} shown`;
       const rest = others > 0 ? `\n\nThe other ${number(others)} shown cannot be removed: emailed already, refused by Gmail, or never written to.` : '';
       const ok = window.confirm(
-        `Remove ${plural(removable.length, 'address', 'addresses')} from the emailing?\n\nNo email is written for ${removable.length === 1 ? 'it' : 'them'}, and none is sent. Put back, in the Removed view, gives ${removable.length === 1 ? 'it' : 'them'} back.${rest}`,
+        `Remove ${which} (${narrowing()})? ${one ? 'It' : 'Each'} can be put back.\n\nNo email is written for ${one ? 'it' : 'them'}, and none is sent, while ${one ? 'it is' : 'they are'} removed: Put back is in the Removed view.${rest}`,
       );
       if (!ok) return;
       outcome = await sendInParts('/api/emails/remove', removable, { removed: true });
@@ -291,6 +334,14 @@ export function createEmailList(list) {
     }
     await changed();
   }
+
+  // ---------------------------------------------------------------- what the list hides
+
+  // Write emails writes to every address in play, whatever the list shows, so the list says when it shows fewer, and Show all
+  // undoes what narrows it with the dashboard's own date range and site switch.
+  const hiddenText = el('span', { class: 'emails-hidden__text', 'aria-live': 'polite' });
+  const showAllButton = button({ text: 'Show all', small: true, title: 'Empty the search, and set the date range to All and the site to every site', onClick: () => list.showAll() });
+  const hiddenNote = el('div', { class: 'callout emails-hidden', hidden: true }, [hiddenText, showAllButton]);
 
   // ---------------------------------------------------------------- Add email
 
@@ -435,7 +486,10 @@ export function createEmailList(list) {
 
   // ---------------------------------------------------------------- what the list calls
 
-  /** The views' pressed state and the Removed count, Remove all shown, and Add, as the list and the panel now stand. */
+  /**
+   * The views' pressed state and the Removed count, the line of what the list hides, Remove all shown, and Add, as the list and
+   * the panel now stand.
+   */
   function render() {
     const shown = list.view().state;
     for (const [key, control] of viewButtons) {
@@ -443,6 +497,11 @@ export function createEmailList(list) {
       if (key === 'removed') control.textContent = `Removed (${number(removedTotal)})`;
     }
     const total = list.total();
+    const hides = shown === 'active' && inPlayTotal !== null && total < inPlayTotal;
+    hiddenNote.hidden = !hides;
+    hiddenText.textContent = hides
+      ? `Showing ${number(total)} of the ${plural(inPlayTotal, 'address', 'addresses')} in play: the date range, the site switch, or the search hides the rest. Write emails writes to every address in play, shown or not.`
+      : '';
     removeAllButton.hidden = shown !== 'active' || total === 0;
     removeAllButton.lastElementChild.textContent = removingAll ? 'Removing…' : `Remove all ${number(total)} shown`;
     removeAllButton.disabled = going || removingAll;
@@ -460,15 +519,29 @@ export function createEmailList(list) {
     views,
     removeAllButton,
     addButton,
+    hiddenNote,
     form,
     /** In play, the Removed view's count, read beside the list under the same search, site, and dates; null in the Removed view. */
     countRemoved(requestSignal) {
       if (list.view().state !== 'active') return null;
       return api.get('/api/contacts', { ...list.params(), state: 'removed', page: 1, pageSize: 1 }, { signal: requestSignal }).then((result) => result.total);
     },
-    /** The list has read its rows: `removed` is the Removed view's count. */
-    update(removed) {
+    /**
+     * In play, while a search, a site, or dates narrow the list, the count of every address in play without them, read beside
+     * the list; null otherwise (the list's own count is then that count, or, in the Removed view, not asked for).
+     */
+    countInPlay(requestSignal) {
+      const { kind, from, to, site, search, state: view } = list.params();
+      if (view !== undefined || (from === undefined && to === undefined && site === undefined && search === undefined)) return null;
+      return api.get('/api/contacts', { kind, page: 1, pageSize: 1 }, { signal: requestSignal }).then((result) => result.total);
+    },
+    /**
+     * The list has read its rows: `removed` is the Removed view's count, and `inPlay` countInPlay's, or null when the list's own
+     * count is the count of every address in play.
+     */
+    update(removed, inPlay) {
       removedTotal = removed;
+      inPlayTotal = list.view().state === 'active' ? (inPlay ?? list.total()) : null;
       render();
     },
     /** The empty Removed view; `further` says to choose All in the date range, when one is chosen. */
