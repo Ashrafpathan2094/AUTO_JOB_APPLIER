@@ -32,7 +32,7 @@ The owner's answer: a line in `.env`, not a switch on the dashboard.
 
 - `AI_MATCH_COMPANY_SITE_JOBS` lists the sites whose runs score their company-site jobs: site names separated by commas (`naukri,indeed,wellfound`), or `none`. Left out or empty it is `none`, which is today's behaviour. An unknown name is refused when the settings are read, as `OPEN_COMPANY_SITE_JOBS` refuses one.
 - A run reads it at its start. The Health page shows each site's state, and the Skipped page says in one line which sites' company-site jobs are scored, or which line of `.env` turns it on.
-- Scoring company-site jobs needs an AI provider and nothing else: it does not need `AI_MATCH_JOBS=true`, which goes on deciding only what is applied to. With `AI_PROVIDERS=none`, one warning in the log says company-site jobs cannot be scored, so none is opened on its company site either: the presses still go by the score (3.4), and only a score an earlier run made from the same resume text can open an opening. The applications go on as today.
+- Scoring company-site jobs needs an AI provider and nothing else: it does not need `AI_MATCH_JOBS=true`, which goes on deciding only what is applied to. With `AI_PROVIDERS=none`, one warning in the log says company-site jobs cannot be scored, so only an opening an earlier run scored at or above `AI_MATCH_MIN_SCORE` is opened on its company site: the presses still go by the score (3.4), and only a score an earlier run made from the same resume text can open an opening. The applications go on as today.
 
 ### 3.2 How a company-site job is scored
 

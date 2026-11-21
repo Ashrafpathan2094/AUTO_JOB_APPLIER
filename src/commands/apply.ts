@@ -169,7 +169,7 @@ export async function run(context: CommandContext): Promise<number | void> {
         );
       } else {
         log.warn(
-          `company-site jobs cannot be scored on ${siteName}: AI_PROVIDERS lists no provider, so none is opened on its company site either (AI_MATCH_COMPANY_SITE_JOBS)`,
+          `company-site jobs cannot be scored on ${siteName}: AI_PROVIDERS lists no provider, so only an opening an earlier run scored at or above ${config.ai.matchMinScore} is opened on its company site (AI_MATCH_COMPANY_SITE_JOBS)`,
         );
       }
     }

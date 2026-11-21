@@ -62,7 +62,8 @@ export interface RunDeps {
    * a job is skipped as low_match before its page is opened, with that match on its record, as an excluded job is skipped.
    * Left out (AI_MATCH_JOBS off), no job is skipped so. The title and company are for the line it logs. With the press going by
    * the score (companySiteMinScore), a job whose newest record is a company-site skip is not asked about: it goes on to its
-   * page, which finds it a company-site job again, so its skipped reason stays `external_apply`.
+   * page, where it either stays a company-site skip (`external_apply`) with its stored score, or, when it can now be applied to
+   * on the site, is skipped as low_match by the applications' own gate on the same stored score, with no request.
    */
   knownLowMatch?: (job: Pick<JobRef, 'portal' | 'id' | 'title' | 'company'>) => JobMatch | undefined;
   /**
@@ -108,8 +109,8 @@ export interface RunDeps {
   /**
    * The least score (AI_MATCH_MIN_SCORE) an opening needs for its company-site job to be opened on its site, set whenever the
    * site is listed in AI_MATCH_COMPANY_SITE_JOBS, an AI provider or not: an opening scored lower, or with no score from the
-   * run's resume text, is not opened. With no provider nothing is scored in the run, so only a score an earlier run made from
-   * the same resume text can open one. Left out, the opens are as before.
+   * run's resume text, is not opened. With no provider nothing is scored in the run, so only an opening an earlier run scored
+   * at or above it, from the same resume text, is opened. Left out, the opens are as before.
    */
   companySiteMinScore?: number;
 }
@@ -800,8 +801,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         exclusionReason(job, site.excludeTitleKeywords, site.excludeCompanies, site.requireTitleKeywords) ??
         ((perCompany.get(jobCompany) ?? 0) >= companyCap ? `company_cap:${companyCap}` : undefined);
       // A job whose stored score is below AI_MATCH_MIN_SCORE is skipped as low_match before its page, as an excluded job is. One
-      // whose newest record is a company-site skip goes on to its page instead: the page finds it a company-site job again, with
-      // its stored score at no cost, so its reason stays external_apply, and the press, going by the score, leaves it.
+      // whose newest record is a company-site skip goes on to its page instead, where it either stays a company-site skip with
+      // its stored score, which the press, going by the score, leaves, or, when it can now be applied to on the site, is skipped
+      // as low_match by the applications' own gate on the same stored score, with no application and no request.
       const lowMatch = excluded === undefined && companySiteSkips?.has(job.id) !== true ? deps.knownLowMatch?.(job) : undefined;
       const skipReason = excluded ?? (lowMatch && lowMatchReason(lowMatch.score));
       const startedAt = now().toISOString();
