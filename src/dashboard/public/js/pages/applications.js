@@ -672,6 +672,8 @@ export function mount(root, ctx) {
         // without it, as the score was not known yet; its rows are never shown), or the dashboard started again with another
         // AI_MATCH_MIN_SCORE.
         if (['pass', 'below'].includes(state.get('applications').ai)) {
+          // Its rows are not shown, so a failure of the next request shows the error card, not this one's loading rows.
+          loaded = false;
           void load({ quiet: true });
           return;
         }

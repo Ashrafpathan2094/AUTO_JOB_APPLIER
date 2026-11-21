@@ -1,7 +1,8 @@
 // The skipped page: every job the tool skipped, with what it is, why it was skipped, and a link to its page on its site, so the
 // owner can apply by hand. "Mark applied" moves a job from Pending to Applied, and the tool never applies to it after that. Only
-// that mark counts, never what a site says, since the owner may apply elsewhere. Dry runs are not listed: a live run applies to those
-// jobs itself. The date range limits which skips are shown.
+// that mark counts, never what a site says, since the owner may apply elsewhere. The jobs a dry run would have applied to are not
+// listed, since a live run applies to those itself; a dry run's other skips, its company-site scores among them, are. The date
+// range limits which skips are shown.
 //
 // A site may list one job many times over, once per city or experience band, each under an id of its own. Such postings are one
 // row, which stands for the newest of them and says how many there are; Mark applied and Undo mark or clear every one. A row
@@ -516,7 +517,7 @@ export function mount(root, ctx) {
     el('div', { class: 'apps' }, [
       el('p', {
         class: 'page-note',
-        text: "Jobs the tool skipped, and why: one row for each job, however many times its site lists it. Open a job, apply on its page, then mark it applied: the tool will never apply to it. Dry runs are not listed, since a live run applies to those jobs itself.",
+        text: "Jobs the tool skipped, and why: one row for each job, however many times its site lists it. Open a job, apply on its page, then mark it applied: the tool will never apply to it. Jobs a dry run would have applied to are not listed, since a live run applies to those itself.",
       }),
       companySiteNote,
       el('div', { class: 'toolbar' }, [stateRow, el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]), scoreFilter.root, summary]),
@@ -666,6 +667,8 @@ export function mount(root, ctx) {
         // without it, as the score was not known yet; its rows are never shown), or the dashboard started again with another
         // AI_MATCH_MIN_SCORE.
         if (view.ai === 'pass' || view.ai === 'below') {
+          // Its rows are not shown, so a failure of the next request shows the error card, not this one's loading rows.
+          loaded = false;
           void load({ quiet: true });
           return;
         }

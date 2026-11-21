@@ -90,7 +90,8 @@ function skillsBlock(job, profileSkills) {
 /**
  * The AI's match of the resume against the job, for a job a run scored: the job's latest score, toned against your score
  * (`minScore`, AI_MATCH_MIN_SCORE, or null while it is not known), when it was made, whether it came from an earlier resume text,
- * its reason, and what the resume meets and misses.
+ * its reason, and what the resume meets and misses. A run scores one posting of an opening, so a job with no score of its own
+ * shows the score of another posting of its opening, as its Skipped row does, and says so (`match.from`).
  */
 function aiMatchSection(match, minScore) {
   if (!match) return null;
@@ -106,6 +107,7 @@ function aiMatchSection(match, minScore) {
   return section(
     'AI match',
     el('div', { class: 'cell' }, [scoreChip(match, minScore), when]),
+    match.from ? el('p', { class: 'hint', text: 'Scored on another posting of this opening.' }) : null,
     match.stale
       ? el('p', { class: 'hint', text: 'Made from an earlier resume text. A run scores the job again from your resume as it is now the next time it meets the job.' })
       : null,
@@ -118,7 +120,8 @@ function aiMatchSection(match, minScore) {
 const descriptionPath = (id) => `/api/applications/${encodeURIComponent(id)}/description`;
 
 /**
- * The Job description section: the description kept when a run scored the job (data/job-descriptions), closed at first. Opened,
+ * The Job description section: the description kept when a run scored the job (data/job-descriptions), or, for a job with none
+ * of its own, the one kept for the posting its score came from, which a line under it says (`from`). Closed at first. Opened,
  * it asks for the text once and shows it as plain text that wraps, so nothing in it (markup, a link) is ever more than text. The
  * section keeps what it has: the detail panel builds it once for each application it shows and puts the same one back whenever
  * the Overview is drawn again. `signal` is the panel's for this application: once it aborts (the panel closed, or shows another
@@ -139,6 +142,7 @@ export function descriptionSection(applicationId, { signal } = {}) {
     const at = parseTime(kept.at);
     body.replaceChildren(
       el('p', { class: 'hint description__kept', title: exactTime(kept.at) || undefined, text: Number.isNaN(at) ? 'Kept when a run scored the job' : `Kept ${relativeTime(kept.at)}` }),
+      ...(kept.from ? [el('p', { class: 'hint description__kept', text: 'Scored on another posting of this opening.' })] : []),
       el('p', { class: 'excerpt description__text', text: kept.text }),
       el('p', { class: 'hint', text: 'Email addresses and phone numbers show as [email] and [phone] here. The Emails and Links pages list the addresses and links found in job descriptions.' }),
     );
