@@ -89,7 +89,12 @@ export async function refreshSite(site: PortalId, deps: RefreshDeps): Promise<Pr
   try {
     switch (site) {
       case 'naukri': {
-        const outcome = await refreshNaukriProfile(page, { changeHeadline: config.naukri.refreshHeadline, log, now });
+        const outcome = await refreshNaukriProfile(page, {
+          changeHeadline: config.naukri.refreshHeadline,
+          log,
+          now,
+          captureDir: join(dataDir, 'refresh-captures'),
+        });
         if (outcome.result !== 'failed') {
           try {
             outcome.facts.performanceRecorded = await performanceOncePerDay(page, deps, now);
@@ -142,7 +147,9 @@ export function refreshLine(record: ProfileRefreshRecord): string {
   const name = siteInfo(record.site).name;
   const parts: string[] = [];
   if (record.naukri) {
-    const { modifiedAfter, modifiedBefore, headline, searchAppearances, performanceRecorded } = record.naukri;
+    const { modifiedAfter, modifiedBefore, headline, searchAppearances, performanceRecorded, profileLayout } = record.naukri;
+    // Naukri serves two layouts of the profile page; the line says which one the refresh met, so a failure on one can be told apart.
+    if (profileLayout) parts.push(`on Naukri's ${profileLayout === 'new' ? 'new' : 'old'} profile page`);
     if (headline && headline !== 'not_changed') parts.push(`headline ${headline.replace(/_/g, ' ')}`);
     if (modifiedAfter ?? modifiedBefore) parts.push(`profile last changed ${modifiedAfter ?? modifiedBefore}`);
     if (searchAppearances !== undefined) parts.push(`${searchAppearances} search appearances shown`);

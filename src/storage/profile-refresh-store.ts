@@ -28,6 +28,11 @@ export interface NaukriRefreshFacts {
   modifiedAfter?: string;
   /** What was done to the resume headline: a full stop added at its end, the one added before taken away, or nothing. */
   headline?: 'added_full_stop' | 'removed_full_stop' | 'saved_as_is' | 'not_changed';
+  /**
+   * Which of the profile page's two layouts Naukri served, once the refresh found its headline section: `old` (the one the
+   * refresh was built on) or `new` (the redesigned one, seen from 2026-11-20). Absent when neither showed, or nothing was edited.
+   */
+  profileLayout?: 'old' | 'new';
   /** The counters the profile page's own reply carries: appearances in recruiters' searches, and profile views. */
   searchAppearances?: number;
   profileViews?: number;
