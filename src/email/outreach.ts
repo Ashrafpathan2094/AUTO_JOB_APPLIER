@@ -399,7 +399,9 @@ export class EmailOutreach {
    * the AI failed its checks. When the AI stopped (it cannot be used, or no provider answered), it says how many found addresses
    * the template wrote instead, and why, or why the AI could not when the template wrote none; then the found ones that wait for
    * the template, as the added ones do. Settings that do not load are said as such: the template writes nothing for them. The
-   * emails written before stay. The log only counts.
+   * emails written before stay. A found address the template wrote keeps that email, which the AI never replaces on its own (a
+   * provider out for a minute would make it for good), so the message says how to leave it out or have the AI write it. The log
+   * only counts.
    */
   private finishWriting(tally: WritingTally): void {
     const { byHand, found, aiStopped } = tally;
@@ -417,10 +419,14 @@ export class EmailOutreach {
     if (tally.left > 0) parts.push(`${tally.left} could not be written by the AI, press Write emails again later`);
     if (aiStopped !== undefined) {
       const { cause, why } = aiStopped;
-      if (found.written > 0) parts.push(`your template wrote ${found.written} for addresses found in job descriptions, since ${cause === 'ai' ? 'the AI cannot be used' : 'no AI provider answered'} (${why})`);
-      else if (cause === 'ai') parts.push(`the AI cannot be used, so no email can be written (${why})`);
+      if (found.written > 0) {
+        parts.push(
+          `your template wrote ${found.written} for addresses found in job descriptions, since ${cause === 'ai' ? 'the AI cannot be used' : 'no AI provider answered'} (${why}); ` +
+            'they stay as written: untick any you would rather not send, or press Forget this email on one to have the AI write it next time',
+        );
+      } else if (cause === 'ai') parts.push(`the AI cannot be used, so no email can be written for the addresses found in job descriptions (${why})`);
       else if (cause === 'unavailable') parts.push(`no AI provider could write the emails (${why}): try again later`);
-      else parts.push(`the settings in .env could not be loaded, so no email can be written (${why})`);
+      else parts.push(`the settings in .env could not be loaded, so no email can be written for the addresses found in job descriptions (${why})`);
     }
     if (found.waiting > 0) parts.push(`${foundCount(found.waiting)} ${found.waiting === 1 ? 'waits' : 'wait'} for your template ${byHand.waiting > 0 ? 'too' : `(${problem})`}`);
     if (found.needDetail > 0) {

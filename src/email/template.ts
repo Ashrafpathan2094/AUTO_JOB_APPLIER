@@ -114,6 +114,24 @@ export function loadTemplate(path: string): TemplateRead {
 /** This process's saves so far, so two saves at once never share a temp file. */
 let saves = 0;
 
+/** Why a Save was refused because the file is no longer the text the Emails page opened: saving would replace an edit unseen. */
+export const TEMPLATE_CHANGED =
+  'the template file changed since you opened it (edited by hand, or saved from another tab): press Edit template to load it again, or Save again to replace it';
+
+/** Thrown by saveTemplate when the file is not the text the page opened it with; nothing is written. */
+export class TemplateChangedError extends Error {
+  constructor() {
+    super(TEMPLATE_CHANGED);
+    this.name = 'TemplateChangedError';
+  }
+}
+
+/** Two texts of the template as the same text, whatever their line endings; null (no file) is the same only as null. */
+function sameText(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.replace(/\r\n?/g, '\n') === b.replace(/\r\n?/g, '\n');
+}
+
 /** The bytes of the file at `path`, or undefined when there is none. */
 async function bytesOf(path: string): Promise<Buffer | undefined> {
   try {
@@ -131,16 +149,19 @@ async function bytesOf(path: string): Promise<Buffer | undefined> {
  * file is never half written. The file it replaces is kept beside it as `<path>.previous` (an older one replaced) only once the
  * new text is written, just before the move, and only when the text differs from it: a Save of the same text keeps the older
  * one, and a save that fails puts `.previous` back as it was. A text over MAX_TEMPLATE_FILE_CHARS characters, or holding a NUL,
- * is refused with an error and nothing is written.
+ * is refused with an error and nothing is written. With `opened`, the text the page opened the file with (null: there was no
+ * file), a file that is no longer that text (edited by hand, or saved from another tab, since) is refused with
+ * TemplateChangedError and nothing is written; without it, the file is replaced whatever it holds.
  */
-export async function saveTemplate(path: string, text: string): Promise<TemplateRead> {
+export async function saveTemplate(path: string, text: string, opened?: string | null): Promise<TemplateRead> {
   if (text.length > MAX_TEMPLATE_FILE_CHARS) throw new Error(`the template has ${text.length} characters, more than ${MAX_TEMPLATE_FILE_CHARS}`);
   if (text.includes('\u0000')) throw new Error('the template holds a NUL character');
-  await mkdir(dirname(path), { recursive: true });
-  const previous = `${path}.previous`;
   // The file's bytes, kept only when they differ from the text's: compared as bytes, so a file not saved as UTF-8, which reads
   // as text it does not hold, is still kept.
   const replaced = await bytesOf(path);
+  if (opened !== undefined && !sameText(opened, replaced === undefined ? null : replaced.toString('utf8'))) throw new TemplateChangedError();
+  await mkdir(dirname(path), { recursive: true });
+  const previous = `${path}.previous`;
   const toKeep = replaced !== undefined && !replaced.equals(Buffer.from(text, 'utf8')) ? replaced : undefined;
   saves += 1;
   const temp = `${path}.${process.pid}-${saves}.tmp`;

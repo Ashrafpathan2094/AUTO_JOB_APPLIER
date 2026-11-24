@@ -30,10 +30,11 @@ export const MAX_ADDED_NAME_CHARS = 80;
 export const MAX_ADDED_COMPANY_CHARS = 120;
 export const MAX_ADDED_ROLE_CHARS = 160;
 /**
- * The most a request saving the template may carry: its 10,000 characters as JSON writes them, six bytes at most each (a
- * control character such as `\u001f`), so a template within its limit is never refused for its size in bytes.
+ * The most a request saving the template may carry: its text and the text the page opened the file with, 10,000 characters each
+ * as JSON writes them, six bytes at most each (a control character such as `\u001f`), so a template within its limit is never
+ * refused for its size in bytes.
  */
-export const MAX_TEMPLATE_BODY_BYTES = 64 * 1024;
+export const MAX_TEMPLATE_BODY_BYTES = 128 * 1024;
 
 /**
  * Reads the JSON body of a request that writes. In this order: the `X-Requested-With: job-auto-applier` header is there
@@ -279,18 +280,23 @@ export function parseRemoveBody(body: unknown): WriteResult<{ addresses: string[
 }
 
 /**
- * Checks the body of a request to save the template: `{ "text": ... }` and nothing else (a path least of all: the file is the
- * one EMAIL_TEMPLATE_PATH names). The text is kept exactly as sent, its line breaks and spaces being the owner's own, at most
- * 10,000 characters (counted as a string's length) and with no NUL.
+ * Checks the body of a request to save the template: `{ "text": ..., "opened"?: ... }` and nothing else (a path least of all:
+ * the file is the one EMAIL_TEMPLATE_PATH names). The text is kept exactly as sent, its line breaks and spaces being the owner's
+ * own, at most 10,000 characters (counted as a string's length) and with no NUL. `opened`, the text the page opened the file
+ * with (null when there was no file), is at most as long; left out, the file is replaced whatever it holds.
  */
-export function parseTemplateBody(body: unknown): WriteResult<{ text: string }> {
+export function parseTemplateBody(body: unknown): WriteResult<{ text: string; opened?: string | null }> {
   if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
   for (const name of Object.keys(body)) {
-    if (name !== 'text') return fail(400, `unknown field ${describeField(name)}`.trim());
+    if (name !== 'text' && name !== 'opened') return fail(400, `unknown field ${describeField(name)}`.trim());
   }
   const { text } = body;
   if (typeof text !== 'string') return fail(400, 'invalid text');
   if (text.length > MAX_TEMPLATE_FILE_CHARS) return fail(400, `the template is longer than ${MAX_TEMPLATE_FILE_CHARS} characters`);
   if (text.includes('\u0000')) return fail(400, 'the template holds a NUL character');
-  return succeed({ text });
+  if (!('opened' in body)) return succeed({ text });
+  const { opened } = body;
+  if (opened !== null && typeof opened !== 'string') return fail(400, 'invalid opened');
+  if (typeof opened === 'string' && opened.length > MAX_TEMPLATE_FILE_CHARS) return fail(400, `the opened text is longer than ${MAX_TEMPLATE_FILE_CHARS} characters`);
+  return succeed({ text, opened });
 }
