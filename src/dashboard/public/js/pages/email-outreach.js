@@ -1,13 +1,15 @@
 // The Emails page's panel: the AI writes one email to each address found in a job description, fitted to the job it came from
-// and the owner's resume, and the owner's template writes one to each address added by hand; the owner looks them over, sends
-// a test to themselves, and sends them all from their Gmail with the resume PDF attached
-// (docs/superpowers/specs/2026-11-08-jd-emails-design.md). Nothing is sent until Send all is pressed and confirmed.
+// and the owner's resume, and the owner's template writes one to each address added by hand, and to the found ones when no AI
+// provider answers; the owner looks them over, sends a test to themselves, and sends them all from their Gmail with the resume
+// PDF attached (docs/superpowers/specs/2026-11-08-jd-emails-design.md). Nothing is sent until Send all is pressed and
+// confirmed. Its Template part, where the owner writes the template, is email-template.js.
 
 import { api } from '../api.js';
 import { button } from '../components/controls.js';
 import { toast } from '../components/toast.js';
 import { el, fill } from '../dom.js';
 import { exactTime, number, plural, relativeTime } from '../format.js';
+import { mountTemplate } from './email-template.js';
 
 const POLL_MS = 2000;
 
@@ -50,6 +52,11 @@ export function mountOutreach(root, ctx, { onView } = {}) {
   let data = null;
   let timer = 0;
   let acting = false;
+  /**
+   * Write emails was pressed here, or seen going: once it ends, the Template part reads the template again. A press is noted
+   * as well as a job seen going, since one with nothing for the AI can end before the panel reads again.
+   */
+  let writing = false;
   /** The addresses whose email the owner opened: the list of emails is drawn again on every read, and they stay open. */
   const opened = new Set();
   /** Each email's item and the address it is for, so a redraw finds the email that held the focus. */
@@ -57,20 +64,32 @@ export function mountOutreach(root, ctx, { onView } = {}) {
 
   const setup = el('ul', { class: 'outreach__setup' });
   const status = el('p', { class: 'outreach__status', 'aria-live': 'polite' });
-  const writeButton = button({ text: 'Write emails', variant: 'primary', small: true, onClick: () => act('/api/emails/write', {}, 'Writing has started.') });
+  const writeButton = button({
+    text: 'Write emails',
+    variant: 'primary',
+    small: true,
+    onClick: () => {
+      writing = true;
+      void act('/api/emails/write', {}, 'Writing has started.');
+    },
+  });
   const testButton = button({ text: 'Send me a test', small: true, onClick: () => sendTest() });
   const sendButton = button({ text: 'Send all', iconName: 'emails', small: true, onClick: sendAll });
   const stopButton = button({ text: 'Stop', small: true, onClick: () => act('/api/emails/stop', {}, 'Stopping after the email in hand.') });
   const drafts = el('ul', { class: 'outreach__drafts' });
+  // The Template part reads the template itself; after a Save the panel reads its Template line again.
+  const templatePart = el('section', { class: 'template' });
+  const template = mountTemplate(templatePart, ctx, { onSaved: () => void load() });
 
   root.replaceChildren(
     el('div', { class: 'outreach__card' }, [
       el('h2', { class: 'outreach__title', text: 'Email these addresses' }),
       el('p', {
         class: 'page-note',
-        text: 'The AI writes one email to each address found in a job description, about that job, from its description and your resume. Your template writes the email to each address you add by hand, with no AI. Every email goes from your Gmail with your resume PDF attached, and only when you press Send all. Each address is emailed once, ever.',
+        text: 'The AI writes one email to each address found in a job description, about that job, from its description and your resume. Your template writes the email to each address you add by hand, with no AI, and to the found ones when no AI provider answers. Every email goes from your Gmail with your resume PDF attached, and only when you press Send all. Each address is emailed once, ever.',
       }),
       setup,
+      templatePart,
       el('div', { class: 'toolbar outreach__actions' }, [writeButton, testButton, sendButton, stopButton]),
       status,
       drafts,
@@ -194,10 +213,8 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     fill(setup, [
       setupItem(s.gmail, s.gmail ? `Gmail: sending from ${s.address}.` : 'Gmail: not set. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD to .env (see the README), then reload this page.'),
       setupItem(s.resume.ok, s.resume.ok ? `Resume: ${s.resume.filename} goes with every email.` : `Resume: ${s.resume.problem}.`),
-      // The template's line shows once it matters: an address is added by hand, in whatever state, or the template is ready.
-      s.template.ok || counts.added > 0
-        ? setupItem(s.template.ok, s.template.ok ? `Template: ${s.template.path} is used for the addresses you add by hand.` : `Template: ${s.template.problem}.`)
-        : null,
+      // Always shown, since the template may write to the found addresses too; what is wrong with it is in the Template part.
+      setupItem(s.template.ok, `Template: ${s.template.path} writes the emails to the addresses you add by hand, and to the addresses found in job descriptions when no AI provider answers.`),
       setupItem(s.sentToday < s.maxPerDay, `Today: ${number(s.sentToday)} of ${number(s.maxPerDay)} sent.`),
       setupItem(
         counts.waiting === 0,
@@ -227,8 +244,15 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     if (signal.aborted) return;
     try {
       data = await api.get('/api/emails/outreach', undefined, { signal });
+      if (data.status.state === 'writing') writing = true;
       render();
       onView?.(data);
+      // A Write emails that ended read the template when it was pressed: the Template part reads it again, so it says what the
+      // file holds now, as the Template line does.
+      if (writing && data.status.state !== 'writing') {
+        writing = false;
+        void template.reload();
+      }
     } catch (error) {
       if (signal.aborted) return;
       status.textContent = 'Could not read the emails: ' + error.message;

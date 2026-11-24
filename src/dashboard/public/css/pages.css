@@ -868,6 +868,85 @@
   overflow-wrap: anywhere;
 }
 
+/* The panel's Template part: the owner's template, whether it can be used, and the box it is written in
+   (pages/email-template.js). */
+.template {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.template__title {
+  margin: 0;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+}
+
+.template__path,
+.template__state {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  overflow-wrap: anywhere;
+}
+
+.template__path code {
+  font-family: var(--font-mono);
+}
+
+.template__state {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.template__edit {
+  justify-self: start;
+}
+
+.template__form {
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* The template is written line by line, so the box shows its lines as the file holds them */
+.template__box {
+  font-family: var(--font-mono);
+  min-height: 280px;
+}
+
+.template__count {
+  margin: 0;
+}
+
+.template__count--over {
+  color: var(--danger-text);
+}
+
+.template__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+/* Beside the buttons, so the live region is always there to be read and takes no room while empty */
+.template__note {
+  flex: 1 1 240px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.template__note--error {
+  color: var(--danger-text);
+}
+
 /* The Emails page's list: each address's state and what can be done with it, the addresses added by hand, the line of what the
    list hides, and the Add email form (pages/email-list.js). */
 .contact__actions {
