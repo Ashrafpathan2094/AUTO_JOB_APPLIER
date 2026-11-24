@@ -806,8 +806,9 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  * - `POST /api/emails/add` takes `{ "addresses": [...], "name"?, "company"?, "role"? }` (1 to 100 addresses; a name with one
  *   only) and answers `{ added, updated, refused: [{ address, why }] }`; `POST /api/emails/delete` takes `{ "addresses": [...] }`
  *   (the ones added by hand) and answers `{ deleted, refused: [{ address, why }], kept: [addresses] }`, `kept` naming the ones
- *   deleted that stay listed because a job description on any site holds them too (removed, or still refused if Gmail refused
- *   them for good). Both are 409 while a job is going.
+ *   deleted that stay listed because a job description on any site holds them too and the page writes to them as found
+ *   (removed, or still refused if Gmail refused them for good); a no-reply or support kind is cleared instead, as one only
+ *   added by hand is. Both are 409 while a job is going.
  * - `GET /api/emails/template`: the owner's template (email/dashboard-outreach.ts OutreachService.template), `{ path, exists,
  *   text, example, ok, problem }`: `text` is the file's text (null when there is none or it cannot be read), `example` the text
  *   of the shipped profile/email-template.example.txt (null when it cannot be read), and `ok` and `problem` say whether Write

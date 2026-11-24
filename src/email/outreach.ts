@@ -34,10 +34,11 @@ export interface OutreachDeps {
   recipients: () => Promise<Recipient[]>;
   /**
    * The writer for the addresses found in job descriptions, set up when Write emails is pressed and there is one to write (the
-   * AI needs its settings); an error says what is missing, in the words the closing message gives in brackets. It is never given
-   * an address added by hand, nor what was typed with it.
+   * AI needs its settings). An error says what is missing, in the words the closing message gives in brackets, and whose it is:
+   * `settings` when the settings do not load at all (the found addresses wait for them), `ai` when they do but the AI cannot be
+   * used (the template writes the found addresses instead). It is never given an address added by hand, nor what was typed with it.
    */
-  writer: () => Promise<WriterLike | { error: string }>;
+  writer: () => Promise<WriterLike | { error: string; cause: 'settings' | 'ai' }>;
   /**
    * The owner's template (loadTemplate), read once each time Write emails is pressed: it writes the addresses added by hand, and
    * the found ones when the AI cannot.
@@ -182,6 +183,13 @@ const placeholdersOf = (missing: ReadonlySet<TemplateField>): string =>
     .map((field) => `{${field}}`)
     .join(', ');
 
+/** Why the AI wrote no more, as the log line says it. */
+const STOPPED_LOG: Record<'settings' | 'ai' | 'unavailable', string> = {
+  settings: 'the settings could not be loaded',
+  ai: 'it cannot be used',
+  unavailable: 'no provider answered',
+};
+
 /** "1 address found in a job description", or "n addresses found in job descriptions". */
 const foundCount = (count: number): string => (count === 1 ? '1 address found in a job description' : `${count} addresses found in job descriptions`);
 
@@ -195,8 +203,11 @@ interface WritingTally {
   found: TemplateTally;
   /** Addresses found in job descriptions whose email from the AI failed its checks: they wait for a later press. */
   left: number;
-  /** Why the AI wrote no more, when it stopped: it is not set up (`setup`), or no provider answered (`unavailable`), and what it said. */
-  aiStopped?: { cause: 'setup' | 'unavailable'; why: string };
+  /**
+   * Why the AI wrote no more, when it stopped, and what was said: the settings do not load (`settings`), the AI cannot be used
+   * (`ai`), or no provider answered (`unavailable`).
+   */
+  aiStopped?: { cause: 'settings' | 'ai' | 'unavailable'; why: string };
 }
 
 /** How many emails went out, or may have, on India's `day`, as the daily limit counts them. */
@@ -261,9 +272,9 @@ export class EmailOutreach {
 
   /**
    * Writes the addresses with no email yet: first the ones added by hand, from the owner's template with no AI request, then the
-   * ones found in job descriptions, by the AI. When the AI cannot be set up, or no provider answers, the found ones it has not
-   * written are written from the template instead. A template that cannot be used never holds up the AI's emails, and an AI that
-   * cannot write never undoes the template's.
+   * ones found in job descriptions, by the AI. When the AI cannot be used, or no provider answers, the found ones it has not
+   * written are written from the template instead; when the settings do not load at all, they wait. A template that cannot be
+   * used never holds up the AI's emails, and an AI that cannot write never undoes the template's.
    */
   private async writeAll(): Promise<void> {
     const outbox = await this.deps.outbox.latest();
@@ -288,9 +299,11 @@ export class EmailOutreach {
     const writer = await this.deps.writer();
     this.current = { ...this.current, message: writing, settingUpAi: undefined };
     if ('error' in writer) {
-      tally.aiStopped = { cause: 'setup', why: writer.error };
-      if (await this.writeFromTemplate(found, read, tally.found)) this.finishWriting(tally);
-      return;
+      tally.aiStopped = { cause: writer.cause, why: writer.error };
+      // The template stands in only for an AI that cannot be used. Settings that do not load at all are the owner's to put
+      // right, and a template email written now could never be replaced by the AI's: the found addresses wait.
+      if (writer.cause === 'ai' && !(await this.writeFromTemplate(found, read, tally.found))) return;
+      return this.finishWriting(tally);
     }
     for (const [index, recipient] of found.entries()) {
       if (this.stopRequested) return this.finish(`stopped: ${this.current.done} written`);
@@ -383,9 +396,10 @@ export class EmailOutreach {
    * Ends Write emails with what it did: how many were written and how many of those from the template; then, each only when
    * there are any, the addresses added by hand that wait for the template (with its problem) or for a detail (naming the
    * placeholders), or whose email filled in cannot be sent (with the first one's problem), and the found ones whose email from
-   * the AI failed its checks. When the AI stopped (not set up, or no provider answering), it says how many found addresses the
-   * template wrote instead, and why, or why the AI could not when the template wrote none; then the found ones that wait for the
-   * template, as the added ones do. The emails written before stay. The log only counts.
+   * the AI failed its checks. When the AI stopped (it cannot be used, or no provider answered), it says how many found addresses
+   * the template wrote instead, and why, or why the AI could not when the template wrote none; then the found ones that wait for
+   * the template, as the added ones do. Settings that do not load are said as such: the template writes nothing for them. The
+   * emails written before stay. The log only counts.
    */
   private finishWriting(tally: WritingTally): void {
     const { byHand, found, aiStopped } = tally;
@@ -402,9 +416,11 @@ export class EmailOutreach {
     if (byHand.unusable > 0) parts.push(`${byHand.unusable} could not be written from your template (${byHand.unusableProblem ?? 'the email filled in cannot be sent'})`);
     if (tally.left > 0) parts.push(`${tally.left} could not be written by the AI, press Write emails again later`);
     if (aiStopped !== undefined) {
-      const setup = aiStopped.cause === 'setup';
-      if (found.written > 0) parts.push(`your template wrote ${found.written} for addresses found in job descriptions, since ${setup ? 'the AI is not set up' : 'no AI provider answered'} (${aiStopped.why})`);
-      else parts.push(setup ? `the AI is not set up, so no email can be written (${aiStopped.why})` : `no AI provider could write the emails (${aiStopped.why}): try again later`);
+      const { cause, why } = aiStopped;
+      if (found.written > 0) parts.push(`your template wrote ${found.written} for addresses found in job descriptions, since ${cause === 'ai' ? 'the AI cannot be used' : 'no AI provider answered'} (${why})`);
+      else if (cause === 'ai') parts.push(`the AI cannot be used, so no email can be written (${why})`);
+      else if (cause === 'unavailable') parts.push(`no AI provider could write the emails (${why}): try again later`);
+      else parts.push(`the settings in .env could not be loaded, so no email can be written (${why})`);
     }
     if (found.waiting > 0) parts.push(`${foundCount(found.waiting)} ${found.waiting === 1 ? 'waits' : 'wait'} for your template ${byHand.waiting > 0 ? 'too' : `(${problem})`}`);
     if (found.needDetail > 0) {
@@ -419,7 +435,7 @@ export class EmailOutreach {
       byHand.needDetail > 0 ? `${byHand.needDetail} added by hand need a detail the template asks for` : '',
       byHand.unusable > 0 ? `${byHand.unusable} added by hand could not be written from the template` : '',
       tally.left > 0 ? `${tally.left} could not be written by the AI and wait for a later press` : '',
-      aiStopped !== undefined ? `the AI could not write the rest (${aiStopped.cause === 'setup' ? 'it is not set up' : 'no provider answered'})` : '',
+      aiStopped !== undefined ? `the AI could not write the rest (${STOPPED_LOG[aiStopped.cause]})` : '',
       found.written > 0 ? `${found.written} found in job descriptions written from the template instead` : '',
       found.waiting > 0 ? `${found.waiting} found in job descriptions wait for the template, which cannot be used` : '',
       found.needDetail > 0 ? `${found.needDetail} found in job descriptions need a detail the template asks for` : '',

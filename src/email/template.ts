@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { describeFailure } from '../core/failure-text';
 import { cutSignOff } from './email-writer';
@@ -114,35 +114,65 @@ export function loadTemplate(path: string): TemplateRead {
 /** This process's saves so far, so two saves at once never share a temp file. */
 let saves = 0;
 
+/** The bytes of the file at `path`, or undefined when there is none. */
+async function bytesOf(path: string): Promise<Buffer | undefined> {
+  try {
+    return await readFile(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+}
+
 /**
  * Writes `text` as the template at `path` (the Emails page's Save) and answers what it reads as. A text that cannot be used yet is
  * saved all the same, since the owner may be part way through; Write emails passes it by until it can be. The folder is made
- * when missing, and the file it replaces is kept beside it as `<path>.previous` (an older one replaced). The text is written
- * beside the file under a name of this process and this save, then moved over it, so the file is never half written. A text
- * over MAX_TEMPLATE_FILE_CHARS characters, or holding a NUL, is refused with an error and nothing is written.
+ * when missing. The text is written beside the file under a name of this process and this save, then moved over it, so the
+ * file is never half written. The file it replaces is kept beside it as `<path>.previous` (an older one replaced) only once the
+ * new text is written, just before the move, and only when the text differs from it: a Save of the same text keeps the older
+ * one, and a save that fails puts `.previous` back as it was. A text over MAX_TEMPLATE_FILE_CHARS characters, or holding a NUL,
+ * is refused with an error and nothing is written.
  */
 export async function saveTemplate(path: string, text: string): Promise<TemplateRead> {
   if (text.length > MAX_TEMPLATE_FILE_CHARS) throw new Error(`the template has ${text.length} characters, more than ${MAX_TEMPLATE_FILE_CHARS}`);
   if (text.includes('\u0000')) throw new Error('the template holds a NUL character');
   await mkdir(dirname(path), { recursive: true });
-  try {
-    await copyFile(path, `${path}.previous`);
-  } catch (err) {
-    // No file yet: there is nothing to keep.
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-  }
+  const previous = `${path}.previous`;
+  // The file's bytes, kept only when they differ from the text's: compared as bytes, so a file not saved as UTF-8, which reads
+  // as text it does not hold, is still kept.
+  const replaced = await bytesOf(path);
+  const toKeep = replaced !== undefined && !replaced.equals(Buffer.from(text, 'utf8')) ? replaced : undefined;
   saves += 1;
   const temp = `${path}.${process.pid}-${saves}.tmp`;
   let moved = false;
+  // What .previous held before this save (null: no file), once it is to be replaced, so a move that then fails can put it back.
+  let earlier: Buffer | null | undefined;
   try {
     await writeFile(temp, text, 'utf8');
+    if (toKeep !== undefined) {
+      earlier = (await bytesOf(previous)) ?? null;
+      await writeFile(previous, toKeep);
+    }
     await rename(temp, path);
     moved = true;
+  } catch (err) {
+    if (earlier !== undefined) await putBack(previous, earlier);
+    throw err;
   } finally {
     // A write or move that failed leaves no temp file behind.
     if (!moved) await rm(temp, { force: true }).catch(() => {});
   }
   return parseTemplate(text);
+}
+
+/** Puts `.previous` back as it was before a save that failed: its old bytes, or no file when there was none. */
+async function putBack(previous: string, earlier: Buffer | null): Promise<void> {
+  try {
+    if (earlier === null) await rm(previous, { force: true });
+    else await writeFile(previous, earlier);
+  } catch {
+    // The save's own failure is the one to report.
+  }
 }
 
 /** A detail given: one typed and not blank. */

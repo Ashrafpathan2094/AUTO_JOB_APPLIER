@@ -7,7 +7,7 @@ import { resumeCandidate, yamlCandidate, type CandidateProfile } from '../ai/pro
 import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
 import { ProviderStateStore } from '../ai/provider-state';
 import { ConfigError, loadConfig, type Config, type ConfigOptions } from '../config/env';
-import { loadProfile, renderProfileForPrompt, type Profile } from '../config/profile';
+import { loadProfile, ProfileError, renderProfileForPrompt, type Profile } from '../config/profile';
 import { loadResumeText } from '../config/resume';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
@@ -114,9 +114,10 @@ export interface OutreachService {
   add(input: { addresses: readonly string[]; name?: string; company?: string; role?: string }): Promise<{ added: number; updated: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
   /**
    * Deletes addresses added by hand, with any email written for them and not sent. One already emailed, or that may have been,
-   * is kept so it is never emailed twice. One also found in a job description, on any site, stays listed as found and removed
-   * (refused for good still if Gmail refused it), so deleting never leaves it in line for an email; `kept` names these. The whole
-   * call is refused while a job is going.
+   * is kept so it is never emailed twice. One the page also writes to as found in a job description, on any site, stays listed
+   * as found and removed (refused for good still if Gmail refused it), so deleting never leaves it in line for an email; `kept`
+   * names these. A no-reply or support kind of address is never written to as found, so it is cleared as one only added by hand
+   * is. The whole call is refused while a job is going.
    */
   deleteAdded(addresses: readonly string[]): Promise<{ deleted: number; refused: Array<{ address: string; why: string }>; kept: string[] } | { error: string }>;
   /**
@@ -166,7 +167,10 @@ const NOT_PLAIN = 'not one plain email address';
 const OWN_ADDRESS = 'your own address';
 const FOUND = 'already listed, found in a job description';
 const HAS_EMAIL = 'it has an email written, or is removed: delete the address and add it again to change it';
-/** The same for one a job description holds too: deleted, it stays listed as found (removed, or refused still), so it cannot be added again. */
+/**
+ * The same for one the page also writes to as found in a job description: deleted, it stays listed as found (removed, or
+ * refused still), so it cannot be added again.
+ */
 const HAS_EMAIL_FOUND = 'it has an email written, or is removed, and a job description holds it too, so it can no longer be changed';
 /** Why deleting one address was refused. */
 const NOT_ADDED = 'not an address you added';
@@ -181,7 +185,16 @@ function foundAddresses(contacts: readonly JdContactLine[]): Set<string> {
   return found;
 }
 
+/**
+ * Whether the page writes to `address` as one found in a job description (`found`, from foundAddresses): a job description holds
+ * it, and it is not a no-reply or support kind of address, since one of those found is never written to on its own.
+ */
+const writtenAsFound = (found: ReadonlySet<string>, address: string): boolean => found.has(address) && !isRoleAddress(address);
+
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+/** A settings error in a few words: the problems a ConfigError names, or the error's first line. */
+const problemsOf = (err: unknown): string => (err instanceof ConfigError ? err.problems.join('; ') : describeFailure(err));
 
 /** The example template the repository ships, found from this file's own folder, not the folder the dashboard was started in. */
 const EXAMPLE_TEMPLATE = new URL('../../profile/email-template.example.txt', import.meta.url);
@@ -235,7 +248,8 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
 
   /**
    * What deleting an added address does to its email (one not sent, nor that may have been). One only added by hand leaves
-   * every list, so its entry, if any, is cleared whatever it is. One also found in a job description stays listed, and a
+   * every list, so its entry, if any, is cleared whatever it is; so does one a job description holds that the page never writes
+   * to as found (a no-reply or support kind: `found` is false for it). One the page writes to as found stays listed, and a
    * delete never leaves it in line for an email: with no entry, or a draft, failed, ticked-out, or removed one, it ends removed,
    * without the text written from the typed details, and Put back hands it to the AI as any found address; refused for good
    * stays as it is.
@@ -269,15 +283,22 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
   const outreach = new EmailOutreach({
     outbox,
     recipients,
-    // An error says what is missing, in a few words: the closing message puts them in brackets after "the AI is not set up".
+    // An error says what is missing, in a few words the closing message puts in brackets, and whose it is: the settings as a
+    // whole (`settings`: they do not load even without the AI, so the found addresses wait for them to be put right), or the
+    // AI's alone (`ai`: no provider, a provider's key or model missing, or nothing to write from), when the template stands in.
     writer: async () => {
+      try {
+        fresh();
+      } catch (err) {
+        return { error: problemsOf(err), cause: 'settings' };
+      }
       let withAi: Config;
       try {
         withAi = options.reloadConfig({ requireAi: true, requireKeywords: false });
       } catch (err) {
-        return { error: err instanceof ConfigError ? err.problems.join('; ') : describeFailure(err) };
+        return { error: problemsOf(err), cause: 'ai' };
       }
-      if (withAi.ai.providers.length === 0) return { error: 'AI_PROVIDERS is none: set an AI provider in .env' };
+      if (withAi.ai.providers.length === 0) return { error: 'AI_PROVIDERS is none: set an AI provider in .env', cause: 'ai' };
       const chain = new ProviderChain(withAi.ai.providers, new OpenAiCompatibleClient(), new ProviderStateStore(join(dataDir, 'ai-state.json')), chainOptionsFromConfig(withAi.ai, log));
       await chain.init();
       const resume = loadResumeText(withAi.resumePath, log);
@@ -293,7 +314,11 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       let candidate: CandidateProfile;
       if (resume) candidate = resumeCandidate(emailCandidateText(resume.text, ownName));
       else if (profile) candidate = yamlCandidate(emailCandidateText(renderProfileForPrompt(profile), ownName));
-      else return { error: `neither the resume text nor the profile could be read (${redactContacts(describeFailure(profileProblem))})` };
+      else {
+        // A profile's own problem names the file; its message's first line ("Invalid profile:") would not.
+        const reason = describeFailure(profileProblem instanceof ProfileError ? profileProblem.problems.join('; ') : profileProblem);
+        return { error: `neither the resume text nor the profile could be read (${redactContacts(reason)})`, cause: 'ai' };
+      }
       const earlier = [...(await outbox.latest()).values()].map((entry) => entry.body);
       return new EmailWriter(chain, candidate, earlier, log);
     },
@@ -400,11 +425,11 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           else if (status === 'rejected' && !before) why = GMAIL_REFUSED;
           // An address added before is the owner's own entry, whether or not a job description holds it too: its details are
           // replaced while it has no email written and is not removed. Only one never added by hand is refused as found. Delete
-          // and add again is offered only where it works: a deleted address a job description holds stays listed as found.
-          else if (before && status !== undefined) why = found.has(address) ? HAS_EMAIL_FOUND : HAS_EMAIL;
+          // and add again is offered only where it works: a deleted address the page writes to as found stays listed as found.
+          else if (before && status !== undefined) why = writtenAsFound(found, address) ? HAS_EMAIL_FOUND : HAS_EMAIL;
           // Found, and one the page writes to: a found no-reply or support kind of address is never written to on its own, so
           // the owner may add it by hand.
-          else if (!before && found.has(address) && !isRoleAddress(address)) why = FOUND;
+          else if (!before && writtenAsFound(found, address)) why = FOUND;
           if (why !== undefined) {
             refused.push({ address, why });
             continue;
@@ -429,10 +454,11 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           else if (entry !== undefined && WENT_OUT.has(entry.status)) refused.push({ address, why: KEPT });
           else {
             // The email goes first: an address deleted with its email left in the outbox would still go out with Send all.
-            await forgetEmail(address, entry, found.has(address));
+            const asFound = writtenAsFound(found, address);
+            await forgetEmail(address, entry, asFound);
             await options.added.remove(address);
             deleted += 1;
-            if (found.has(address)) kept.push(address);
+            if (asFound) kept.push(address);
           }
         }
         log.info(`emails: deleted ${plural(deleted, 'address', 'addresses')} added by hand (${kept.length} still listed, found in a job description), ${refused.length} refused`);
