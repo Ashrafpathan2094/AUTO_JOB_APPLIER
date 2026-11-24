@@ -189,7 +189,7 @@ const HAS_EMAIL_FOUND = 'it has an email written, or is removed, and a job descr
 /** Why deleting one address was refused. */
 const NOT_ADDED = 'not an address you added';
 const KEPT = 'already emailed, or may have been, so it is kept';
-/** Why forgetting one address's email was refused (ALREADY_EMAILED the other reason). */
+/** Why forgetting one address's email was refused (ALREADY_EMAILED and GMAIL_REFUSED the others). */
 const NOT_TEMPLATE_FOUND = 'not an email your template wrote for an address found in a job description';
 
 /** The states of an email written and not sent: Forget this email takes back only these. */
@@ -508,8 +508,11 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
             await outbox.clear(address);
             forgotten += 1;
           } else {
-            const emailed = entry !== undefined && (WENT_OUT.has(entry.status) || entry.status === 'rejected');
-            refused.push({ address, why: emailed ? ALREADY_EMAILED : NOT_TEMPLATE_FOUND });
+            // Nothing reached an address Gmail refused for good, so it is told in Remove's words, not as one emailed.
+            let why = NOT_TEMPLATE_FOUND;
+            if (entry?.status === 'rejected') why = GMAIL_REFUSED;
+            else if (entry !== undefined && WENT_OUT.has(entry.status)) why = ALREADY_EMAILED;
+            refused.push({ address, why });
           }
         }
         log.info(`emails: forgot ${plural(forgotten, 'email', 'emails')} the template wrote for addresses found in job descriptions, ${refused.length} refused`);

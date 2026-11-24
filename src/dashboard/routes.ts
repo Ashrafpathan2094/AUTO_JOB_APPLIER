@@ -830,8 +830,9 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  * - `POST /api/emails/forget` takes `{ "addresses": [...] }` (1 to 100 addresses) and clears the email of each whose email the
  *   template wrote in place of the AI (found in a job description, not added by hand) and that is not sent (a draft, refused
  *   for now, or left out), so the next Write emails hands it to the AI. It answers `{ forgotten, refused: [{ address, why }] }`
- *   (why: `not an email your template wrote for an address found in a job description`, or `already emailed, or may have been`
- *   for one emailed, that may have been, or that Gmail refused for good), and is 409 while a job is going. A written email's
+ *   (why: `not an email your template wrote for an address found in a job description`; `already emailed, or may have been` for
+ *   one emailed, being sent, or that may have been; `Gmail refused this address for good` for one Gmail refused for good), and
+ *   is 409 while a job is going. A written email's
  *   `forgettable` in the outreach view says whether it can be forgotten.
  * - `GET /api/emails/template`: the owner's template (email/dashboard-outreach.ts OutreachService.template), `{ path, exists,
  *   text, example, ok, problem }`: `text` is the file's text (null when there is none or it cannot be read), `example` the text
