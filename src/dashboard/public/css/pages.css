@@ -858,7 +858,11 @@
   font-size: var(--fs-sm);
 }
 
+/* Send me this one, and Forget this email beside it on an email the template wrote for a found address */
 .outreach__test {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin-top: var(--space-2);
 }
 

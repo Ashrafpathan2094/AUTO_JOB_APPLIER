@@ -40,8 +40,14 @@ const SHOWS_ERROR = new Set(['failed', 'rejected', 'unknown']);
 /** The statuses whose email can be sent to the owner as a test (EmailOutreach.sendTest): written and never sent. */
 const TESTABLE = new Set(['draft', 'failed', 'skipped']);
 
-/** The controls of one email that keep the focus when the emails are drawn again: its tick, its subject, its Send me this one. */
-const FOCUS_PARTS = ['outreach__tick', 'outreach__subject', 'outreach__test-one'];
+/**
+ * The controls of one email that keep the focus when the emails are drawn again: its tick, its subject, its Send me this one,
+ * its Forget this email.
+ */
+const FOCUS_PARTS = ['outreach__tick', 'outreach__subject', 'outreach__test-one', 'outreach__forget'];
+
+/** Why Forget this email waits: the server refuses every change to the emails while a job is going. */
+const FORGET_HELD = 'Emails are being written or sent: wait for it to end, or press Stop';
 
 /**
  * Mounts the panel into `root`. `onView(view)` is called with the panel's data each time it is read, so the list below knows
@@ -86,7 +92,7 @@ export function mountOutreach(root, ctx, { onView } = {}) {
       el('h2', { class: 'outreach__title', text: 'Email these addresses' }),
       el('p', {
         class: 'page-note',
-        text: 'The AI writes one email to each address found in a job description, about that job, from its description and your resume. Your template writes the email to each address you add by hand, with no AI, and to the found ones when no AI provider answers. Every email goes from your Gmail with your resume PDF attached, and only when you press Send all. Each address is emailed once, ever.',
+        text: 'The AI writes one email to each address found in a job description, about that job, from its description and your resume. Your template writes the email to each address you add by hand, with no AI, and to the found ones when the AI cannot be used or no AI provider answers. Every email goes from your Gmail with your resume PDF attached, and only when you press Send all. Each address is emailed once, ever.',
       }),
       setup,
       templatePart,
@@ -129,6 +135,18 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     if (result?.sentTo) toast.ok(`A test went to ${result.sentTo}. Check your inbox.`);
   }
 
+  /**
+   * Forget this email: the email the template wrote for a found address, in place of the AI, is cleared, so the address waits
+   * and the next Write emails hands it to the AI. The panel reads again after it (act).
+   */
+  async function forget(address) {
+    const result = await act('/api/emails/forget', { addresses: [address] });
+    if (result === null) return;
+    const refusal = result.refused?.[0];
+    if (refusal) toast({ tone: 'warn', title: 'Not forgotten', message: `${refusal.address}: ${refusal.why}` });
+    else toast.ok('Forgotten: the AI writes it next time you press Write emails.');
+  }
+
   function draftItem(d) {
     const meta = STATUS[d.status] ?? { label: d.status, tone: 'muted' };
     const locked = LOCKED[d.status];
@@ -144,12 +162,12 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     tick.addEventListener('change', () => act('/api/emails/draft', { address: d.address, send: tick.checked }));
     const job = [d.title, d.company ? 'at ' + d.company : ''].filter(Boolean).join(' ');
     const when = d.sentAt ? 'Sent ' + relativeTime(d.sentAt) : d.writtenAt ? 'Written ' + relativeTime(d.writtenAt) : '';
-    // Send me a test sends the first written email; this one sends the email it is under, a template one among them.
+    // Send me a test sends the first written email; this one sends the email it is under, a template one among them. Beside it,
+    // an email the template wrote for a found address, in place of the AI, can be forgotten (the server says which: forgettable).
     const held = testHeld();
+    const going = data?.status.state !== 'idle';
     const testThis = TESTABLE.has(d.status)
-      ? el(
-          'div',
-          { class: 'outreach__test' },
+      ? el('div', { class: 'outreach__test' }, [
           button({
             text: 'Send me this one',
             small: true,
@@ -159,7 +177,18 @@ export function mountOutreach(root, ctx, { onView } = {}) {
             onClick: () => sendTest(d.address),
             className: 'outreach__test-one',
           }),
-        )
+          d.forgettable === true
+            ? button({
+                text: 'Forget this email',
+                small: true,
+                label: 'Forget this email: the email to ' + d.address,
+                title: going ? FORGET_HELD : 'Clear this email, which your template wrote in place of the AI, so the AI writes one next time you press Write emails',
+                disabled: going || acting,
+                onClick: () => forget(d.address),
+                className: 'outreach__forget',
+              })
+            : null,
+        ])
       : null;
     const email = el('details', { class: 'outreach__email', open: opened.has(d.address) }, [
       el('summary', { class: 'outreach__subject', text: d.subject }),
@@ -214,7 +243,10 @@ export function mountOutreach(root, ctx, { onView } = {}) {
       setupItem(s.gmail, s.gmail ? `Gmail: sending from ${s.address}.` : 'Gmail: not set. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD to .env (see the README), then reload this page.'),
       setupItem(s.resume.ok, s.resume.ok ? `Resume: ${s.resume.filename} goes with every email.` : `Resume: ${s.resume.problem}.`),
       // Always shown, since the template may write to the found addresses too; what is wrong with it is in the Template part.
-      setupItem(s.template.ok, `Template: ${s.template.path} writes the emails to the addresses you add by hand, and to the addresses found in job descriptions when no AI provider answers.`),
+      setupItem(
+        s.template.ok,
+        `Template: ${s.template.path} writes the emails to the addresses you add by hand, and to the addresses found in job descriptions when the AI cannot be used or no AI provider answers.`,
+      ),
       setupItem(s.sentToday < s.maxPerDay, `Today: ${number(s.sentToday)} of ${number(s.maxPerDay)} sent.`),
       setupItem(
         counts.waiting === 0,
