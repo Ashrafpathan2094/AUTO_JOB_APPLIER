@@ -1,4 +1,5 @@
 import type { PortalId } from '../core/types';
+import { writtenAsFound } from '../email/recipients';
 import type { AddedAddress } from '../storage/added-emails-store';
 import type { OutboxStatus } from '../storage/email-outbox-store';
 import type { JdContactLine } from '../storage/jd-contacts-store';
@@ -25,8 +26,8 @@ export interface ContactRow {
   /**
    * For an email row, where the address stands in the Emails page's emailing: its outbox state, `waiting` when no email is
    * written for it yet, `needs_detail` for one added by hand with none written that lacks a detail the template asks for (or
-   * whose email filled in cannot be sent), or null for an address that is never written to (a role address, the owner's own,
-   * or not one plain address). Link rows have none.
+   * whose email filled in cannot be sent), or null for an address that is never written to (a role address found in a job
+   * description and not added by hand, the owner's own, or not one plain address). Link rows have none.
    */
   outreach?: OutboxStatus | 'waiting' | 'needs_detail' | null;
   /**
@@ -39,6 +40,13 @@ export interface ContactRow {
    * address added by hand whose jobs the site switch hides is still one a job description holds. Link rows have none.
    */
   foundToo?: boolean;
+  /**
+   * For an email row, whether the page writes to the address as one found in a job description (recipients.ts writtenAsFound):
+   * a job description on any site holds it and it is not a no-reply or support kind of address. Deleted after being added by
+   * hand, such an address stays listed and removed; a no-reply or support kind stays listed only as found, never written to.
+   * Link rows have none.
+   */
+  writesAsFound?: boolean;
 }
 
 export interface ContactsQuery {
@@ -62,7 +70,8 @@ export interface ContactsQuery {
  * value, its text, and its jobs' titles and companies. On the Emails page, each address added by hand (`added`) is a row too,
  * whatever sites the query asks for (it belongs to none), first seen when its newest line was written, its name, company, and
  * role matched by the search; an address also found in a job description is one row, with its jobs and `added` both. Each email
- * row says whether a job description on any site holds it (`foundToo`), whatever the query keeps.
+ * row says whether a job description on any site holds it (`foundToo`), and whether the page writes to it as found
+ * (`writesAsFound`), whatever the query keeps.
  */
 export function contactRows(lines: readonly JdContactLine[], query: ContactsQuery, dayKey: (iso: string) => string, added?: ReadonlyMap<string, AddedAddress>): ContactRow[] {
   const groups = new Map<string, ContactRow & { firstTime: number }>();
@@ -85,6 +94,7 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
       if (line.kind === 'email') {
         row.added = null;
         row.foundToo = true;
+        row.writesAsFound = writtenAsFound(foundAnywhere, line.value.trim().toLowerCase());
       }
       groups.set(line.value, row);
     } else if (!Number.isNaN(time) && time < row.firstTime) {
@@ -107,7 +117,8 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
       if (row === undefined) {
         // No job of the sites asked for holds it; one of another site may.
         const foundToo = foundAnywhere.has(entry.address);
-        groups.set(entry.address, { value: entry.address, kind: 'email', text: null, firstSeenAt: entry.at, sites: [], jobs: [], added: details, foundToo, firstTime: timeOf(entry.at) });
+        const writesAsFound = writtenAsFound(foundAnywhere, entry.address);
+        groups.set(entry.address, { value: entry.address, kind: 'email', text: null, firstSeenAt: entry.at, sites: [], jobs: [], added: details, foundToo, writesAsFound, firstTime: timeOf(entry.at) });
         continue;
       }
       row.added = details;

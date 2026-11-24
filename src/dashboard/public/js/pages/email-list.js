@@ -210,13 +210,16 @@ export function createEmailList(list) {
     });
 
   // What Delete does is said the same whatever the site switch shows; the server, which reads every site's job descriptions,
-  // says which addresses stay listed (`kept`). Gmail's refusal of an address outlasts a delete, so such a row is told so.
+  // says which addresses stay listed (`kept`). Gmail's refusal of an address outlasts a delete, so such a row is told so. A
+  // no-reply or support kind of address a job description holds (`writesAsFound` false) is the owner's alone: deleted, it stays
+  // listed only as a found address the page never writes to, its refusal by Gmail gone with it.
   function deleteRow(row) {
     if (going || busy.has(row.value)) return;
     const refusedByGmail = row.outreach === 'rejected';
-    const stays = refusedByGmail
-      ? 'if a job description holds it too, it stays on the list, still refused by Gmail'
-      : 'if a job description holds it too, it stays on the list, removed, and Put back hands it to the AI';
+    let stays;
+    if (row.foundToo === true && row.writesAsFound !== true) stays = 'a job description holds it too, so it stays on the list as a found address, one the page never writes to';
+    else if (refusedByGmail) stays = 'if a job description holds it too, it stays on the list, still refused by Gmail';
+    else stays = 'if a job description holds it too, it stays on the list, removed, and Put back hands it to the AI';
     const ok = window.confirm(`Delete ${row.value}, which you added by hand?\n\nThe company, role, and name typed with it go, and so does any email written for it and not sent; ${stays}.`);
     if (!ok) return;
     void changeRow(row, async () => {

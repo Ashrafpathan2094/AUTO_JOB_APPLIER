@@ -1,11 +1,16 @@
-# The email sent to the addresses you add by hand on the dashboard's Emails page.
-# Copy this file to profile/email-template.txt and write your own words in it.
+# The email sent to the addresses you add by hand on the dashboard's Emails page, and to the
+# addresses found in job descriptions when the AI cannot write to them (no AI provider set
+# up, or none answering).
+# Copy this file to profile/email-template.txt and write your own words in it, or press
+# Edit template on the Emails page, then Start from the example.
 # Lines starting with # are notes and are never sent.
 #
 # The first line is the subject. Everything after it is the body.
 # {name}, {company} and {role} are filled from what you typed when you added the address.
-# {company|your company} says what to write when you typed none. A placeholder without
-# such words, for a detail you did not type, leaves that address's email unwritten.
+# For an address found in a job description, {company} is the job's company and {role} its
+# title, and {name} has no value.
+# {company|your company} says what to write when a placeholder has no value. A placeholder
+# without such words, with no value, leaves that address's email unwritten.
 # Replace every part in [square brackets]: no email is written while one is left.
 # Write no sign-off, name, phone, or email address at the end: the tool adds "Best regards,"
 # with your name, phone, and address, and attaches your resume PDF.

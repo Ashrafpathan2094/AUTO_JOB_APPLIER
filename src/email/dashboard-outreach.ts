@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parse as parseDotenv } from 'dotenv';
 import { OpenAiCompatibleClient } from '../ai/openai-compatible-client';
@@ -6,7 +7,7 @@ import { resumeCandidate, yamlCandidate, type CandidateProfile } from '../ai/pro
 import { chainOptionsFromConfig, ProviderChain } from '../ai/provider-chain';
 import { ProviderStateStore } from '../ai/provider-state';
 import { ConfigError, loadConfig, type Config, type ConfigOptions } from '../config/env';
-import { loadProfile, renderProfileForPrompt, type Profile } from '../config/profile';
+import { loadProfile, ProfileError, renderProfileForPrompt, type Profile } from '../config/profile';
 import { loadResumeText } from '../config/resume';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
@@ -22,9 +23,9 @@ import { JdTextStore } from '../storage/jd-text-store';
 import { gmailTransport } from './compose';
 import { EmailWriter } from './email-writer';
 import { ALREADY_EMAILED, EmailOutreach, GMAIL_REFUSED, sentOnDay, WENT_OUT, type MailTransport, type OutreachStatus } from './outreach';
-import { isRoleAddress, recipientsFrom } from './recipients';
+import { recipientsFrom, writtenAsFound } from './recipients';
 import { findResumePdf } from './resume-pdf';
-import { loadTemplate, renderTemplate, type TemplateRead } from './template';
+import { loadTemplate, readTemplateFile, renderTemplate, saveTemplate as saveTemplateFile, TemplateChangedError, type TemplateRead } from './template';
 
 /** A line that names the owner or says how to reach them or their pages: a name, profile link, or contact line, by its label. */
 const IDENTITY_LINE = /^\s*(-\s*)?(full\s*name|name|linkedin|github|gitlab|portfolio|web\s*site|blog|e-?mail|phone|mobile|contact|address)\b\s*[:=-]/i;
@@ -61,8 +62,16 @@ export interface DraftView {
   writtenAt: string | null;
   sentAt: string | null;
   error: string | null;
-  /** Whether it was written from the owner's template (an address added by hand), not by the AI. */
+  /**
+   * Whether it was written from the owner's template (an address added by hand, or a found one when the AI could not write it),
+   * not by the AI.
+   */
   fromTemplate: boolean;
+  /**
+   * Whether Forget this email can take it back (OutreachService.forget): an email the template wrote for an address found in a
+   * job description, in place of the AI, and not sent.
+   */
+  forgettable: boolean;
 }
 
 /** What the Emails page's panel shows: the setup, the job going, the counts, and the written emails. No password, ever. */
@@ -75,7 +84,10 @@ export interface OutreachView {
     resume: { ok: boolean; filename: string | null; problem: string | null };
     maxPerDay: number;
     sentToday: number;
-    /** The owner's template for the addresses added by hand (EMAIL_TEMPLATE_PATH): whether it can be used, and why not. */
+    /**
+     * The owner's template (EMAIL_TEMPLATE_PATH), for the addresses added by hand and for the found ones when no AI provider
+     * answers: whether it can be used, and why not.
+     */
     template: { ok: boolean; path: string; problem: string | null };
   };
   status: OutreachStatus;
@@ -107,19 +119,44 @@ export interface OutreachService {
   add(input: { addresses: readonly string[]; name?: string; company?: string; role?: string }): Promise<{ added: number; updated: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
   /**
    * Deletes addresses added by hand, with any email written for them and not sent. One already emailed, or that may have been,
-   * is kept so it is never emailed twice. One also found in a job description, on any site, stays listed as found and removed
-   * (refused for good still if Gmail refused it), so deleting never leaves it in line for an email; `kept` names these. The whole
-   * call is refused while a job is going.
+   * is kept so it is never emailed twice. One the page also writes to as found in a job description, on any site, stays listed
+   * as found and removed (refused for good still if Gmail refused it), so deleting never leaves it in line for an email; `kept`
+   * names these. A no-reply or support kind of address is never written to as found, so it is cleared as one only added by hand
+   * is. The whole call is refused while a job is going.
    */
   deleteAdded(addresses: readonly string[]): Promise<{ deleted: number; refused: Array<{ address: string; why: string }>; kept: string[] } | { error: string }>;
   /**
+   * Forget this email: clears the entry of each address whose email the template wrote in place of the AI (an address the page
+   * writes to as found in a job description, not added by hand) and that is not sent (a draft, refused for now, or left out), so
+   * the next Write emails hands it to the AI, or to the template again while the AI still cannot write. Any other address is
+   * refused with why: one emailed, that may have been, or that Gmail refused for good, and every other email (the AI's, one
+   * for an address added by hand, a removed one) or no email. The whole call is refused while a job is going.
+   */
+  forget(addresses: readonly string[]): Promise<{ forgotten: number; refused: Array<{ address: string; why: string }> } | { error: string }>;
+  /**
    * Every address the page can write to, with its state: its outbox state, `waiting` for one with no email written yet, or
    * `needs_detail` for one added by hand with none written whose details lack one the template asks for (with no fallback
-   * words), or whose email filled in from them cannot be sent (an empty or too long subject or body). An address left out of the emailing (a role address, the owner's own, or not one plain address) is not in it.
+   * words), or whose email filled in from them cannot be sent (an empty or too long subject or body). An address left out of the
+   * emailing (a role address found in a job description and not added by hand, the owner's own, or not one plain address) is
+   * not in it.
    */
   states(): Promise<Map<string, OutboxStatus | 'waiting' | 'needs_detail'>>;
   /** Marks a send left going when the dashboard last stopped as unknown; run once at start. */
   recover(): Promise<number>;
+  /**
+   * The owner's template as the Emails page edits it: the file EMAIL_TEMPLATE_PATH names (`path`, as set), whether it is there,
+   * its text (null when it is not there or cannot be read), the text of the example the repository ships (null when that cannot
+   * be read), and whether Write emails can use the template, with its problem when not.
+   */
+  template(): Promise<{ path: string; exists: boolean; text: string | null; example: string | null; ok: boolean; problem: string | null }>;
+  /**
+   * Saves the template's text to the file EMAIL_TEMPLATE_PATH names, and to no other (the file it replaces kept as
+   * `<file>.previous`), and answers whether Write emails can use it; a text that cannot be used yet is saved all the same. Not a
+   * change to the addresses, so it is allowed while a job is going: Write emails read the template when it was pressed. An error
+   * says why the file could not be written. With `opened`, the text the page opened the file with (null: no file), a file that
+   * changed since (edited by hand, or saved from another tab) is not written, and `changed` says so.
+   */
+  saveTemplate(text: string, opened?: string | null): Promise<{ ok: boolean; problem: string | null } | { error: string } | { changed: string }>;
 }
 
 export interface OutreachServiceOptions {
@@ -136,17 +173,35 @@ export interface OutreachServiceOptions {
 
 const STATUSES: OutboxStatus[] = ['draft', 'skipped', 'sending', 'sent', 'failed', 'rejected', 'unknown', 'removed'];
 
-/** Why adding one address by hand was refused, in the order the checks are made (ALREADY_EMAILED and GMAIL_REFUSED among them). */
+/**
+ * Why adding one address by hand was refused, in the order the checks are made (ALREADY_EMAILED and GMAIL_REFUSED among them).
+ * A no-reply or support kind of address is not refused: one the owner types in is theirs to write to.
+ */
 const NOT_PLAIN = 'not one plain email address';
 const OWN_ADDRESS = 'your own address';
-const ROLE_ADDRESS = 'an address no one reads for applications';
 const FOUND = 'already listed, found in a job description';
 const HAS_EMAIL = 'it has an email written, or is removed: delete the address and add it again to change it';
-/** The same for one a job description holds too: deleted, it stays listed as found (removed, or refused still), so it cannot be added again. */
+/**
+ * The same for one the page also writes to as found in a job description: deleted, it stays listed as found (removed, or
+ * refused still), so it cannot be added again.
+ */
 const HAS_EMAIL_FOUND = 'it has an email written, or is removed, and a job description holds it too, so it can no longer be changed';
 /** Why deleting one address was refused. */
 const NOT_ADDED = 'not an address you added';
 const KEPT = 'already emailed, or may have been, so it is kept';
+/** Why forgetting one address's email was refused (ALREADY_EMAILED and GMAIL_REFUSED the others). */
+const NOT_TEMPLATE_FOUND = 'not an email your template wrote for an address found in a job description';
+
+/** The states of an email written and not sent: Forget this email takes back only these. */
+const UNSENT: ReadonlySet<OutboxStatus> = new Set(['draft', 'failed', 'skipped']);
+
+/**
+ * Whether Forget this email may take back `entry`: an email the template wrote, not sent, for an address the page writes to as
+ * found in a job description (`found`) and not added by hand (`added`), so one the template wrote in place of the AI. An email
+ * for an address added by hand is never taken back this way: Delete and add again is its way.
+ */
+const forgettable = (entry: OutboxEntry, added: ReadonlyMap<string, unknown>, found: ReadonlySet<string>): boolean =>
+  entry.provider === 'template' && UNSENT.has(entry.status) && !added.has(entry.address) && writtenAsFound(found, entry.address);
 
 /** Every address a job description held, in lower case: an address added by hand that is one of them is listed already. */
 function foundAddresses(contacts: readonly JdContactLine[]): Set<string> {
@@ -159,7 +214,23 @@ function foundAddresses(contacts: readonly JdContactLine[]): Set<string> {
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-const view = (entry: OutboxEntry): DraftView => ({
+/** A settings error in a few words: the problems a ConfigError names, or the error's first line. */
+const problemsOf = (err: unknown): string => (err instanceof ConfigError ? err.problems.join('; ') : describeFailure(err));
+
+/** The example template the repository ships, found from this file's own folder, not the folder the dashboard was started in. */
+const EXAMPLE_TEMPLATE = new URL('../../profile/email-template.example.txt', import.meta.url);
+
+/** The example template's text, or null when it cannot be read. */
+async function exampleTemplate(): Promise<string | null> {
+  try {
+    return await readFile(EXAMPLE_TEMPLATE, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** One written email as the page shows it; `canForget` from forgettable, which needs the addresses added and found. */
+const view = (entry: OutboxEntry, canForget: boolean): DraftView => ({
   address: entry.address,
   status: entry.status,
   subject: entry.subject,
@@ -172,6 +243,7 @@ const view = (entry: OutboxEntry): DraftView => ({
   sentAt: entry.sentAt ?? null,
   error: entry.error ?? null,
   fromTemplate: entry.provider === 'template',
+  forgettable: canForget,
 });
 
 /** Builds the dashboard's emailing over the data folder: the outbox, the kept descriptions, the AI, Gmail, and the resume PDF. */
@@ -199,7 +271,8 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
 
   /**
    * What deleting an added address does to its email (one not sent, nor that may have been). One only added by hand leaves
-   * every list, so its entry, if any, is cleared whatever it is. One also found in a job description stays listed, and a
+   * every list, so its entry, if any, is cleared whatever it is; so does one a job description holds that the page never writes
+   * to as found (a no-reply or support kind: `found` is false for it). One the page writes to as found stays listed, and a
    * delete never leaves it in line for an email: with no entry, or a draft, failed, ticked-out, or removed one, it ends removed,
    * without the text written from the typed details, and Put back hands it to the AI as any found address; refused for good
    * stays as it is.
@@ -233,15 +306,22 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
   const outreach = new EmailOutreach({
     outbox,
     recipients,
+    // An error says what is missing, in a few words the closing message puts in brackets, and whose it is: the settings as a
+    // whole (`settings`: they do not load even without the AI, so the found addresses wait for them to be put right), or the
+    // AI's alone (`ai`: no provider, a provider's key or model missing, or nothing to write from), when the template stands in.
     writer: async () => {
+      try {
+        fresh();
+      } catch (err) {
+        return { error: problemsOf(err), cause: 'settings' };
+      }
       let withAi: Config;
       try {
         withAi = options.reloadConfig({ requireAi: true, requireKeywords: false });
       } catch (err) {
-        const problems = err instanceof ConfigError ? err.problems.join('; ') : describeFailure(err);
-        return { error: `the AI is not set up, so no email can be written (${problems})` };
+        return { error: problemsOf(err), cause: 'ai' };
       }
-      if (withAi.ai.providers.length === 0) return { error: 'AI_PROVIDERS is none, so no email can be written: set an AI provider in .env' };
+      if (withAi.ai.providers.length === 0) return { error: 'AI_PROVIDERS is none: set an AI provider in .env', cause: 'ai' };
       const chain = new ProviderChain(withAi.ai.providers, new OpenAiCompatibleClient(), new ProviderStateStore(join(dataDir, 'ai-state.json')), chainOptionsFromConfig(withAi.ai, log));
       await chain.init();
       const resume = loadResumeText(withAi.resumePath, log);
@@ -257,7 +337,11 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       let candidate: CandidateProfile;
       if (resume) candidate = resumeCandidate(emailCandidateText(resume.text, ownName));
       else if (profile) candidate = yamlCandidate(emailCandidateText(renderProfileForPrompt(profile), ownName));
-      else return { error: `neither the resume text nor the profile could be read (${redactContacts(describeFailure(profileProblem))})` };
+      else {
+        // A profile's own problem names the file; its message's first line ("Invalid profile:") would not.
+        const reason = describeFailure(profileProblem instanceof ProfileError ? profileProblem.problems.join('; ') : profileProblem);
+        return { error: `neither the resume text nor the profile could be read (${redactContacts(reason)})`, cause: 'ai' };
+      }
       const earlier = [...(await outbox.latest()).values()].map((entry) => entry.body);
       return new EmailWriter(chain, candidate, earlier, log);
     },
@@ -292,7 +376,14 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
       // The job's state is read before the emails: a job that ends while they are read then still reads as going, so the page
       // reads again, rather than saying it ended over emails read before its last ones were written.
       const status = outreach.status();
-      const [entries, waiting, resume, added] = await Promise.all([outbox.latest(), recipients(), findResumePdf(now.email.resumeDir), options.added.latest()]);
+      const [entries, waiting, resume, added, contacts] = await Promise.all([
+        outbox.latest(),
+        recipients(),
+        findResumePdf(now.email.resumeDir),
+        options.added.latest(),
+        options.jdContacts.readAll(),
+      ]);
+      const found = foundAddresses(contacts);
       const counts = { waiting: 0, waitingAdded: 0, added: added.size, ...Object.fromEntries(STATUSES.map((state) => [state, 0])) } as OutreachView['counts'];
       for (const entry of entries.values()) counts[entry.status] += 1;
       const unwritten = waiting.filter((recipient) => !entries.has(recipient.address));
@@ -311,7 +402,7 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
         },
         status,
         counts,
-        drafts: [...entries.values()].filter((entry) => entry.status !== 'removed').map(view),
+        drafts: [...entries.values()].filter((entry) => entry.status !== 'removed').map((entry) => view(entry, forgettable(entry, added, found))),
       };
     },
     async states(): Promise<Map<string, OutboxStatus | 'waiting' | 'needs_detail'>> {
@@ -359,15 +450,16 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           let why: string | undefined;
           if (!isPlainAddress(address)) why = NOT_PLAIN;
           else if (address === own) why = OWN_ADDRESS;
-          else if (isRoleAddress(address)) why = ROLE_ADDRESS;
           else if (status !== undefined && WENT_OUT.has(status)) why = ALREADY_EMAILED;
           // One added by hand that Gmail refused has its entry, so it is told to be deleted and added again, below.
           else if (status === 'rejected' && !before) why = GMAIL_REFUSED;
           // An address added before is the owner's own entry, whether or not a job description holds it too: its details are
           // replaced while it has no email written and is not removed. Only one never added by hand is refused as found. Delete
-          // and add again is offered only where it works: a deleted address a job description holds stays listed as found.
-          else if (before && status !== undefined) why = found.has(address) ? HAS_EMAIL_FOUND : HAS_EMAIL;
-          else if (!before && found.has(address)) why = FOUND;
+          // and add again is offered only where it works: a deleted address the page writes to as found stays listed as found.
+          else if (before && status !== undefined) why = writtenAsFound(found, address) ? HAS_EMAIL_FOUND : HAS_EMAIL;
+          // Found, and one the page writes to: a found no-reply or support kind of address is never written to on its own, so
+          // the owner may add it by hand.
+          else if (!before && writtenAsFound(found, address)) why = FOUND;
           if (why !== undefined) {
             refused.push({ address, why });
             continue;
@@ -392,14 +484,39 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
           else if (entry !== undefined && WENT_OUT.has(entry.status)) refused.push({ address, why: KEPT });
           else {
             // The email goes first: an address deleted with its email left in the outbox would still go out with Send all.
-            await forgetEmail(address, entry, found.has(address));
+            const asFound = writtenAsFound(found, address);
+            await forgetEmail(address, entry, asFound);
             await options.added.remove(address);
             deleted += 1;
-            if (found.has(address)) kept.push(address);
+            if (asFound) kept.push(address);
           }
         }
         log.info(`emails: deleted ${plural(deleted, 'address', 'addresses')} added by hand (${kept.length} still listed, found in a job description), ${refused.length} refused`);
         return { deleted, refused, kept };
+      }),
+    // Under the same guard as every change to the addresses: the entry cleared, the address waits for the next Write emails,
+    // which gives it to the AI. Only a template email for a found address, not sent, is ever cleared, so nothing emailed is.
+    forget: (addresses) =>
+      outreach.change(async () => {
+        const [entries, added, contacts] = await Promise.all([outbox.latest(), options.added.latest(), options.jdContacts.readAll()]);
+        const found = foundAddresses(contacts);
+        let forgotten = 0;
+        const refused: Array<{ address: string; why: string }> = [];
+        for (const address of new Set(addresses.map((value) => value.trim().toLowerCase()))) {
+          const entry = entries.get(address);
+          if (entry !== undefined && forgettable(entry, added, found)) {
+            await outbox.clear(address);
+            forgotten += 1;
+          } else {
+            // Nothing reached an address Gmail refused for good, so it is told in Remove's words, not as one emailed.
+            let why = NOT_TEMPLATE_FOUND;
+            if (entry?.status === 'rejected') why = GMAIL_REFUSED;
+            else if (entry !== undefined && WENT_OUT.has(entry.status)) why = ALREADY_EMAILED;
+            refused.push({ address, why });
+          }
+        }
+        log.info(`emails: forgot ${plural(forgotten, 'email', 'emails')} the template wrote for addresses found in job descriptions, ${refused.length} refused`);
+        return { forgotten, refused };
       }),
     write: () => outreach.startWriting(),
     send: () => outreach.startSending(),
@@ -408,6 +525,37 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
     setSend: (address, send) => outreach.setSend(address, send),
     setRemoved: (addresses, removed) => outreach.setRemoved(addresses, removed),
     recover: () => outreach.recover(),
+    async template() {
+      const path = settingsNow().email.templatePath;
+      const file = readTemplateFile(path);
+      return {
+        path,
+        exists: file.exists,
+        text: file.text,
+        example: await exampleTemplate(),
+        ok: file.read.ok,
+        problem: file.read.ok ? null : file.read.problem,
+      };
+    },
+    // Not a change to the addresses, so not under their guard: Write emails reads the template once, when it is pressed. The
+    // path is the setting's, never one a request names; the log says neither the path nor a word of the text.
+    async saveTemplate(text, opened) {
+      const path = settingsNow().email.templatePath;
+      let read: TemplateRead;
+      try {
+        read = await saveTemplateFile(path, text, opened);
+      } catch (err) {
+        if (err instanceof TemplateChangedError) {
+          log.info('emails: the template was not saved, since its file changed after the page opened it');
+          return { changed: err.message };
+        }
+        const code = (err as NodeJS.ErrnoException).code;
+        log.warn(`emails: the template could not be saved (${code ?? 'refused'})`);
+        return { error: `the template could not be saved (${code ?? describeFailure(err)})` };
+      }
+      log.info(`emails: the template was saved, ${read.ok ? 'ready to use' : 'not ready to use yet'}`);
+      return read.ok ? { ok: true, problem: null } : { ok: false, problem: read.problem };
+    },
   };
 }
 

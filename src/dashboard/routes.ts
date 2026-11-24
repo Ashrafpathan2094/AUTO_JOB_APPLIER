@@ -59,11 +59,13 @@ import { computeStats, dayKeyOf } from './stats';
 import {
   MAX_ADDRESS_CHARS,
   MAX_FLAGGED_ANSWERS,
+  MAX_TEMPLATE_BODY_BYTES,
   parseAddEmailsBody,
   parseAddressesBody,
   parseAnnotationBody,
   parseFlagBody,
   parseRemoveBody,
+  parseTemplateBody,
   readWriteBody,
 } from './write-guard';
 
@@ -737,6 +739,45 @@ async function emailsDelete({ deps, req, json }: RouteContext): Promise<void> {
 }
 
 /**
+ * Forget this email: `{ addresses }` (1 to 100). Clears the email the template wrote, in place of the AI, for each address found
+ * in a job description whose email is not sent, so the next Write emails hands it to the AI; every other address is refused
+ * with why. 409 while a job is going.
+ */
+async function emailsForget({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  const body = await readWriteBody(req);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const input = parseAddressesBody(body.value);
+  if (!input.ok) return refuse(json, input.status, input.error);
+  const result = await deps.outreach.forget(input.value.addresses);
+  if ('error' in result) return refuse(json, 409, result.error);
+  json(200, result);
+}
+
+/** The owner's template as the Emails page edits it: its path, its text, the example to start from, and whether it can be used. */
+async function emailsTemplate({ deps, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  json(200, await deps.outreach.template());
+}
+
+/**
+ * Saves the template's text, `{ text, opened? }`, to the file EMAIL_TEMPLATE_PATH names: the request carries text, never a path.
+ * Answers whether Write emails can use it; 409 when `opened` is given and the file is no longer that text; 500 with why when
+ * the file cannot be written.
+ */
+async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
+  const body = await readWriteBody(req, { maxBytes: MAX_TEMPLATE_BODY_BYTES });
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const input = parseTemplateBody(body.value);
+  if (!input.ok) return refuse(json, input.status, input.error);
+  const result = await deps.outreach.saveTemplate(input.value.text, input.value.opened);
+  if ('changed' in result) return refuse(json, 409, result.changed);
+  if ('error' in result) return refuse(json, 500, result.error);
+  json(200, { saved: true, ok: result.ok, problem: result.problem });
+}
+
+/**
  * The routes. The shapes of the answers are the interfaces in aggregate.ts (Overview, Row, Detail, CompanyRow, AnswerGroup,
  * RunRow, Visibility, ProviderRow, and SiteRefresh for the health route's profile refreshes) and sync-runner.ts (SyncStatus).
  * What a request may carry:
@@ -783,12 +824,31 @@ async function emailsDelete({ deps, req, json }: RouteContext): Promise<void> {
  * - `POST /api/emails/add` takes `{ "addresses": [...], "name"?, "company"?, "role"? }` (1 to 100 addresses; a name with one
  *   only) and answers `{ added, updated, refused: [{ address, why }] }`; `POST /api/emails/delete` takes `{ "addresses": [...] }`
  *   (the ones added by hand) and answers `{ deleted, refused: [{ address, why }], kept: [addresses] }`, `kept` naming the ones
- *   deleted that stay listed because a job description on any site holds them too (removed, or still refused if Gmail refused
- *   them for good). Both are 409 while a job is going.
+ *   deleted that stay listed because a job description on any site holds them too and the page writes to them as found
+ *   (removed, or still refused if Gmail refused them for good); a no-reply or support kind is cleared instead, as one only
+ *   added by hand is. Both are 409 while a job is going.
+ * - `POST /api/emails/forget` takes `{ "addresses": [...] }` (1 to 100 addresses) and clears the email of each whose email the
+ *   template wrote in place of the AI (found in a job description, not added by hand) and that is not sent (a draft, refused
+ *   for now, or left out), so the next Write emails hands it to the AI. It answers `{ forgotten, refused: [{ address, why }] }`
+ *   (why: `not an email your template wrote for an address found in a job description`; `already emailed, or may have been` for
+ *   one emailed, being sent, or that may have been; `Gmail refused this address for good` for one Gmail refused for good), and
+ *   is 409 while a job is going. A written email's
+ *   `forgettable` in the outreach view says whether it can be forgotten.
+ * - `GET /api/emails/template`: the owner's template (email/dashboard-outreach.ts OutreachService.template), `{ path, exists,
+ *   text, example, ok, problem }`: `text` is the file's text (null when there is none or it cannot be read), `example` the text
+ *   of the shipped profile/email-template.example.txt (null when it cannot be read), and `ok` and `problem` say whether Write
+ *   emails can use the template. `POST /api/emails/template` takes `{ "text": ..., "opened"?: ... }` (each at most 10,000
+ *   characters, the text with no NUL, in a body of at most 128 KB) and writes the text to the file EMAIL_TEMPLATE_PATH names,
+ *   never to a path a request names, the file it replaces kept as `<file>.previous`. `opened` is the text the page opened the
+ *   file with (null when there was none): when the file is no longer that text (line endings aside), nothing is written and the
+ *   answer is 409 with what to do. It answers `{ saved: true, ok, problem }` (a text that cannot be used yet is saved all the
+ *   same), or 500 with why when the file cannot be written. It is allowed while a job is going: Write emails reads the template
+ *   when it is pressed.
  * - `GET /api/contacts`: `kind` (link or email), `site`, `from`, `to`, `search`, `page`, `pageSize`, `format=csv`, and, for
  *   the email rows, `state` (active, the default, removed, or all). An email row's `outreach` is its address's state in the
- *   emailing, `added` the details of an address added by hand, and `foundToo` whether a job description on any site holds it,
- *   whatever `site` asks for (see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for.
+ *   emailing, `added` the details of an address added by hand, `foundToo` whether a job description on any site holds it,
+ *   whatever `site` asks for, and `writesAsFound` whether the page writes to it as found there (not for a no-reply or support
+ *   kind of address; see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for.
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
@@ -809,6 +869,9 @@ export const ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/api\/emails\/remove$/, handler: emailsRemove },
   { method: 'POST', pattern: /^\/api\/emails\/add$/, handler: emailsAdd },
   { method: 'POST', pattern: /^\/api\/emails\/delete$/, handler: emailsDelete },
+  { method: 'POST', pattern: /^\/api\/emails\/forget$/, handler: emailsForget },
+  { method: 'GET', pattern: /^\/api\/emails\/template$/, handler: emailsTemplate },
+  { method: 'POST', pattern: /^\/api\/emails\/template$/, handler: emailsSaveTemplate },
   { method: 'GET', pattern: /^\/api\/skipped$/, handler: skipped },
   { method: 'GET', pattern: /^\/api\/contacts$/, handler: contacts },
   { method: 'GET', pattern: /^\/api\/companies$/, handler: companies },
