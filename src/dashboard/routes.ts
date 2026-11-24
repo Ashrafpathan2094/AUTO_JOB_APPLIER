@@ -819,8 +819,9 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  *   template when it is pressed.
  * - `GET /api/contacts`: `kind` (link or email), `site`, `from`, `to`, `search`, `page`, `pageSize`, `format=csv`, and, for
  *   the email rows, `state` (active, the default, removed, or all). An email row's `outreach` is its address's state in the
- *   emailing, `added` the details of an address added by hand, and `foundToo` whether a job description on any site holds it,
- *   whatever `site` asks for (see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for.
+ *   emailing, `added` the details of an address added by hand, `foundToo` whether a job description on any site holds it,
+ *   whatever `site` asks for, and `writesAsFound` whether the page writes to it as found there (not for a no-reply or support
+ *   kind of address; see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for.
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },

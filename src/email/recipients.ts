@@ -37,6 +37,13 @@ export function isRoleAddress(address: string): boolean {
   return ROLE_LOCAL.test(address.split('@')[0] ?? '');
 }
 
+/**
+ * Whether the Emails page writes to `address` as one found in a job description (`found`: every address the job descriptions
+ * held, in lower case): a job description holds it, and it is not a no-reply or support kind of address, since one of those
+ * found is never written to on its own. The outreach's add and delete go by it, and so does the list's Delete confirmation.
+ */
+export const writtenAsFound = (found: ReadonlySet<string>, address: string): boolean => found.has(address) && !isRoleAddress(address);
+
 /** An address whose email went out, may have, or is going, or that Gmail refused for good: never emailed again. */
 const DONE: ReadonlySet<OutboxEntry['status']> = new Set(['sent', 'unknown', 'sending', 'rejected']);
 

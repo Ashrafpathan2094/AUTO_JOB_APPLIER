@@ -23,7 +23,7 @@ import { JdTextStore } from '../storage/jd-text-store';
 import { gmailTransport } from './compose';
 import { EmailWriter } from './email-writer';
 import { ALREADY_EMAILED, EmailOutreach, GMAIL_REFUSED, sentOnDay, WENT_OUT, type MailTransport, type OutreachStatus } from './outreach';
-import { isRoleAddress, recipientsFrom } from './recipients';
+import { recipientsFrom, writtenAsFound } from './recipients';
 import { findResumePdf } from './resume-pdf';
 import { loadTemplate, readTemplateFile, renderTemplate, saveTemplate as saveTemplateFile, type TemplateRead } from './template';
 
@@ -184,12 +184,6 @@ function foundAddresses(contacts: readonly JdContactLine[]): Set<string> {
   }
   return found;
 }
-
-/**
- * Whether the page writes to `address` as one found in a job description (`found`, from foundAddresses): a job description holds
- * it, and it is not a no-reply or support kind of address, since one of those found is never written to on its own.
- */
-const writtenAsFound = (found: ReadonlySet<string>, address: string): boolean => found.has(address) && !isRoleAddress(address);
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
