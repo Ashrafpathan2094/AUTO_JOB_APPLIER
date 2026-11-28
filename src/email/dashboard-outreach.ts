@@ -22,7 +22,7 @@ import type { JdContactLine, JdContactsStore } from '../storage/jd-contacts-stor
 import { JdTextStore } from '../storage/jd-text-store';
 import { gmailTransport } from './compose';
 import { EmailWriter } from './email-writer';
-import { ALREADY_EMAILED, EmailOutreach, GMAIL_REFUSED, sentOnDay, WENT_OUT, type MailTransport, type OutreachStatus } from './outreach';
+import { ALREADY_EMAILED, EmailOutreach, GMAIL_REFUSED, sentOnDay, WENT_OUT, type MailTransport, type OutreachDeps, type OutreachStatus } from './outreach';
 import { recipientsFrom, writtenAsFound } from './recipients';
 import { findResumePdf } from './resume-pdf';
 import { loadTemplate, readTemplateFile, renderTemplate, saveTemplate as saveTemplateFile, TemplateChangedError, type TemplateRead } from './template';
@@ -104,7 +104,7 @@ export interface OutreachView {
 export interface OutreachService {
   view(): Promise<OutreachView>;
   /** Starts Write emails; an error says why it cannot start (a job going, or an address being changed). */
-  write(): { started: true } | { error: string };
+  write(): Promise<{ started: true } | { error: string }>;
   send(): Promise<{ started: true } | { error: string }>;
   stop(): void;
   test(address?: string): Promise<{ sentTo: string } | { error: string }>;
@@ -246,8 +246,11 @@ const view = (entry: OutboxEntry, canForget: boolean): DraftView => ({
   forgettable: canForget,
 });
 
-/** Builds the dashboard's emailing over the data folder: the outbox, the kept descriptions, the AI, Gmail, and the resume PDF. */
-export function createOutreachService(options: OutreachServiceOptions): OutreachService {
+/**
+ * What the emailing is made of, over the data folder: the outbox, the kept descriptions, the AI, Gmail, and the resume PDF. The
+ * service and a posts run's own sending both build from it, so they write and send the same way.
+ */
+function outreachParts(options: OutreachServiceOptions) {
   const { config, log } = options;
   const dataDir = config.run.dataDir;
   const outbox = new OutboxStore(join(dataDir, 'email-outbox.jsonl'), log);
@@ -269,23 +272,6 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
   /** The owner's own address, as settingsNow has it. */
   const ownAddress = (): string | undefined => settingsNow().email.address;
 
-  /**
-   * What deleting an added address does to its email (one not sent, nor that may have been). One only added by hand leaves
-   * every list, so its entry, if any, is cleared whatever it is; so does one a job description holds that the page never writes
-   * to as found (a no-reply or support kind: `found` is false for it). One the page writes to as found stays listed, and a
-   * delete never leaves it in line for an email: with no entry, or a draft, failed, ticked-out, or removed one, it ends removed,
-   * without the text written from the typed details, and Put back hands it to the AI as any found address; refused for good
-   * stays as it is.
-   */
-  const forgetEmail = async (address: string, entry: OutboxEntry | undefined, found: boolean): Promise<void> => {
-    if (!found) {
-      if (entry !== undefined) await outbox.clear(address);
-      return;
-    }
-    if (entry?.status === 'rejected') return;
-    await outbox.put({ address, status: 'removed', subject: '', body: '' });
-  };
-
   const recipients = async () => {
     const records = await options.applications.readAll();
     const excerpts = new Map<string, string>();
@@ -303,7 +289,7 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
     });
   };
 
-  const outreach = new EmailOutreach({
+  const deps: OutreachDeps = {
     outbox,
     recipients,
     // An error says what is missing, in a few words the closing message puts in brackets, and whose it is: the settings as a
@@ -367,8 +353,40 @@ export function createOutreachService(options: OutreachServiceOptions): Outreach
     maxPerDay: config.email.maxPerDay,
     minDelayMs: config.email.minDelayMs,
     maxDelayMs: config.email.maxDelayMs,
+    dataDir,
     log,
-  });
+  };
+
+  return { deps, outbox, recipients, fresh, settingsNow, ownAddress };
+}
+
+/** The emailing's parts as the dashboard has them (the writer, sender, resume, template, recipients, and limits). */
+export function createOutreachDeps(options: OutreachServiceOptions): OutreachDeps {
+  return outreachParts(options).deps;
+}
+
+/** Builds the dashboard's emailing over the data folder: the outbox, the kept descriptions, the AI, Gmail, and the resume PDF. */
+export function createOutreachService(options: OutreachServiceOptions): OutreachService {
+  const { config, log } = options;
+  const { deps, outbox, recipients, fresh, settingsNow, ownAddress } = outreachParts(options);
+  const outreach = new EmailOutreach(deps);
+
+  /**
+   * What deleting an added address does to its email (one not sent, nor that may have been). One only added by hand leaves
+   * every list, so its entry, if any, is cleared whatever it is; so does one a job description holds that the page never writes
+   * to as found (a no-reply or support kind: `found` is false for it). One the page writes to as found stays listed, and a
+   * delete never leaves it in line for an email: with no entry, or a draft, failed, ticked-out, or removed one, it ends removed,
+   * without the text written from the typed details, and Put back hands it to the AI as any found address; refused for good
+   * stays as it is.
+   */
+  const forgetEmail = async (address: string, entry: OutboxEntry | undefined, found: boolean): Promise<void> => {
+    if (!found) {
+      if (entry !== undefined) await outbox.clear(address);
+      return;
+    }
+    if (entry?.status === 'rejected') return;
+    await outbox.put({ address, status: 'removed', subject: '', body: '' });
+  };
 
   return {
     async view(): Promise<OutreachView> {

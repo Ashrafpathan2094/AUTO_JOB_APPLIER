@@ -722,7 +722,7 @@ async function emailsWrite({ deps, req, json }: RouteContext): Promise<void> {
   if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
   const body = await emailBody(req, []);
   if (!body.ok) return refuse(json, body.status, body.error);
-  const result = deps.outreach.write();
+  const result = await deps.outreach.write();
   if ('error' in result) return refuse(json, 409, result.error);
   json(202, result);
 }

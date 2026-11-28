@@ -1,4 +1,6 @@
 import type { Config } from '../config/env';
+import { redactContacts } from '../core/contacts';
+import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
 import { judgeOpenings, type PostScanner } from '../matching/post-scanner';
 import { withPlaceholders } from '../matching/post-placeholders';
@@ -20,6 +22,12 @@ export interface PostRunDeps {
   read: (words: string, skip: (id: string) => boolean, max: number) => ReturnType<typeof readPosts>;
   /** Undefined when AI_PROVIDERS is none: posts are then kept unscored. */
   scan: PostScanner['scan'] | undefined;
+  /**
+   * Writes and sends the emails for the addresses this run queued, and answers how many went out. Called once, after the last
+   * search and before the run's finished line, only with LINKEDIN_POST_SEND_EMAILS on, in a live run, with addresses queued, and
+   * not after a stop; it handles its own failures.
+   */
+  send?: (queued: PostRunSummary['queued']) => Promise<number>;
   settings: Config['linkedin']['posts'] & { dryRun: boolean; resumeHash: string };
   log: Logger;
   shouldStop?: () => boolean;
@@ -72,9 +80,6 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
     dryRun: settings.dryRun,
     sendEmails: settings.sendEmails,
   });
-  if (settings.sendEmails) {
-    log.warn('LINKEDIN_POST_SEND_EMAILS is on, but sending from the run comes with a later step; the addresses are on the Emails page');
-  }
 
   // A line can stand in for a reading when it was scored against the current resume text (a post left unscored is read again).
   // A post is handled when its line also queued what it should: a dry run's line from an earlier run did not, so a live run reads the post again.
@@ -224,9 +229,20 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   }
 
   counts.queued = queued.length;
+  if (deps.send !== undefined && settings.sendEmails && !settings.dryRun && queued.length > 0) {
+    if (stoppedBecause !== undefined) {
+      log.info('the run stopped, so its queued addresses are not emailed; they are on the Emails page');
+    } else {
+      try {
+        counts.sent = await deps.send(queued);
+      } catch (err) {
+        log.warn(`the run's emails could not be sent (${redactContacts(describeFailure(err))}); the addresses are on the Emails page`);
+      }
+    }
+  }
   log.info(
     `posts run ${runId}${settings.dryRun ? ' (dry run)' : ''}: ${counts.read} read, ${counts.new} new, ${counts.jobs} job posts, ${counts.fit} fit, ` +
-      `${counts.withAddress} with an address, ${counts.queued} addresses queued, ${counts.unscored} not scored`,
+      `${counts.withAddress} with an address, ${counts.queued} addresses queued, ${counts.sent} emails sent, ${counts.unscored} not scored`,
   );
   await deps.runs.append({
     runId,
