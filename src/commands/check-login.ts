@@ -2,6 +2,8 @@ import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
 import { createLogger, type Logger } from '../core/logger';
 import type { PortalId } from '../core/types';
+import { LINKEDIN_PROFILE_DIR } from '../portals/linkedin/selectors';
+import { ensureLoggedIn as ensureLinkedInLogin, probeSession as probeLinkedIn } from '../portals/linkedin/session';
 import { indeedPaths } from '../portals/indeed/indeed-portal';
 import { checkSession, ensureLoggedIn as ensureIndeedLogin, type CheckCounter } from '../portals/indeed/session';
 import { naukriPaths } from '../portals/naukri/naukri-portal';
@@ -18,6 +20,10 @@ export interface CheckLoginDeps {
   out: (line: string) => void;
   /** Which site's saved login to check. Defaults to Naukri. */
   site?: PortalId;
+  /** Set to `linkedin` to check LinkedIn's saved login instead of a site's: it is decided before any site is looked at. */
+  source?: 'linkedin';
+  /** Replaces LinkedIn's session check; checks use it, the tool leaves it undefined. */
+  linkedinProbe?: () => Promise<boolean>;
   /** Opens the browser. Defaults to launchNaukri (the one launcher every site uses); tests replace it. */
   launch?: typeof launchNaukri;
 }
@@ -30,6 +36,7 @@ const LOGGED_IN_LINE = 'Logged in. The session is saved in the browser profile f
  */
 export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
   const { config, log, out } = deps;
+  if (deps.source === 'linkedin') return checkLinkedInLogin(deps);
   const site = deps.site ?? 'naukri';
   const name = siteInfo(site).name;
   warnIfHeadless(config.run.headless, log);
@@ -83,6 +90,29 @@ export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
   }
 }
 
+/**
+ * LinkedIn's own check, apart from every site's: the folder is LinkedIn's, the login is always the person's, and nothing of
+ * Naukri's is opened or asked.
+ */
+async function checkLinkedInLogin(deps: CheckLoginDeps): Promise<void> {
+  const { config, log, out } = deps;
+  warnIfHeadless(config.run.headless, log);
+  const launch = deps.launch ?? launchNaukri;
+  const { context, page } = await launch({ userDataDir: LINKEDIN_PROFILE_DIR(config.run.dataDir), headless: config.run.headless });
+  try {
+    const probe = deps.linkedinProbe ?? (() => probeLinkedIn(page, { log }));
+    if (await probe()) {
+      out('LinkedIn session is valid.');
+      return;
+    }
+    out('No LinkedIn session yet.');
+    await ensureLinkedInLogin(page, { waitForEnter: deps.waitForEnter, log, probe });
+    out(LOGGED_IN_LINE);
+  } finally {
+    await context.close();
+  }
+}
+
 /** check-login only needs the login and path settings, so search keywords and AI settings are not required of it. */
 export function loadCheckLoginConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return loadConfig({ requireAi: false, requireKeywords: false }, env);
@@ -96,6 +126,7 @@ export async function run(context: CommandContext): Promise<void> {
     config,
     log,
     site: context.portal,
+    ...(context.source === undefined ? {} : { source: context.source }),
     waitForEnter: (message) => waitForEnter(message, prompt),
     out: (line) => console.log(line),
   });
