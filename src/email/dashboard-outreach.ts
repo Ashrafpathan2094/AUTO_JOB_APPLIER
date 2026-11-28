@@ -13,7 +13,7 @@ import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
 import { isPlainAddress } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
-import type { PortalId } from '../core/types';
+import type { ContactSite } from '../core/types';
 import { indiaDay } from '../portals/sites';
 import type { AddedEmailsStore } from '../storage/added-emails-store';
 import type { ApplicationStore } from '../storage/application-store';
@@ -57,7 +57,7 @@ export interface DraftView {
   body: string;
   title: string | null;
   company: string | null;
-  site: PortalId | null;
+  site: ContactSite | null;
   applicationId: string | null;
   writtenAt: string | null;
   sentAt: string | null;

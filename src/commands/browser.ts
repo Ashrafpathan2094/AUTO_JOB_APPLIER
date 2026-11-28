@@ -5,6 +5,7 @@ import type { CommandContext } from '../cli';
 import { loadConfig, type Config } from '../config/env';
 import { BROWSER_LANGUAGE_ARGS, findChrome } from '../core/browser';
 import { stripTerminalControls } from '../core/terminal-text';
+import { LINKEDIN_PROFILE_DIR, LINKEDIN_URLS } from '../portals/linkedin/selectors';
 import { NAUKRI_URLS } from '../portals/naukri/selectors';
 import { browserProfileDir } from '../portals/sites';
 import { sleep } from '../runner/delays';
@@ -18,6 +19,8 @@ const SITES = {
   // Indeed's own profile, so that a Naukri run and an Indeed run can be open at the same time.
   indeed: { label: 'Indeed', profile: (dataDir: string) => browserProfileDir(dataDir, 'indeed'), home: 'https://in.indeed.com/' },
   wellfound: { label: 'Wellfound', profile: (dataDir: string) => browserProfileDir(dataDir, 'wellfound'), home: 'https://wellfound.com/jobs' },
+  // LinkedIn's own profile, for its posts: a source of addresses and links, not a site the tool applies on.
+  linkedin: { label: 'LinkedIn', profile: LINKEDIN_PROFILE_DIR, home: LINKEDIN_URLS.home },
 } as const;
 export type BrowserSite = keyof typeof SITES;
 
@@ -65,13 +68,17 @@ export async function openBrowser(deps: BrowserDeps): Promise<number> {
   return code ?? 0;
 }
 
-/** `npm run browser` opens Naukri's profile; `npm run browser:indeed` and `browser:wellfound` (or `-- --portal <site>`) open theirs. */
+/**
+ * `npm run browser` opens Naukri's profile; `npm run browser:indeed`, `browser:wellfound`, and `browser:linkedin` (or
+ * `-- --portal <site>`) open theirs.
+ */
 export async function run(context: CommandContext): Promise<number> {
-  if (!Object.hasOwn(SITES, context.portal)) {
-    console.error(`${stripTerminalControls(context.portal)} has no saved browser profile yet. Sites: ${Object.keys(SITES).join(', ')}.`);
+  const site = context.source ?? context.portal;
+  if (!Object.hasOwn(SITES, site)) {
+    console.error(`${stripTerminalControls(site)} has no saved browser profile yet. Sites: ${Object.keys(SITES).join(', ')}.`);
     return 2;
   }
   // Only the path settings are needed: no search keywords and no AI keys.
   const config = loadConfig({ requireAi: false, requireKeywords: false });
-  return openBrowser({ config, site: context.portal as BrowserSite, out: (line) => console.log(line) });
+  return openBrowser({ config, site: site as BrowserSite, out: (line) => console.log(line) });
 }

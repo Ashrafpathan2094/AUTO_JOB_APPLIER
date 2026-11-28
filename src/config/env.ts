@@ -41,6 +41,10 @@ export type NaukriSource = (typeof NAUKRI_SOURCES)[number];
 export const WELLFOUND_SORTS = ['most_recent', 'recommended', 'last_active'] as const;
 export type WellfoundSort = (typeof WELLFOUND_SORTS)[number];
 
+/** LinkedIn's "Date posted" filter on its post search (LINKEDIN_POST_DATE): the last 24 hours, week, or month. */
+export const LINKEDIN_POST_DATES = ['past-24h', 'past-week', 'past-month'] as const;
+export type LinkedInPostDate = (typeof LINKEDIN_POST_DATES)[number];
+
 export interface AiProviderConfig {
   name: string;
   baseUrl: string;
@@ -166,6 +170,35 @@ export interface Config {
      * clock), and the minutes between two runs (REFRESH_SCHEDULE_EVERY_MINUTES).
      */
     schedule: { from: string; to: string; everyMinutes: number };
+  };
+  /**
+   * LinkedIn's own lines (LINKEDIN_*). LinkedIn's posts are a source of addresses and links, not a site the tool applies on
+   * (docs/superpowers/specs/2026-11-28-linkedin-posts-design.md).
+   */
+  linkedin: {
+    /** What `npm run posts` reads, and what it does with a post's openings. */
+    posts: {
+      /** The search lines (LINKEDIN_POST_SEARCHES, separated by semicolons). `npm run posts` needs at least one. */
+      searches: string[];
+      date: LinkedInPostDate;
+      /** Posts read for each search line (LINKEDIN_POST_MAX_PER_SEARCH), and in one run (LINKEDIN_POST_MAX_PER_RUN). */
+      maxPerSearch: number;
+      maxPerRun: number;
+      /** A post with fewer words than this is kept but not scored (LINKEDIN_POST_MIN_WORDS). */
+      minWords: number;
+      /** The lowest score an opening may get and still be emailed (LINKEDIN_POST_MIN_SCORE; AI_MATCH_MIN_SCORE when unset). */
+      minScore: number;
+      /**
+       * Where the owner can work, in lower case (LINKEDIN_POST_LOCATIONS; the places of NAUKRI_LOCATIONS when unset), or `any`
+       * for no place rule, which is also what a NAUKRI_LOCATIONS of no places gives, as it searches Naukri anywhere.
+       */
+      locations: string[] | 'any';
+      /** Whether a run writes and sends the emails it queued, through the Emails page's own emailing (LINKEDIN_POST_SEND_EMAILS). */
+      sendEmails: boolean;
+      /** The random pause between two posts and between two scrolls (LINKEDIN_MIN_DELAY_MS, LINKEDIN_MAX_DELAY_MS). */
+      minDelayMs: number;
+      maxDelayMs: number;
+    };
   };
   ai: {
     providers: AiProviderConfig[];
@@ -340,6 +373,22 @@ const refreshSites = z.preprocess(blankToUndefined, z.string().optional()).trans
   return sites.length > 0 ? sites : every;
 });
 
+/** LINKEDIN_POST_SEARCHES: search lines separated by semicolons, since a line may hold commas; each trimmed, empty ones dropped. */
+const postSearches = z
+  .preprocess(blankToUndefined, z.string().optional())
+  .transform((value) => (value ?? '').split(';').map((s) => s.trim()).filter(Boolean));
+
+/**
+ * LINKEDIN_POST_LOCATIONS: places, comma-separated, in lower case, or `any` alone (in any case) for no place rule. Empty (or
+ * only commas) gives undefined, for the places of NAUKRI_LOCATIONS to stand in.
+ */
+const postLocations = z.preprocess(blankToUndefined, z.string().optional()).transform((value): string[] | 'any' | undefined => {
+  if (value === undefined) return undefined;
+  if (value.trim().toLowerCase() === 'any') return 'any';
+  const places = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return places.length > 0 ? places : undefined;
+});
+
 /** A time of day as HH:MM on the 24-hour clock (07:30, 9:00, 21:15), given back as HH:MM with two digits each. */
 const clockTime = (def: string) =>
   z.preprocess(blankToUndefined, z.string().default(def)).transform((value, ctx): string => {
@@ -398,6 +447,20 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     REFRESH_SCHEDULE_FROM: clockTime('09:00'),
     REFRESH_SCHEDULE_TO: clockTime('12:00'),
     REFRESH_SCHEDULE_EVERY_MINUTES: intOr(30, 5),
+    LINKEDIN_POST_SEARCHES: postSearches,
+    // "Past-Week" and " past-week " read as past-week.
+    LINKEDIN_POST_DATE: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase() : undefined),
+      z.enum(LINKEDIN_POST_DATES).default('past-24h'),
+    ),
+    LINKEDIN_POST_MAX_PER_SEARCH: intOr(20, 1),
+    LINKEDIN_POST_MAX_PER_RUN: intOr(40, 1),
+    LINKEDIN_POST_MIN_WORDS: intOr(15),
+    LINKEDIN_POST_MIN_SCORE: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).max(100).optional()),
+    LINKEDIN_POST_LOCATIONS: postLocations,
+    LINKEDIN_POST_SEND_EMAILS: boolOr(false),
+    LINKEDIN_MIN_DELAY_MS: intOr(4000),
+    LINKEDIN_MAX_DELAY_MS: intOr(9000),
     INDEED_DOMAIN: stringOr('in.indeed.com'),
     INDEED_KEYWORDS: csv,
     INDEED_LOCATIONS: csv,
@@ -559,6 +622,26 @@ function wellfoundSettings(e: ParsedEnv): Config['wellfound'] {
   };
 }
 
+/**
+ * LinkedIn's posts lines. With no places of its own, the run takes the places of NAUKRI_LOCATIONS, and with none there either
+ * any place, as Naukri's search then is; with no score of its own, AI_MATCH_MIN_SCORE.
+ */
+function linkedinPostSettings(e: ParsedEnv): Config['linkedin']['posts'] {
+  const naukriPlaces = e.NAUKRI_LOCATIONS.map((place) => place.toLowerCase());
+  return {
+    searches: e.LINKEDIN_POST_SEARCHES,
+    date: e.LINKEDIN_POST_DATE,
+    maxPerSearch: e.LINKEDIN_POST_MAX_PER_SEARCH,
+    maxPerRun: e.LINKEDIN_POST_MAX_PER_RUN,
+    minWords: e.LINKEDIN_POST_MIN_WORDS,
+    minScore: e.LINKEDIN_POST_MIN_SCORE ?? e.AI_MATCH_MIN_SCORE,
+    locations: e.LINKEDIN_POST_LOCATIONS ?? (naukriPlaces.length > 0 ? naukriPlaces : 'any'),
+    sendEmails: e.LINKEDIN_POST_SEND_EMAILS,
+    minDelayMs: e.LINKEDIN_MIN_DELAY_MS,
+    maxDelayMs: e.LINKEDIN_MAX_DELAY_MS,
+  };
+}
+
 export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {}): Config {
   const requireAi = options.requireAi ?? true;
   const requireKeywords = options.requireKeywords ?? true;
@@ -609,6 +692,10 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     }
     if (parsed.data.INDEED_MIN_DELAY_MS > parsed.data.INDEED_MAX_DELAY_MS) {
       problems.push('INDEED_MIN_DELAY_MS must not exceed INDEED_MAX_DELAY_MS');
+    }
+    // The search lines are not required here: only `npm run posts` reads them, and it says so itself.
+    if (parsed.data.LINKEDIN_MIN_DELAY_MS > parsed.data.LINKEDIN_MAX_DELAY_MS) {
+      problems.push('LINKEDIN_MIN_DELAY_MS must not exceed LINKEDIN_MAX_DELAY_MS');
     }
   }
 
@@ -678,6 +765,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       sites: e.REFRESH_SITES,
       schedule: { from: e.REFRESH_SCHEDULE_FROM, to: e.REFRESH_SCHEDULE_TO, everyMinutes: e.REFRESH_SCHEDULE_EVERY_MINUTES },
     },
+    linkedin: { posts: linkedinPostSettings(e) },
     ai: {
       providers,
       minConfidence: e.AI_MIN_CONFIDENCE,

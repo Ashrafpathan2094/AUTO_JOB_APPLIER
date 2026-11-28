@@ -1,16 +1,17 @@
-import type { PortalId } from '../core/types';
+import type { ContactSite, PortalId } from '../core/types';
 import { writtenAsFound } from '../email/recipients';
+import { isSiteId } from '../portals/sites';
 import type { AddedAddress } from '../storage/added-emails-store';
 import type { OutboxStatus } from '../storage/email-outbox-store';
 import type { JdContactLine } from '../storage/jd-contacts-store';
 import type { CsvCell } from './csv';
 
-/** A job whose description held the link or address. */
+/** A job whose description held the link or address, or the LinkedIn post that held it (site `linkedin`). */
 export interface ContactJob {
   applicationId: string;
   title: string;
   company: string;
-  site: PortalId;
+  site: ContactSite;
 }
 
 /** One link or address, with every job whose description held it (spec section 9). */
@@ -21,7 +22,7 @@ export interface ContactRow {
   text: string | null;
   /** When the tool first found it, over the lines the query keeps. */
   firstSeenAt: string;
-  sites: PortalId[];
+  sites: ContactSite[];
   jobs: ContactJob[];
   /**
    * For an email row, where the address stands in the Emails page's emailing: its outbox state, `waiting` when no email is
@@ -86,7 +87,8 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
   };
   for (const line of lines) {
     if (line.kind !== query.kind) continue;
-    if (query.portals !== undefined && !query.portals.has(line.site)) continue;
+    // A LinkedIn post's line is no site's, so a site switch set to one site leaves it out.
+    if (query.portals !== undefined && !(isSiteId(line.site) && query.portals.has(line.site))) continue;
     const time = Date.parse(line.at);
     let row = groups.get(line.value);
     if (row === undefined) {

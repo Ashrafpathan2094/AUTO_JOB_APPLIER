@@ -1,14 +1,17 @@
+import { readFile } from 'node:fs/promises';
 import { normalizeLink, type FoundContact } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
-import type { JobRef, PortalId } from '../core/types';
-import { appendJsonl, readJsonl } from './jsonl';
+import type { ContactSite } from '../core/types';
+import { isSiteId } from '../portals/sites';
+import { appendJsonl } from './jsonl';
 
 /** One link or address found in one job's description, written the first time that job showed it (spec section 9). */
 export interface JdContactLine {
   kind: 'link' | 'email';
   value: string;
   text?: string;
-  site: PortalId;
+  /** The site the job is on, or `linkedin` for a LinkedIn post (its `jobId` the post's id). */
+  site: ContactSite;
   jobId: string;
   title: string;
   company: string;
@@ -20,10 +23,13 @@ export interface JdContactLine {
 
 const keyOf = (line: Pick<JdContactLine, 'site' | 'jobId' | 'kind' | 'value'>): string => `${line.site}|${line.jobId}|${line.kind}|${line.value}`;
 
+/** True for a site the contacts come from: one of the sites, or LinkedIn's posts. */
+const isContactSite = (value: unknown): value is ContactSite => typeof value === 'string' && (isSiteId(value) || value === 'linkedin');
+
 /**
  * A line with its link as the address a browser makes of it (normalizeLink), as lines written before links were kept that way
- * are read too; undefined for a link that is no http or https address. Email lines, and lines that are not lines at all (left
- * to the reader's own checks), come back as they are.
+ * are read too; undefined for a link that is no http or https address. Email lines, and lines whose other fields are not as
+ * written (left to the readers' own checks), come back as they are.
  */
 function withParsedLink(line: JdContactLine): JdContactLine | undefined {
   if (line === null || typeof line !== 'object' || line.kind !== 'link' || typeof line.value !== 'string') return line;
@@ -45,13 +51,44 @@ export class JdContactsStore {
     private readonly log: Logger,
   ) {}
 
+  /**
+   * Every line, a link as its parsed address. A line that does not parse, or that is no object naming a site the contacts come
+   * from, is left out with a warning that names only its line number.
+   */
   async readAll(): Promise<JdContactLine[]> {
-    const lines = await readJsonl<JdContactLine>(this.path, (_line, lineNumber) => this.log.warn(`jd-contacts: skipped a line that does not parse (line ${lineNumber})`));
-    return lines.flatMap((line) => withParsedLink(line) ?? []);
+    let text: string;
+    try {
+      text = await readFile(this.path, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
+    const lines: JdContactLine[] = [];
+    // Read here rather than with readJsonl, so a line that parses but does not fit is named by its own line number too.
+    text.split('\n').forEach((raw, index) => {
+      if (raw.trim() === '') return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        this.log.warn(`jd-contacts: skipped a line that does not parse (line ${index + 1})`);
+        return;
+      }
+      if (parsed === null || typeof parsed !== 'object' || !isContactSite((parsed as { site?: unknown }).site)) {
+        this.log.warn(`jd-contacts: skipped a line that does not fit (line ${index + 1})`);
+        return;
+      }
+      const line = withParsedLink(parsed as JdContactLine);
+      if (line !== undefined) lines.push(line);
+    });
+    return lines;
   }
 
-  /** Writes what the job's description held that this file does not have yet, and says how many of each kind it wrote. */
-  async record(job: JobRef, found: readonly FoundContact[], at: string): Promise<{ links: number; emails: number }> {
+  /**
+   * Writes what the job's description (or the LinkedIn post) held that this file does not have yet, and says how many of each
+   * kind it wrote. A run's JobRef is such a job.
+   */
+  async record(job: { portal: ContactSite; id: string; title: string; company: string }, found: readonly FoundContact[], at: string): Promise<{ links: number; emails: number }> {
     if (this.keys === undefined) this.keys = new Set((await this.readAll()).map(keyOf));
     const written = { links: 0, emails: 0 };
     for (const contact of found) {

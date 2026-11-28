@@ -1,5 +1,5 @@
 import type { Logger } from '../core/logger';
-import type { PortalId } from '../core/types';
+import type { ContactSite } from '../core/types';
 import { appendJsonl, readJsonl } from './jsonl';
 
 /**
@@ -19,8 +19,8 @@ export interface OutboxEntry {
   status: OutboxStatus;
   subject: string;
   body: string;
-  /** The job the email was written for. */
-  site?: PortalId;
+  /** The job the email was written for (a LinkedIn post's, with `linkedin` and the post's id). */
+  site?: ContactSite;
   jobId?: string;
   applicationId?: string;
   title?: string;
