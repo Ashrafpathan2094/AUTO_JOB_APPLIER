@@ -12,7 +12,13 @@ export interface ContactJob {
   title: string;
   company: string;
   site: ContactSite;
+  /** For a LinkedIn post: the post's link and its author's name (masked), from the Posts store; left out when the post is not in it. */
+  postUrl?: string;
+  author?: string;
 }
+
+/** The post behind a contact of site `linkedin`, by the contact's application id (`linkedin:<post id>`). */
+export type PostOrigins = ReadonlyMap<string, { url: string; author: string }>;
 
 /** One link or address, with every job whose description held it (spec section 9). */
 export interface ContactRow {
@@ -74,7 +80,13 @@ export interface ContactsQuery {
  * row says whether a job description on any site holds it (`foundToo`), and whether the page writes to it as found
  * (`writesAsFound`), whatever the query keeps.
  */
-export function contactRows(lines: readonly JdContactLine[], query: ContactsQuery, dayKey: (iso: string) => string, added?: ReadonlyMap<string, AddedAddress>): ContactRow[] {
+export function contactRows(
+  lines: readonly JdContactLine[],
+  query: ContactsQuery,
+  dayKey: (iso: string) => string,
+  added?: ReadonlyMap<string, AddedAddress>,
+  posts?: PostOrigins,
+): ContactRow[] {
   const groups = new Map<string, ContactRow & { firstTime: number }>();
   // Every address a job description held, on every site and day, in lower case.
   const foundAnywhere = new Set<string>();
@@ -106,7 +118,14 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
     if (row.text === null && line.text) row.text = line.text;
     if (!row.sites.includes(line.site)) row.sites.push(line.site);
     if (!row.jobs.some((job) => job.applicationId === line.applicationId)) {
-      row.jobs.push({ applicationId: line.applicationId, title: line.title, company: line.company, site: line.site });
+      const post = line.site === 'linkedin' ? posts?.get(line.applicationId) : undefined;
+      row.jobs.push({
+        applicationId: line.applicationId,
+        title: line.title,
+        company: line.company,
+        site: line.site,
+        ...(post === undefined ? {} : { postUrl: post.url, author: post.author }),
+      });
     }
   }
   if (query.kind === 'email' && added !== undefined) {
@@ -141,7 +160,7 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
   if (query.search !== undefined) {
     const search = query.search;
     rows = rows.filter((row) =>
-      [row.value, row.text ?? '', ...row.jobs.flatMap((job) => [job.title, job.company]), row.added?.name ?? '', row.added?.company ?? '', row.added?.role ?? ''].some((text) =>
+      [row.value, row.text ?? '', ...row.jobs.flatMap((job) => [job.title, job.company, job.author ?? '']), row.added?.name ?? '', row.added?.company ?? '', row.added?.role ?? ''].some((text) =>
         text.toLowerCase().includes(search),
       ),
     );

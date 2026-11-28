@@ -13,6 +13,8 @@ import type { QaStore } from '../storage/qa-store';
 import type { JdContactsStore } from '../storage/jd-contacts-store';
 import type { JobDescriptionStore } from '../storage/job-description-store';
 import type { JobMatchStore } from '../storage/job-match-store';
+import type { LinkedInPostsStore } from '../storage/linkedin-posts-store';
+import type { PostRunsStore } from '../storage/post-runs-store';
 import type { RunStore } from '../storage/run-store';
 import type { AiMatchSettings, ProfileTerms } from './aggregate';
 import { isAllowedRequest } from './request-guard';
@@ -57,6 +59,14 @@ export interface DashboardSettings {
   }>;
   /** The AI match settings: whether applying is gated by the score, the threshold, the company-site sites, and the rest. */
   aiMatch: AiMatchSettings;
+  /** The LinkedIn posts settings the Posts page and Health show (LINKEDIN_POST_*). */
+  posts: {
+    searches: string[];
+    date: string;
+    /** The lowest score an opening may get and still be emailed. */
+    minScore: number;
+    sendEmails: boolean;
+  };
 }
 
 export interface DashboardDeps {
@@ -75,6 +85,10 @@ export interface DashboardDeps {
    * when asked; null when the profile cannot be read. It only marks scores from an earlier text, and is never sent.
    */
   resumeHash: () => string | null;
+  /** Every LinkedIn post a run read (linkedin-posts.jsonl): the newest line of each post is what the Posts page shows. */
+  posts: Pick<LinkedInPostsStore, 'readAll'>;
+  /** The posts runs' start and finish lines (linkedin-post-runs.jsonl), for Health. */
+  postRuns: Pick<PostRunsStore, 'latest'>;
   /** The description kept for each scored job (job-descriptions), read when the detail panel asks for one. */
   descriptions: Pick<JobDescriptionStore, 'read'>;
   /** The owner's notes. The dashboard reads them and, on a POST, appends a line. */
