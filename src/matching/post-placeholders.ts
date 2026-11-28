@@ -42,7 +42,8 @@ export function withPlaceholders(text: string): Placeholders {
     const tail = mdUrl !== undefined ? '' : (TRAILING.exec(bare)?.[0] ?? '');
     const body = bare.slice(0, bare.length - tail.length);
     const found = extractContacts({ text: body }).find((contact) => contact.kind === 'link');
-    if (found === undefined) return whole;
+    // A link the contacts reader leaves out (a job site's own, a file of a page) is still not shown to the AI.
+    if (found === undefined) return `[link]${tail}`;
     let index = links.findIndex((link) => link.value === found.value);
     if (index === -1) {
       links.push(found.text === undefined ? { value: found.value } : { value: found.value, text: found.text });
