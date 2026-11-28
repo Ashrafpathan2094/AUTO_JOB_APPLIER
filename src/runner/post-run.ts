@@ -100,8 +100,13 @@ export function plainFailure(err: unknown): string {
   return redactContacts(describeFailure(err)).replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
 }
 
-/** The openings with a company that is the post's author (or the author's masked name) left out: the author is never a job's company. */
-function withoutAuthorCompany<T extends { company?: string }>(openings: T[], authorName: string): T[] {
+/**
+ * The openings with a company that is the post's author (or the author's masked name) left out, when the author is a person (a
+ * profile link, or none): a person is never a job's company. A post by a company page keeps its own name as the company.
+ */
+function withoutAuthorCompany<T extends { company?: string }>(openings: T[], author: { name: string; url?: string }): T[] {
+  const authorName = author.name;
+  if (author.url !== undefined && !isPersonProfile(author.url)) return openings;
   return openings.map((opening) => {
     if (opening.company === undefined || !(isAuthorName(opening.company, authorName) || /\[author\]/i.test(opening.company))) return opening;
     const { company: _company, ...rest } = opening;
@@ -215,7 +220,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
         let keptShort = false;
         if (scoredNow(earlier) && !('unscored' in earlier.verdict)) {
           // A repost: the stored reading is kept (its provider and model with it) and the rule is applied again.
-          verdict = withJudgement(earlier.verdict, settings, post.author.name);
+          verdict = withJudgement(earlier.verdict, settings, post.author);
         } else if (wordCount(post.text) < settings.minWords && placed.emails.length === 0) {
           // Too short to be a job post and with no address to write to: kept without a request. A short post with an address is scanned.
           verdict = { unscored: shortReason(settings.minWords) };
@@ -236,7 +241,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
           } else {
             verdict = {
               job: true,
-              openings: judgeOpenings(withoutAuthorCompany(outcome.parsed.openings, post.author.name), { minScore: settings.minScore, places: settings.locations }),
+              openings: judgeOpenings(withoutAuthorCompany(outcome.parsed.openings, post.author), { minScore: settings.minScore, places: settings.locations }),
               provider: outcome.provider,
               model: outcome.model,
             };
@@ -354,11 +359,11 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
 }
 
 /** A stored verdict with `fits` and `why` worked out again, since the minimum score or the places may have changed since. */
-function withJudgement(verdict: Extract<PostVerdict, { job: boolean }>, settings: PostRunDeps['settings'], authorName: string): PostVerdict {
+function withJudgement(verdict: Extract<PostVerdict, { job: boolean }>, settings: PostRunDeps['settings'], author: { name: string; url?: string }): PostVerdict {
   if (!verdict.job) return { ...verdict };
   const bare = verdict.openings.map((opening): Omit<PostOpening, 'fits' | 'why'> => {
     const { fits: _fits, why: _why, ...rest } = opening;
     return rest;
   });
-  return { ...verdict, openings: judgeOpenings(withoutAuthorCompany(bare, authorName), { minScore: settings.minScore, places: settings.locations }) };
+  return { ...verdict, openings: judgeOpenings(withoutAuthorCompany(bare, author), { minScore: settings.minScore, places: settings.locations }) };
 }
