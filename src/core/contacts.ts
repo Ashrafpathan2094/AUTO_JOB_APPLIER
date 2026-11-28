@@ -4,9 +4,12 @@ const PHONE_NUMBER = /\+?\d(?:[\s().-]{0,2}\d){9,}/g;
 /** The bracketed words that stand for @ and . in an address written to dodge scrapers: [at], (at), {at}, [dot], (dot), {dot}. */
 const AT_WORD = '(?:\\[\\s*at\\s*\\]|\\(\\s*at\\s*\\)|\\{\\s*at\\s*\\})';
 const DOT_WORD = '(?:\\[\\s*dot\\s*\\]|\\(\\s*dot\\s*\\)|\\{\\s*dot\\s*\\})';
-/** An address in which @ or a dot is written as a bracketed word; the plain words " at " and " dot " are never read this way. */
+/**
+ * An address in which @ or a dot is written as a bracketed word; the plain words " at " and " dot " are never read this way.
+ * After a bracketed at, every label of the domain starts with a letter, so "call (at) 9.am" and "(at) 5.30pm" are not addresses.
+ */
 const BRACKETED_ADDRESS = new RegExp(
-  `[A-Za-z0-9._%+-]+\\s*(?:${AT_WORD}|@)\\s*[A-Za-z0-9-]+(?:(?:\\s*${DOT_WORD}\\s*|\\.)[A-Za-z0-9-]+)+`,
+  `[A-Za-z0-9._%+-]+\\s*(?:${AT_WORD}\\s*[A-Za-z][A-Za-z0-9-]*(?:(?:\\s*${DOT_WORD}\\s*|\\.)[A-Za-z][A-Za-z0-9-]*)+|@\\s*[A-Za-z0-9-]+(?:(?:\\s*${DOT_WORD}\\s*|\\.)[A-Za-z0-9-]+)+)`,
   'gi',
 );
 const AT_WORDS = new RegExp(`\\s*${AT_WORD}\\s*`, 'gi');

@@ -195,6 +195,7 @@ export async function run(_context: CommandContext): Promise<number> {
         settings: { ...settings, dryRun: config.run.dryRun },
         login: check ? 'check' : 'needed',
         stoppedBecause: check ? 'LinkedIn showed a check' : 'LinkedIn asked for a login',
+        log,
       });
       return 1;
     }

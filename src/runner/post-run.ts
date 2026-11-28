@@ -61,27 +61,33 @@ export async function recordRunNotStarted(input: {
   settings: Pick<Config['linkedin']['posts'], 'searches' | 'date' | 'sendEmails'> & { dryRun: boolean };
   login: 'needed' | 'check';
   stoppedBecause: string;
+  log: Logger;
   now?: () => Date;
 }): Promise<void> {
   const now = input.now ?? (() => new Date());
   const { settings } = input;
-  await input.runs.append({
-    runId: input.runId,
-    event: 'started',
-    at: now().toISOString(),
-    searches: settings.searches,
-    date: settings.date,
-    dryRun: settings.dryRun,
-    sendEmails: settings.sendEmails,
-  });
-  await input.runs.append({
-    runId: input.runId,
-    event: 'finished',
-    at: now().toISOString(),
-    counts: { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0 },
-    stoppedBecause: input.stoppedBecause,
-    login: input.login,
-  });
+  // A failure to write is a warning, as in a run: the command still tells the owner what to do and exits 1.
+  try {
+    await input.runs.append({
+      runId: input.runId,
+      event: 'started',
+      at: now().toISOString(),
+      searches: settings.searches,
+      date: settings.date,
+      dryRun: settings.dryRun,
+      sendEmails: settings.sendEmails,
+    });
+    await input.runs.append({
+      runId: input.runId,
+      event: 'finished',
+      at: now().toISOString(),
+      counts: { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0 },
+      stoppedBecause: input.stoppedBecause,
+      login: input.login,
+    });
+  } catch {
+    input.log.warn('the run could not write its lines');
+  }
 }
 
 /** Why a run ends when the owner stops it. */
