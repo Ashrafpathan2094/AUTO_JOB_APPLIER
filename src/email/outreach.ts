@@ -305,6 +305,7 @@ export class EmailOutreach {
         owner: this.deps.lockOwner ?? 'dashboard',
         waitMs: this.deps.lockWaitMs ?? 5000,
         staleMs: OUTBOX_LOCK_STALE_MS,
+        onWarn: (message) => this.deps.log.warn(message),
       });
       if (!lock.ok) return { error: `the outbox is in use by ${lock.heldBy}: try again in a moment` };
       this.releaseLock = lock.release;

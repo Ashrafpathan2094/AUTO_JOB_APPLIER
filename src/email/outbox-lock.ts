@@ -14,6 +14,10 @@ export interface OutboxLockOptions {
   now?: () => Date;
   /** The pause between two looks at a held lock (2 s); a check shortens it. */
   pollMs?: number;
+  /** How often a lock that is ours has its `at` renewed, so a long job is never taken over as stale (60 s); a check shortens it. */
+  refreshMs?: number;
+  /** Told once if a renewal fails; the message holds no address. */
+  onWarn?: (message: string) => void;
 }
 
 export type OutboxLock = { ok: true; release: () => Promise<void> } | { ok: false; heldBy: string };
@@ -61,9 +65,27 @@ export async function acquireOutboxLock(dataDir: string, options: OutboxLockOpti
   for (;;) {
     try {
       await writeFile(path, JSON.stringify({ ...mine, at: now().toISOString() }), { flag: 'wx' });
+      const ours = async (): Promise<boolean> => {
+        const held = await readLock(path);
+        return held?.line?.owner === mine.owner && held.line.pid === mine.pid;
+      };
+      // The lock's `at` is renewed while the job runs, only while the file is still ours, so a job longer than the stale
+      // limit is not taken over. The timer never keeps the process alive.
+      const timer = setInterval(() => {
+        void (async () => {
+          try {
+            if (await ours()) await writeFile(path, JSON.stringify({ ...mine, at: now().toISOString() }));
+          } catch {
+            clearInterval(timer);
+            options.onWarn?.('emails: the lock on the outbox could not be renewed; it may be taken over if the job runs past 20 minutes');
+          }
+        })();
+      }, options.refreshMs ?? 60_000);
+      timer.unref();
       return {
         ok: true,
         release: async () => {
+          clearInterval(timer);
           const held = await readLock(path);
           if (held?.line?.owner !== mine.owner || held.line.pid !== mine.pid) return;
           try {
