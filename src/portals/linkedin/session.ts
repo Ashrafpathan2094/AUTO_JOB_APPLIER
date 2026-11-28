@@ -15,7 +15,7 @@ const LOGIN_TRIES = 3;
 /** True when the top bar of a logged-in page is showing and the address is not a login one. */
 export async function isLoggedIn(page: Page): Promise<boolean> {
   if (isLinkedInLoginUrl(page.url())) return false;
-  return page.locator(LINKEDIN_SELECTORS.loggedInMarker).isVisible().catch(() => false);
+  return page.locator(LINKEDIN_SELECTORS.loggedInMarker).first().isVisible().catch(() => false);
 }
 
 /** True when the page is a check a person has to pass: a `/checkpoint/` address, or a title that asks for one. */
@@ -36,7 +36,7 @@ export async function isCheckPage(page: Page): Promise<boolean> {
 export async function probeSession(page: Page, options: { log?: Logger } = {}): Promise<boolean> {
   await page.goto(LINKEDIN_URLS.home, { waitUntil: 'domcontentloaded' });
   if (!isLinkedInLoginUrl(page.url()) && !(await isCheckPage(page))) {
-    await page.locator(LINKEDIN_SELECTORS.loggedInMarker).waitFor({ state: 'visible', timeout: PROBE_WAIT_MS }).catch(() => undefined);
+    await page.locator(LINKEDIN_SELECTORS.loggedInMarker).first().waitFor({ state: 'visible', timeout: PROBE_WAIT_MS }).catch(() => undefined);
   }
   const signedIn = await isLoggedIn(page);
   options.log?.debug(`linkedin: the feed says the browser is ${signedIn ? 'logged in' : 'logged out'}`);

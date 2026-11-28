@@ -98,7 +98,7 @@ async function assertSearchPage(page: Page): Promise<void> {
   if (!path.startsWith(SEARCH_PATH)) throw new LinkedInStop('off_site', 'LinkedIn left the posts search, so the run stopped.');
 }
 
-interface RawPost {
+export interface RawPost {
   name: string;
   headline: string;
   link: string;
@@ -106,47 +106,77 @@ interface RawPost {
   text: string;
 }
 
+/** What the in-page read needs to know of LinkedIn's markup. */
+export interface PartSelectors {
+  item: string;
+  fallbackItem: string;
+  text: string;
+  commentary: string;
+  more: string;
+}
+
 /**
- * Runs inside the page: reads every post's parts at once, in the order of the page. The text is the text box's whole text (the
- * page only clips it to three lines for the eye). The headline and the age are the text between the name link and the text box:
- * the age is the first short piece shaped like "17m" or "5d", the headline the first piece of 15 characters or more that is not it.
+ * Runs inside the page: finds the posts and reads every one's parts at once, in the order of the page. A post is a list item
+ * that holds exactly one text box and is not inside another such item. Its author is the first link to a person's, company's,
+ * or showcase page that has text and comes before the text box (a mention inside the text comes after it). The text is the
+ * text box's whole text (the page only clips it to three lines for the eye) without the label of its "... more" button. The
+ * headline and the age are the text between the author link and the text box: the age is the first piece that is only a token
+ * like "17m" or "5d" with an optional bullet and words after it, the headline the first other piece of 15 characters or more.
  * Nothing here clicks or types.
  */
-const readPostParts = withNameHelper(
-  (els: Element[], sel: { text: string; commentary: string; actorLink: string }): RawPost[] =>
-    els.map((el) => {
-      const textOf = (node: Element): string => (((node as HTMLElement).innerText ?? node.textContent ?? '') as string).trim();
-      const links = Array.from(el.querySelectorAll(sel.actorLink)) as HTMLAnchorElement[];
-      // The photo's link has no text; the name link is the one that has.
-      const nameLink = links.find((link) => textOf(link) !== '') ?? null;
-      let box: Element | null = el.querySelector(sel.text);
-      if (box === null) {
-        const commentaries = Array.from(el.querySelectorAll(sel.commentary));
-        box = commentaries.find((candidate) => !commentaries.some((other) => other !== candidate && other.contains(candidate))) ?? null;
-      }
-      const pieces: string[] = [];
-      if (nameLink !== null) {
-        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-          if (nameLink.contains(node) || !(nameLink.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-          if (box !== null && (box.contains(node) || !(box.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING))) continue;
-          const piece = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
-          if (piece !== '') pieces.push(piece);
+export const readPostParts = withNameHelper((sel: PartSelectors): RawPost[] => {
+  const textOf = (node: Element): string => (((node as HTMLElement).innerText ?? node.textContent ?? '') as string).trim();
+  const boxOf = (item: Element): Element | null => {
+    const boxes = Array.from(item.querySelectorAll(sel.text));
+    if (boxes.length === 1) return boxes[0] as Element;
+    if (boxes.length > 1) return null;
+    const commentaries = Array.from(item.querySelectorAll(sel.commentary));
+    const outermost = commentaries.filter((candidate) => !commentaries.some((other) => other !== candidate && other.contains(candidate)));
+    return outermost.length === 1 ? (outermost[0] as Element) : null;
+  };
+  const candidates = Array.from(document.querySelectorAll(`${sel.item}, ${sel.fallbackItem}`)).filter((item) => boxOf(item) !== null);
+  const items = candidates.filter((item) => !candidates.some((other) => other !== item && other.contains(item)));
+  const AGE = /^\s*(\d+)\s?(mo|yr|s|m|h|d|w|y)\s*(•.*)?$/i;
+  const OWN_PAGE = /^\/(?:in|company|showcase)\//i;
+  return items.map((item) => {
+    const box = boxOf(item) as Element;
+    const nameLink =
+      (Array.from(item.querySelectorAll('a[href]')) as HTMLAnchorElement[]).find((link) => {
+        let path = '';
+        try {
+          path = new URL(link.getAttribute('href') ?? '', 'https://www.linkedin.com').pathname;
+        } catch {
+          return false;
         }
+        return OWN_PAGE.test(path) && textOf(link) !== '' && !!(box.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_PRECEDING) && !box.contains(link);
+      }) ?? null;
+    const pieces: string[] = [];
+    if (nameLink !== null) {
+      const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        if (nameLink.contains(node) || !(nameLink.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+        if (box.contains(node) || !(box.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
+        const piece = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (piece !== '') pieces.push(piece);
       }
-      const AGE = /(\d+)\s?(mo|yr|s|m|h|d|w|y)\b/;
-      const ageIndex = pieces.findIndex((piece) => piece.length <= 30 && AGE.test(piece));
-      const found = ageIndex === -1 ? null : AGE.exec(pieces[ageIndex] as string);
-      const headline = pieces.find((piece, index) => index !== ageIndex && piece.length >= 15) ?? '';
-      return {
-        name: nameLink === null ? '' : (textOf(nameLink).split('\n')[0] ?? '').trim(),
-        headline,
-        link: nameLink === null ? '' : (nameLink.getAttribute('href') ?? ''),
-        age: found === null ? '' : `${found[1]}${found[2]}`,
-        text: box === null ? '' : textOf(box),
-      };
-    }),
-);
+    }
+    const ageIndex = pieces.findIndex((piece) => AGE.test(piece));
+    const found = ageIndex === -1 ? null : AGE.exec(pieces[ageIndex] as string);
+    const headline = pieces.find((piece, index) => index !== ageIndex && piece.length >= 15) ?? '';
+    let text = textOf(box);
+    const button = box.querySelector(sel.more);
+    const label = button === null ? '' : textOf(button);
+    if (label !== '' && text.endsWith(label)) text = text.slice(0, text.length - label.length).trim();
+    else text = text.replace(/(?:…|\.\.\.)\s*more\s*$/i, '').trim();
+    return {
+      name: nameLink === null ? '' : (textOf(nameLink).split('\n').find((line) => line.trim() !== '') ?? '').trim(),
+      headline,
+      link: nameLink === null ? '' : (nameLink.getAttribute('href') ?? ''),
+      age: found === null ? '' : `${found[1]}${found[2]}`.toLowerCase(),
+      text,
+    };
+  });
+});
 
 const AGE_UNIT_MS: Record<string, number> = {
   s: 1_000,
@@ -201,12 +231,18 @@ const FIND_WORDS = 8;
  * the address.
  */
 export function postFindUrl(text: string): string {
-  const words = withPlaceholders(text)
+  const tokens = withPlaceholders(text)
     .text.replace(STAND_INS, ' ')
-    .replace(/["“”]/g, ' ')
+    .replace(/["\u201c\u201d]/g, ' ')
     .split(/\s+/)
-    .filter((word) => word !== '')
-    .slice(0, FIND_WORDS);
+    .filter((word) => /[\p{L}\p{N}]/u.test(word));
+  // A word that looks like a host or a link, and "a dot b" written out, is a contact detail the placeholders did not catch.
+  const dropped = new Set<number>();
+  tokens.forEach((token, index) => {
+    if (/\.[a-z]{2,}/i.test(token) || token.includes('/')) dropped.add(index);
+    if (/^\(?dot\)?$/i.test(token) && index > 0 && index < tokens.length - 1) [index - 1, index, index + 1].forEach((n) => dropped.add(n));
+  });
+  const words = tokens.filter((_token, index) => !dropped.has(index)).slice(0, FIND_WORDS);
   if (words.length === 0) return LINKEDIN_URLS.postSearch;
   return `${LINKEDIN_URLS.postSearch}?keywords=${encodeURIComponent(`"${words.join(' ')}"`)}`;
 }
@@ -237,18 +273,18 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
   await page.goto(postSearchUrl(options.words, options.date), { waitUntil: 'domcontentloaded', timeout: NAVIGATE_TIMEOUT_MS });
   await assertSearchPage(page);
 
-  const appeared = await page
-    .locator(sel.post)
-    .first()
-    .waitFor({ state: 'attached', timeout: FIRST_POST_WAIT_MS })
-    .then(() => true)
-    .catch(() => false);
+  const partSelectors: PartSelectors = { item: sel.item, fallbackItem: sel.fallbackItem, text: sel.text, commentary: sel.commentary, more: sel.more };
+  const partsOnPage = async (): Promise<RawPost[]> => page.evaluate(readPostParts, partSelectors);
+  // The posts are found in the page by what they hold, so the wait polls the same read the loop uses.
+  let appeared = false;
+  for (const deadline = Date.now() + FIRST_POST_WAIT_MS; !appeared && Date.now() < deadline; ) {
+    appeared = (await partsOnPage().catch(() => [])).length > 0;
+    if (!appeared) await page.waitForTimeout(MORE_POSTS_POLL_MS);
+  }
   // A redirect to a login or check page can land after the first load, so the address is checked again.
   await assertSearchPage(page);
   if (!appeared) return { posts: [], seen: 0, unreadable: 0, stoppedBy: 'end' };
 
-  const partSelectors = { text: sel.text, commentary: sel.commentary, actorLink: sel.actorLink };
-  const partsOnPage = async (): Promise<RawPost[]> => page.locator(sel.post).evaluateAll(readPostParts, partSelectors);
 
   let loadTries = 0;
   let readOne = false;
@@ -279,7 +315,7 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
       loadTries += 1;
       // The tries are counted in a row: only a post that was read starts the count again (below), so a page that keeps adding
       // posts already skipped or that cannot be read ends the walk after six scrolls, as a feed with nothing new does.
-      await loadMorePosts(page, parts.length);
+      await loadMorePosts(page, parts.length, partsOnPage);
       continue;
     }
     handled.add(next.key);
@@ -324,7 +360,7 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
 }
 
 /** Scrolls the results pane to its bottom and waits for LinkedIn to add posts; true when the count grew. */
-async function loadMorePosts(page: Page, before: number): Promise<boolean> {
+async function loadMorePosts(page: Page, before: number, partsOnPage: () => Promise<RawPost[]>): Promise<boolean> {
   const sel = LINKEDIN_SELECTORS.postSearch;
   // The results scroll inside their own pane, not the window; the window is the fallback when the pane is not there.
   await page.evaluate(
@@ -332,7 +368,7 @@ async function loadMorePosts(page: Page, before: number): Promise<boolean> {
   );
   const deadline = Date.now() + MORE_POSTS_WAIT_MS;
   while (Date.now() < deadline) {
-    if ((await page.locator(sel.post).count()) > before) return true;
+    if ((await partsOnPage().catch(() => [])).length > before) return true;
     await page.waitForTimeout(MORE_POSTS_POLL_MS);
   }
   return false;

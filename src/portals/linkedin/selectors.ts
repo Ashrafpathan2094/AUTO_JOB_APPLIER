@@ -25,13 +25,18 @@ export const LINKEDIN_SELECTORS = {
   loggedInMarker: '[data-view-name="navigation-messaging"], a[href*="/messaging/"]',
   loginForm: 'form.login__form, #username, input[name="session_key"]',
   postSearch: {
-    post: 'div[data-view-name="feed-full-update"]',
+    /**
+     * A post is a list item that holds exactly one text box and is not inside another such item. LinkedIn serves two page
+     * variants, and only these two attributes are in both; `data-view-name` is an extra fallback, never the only way in.
+     */
+    item: '[role="listitem"]',
+    fallbackItem: '[data-view-name="feed-full-update"]',
     /** The post's text box: clamped to three lines by its style, but its text is the whole post. */
     text: '[data-testid="expandable-text-box"]',
     /** Where the text is read from when the box above is missing: the post's outermost commentary. */
     commentary: 'p[data-view-name="feed-commentary"]',
-    /** The author's name link (the photo's link has no text) and its page. */
-    actorLink: 'a[data-view-name="feed-actor"]',
+    /** The "... more" button inside the text box: its label is cut off the text, and it is never pressed. */
+    more: '[data-testid="expandable-text-button"]',
     /** The pane the results scroll in: the window itself does not scroll. */
     pane: 'main#workspace',
   },
