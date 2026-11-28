@@ -3,8 +3,8 @@ import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
 import { judgeOpenings, type PostScanner } from '../matching/post-scanner';
-import { withPlaceholders } from '../matching/post-placeholders';
-import { LinkedInStop, type readPosts } from '../portals/linkedin/posts';
+import { isAuthorName, isPersonProfile, maskAuthorName, withPlaceholders } from '../matching/post-placeholders';
+import { LinkedInStop, postedAtFrom, type readPosts } from '../portals/linkedin/posts';
 import type { OutboxStore } from '../storage/email-outbox-store';
 import type { JdContactsStore } from '../storage/jd-contacts-store';
 import type { JdTextStore } from '../storage/jd-text-store';
@@ -78,16 +78,36 @@ export async function recordRunNotStarted(input: {
     runId: input.runId,
     event: 'finished',
     at: now().toISOString(),
-    counts: { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0 },
+    counts: { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0 },
     stoppedBecause: input.stoppedBecause,
     login: input.login,
   });
 }
 
+/** Why a run ends when the owner stops it. */
+const INTERRUPTED = 'you pressed Ctrl+C';
+
 /** What a post with no role in it is recorded as, so the email writer has a title to go on. */
 const DEFAULT_ROLE = 'the role in your post';
 
 const wordCount = (text: string): number => text.split(/\s+/).filter((word) => word !== '').length;
+
+/** What a post is kept unscored for when it is too short to be a job post and holds no address. */
+const shortReason = (minWords: number): string => `fewer than ${minWords} words`;
+
+/** A failure as one line with no address in it: a navigation error names the page it was going to. */
+export function plainFailure(err: unknown): string {
+  return redactContacts(describeFailure(err)).replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
+}
+
+/** The openings with a company that is the post's author (or the author's masked name) left out: the author is never a job's company. */
+function withoutAuthorCompany<T extends { company?: string }>(openings: T[], authorName: string): T[] {
+  return openings.map((opening) => {
+    if (opening.company === undefined || !(isAuthorName(opening.company, authorName) || /\[author\]/i.test(opening.company))) return opening;
+    const { company: _company, ...rest } = opening;
+    return rest as T;
+  });
+}
 
 /**
  * One posts run: for each search line, the newest posts are read, each new one is scored by the AI (or its stored verdict is
@@ -98,7 +118,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   const { settings, log } = deps;
   const now = deps.now ?? (() => new Date());
   const runId = deps.runId ?? makeRunId(now());
-  const counts: FinishedCounts = { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0 };
+  const counts: FinishedCounts = { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0 };
   const queued: PostRunSummary['queued'] = [];
   const queuedAddresses = new Set<string>();
   let stoppedBecause: string | undefined;
@@ -121,183 +141,224 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   const outboxAddresses = new Set([...(await deps.outbox.latest()).keys()].map((address) => address.toLowerCase()));
   const scoredNow = (line: PostLine | undefined): line is PostLine =>
     line !== undefined && line.resumeHash === settings.resumeHash && !('unscored' in line.verdict);
-  const handled = (line: PostLine | undefined): boolean => scoredNow(line) && (line.dryRun !== true || line.runId === runId);
+  // A post kept unscored for being short has nothing to queue or to score again while its text is still under the setting and
+  // still holds no address, whatever resume or run wrote the line.
+  const stillShort = (line: PostLine | undefined): boolean =>
+    line !== undefined && 'unscored' in line.verdict && line.emails.length === 0 && wordCount(line.text) < settings.minWords;
+  const handled = (line: PostLine | undefined): boolean => (scoredNow(line) && (line.dryRun !== true || line.runId === runId)) || stillShort(line);
 
   // The AI could not be used: the reason, kept for every later post.
   let scanOff: string | undefined = deps.scan === undefined ? 'AI_PROVIDERS is none' : undefined;
+  // True once the AI stopped answering during this run (not when it was never asked): the other searches are then not read.
+  let scanLost = false;
   let stopNow = false;
   const stopped = (): boolean => deps.shouldStop?.() === true;
 
-  for (const words of settings.searches) {
-    if (stopped()) {
-      stoppedBecause = 'stopped';
-      break;
-    }
-    // readPosts opens the page even for none, so a run at its cap never asks.
-    const room = Math.min(settings.maxPerSearch, settings.maxPerRun - counts.new);
-    if (room <= 0) break;
-    const search = { read: 0, new: 0, jobs: 0, fit: 0, withAddress: 0 };
-    const skipped = new Set<string>();
-    const skip = (id: string): boolean => {
-      if (!handled(byId.get(id))) return false;
-      skipped.add(id);
-      return true;
-    };
-
-    let result: Awaited<ReturnType<typeof readPosts>>;
-    try {
-      result = await deps.read(words, skip, room);
-    } catch (err) {
-      if (err instanceof LinkedInStop) {
-        login = err.kind === 'login' ? 'needed' : err.kind === 'check' ? 'check' : 'ok';
-        stoppedBecause = err.kind === 'login' ? 'LinkedIn asked for a login' : err.kind === 'check' ? 'LinkedIn showed a check' : OFF_SITE_STOP;
-        log.warn(`linkedin: the run stopped (${stoppedBecause}); nothing is retried`);
-        break;
-      }
-      throw err;
-    }
-    search.read += skipped.size;
-    // Posts were on the page but none could be read: the reader's guesses no longer match LinkedIn's page.
-    if (result.posts.length === 0 && result.unreadable > 0) {
-      log.warn(`"${words}": ${result.unreadable} posts were found but none could be read: LinkedIn's page may have changed; run npm run spike:linkedin`);
-    }
-
-    for (const post of result.posts.slice(0, room)) {
-      // The same post found again by another search line of this run is already handled.
-      search.read += 1;
-      if (handled(byId.get(post.id))) continue;
-      search.new += 1;
-      const placed = withPlaceholders(post.text);
-      const textHash = textHashOf(post.text);
-      const earlier = byText.get(textHash);
-      const at = now().toISOString();
-
-      let verdict: PostVerdict;
-      if (scoredNow(earlier) && !('unscored' in earlier.verdict)) {
-        // A repost: the stored reading is kept (its provider and model with it) and the rule is applied again.
-        verdict = withJudgement(earlier.verdict, settings, placed.emails.length);
-      } else if (wordCount(post.text) < settings.minWords) {
-        verdict = { job: false, openings: [], provider: 'none', model: 'none' };
-      } else if (scanOff !== undefined) {
-        verdict = { unscored: scanOff === 'AI_PROVIDERS is none' ? scanOff : `no AI provider could score posts (${scanOff})` };
-      } else {
-        const outcome = await deps.scan!({ text: placed.text, emailCount: placed.emails.length, linkCount: placed.links.length });
-        if (outcome.kind === 'unavailable') {
-          scanOff = outcome.reason;
-          stoppedBecause = `no AI provider could score posts (${outcome.reason})`;
-          verdict = { unscored: stoppedBecause };
-        } else if (outcome.kind === 'invalid') {
-          verdict = { unscored: `the AI reply could not be read (${outcome.provider})` };
-        } else if (!outcome.parsed.job) {
-          verdict = { job: false, openings: [], provider: outcome.provider, model: outcome.model };
-        } else {
-          verdict = {
-            job: true,
-            openings: judgeOpenings(outcome.parsed.openings, { minScore: settings.minScore, places: settings.locations, emailCount: placed.emails.length }),
-            provider: outcome.provider,
-            model: outcome.model,
-          };
-        }
-      }
-
-      const handedOver: string[] = [];
-      if ('unscored' in verdict) {
-        counts.unscored += 1;
-      } else {
-        counts.scored += 1;
-        if (verdict.job) search.jobs += 1;
-        const fitting = verdict.openings.filter((opening) => opening.fits);
-        if (fitting.length > 0) search.fit += 1;
-        const withEmail = fitting.filter((opening) => opening.emailRef !== undefined && placed.emails[opening.emailRef - 1] !== undefined);
-        if (withEmail.length > 0) search.withAddress += 1;
-        for (const opening of withEmail) {
-          const address = placed.emails[(opening.emailRef as number) - 1] as string;
-          const key = address.toLowerCase();
-          if (outboxAddresses.has(key) || queuedAddresses.has(key)) continue;
-          if (settings.dryRun) continue;
-          await deps.contacts.record(
-            { portal: 'linkedin', id: post.id, title: opening.role ?? DEFAULT_ROLE, company: opening.company ?? '' },
-            [{ kind: 'email', value: address }, ...placed.links.map((link) => ({ kind: 'link' as const, value: link.value, ...(link.text === undefined ? {} : { text: link.text }) }))],
-            at,
-          );
-          // The placeholder copy, not the post: its other addresses and phone numbers must not reach the email writer.
-          await deps.texts.record({ portal: 'linkedin', id: post.id }, placed.text, at);
-          queuedAddresses.add(key);
-          handedOver.push(address);
-          queued.push({ address, postId: post.id });
-        }
-      }
-
-      const line: PostLine = {
-        id: post.id,
-        url: post.url,
-        search: words,
-        author: post.author,
-        age: post.age,
-        text: post.text,
-        textHash,
-        emails: placed.emails,
-        links: placed.links,
-        verdict,
-        resumeHash: settings.resumeHash,
-        queued: handedOver,
-        ...(settings.dryRun ? { dryRun: true } : {}),
-        runId,
-        at,
-      };
-      await deps.posts.append(line);
-      byId.set(post.id, line);
-      byText.set(textHash, line);
-
-      if (stopped()) {
-        stoppedBecause = 'stopped';
-        stopNow = true;
-        break;
-      }
-    }
-
+  // The counts of the search in hand, added to the run's when the search ends, or when a failure ends the run in the middle of it.
+  let search = { read: 0, new: 0, jobs: 0, fit: 0, withAddress: 0 };
+  const addSearch = (): void => {
     counts.read += search.read;
     counts.new += search.new;
     counts.jobs += search.jobs;
     counts.fit += search.fit;
     counts.withAddress += search.withAddress;
-    log.info(`"${words}": ${search.read} posts, ${search.new} new, ${search.jobs} job posts, ${search.fit} fit, ${search.withAddress} with an address`);
-    if (stopNow) break;
-  }
+    search = { read: 0, new: 0, jobs: 0, fit: 0, withAddress: 0 };
+  };
+  try {
+    for (const words of settings.searches) {
+      if (stopped()) {
+        stoppedBecause = INTERRUPTED;
+        break;
+      }
+      // readPosts opens the page even for none, so a run at its cap never asks.
+      const room = Math.min(settings.maxPerSearch, settings.maxPerRun - counts.new);
+      if (room <= 0) break;
+      search = { read: 0, new: 0, jobs: 0, fit: 0, withAddress: 0 };
+      const skipped = new Set<string>();
+      const skip = (id: string): boolean => {
+        if (!handled(byId.get(id))) return false;
+        skipped.add(id);
+        return true;
+      };
 
-  counts.queued = queued.length;
-  if (deps.send !== undefined && settings.sendEmails && !settings.dryRun && queued.length > 0) {
-    if (stoppedBecause !== undefined) {
-      log.info('the run stopped, so its queued addresses are not emailed; they are on the Emails page');
-    } else {
+      let result: Awaited<ReturnType<typeof readPosts>>;
       try {
-        counts.sent = await deps.send(queued);
+        result = await deps.read(words, skip, room);
       } catch (err) {
-        log.warn(`the run's emails could not be sent (${redactContacts(describeFailure(err))}); the addresses are on the Emails page`);
+        if (err instanceof LinkedInStop) {
+          login = err.kind === 'login' ? 'needed' : err.kind === 'check' ? 'check' : 'ok';
+          stoppedBecause = err.kind === 'login' ? 'LinkedIn asked for a login' : err.kind === 'check' ? 'LinkedIn showed a check' : OFF_SITE_STOP;
+          log.warn(`linkedin: the run stopped (${stoppedBecause}); nothing is retried`);
+          break;
+        }
+        throw err;
+      }
+      search.read += skipped.size;
+      // Posts were on the page but none could be read: the reader's guesses no longer match LinkedIn's page.
+      if (result.posts.length === 0 && result.unreadable > 0) {
+        log.warn(`"${words}": ${result.unreadable} posts were found but none could be read: LinkedIn's page may have changed; run npm run spike:linkedin`);
+      }
+
+      for (const post of result.posts.slice(0, room)) {
+        // The same post found again by another search line of this run is already handled.
+        search.read += 1;
+        if (handled(byId.get(post.id))) continue;
+        search.new += 1;
+        // The AI's copy and the text kept for the email writer: a person's own name is masked in it, a company page's is not.
+        const found = withPlaceholders(post.text);
+        const placed = isPersonProfile(post.author.url) ? { ...found, text: maskAuthorName(found.text, post.author.name) } : found;
+        const textHash = textHashOf(post.text);
+        const earlier = byText.get(textHash);
+        const at = now().toISOString();
+
+        let verdict: PostVerdict;
+        let keptShort = false;
+        if (scoredNow(earlier) && !('unscored' in earlier.verdict)) {
+          // A repost: the stored reading is kept (its provider and model with it) and the rule is applied again.
+          verdict = withJudgement(earlier.verdict, settings, post.author.name);
+        } else if (wordCount(post.text) < settings.minWords && placed.emails.length === 0) {
+          // Too short to be a job post and with no address to write to: kept without a request. A short post with an address is scanned.
+          verdict = { unscored: shortReason(settings.minWords) };
+          keptShort = true;
+        } else if (scanOff !== undefined) {
+          verdict = { unscored: scanOff === 'AI_PROVIDERS is none' ? scanOff : `no AI provider could score posts (${scanOff})` };
+        } else {
+          const outcome = await deps.scan!({ text: placed.text, emailCount: placed.emails.length, linkCount: placed.links.length });
+          if (outcome.kind === 'unavailable') {
+            scanOff = outcome.reason;
+            scanLost = true;
+            stoppedBecause = `no AI provider could score posts (${outcome.reason})`;
+            verdict = { unscored: stoppedBecause };
+          } else if (outcome.kind === 'invalid') {
+            verdict = { unscored: `the AI reply could not be read (${outcome.provider})` };
+          } else if (!outcome.parsed.job) {
+            verdict = { job: false, openings: [], provider: outcome.provider, model: outcome.model };
+          } else {
+            verdict = {
+              job: true,
+              openings: judgeOpenings(withoutAuthorCompany(outcome.parsed.openings, post.author.name), { minScore: settings.minScore, places: settings.locations }),
+              provider: outcome.provider,
+              model: outcome.model,
+            };
+          }
+        }
+
+        const handedOver: string[] = [];
+        if ('unscored' in verdict) {
+          if (keptShort) counts.short += 1;
+          else counts.unscored += 1;
+        } else {
+          counts.scored += 1;
+          if (verdict.job) search.jobs += 1;
+          // Fitting does not depend on an address; only a fitting opening that names one is handed to the Emails page.
+          const fitting = verdict.openings.filter((opening) => opening.fits);
+          if (fitting.length > 0) search.fit += 1;
+          const withEmail = fitting.filter((opening) => opening.emailRef !== undefined && placed.emails[opening.emailRef - 1] !== undefined);
+          if (withEmail.length > 0) search.withAddress += 1;
+          for (const opening of withEmail) {
+            const address = placed.emails[(opening.emailRef as number) - 1] as string;
+            const key = address.toLowerCase();
+            if (outboxAddresses.has(key) || queuedAddresses.has(key)) continue;
+            if (settings.dryRun) continue;
+            await deps.contacts.record(
+              { portal: 'linkedin', id: post.id, title: opening.role ?? DEFAULT_ROLE, company: opening.company ?? '' },
+              [{ kind: 'email', value: address }, ...placed.links.map((link) => ({ kind: 'link' as const, value: link.value, ...(link.text === undefined ? {} : { text: link.text }) }))],
+              at,
+            );
+            // The placeholder copy, not the post: its other addresses and phone numbers must not reach the email writer.
+            await deps.texts.record({ portal: 'linkedin', id: post.id }, placed.text, at);
+            queuedAddresses.add(key);
+            handedOver.push(address);
+            queued.push({ address, postId: post.id });
+          }
+        }
+
+        const postedAt = postedAtFrom(post.age, new Date(at));
+        const line: PostLine = {
+          id: post.id,
+          url: post.url,
+          search: words,
+          author: post.author,
+          age: post.age,
+          ...(postedAt === undefined ? {} : { postedAt }),
+          text: post.text,
+          textHash,
+          emails: placed.emails,
+          links: placed.links,
+          verdict,
+          resumeHash: settings.resumeHash,
+          queued: handedOver,
+          ...(settings.dryRun ? { dryRun: true } : {}),
+          runId,
+          at,
+        };
+        await deps.posts.append(line);
+        byId.set(post.id, line);
+        byText.set(textHash, line);
+
+        if (stopped()) {
+          stoppedBecause = INTERRUPTED;
+          stopNow = true;
+          break;
+        }
+      }
+
+      const done = search;
+      addSearch();
+      log.info(`"${words}": ${done.read} posts, ${done.new} new, ${done.jobs} job posts, ${done.fit} fit, ${done.withAddress} with an address`);
+      if (stopNow) break;
+      // The AI stopped answering: this search's posts are kept, and no more of LinkedIn is read for posts that cannot be scored.
+      if (scanLost) {
+        log.info('the AI could not score posts, so the other searches are not read; run again when it is back');
+        break;
       }
     }
+
+    counts.queued = queued.length;
+    if (deps.send !== undefined && settings.sendEmails && !settings.dryRun && queued.length > 0) {
+      if (stoppedBecause !== undefined) {
+        log.info('the run stopped, so its queued addresses are not emailed; they are on the Emails page');
+      } else {
+        try {
+          counts.sent = await deps.send(queued);
+        } catch (err) {
+          log.warn(`the run's emails could not be sent (${redactContacts(describeFailure(err))}); the addresses are on the Emails page`);
+        }
+      }
+    }
+  } catch (err) {
+    // A failure the run cannot go on from still leaves its finished line, saying so, before it is thrown again.
+    addSearch();
+    counts.queued = queued.length;
+    stoppedBecause = `the run failed: ${plainFailure(err)}`;
+    throw err;
+  } finally {
+    log.info(
+      `posts run ${runId}${settings.dryRun ? ' (dry run)' : ''}: ${counts.read} read, ${counts.new} new, ${counts.jobs} job posts, ${counts.fit} fit, ` +
+        `${counts.withAddress} with an address, ${counts.queued} addresses queued, ${counts.sent} emails sent, ${counts.short} too short, ${counts.unscored} not scored`,
+    );
+    try {
+      await deps.runs.append({
+        runId,
+        event: 'finished',
+        at: now().toISOString(),
+        counts,
+        ...(stoppedBecause === undefined ? {} : { stoppedBecause }),
+        login,
+      });
+    } catch {
+      log.warn('the run could not write its finished line');
+    }
   }
-  log.info(
-    `posts run ${runId}${settings.dryRun ? ' (dry run)' : ''}: ${counts.read} read, ${counts.new} new, ${counts.jobs} job posts, ${counts.fit} fit, ` +
-      `${counts.withAddress} with an address, ${counts.queued} addresses queued, ${counts.sent} emails sent, ${counts.unscored} not scored`,
-  );
-  await deps.runs.append({
-    runId,
-    event: 'finished',
-    at: now().toISOString(),
-    counts,
-    ...(stoppedBecause === undefined ? {} : { stoppedBecause }),
-    login,
-  });
   return { runId, counts, ...(stoppedBecause === undefined ? {} : { stoppedBecause }), login, queued };
 }
 
 /** A stored verdict with `fits` and `why` worked out again, since the minimum score or the places may have changed since. */
-function withJudgement(verdict: Extract<PostVerdict, { job: boolean }>, settings: PostRunDeps['settings'], emailCount: number): PostVerdict {
+function withJudgement(verdict: Extract<PostVerdict, { job: boolean }>, settings: PostRunDeps['settings'], authorName: string): PostVerdict {
   if (!verdict.job) return { ...verdict };
   const bare = verdict.openings.map((opening): Omit<PostOpening, 'fits' | 'why'> => {
     const { fits: _fits, why: _why, ...rest } = opening;
     return rest;
   });
-  return { ...verdict, openings: judgeOpenings(bare, { minScore: settings.minScore, places: settings.locations, emailCount }) };
+  return { ...verdict, openings: judgeOpenings(withoutAuthorCompany(bare, authorName), { minScore: settings.minScore, places: settings.locations }) };
 }

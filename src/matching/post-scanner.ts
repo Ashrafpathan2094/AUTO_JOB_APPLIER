@@ -55,9 +55,9 @@ const POST_SYSTEM_PROMPT = [
   'The post text holds no real addresses or links: each email address is shown as [email N], each link as [link N], and a phone number as [phone].',
   'For each opening the post lists, give:',
   '- role: the role hired for.',
-  '- company: only if the post names it; otherwise leave it out. Never use the name of the person who wrote the post as the company.',
+  '- company: only if the post names it; otherwise leave it out. Never use the name of the person who wrote the post as the company; the person\'s name is shown as [author].',
   '- location and workMode (remote, hybrid, onsite, or unknown).',
-  '- limit: any eligibility limit the post states (citizenship, work permit, country of residence, notice period), in the post\'s own words; leave it out when the post sets none; never write "none" or "n/a".',
+  '- limit: a limit on who may apply that the candidate does not meet, going by the candidate profile: citizenship, a work permit or visa, the country or region the person must live in, or a remote opening open only to people in a country or region the candidate is not in, such as "Remote (US)" or "remote within the EU"; give it in the post\'s own words. Notice period, joining date, years of experience, and skills are never a limit: put them in gaps. Leave limit out when the post states none or the candidate meets it; never write "none" or "n/a".',
   '- emailRef or linkRef: the number N of the [email N] or [link N] placeholder the opening says to apply through; leave it out when none.',
   '- applyHow: email, link, comment, message, or unknown, as the post asks to apply.',
   "- score: how well the candidate's resume fits the opening, a whole number 0 to 100.",
@@ -311,28 +311,41 @@ function matchesPlace(location: string, listed: string[][]): boolean {
   return listed.some((place) => place.every((word) => words.has(word)));
 }
 
+/** Words a location is made of when it only says the work is done from anywhere. */
+const REMOTE_WORDS = new Set(['remote', 'anywhere', 'worldwide', 'global', 'wfh', 'work', 'from', 'home', 'virtual', 'fully']);
+
+/** True when the location is nothing but remote words ("Remote", "Anywhere", "WFH", "Work from home"). */
+function saysRemote(location: string): boolean {
+  const words = placeWords(location);
+  return words.length > 0 && words.every((word) => REMOTE_WORDS.has(word));
+}
+
 /**
- * Says which openings fit the owner and why the others do not, in this order: a stated limit; a place the owner did not list
- * (an onsite or hybrid opening, or one of unknown work mode with a location, none of whose location words is in `places`;
- * a remote opening fits whatever its location says); a score under `minScore`; no usable address (`emailRef` missing or
- * outside the post's addresses). A place matches when all of its words are in the location, each as written: `Bangalore` is not `bengaluru` unless listed.
+ * Says which openings fit the owner and why the others do not, in this order: a stated limit (the AI is told to state only a
+ * limit the candidate does not meet, so any limit counts); a place the owner did not list (an onsite or hybrid opening, or one
+ * of unknown work mode with a location that does not only say remote, none of whose location words is in `places`; a remote
+ * opening fits whatever its location says, since the AI states a remote opening open only to another country as a limit); a
+ * score under `minScore`. An address is not part of fitting: an opening that fits and names none is kept, and only an opening
+ * that fits and names an address is handed to the Emails page. A place matches when all of its words are in the location, each
+ * as written: `Bangalore` is not `bengaluru` unless listed.
  */
 export function judgeOpenings(
   openings: ReadonlyArray<Omit<PostOpening, 'fits' | 'why'>>,
-  rule: { minScore: number; places: string[] | 'any'; emailCount: number },
+  rule: { minScore: number; places: string[] | 'any' },
 ): PostOpening[] {
   const listed = rule.places === 'any' ? undefined : rule.places.map(placeWords).filter((words) => words.length > 0);
   return openings.map((opening): PostOpening => {
     const verdict = (fits: boolean, why?: PostOpening['why']): PostOpening => (fits ? { ...opening, fits } : { ...opening, fits, why });
     if (opening.limit !== undefined && opening.limit.trim() !== '') return verdict(false, 'limit');
     const mode = opening.workMode;
-    const placed = mode === 'onsite' || mode === 'hybrid' || ((mode === undefined || mode === 'unknown') && opening.location !== undefined);
+    const unknownMode = mode === undefined || mode === 'unknown';
+    // A location made only of remote words is a remote opening, whatever work mode the AI gave.
+    const remote = mode === 'remote' || (unknownMode && opening.location !== undefined && saysRemote(opening.location));
+    const placed = !remote && (mode === 'onsite' || mode === 'hybrid' || (unknownMode && opening.location !== undefined));
     if (placed && listed !== undefined && opening.location !== undefined && !matchesPlace(opening.location, listed)) {
       return verdict(false, 'elsewhere');
     }
     if (opening.score < rule.minScore) return verdict(false, 'score');
-    const ref = opening.emailRef;
-    if (ref === undefined || !Number.isInteger(ref) || ref < 1 || ref > rule.emailCount) return verdict(false, 'no address');
     return verdict(true);
   });
 }

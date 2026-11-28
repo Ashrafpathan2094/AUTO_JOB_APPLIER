@@ -11,7 +11,8 @@ export type PostRunLine =
       runId: string;
       event: 'finished';
       at: string;
-      counts: { read: number; new: number; scored: number; jobs: number; fit: number; withAddress: number; queued: number; sent: number; unscored: number };
+      /** `short` is the posts kept unscored for being short; `unscored` is only the posts the AI could not score. */
+      counts: { read: number; new: number; scored: number; jobs: number; fit: number; withAddress: number; queued: number; sent: number; unscored: number; short: number };
       /** Why the run stopped before its searches were done, if it did. */
       stoppedBecause?: string;
       login: 'ok' | 'needed' | 'check';
@@ -36,9 +37,12 @@ function lineOf(value: unknown): PostRunLine | undefined {
       counts !== null &&
       typeof counts === 'object' &&
       COUNT_KEYS.every((key) => typeof (counts as Record<string, unknown>)[key] === 'number') &&
+      // A finished line written before short posts were counted has no `short`; it reads as none.
+      ((counts as Record<string, unknown>).short === undefined || typeof (counts as Record<string, unknown>).short === 'number') &&
       (line.stoppedBecause === undefined || isText(line.stoppedBecause)) &&
       (line.login === 'ok' || line.login === 'needed' || line.login === 'check');
-    return fits ? (line as unknown as PostRunLine) : undefined;
+    if (!fits) return undefined;
+    return { ...line, counts: { short: 0, ...(counts as object) } } as unknown as PostRunLine;
   }
   return undefined;
 }

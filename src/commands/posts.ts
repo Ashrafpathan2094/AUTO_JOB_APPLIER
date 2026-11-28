@@ -8,7 +8,6 @@ import { loadConfig } from '../config/env';
 import { loadProfile } from '../config/profile';
 import { loadResumeText } from '../config/resume';
 import { redactContacts } from '../core/contacts';
-import { describeFailure } from '../core/failure-text';
 import { createLogger, type Logger } from '../core/logger';
 import { stripTerminalControls } from '../core/terminal-text';
 import { createOutreachDeps, reloadDashboardConfig } from '../email/dashboard-outreach';
@@ -20,7 +19,7 @@ import { isCheckPage, launchLinkedIn, probeSession } from '../portals/linkedin/s
 import { readPosts } from '../portals/linkedin/posts';
 import { isFresh, readHeartbeat, startHeartbeat } from '../runner/heartbeat';
 import { makeRunId } from '../runner/run';
-import { OFF_SITE_STOP, recordRunNotStarted, runPosts } from '../runner/post-run';
+import { OFF_SITE_STOP, plainFailure, recordRunNotStarted, runPosts } from '../runner/post-run';
 import { ADDED_EMAILS_FILE, AddedEmailsStore } from '../storage/added-emails-store';
 import { ApplicationStore } from '../storage/application-store';
 import { OutboxStore } from '../storage/email-outbox-store';
@@ -34,11 +33,6 @@ import { warnIfHeadless } from './headless-warning';
 const LOCK_WAIT_MS = 60_000;
 
 const NO_SEARCHES = 'LINKEDIN_POST_SEARCHES: list at least one search line, separated by semicolons, to run npm run posts (see .env.example)';
-
-/** A failure as one line with no address in it: a navigation error names the page it was going to. */
-function plainFailure(err: unknown): string {
-  return redactContacts(describeFailure(err)).replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
-}
 
 /**
  * Writes and sends the emails for the addresses a run queued, over the same parts the Emails page uses, and answers how many went
@@ -242,7 +236,7 @@ export async function run(_context: CommandContext): Promise<number> {
     const { counts } = summary;
     console.log('');
     console.log(`Run ${summary.runId}${config.run.dryRun ? ' (dry run)' : ''}: ${counts.read} posts read, ${counts.new} new, ${counts.jobs} job posts, ${counts.fit} fit`);
-    console.log(`${counts.withAddress} with an address, ${counts.queued} addresses handed to the Emails page, ${counts.unscored} not scored`);
+    console.log(`${counts.withAddress} with an address, ${counts.queued} addresses handed to the Emails page, ${counts.short} too short, ${counts.unscored} not scored`);
     if (settings.sendEmails && !config.run.dryRun) console.log(`${counts.sent} emails sent`);
     if (summary.stoppedBecause) console.log(`Stopped: ${summary.stoppedBecause}`);
     if (summary.login === 'needed') console.log('Log in again with npm run check-login:linkedin, then run this again.');

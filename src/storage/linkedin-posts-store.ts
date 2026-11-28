@@ -24,8 +24,8 @@ export interface PostOpening {
   met?: string[];
   gaps?: string[];
   fits: boolean;
-  /** Why an opening that does not fit does not: the score, a way to apply elsewhere, a limit, or no address. */
-  why?: 'score' | 'elsewhere' | 'limit' | 'no address';
+  /** Why an opening that does not fit does not: the score, a place the owner did not list, or a limit on who may apply. */
+  why?: 'score' | 'elsewhere' | 'limit';
 }
 
 /** What the AI made of a post, or why it could not be scored. */
@@ -73,7 +73,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => value !==
 
 const WORK_MODES = ['remote', 'hybrid', 'onsite', 'unknown'];
 const APPLY_HOWS = ['email', 'link', 'comment', 'message', 'unknown'];
-const WHYS = ['score', 'elsewhere', 'limit', 'no address'];
+const WHYS = ['score', 'elsewhere', 'limit'];
 
 function isOpening(value: unknown): boolean {
   if (!isRecord(value)) return false;
