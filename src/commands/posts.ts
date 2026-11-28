@@ -45,9 +45,10 @@ function plainFailure(err: unknown): string {
  * Writes and sends the emails for the addresses a run queued, over the same parts the Emails page uses, and answers how many went
  * out. Only those addresses are written and sent, once, under the lock on the outbox the Emails page shares, and the daily limit
  * and the pauses are the Emails page's. A missing Gmail setting or resume PDF, a lock held too long, or an email that cannot be
- * written is one plain warning, and the addresses stay on the Emails page. The log counts: no address is in it.
+ * written is one plain warning, and the addresses stay on the Emails page. A stop (Ctrl+C) ends the job after the email in hand,
+ * and what went out is counted. The log counts: no address is in it.
  */
-export async function sendQueuedEmails(input: { deps: OutreachDeps; queued: ReadonlyArray<{ address: string }>; runId: string; log: Logger; pollMs?: number }): Promise<number> {
+export async function sendQueuedEmails(input: { deps: OutreachDeps; queued: ReadonlyArray<{ address: string }>; runId: string; log: Logger; pollMs?: number; shouldStop?: () => boolean }): Promise<number> {
   const { log } = input;
   const only = new Set(input.queued.map((entry) => entry.address.toLowerCase()));
   const stay = 'the addresses are on the Emails page';
@@ -68,16 +69,31 @@ export async function sendQueuedEmails(input: { deps: OutreachDeps; queued: Read
     log.warn(`the run's emails were not sent: ${redactContacts(resume.problem)}; ${stay}`);
     return 0;
   }
-  const outreach = new EmailOutreach(deps);
+  // What the job itself logged, so its closing message is not logged a second time from the status.
+  const logged: string[] = [];
+  const recording: Logger = {
+    ...log,
+    info: (message: string) => {
+      logged.push(message);
+      log.info(message);
+    },
+    warn: (message: string) => {
+      logged.push(message);
+      log.warn(message);
+    },
+  };
+  const outreach = new EmailOutreach({ ...deps, log: recording });
   const waitIdle = async (): Promise<ReturnType<EmailOutreach['status']>> => {
     let last: string | undefined;
     for (;;) {
       const status = outreach.status();
       if (status.message !== undefined && status.message !== last) {
         last = status.message;
-        log.info(`emails: ${redactContacts(status.message)}`);
+        const message = redactContacts(status.message);
+        if (!logged.some((line) => line.includes(message))) log.info(`emails: ${message}`);
       }
       if (status.state === 'idle') return status;
+      if (input.shouldStop?.() === true) outreach.stop();
       await new Promise((resolve) => setTimeout(resolve, input.pollMs ?? 250));
     }
   };
@@ -87,9 +103,15 @@ export async function sendQueuedEmails(input: { deps: OutreachDeps; queued: Read
     return 0;
   }
   await waitIdle();
+  if (input.shouldStop?.() === true) {
+    log.info(`the run was stopped before its emails were sent; ${stay}`);
+    return 0;
+  }
   const sending = await outreach.startSending({ only });
   if ('error' in sending) {
-    log.warn(`the run's emails were not sent: ${redactContacts(sending.error)}; ${stay}`);
+    // The writing step's own message is logged above; the dashboard's "press Write emails" is not for the run's owner.
+    const why = sending.error.startsWith('no emails to send') ? "none of the run's addresses has an email written" : redactContacts(sending.error);
+    log.warn(`the run's emails were not sent: ${why}; ${stay}`);
     return 0;
   }
   return (await waitIdle()).done;
@@ -193,7 +215,7 @@ export async function run(_context: CommandContext): Promise<number> {
           added: new AddedEmailsStore(join(dataDir, ADDED_EMAILS_FILE), log),
           log,
         });
-        return sendQueuedEmails({ deps, queued, runId, log });
+        return sendQueuedEmails({ deps, queued, runId, log, shouldStop: () => interrupted });
       },
       settings: { ...settings, dryRun: config.run.dryRun, resumeHash },
       log,

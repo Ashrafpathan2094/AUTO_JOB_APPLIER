@@ -50,9 +50,20 @@ async function readLock(path: string): Promise<{ raw: string; line?: LockLine; m
   return { raw, modifiedAt };
 }
 
+/** Whether a process with this id is running: signal 0 throws when there is none, and a refusal for permission means there is. */
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /**
  * Takes the lock on the outbox, so the dashboard's Write emails and Send all and a posts run's sending never write it at once.
- * A lock someone else holds is waited for up to `waitMs`; one older than `staleMs` is taken over (its holder died). The lock is
+ * A lock someone else holds is waited for up to `waitMs`; one older than `staleMs`, or whose process is no longer running, is taken over (its holder died). The lock is
  * made with a create that fails when the file exists, so two askers never both get it. `release` deletes the file only while it
  * is still ours (the owner and the process match), so a lock taken over from us is never deleted by us.
  */
@@ -71,21 +82,29 @@ export async function acquireOutboxLock(dataDir: string, options: OutboxLockOpti
       };
       // The lock's `at` is renewed while the job runs, only while the file is still ours, so a job longer than the stale
       // limit is not taken over. The timer never keeps the process alive.
+      let released = false;
+      // The renewal going now, so `release` waits for it before it deletes the file and a late write cannot bring the file back.
+      let renewing: Promise<void> | undefined;
       const timer = setInterval(() => {
-        void (async () => {
+        if (renewing !== undefined || released) return;
+        renewing = (async () => {
           try {
-            if (await ours()) await writeFile(path, JSON.stringify({ ...mine, at: now().toISOString() }));
+            if ((await ours()) && !released) await writeFile(path, JSON.stringify({ ...mine, at: now().toISOString() }));
           } catch {
             clearInterval(timer);
             options.onWarn?.('emails: the lock on the outbox could not be renewed; it may be taken over if the job runs past 20 minutes');
           }
-        })();
+        })().finally(() => {
+          renewing = undefined;
+        });
       }, options.refreshMs ?? 60_000);
       timer.unref();
       return {
         ok: true,
         release: async () => {
+          released = true;
           clearInterval(timer);
+          await renewing;
           const held = await readLock(path);
           if (held?.line?.owner !== mine.owner || held.line.pid !== mine.pid) return;
           try {
@@ -102,7 +121,9 @@ export async function acquireOutboxLock(dataDir: string, options: OutboxLockOpti
     // Gone since the create failed: try again at once.
     if (held === undefined) continue;
     const since = held.line !== undefined ? Date.parse(held.line.at) : held.modifiedAt;
-    if (!Number.isFinite(since) || now().getTime() - since > options.staleMs) {
+    // A lock whose process is gone (killed, so it never released) is stale at once, whatever its `at`.
+    const dead = held.line !== undefined && !processAlive(held.line.pid);
+    if (dead || !Number.isFinite(since) || now().getTime() - since > options.staleMs) {
       // Removed only if it still reads as the stale one, so a lock made a moment ago by another asker is not removed.
       const again = await readLock(path);
       if (again?.raw === held.raw) {
