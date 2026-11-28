@@ -79,6 +79,18 @@ const isMissing = (err: unknown): boolean => {
 
 const nowOf = (deps: DashboardDeps): Date => deps.now?.() ?? new Date();
 
+/**
+ * A read of a LinkedIn posts file that Health or the contacts pages make on the side: when the file cannot be read they carry on
+ * without it (the warning names the file and the error's code, never a line), so a file that is broken does not take them down.
+ */
+function orFallback<T>(deps: DashboardDeps, file: string, fallback: T): (err: unknown) => T {
+  return (err) => {
+    const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
+    deps.logger?.warn(`dashboard: ${file} could not be read (${typeof code === 'string' ? code : 'unreadable'})`);
+    return fallback;
+  };
+}
+
 /** Each site's run-in-progress file, as it reads now. */
 const readRunStates = (deps: DashboardDeps) =>
   Promise.all(SITES.map(async (site) => ({ site: site.id, heartbeat: await readRunState(deps.dataDir, site.id) })));
@@ -332,7 +344,7 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     readRunStates(deps),
     readProfileRefreshes(deps.dataDir, deps.logger),
     readResumeState(deps.dataDir),
-    deps.postRuns.latest(),
+    deps.postRuns.latest().catch(orFallback(deps, 'linkedin-post-runs.jsonl', null)),
   ]);
   const snapshots = data.snapshots;
   // The AI match and posts settings go in their own blocks below, with what the scores and the runs say, not in `config`.
@@ -528,7 +540,9 @@ async function contacts({ deps, url, json, send }: RouteContext): Promise<void> 
     emails && deps.addedEmails !== undefined ? deps.addedEmails.latest() : undefined,
   ]);
   // The posts are read only when a contact came from one.
-  const origins = lines.some((line) => line.site === 'linkedin') ? postOrigins(await deps.posts.readAll()) : undefined;
+  const origins = lines.some((line) => line.site === 'linkedin')
+    ? postOrigins(await deps.posts.readAll().catch(orFallback(deps, 'linkedin-posts.jsonl', [])))
+    : undefined;
   const rows = withOutreachStates(contactRows(lines, query.value, dayKeyOf(deps.timeZone), added, origins), query.value, states);
   if (query.value.format === 'csv') {
     send(200, `${BYTE_ORDER_MARK}${toCsv(contactsCsvHeader(query.value.kind), rows.map(contactCsvRow))}`, {
