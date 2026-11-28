@@ -54,6 +54,8 @@ export interface PostLine {
   resumeHash?: string;
   /** The addresses this reading handed to the Emails page. */
   queued: string[];
+  /** True when a dry run wrote the line: it queued nothing, so a live run reads the post again. */
+  dryRun?: boolean;
   runId: string;
   at: string;
 }
@@ -119,6 +121,7 @@ function lineOf(value: unknown): PostLine | undefined {
     !isVerdict(value.verdict) ||
     !isOptionalText(value.resumeHash) ||
     !isTextList(value.queued) ||
+    (value.dryRun !== undefined && typeof value.dryRun !== 'boolean') ||
     !isText(value.runId) ||
     !isText(value.at)
   ) {

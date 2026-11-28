@@ -40,6 +40,9 @@ export interface PostRunSummary {
   queued: Array<{ address: string; postId: string }>;
 }
 
+/** Why a run ends when LinkedIn sends the browser off its own site; the command exits 1 on it. */
+export const OFF_SITE_STOP = 'LinkedIn sent the browser off linkedin.com';
+
 /** What a post with no role in it is recorded as, so the email writer has a title to go on. */
 const DEFAULT_ROLE = 'the role in your post';
 
@@ -73,12 +76,14 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
     log.warn('LINKEDIN_POST_SEND_EMAILS is on, but sending from the run comes with a later step; the addresses are on the Emails page');
   }
 
-  // A post is handled when its newest line was scored against the current resume text; a post left unscored is read again.
+  // A line can stand in for a reading when it was scored against the current resume text (a post left unscored is read again).
+  // A post is handled when its line also queued what it should: a dry run's line from an earlier run did not, so a live run reads the post again.
   const byId = await deps.posts.latestById();
   const byText = await deps.posts.latestByTextHash();
   const outboxAddresses = new Set([...(await deps.outbox.latest()).keys()].map((address) => address.toLowerCase()));
   const scoredNow = (line: PostLine | undefined): line is PostLine =>
     line !== undefined && line.resumeHash === settings.resumeHash && !('unscored' in line.verdict);
+  const handled = (line: PostLine | undefined): boolean => scoredNow(line) && (line.dryRun !== true || line.runId === runId);
 
   // The AI could not be used: the reason, kept for every later post.
   let scanOff: string | undefined = deps.scan === undefined ? 'AI_PROVIDERS is none' : undefined;
@@ -96,7 +101,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
     const search = { read: 0, new: 0, jobs: 0, fit: 0, withAddress: 0 };
     const skipped = new Set<string>();
     const skip = (id: string): boolean => {
-      if (!scoredNow(byId.get(id))) return false;
+      if (!handled(byId.get(id))) return false;
       skipped.add(id);
       return true;
     };
@@ -106,8 +111,8 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
       result = await deps.read(words, skip, room);
     } catch (err) {
       if (err instanceof LinkedInStop) {
-        login = err.kind === 'login' ? 'needed' : 'check';
-        stoppedBecause = err.kind === 'login' ? 'LinkedIn asked for a login' : err.kind === 'check' ? 'LinkedIn showed a check' : 'LinkedIn sent the browser off linkedin.com';
+        login = err.kind === 'login' ? 'needed' : err.kind === 'check' ? 'check' : 'ok';
+        stoppedBecause = err.kind === 'login' ? 'LinkedIn asked for a login' : err.kind === 'check' ? 'LinkedIn showed a check' : OFF_SITE_STOP;
         log.warn(`linkedin: the run stopped (${stoppedBecause}); nothing is retried`);
         break;
       }
@@ -118,7 +123,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
     for (const post of result.posts.slice(0, room)) {
       // The same post found again by another search line of this run is already handled.
       search.read += 1;
-      if (scoredNow(byId.get(post.id))) continue;
+      if (handled(byId.get(post.id))) continue;
       search.new += 1;
       const placed = withPlaceholders(post.text);
       const textHash = textHashOf(post.text);
@@ -194,6 +199,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
         verdict,
         resumeHash: settings.resumeHash,
         queued: handedOver,
+        ...(settings.dryRun ? { dryRun: true } : {}),
         runId,
         at,
       };

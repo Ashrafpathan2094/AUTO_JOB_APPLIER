@@ -19,7 +19,7 @@ import { readPosts } from '../portals/linkedin/posts';
 import { isFresh, readHeartbeat, startHeartbeat } from '../runner/heartbeat';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
 import { makeRunId } from '../runner/run';
-import { runPosts } from '../runner/post-run';
+import { OFF_SITE_STOP, runPosts } from '../runner/post-run';
 import { OutboxStore } from '../storage/email-outbox-store';
 import { JdContactsStore } from '../storage/jd-contacts-store';
 import { JdTextStore } from '../storage/jd-text-store';
@@ -135,7 +135,7 @@ export async function run(_context: CommandContext): Promise<number> {
     if (summary.login === 'needed') console.log('Log in again with npm run check-login:linkedin, then run this again.');
     if (summary.login === 'check') console.log('LinkedIn showed a check: open it with npm run check-login:linkedin, pass it, then run this again.');
     console.log(`Records: ${join(dataDir, LINKEDIN_POSTS_FILE)}`);
-    return summary.login === 'ok' ? 0 : 1;
+    return summary.login === 'ok' && summary.stoppedBecause !== OFF_SITE_STOP ? 0 : 1;
   } catch (err) {
     // A page that cannot be reached mid-run (a timeout, a network drop) ends the run with one plain line, not a stack trace.
     console.log(`The posts run stopped: ${plainFailure(err)}`);
