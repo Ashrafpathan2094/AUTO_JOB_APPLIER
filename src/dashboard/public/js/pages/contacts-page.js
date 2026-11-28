@@ -14,9 +14,9 @@ import { emptyState, errorCard } from '../components/empty.js';
 import { skeleton } from '../components/skeleton.js';
 import { DataTable } from '../components/table.js';
 import { toast } from '../components/toast.js';
-import { el, icon, keepFocus } from '../dom.js';
+import { el, icon, isHttps, keepFocus } from '../dom.js';
 import { exactTime, number, plural, relativeTime } from '../format.js';
-import { detailHref } from '../router.js';
+import { detailHref, hrefFor } from '../router.js';
 import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 import { addedLine, createEmailList, viewOfQuery } from './email-list.js';
 
@@ -154,6 +154,17 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     return el('div', { class: 'contact' }, [main, row.text ? el('span', { class: 'contact__text muted', title: row.text, text: row.text }) : null]);
   }
 
+  /**
+   * What a job of a row links to: the job's detail, or for a LinkedIn post (which has no application) "post by <author>" as a link
+   * to the post on LinkedIn, in a new tab. A post whose address is not https is shown as text, never as a link.
+   */
+  function jobLink(job) {
+    if (job.site !== 'linkedin') return el('a', { href: detailHref(job.applicationId), title: job.title || 'Untitled job', text: job.title || 'Untitled job' });
+    const text = job.author ? 'post by ' + job.author : 'LinkedIn post';
+    if (!isHttps(job.postUrl)) return el('span', { title: text, text });
+    return el('a', { href: job.postUrl, target: '_blank', rel: 'noopener noreferrer', title: 'Open the post on LinkedIn in a new tab' + (job.title ? '. Opening: ' + job.title : ''), text });
+  }
+
   function jobsCell(row) {
     const shown = row.jobs.slice(0, SHOWN_JOBS);
     const more = row.jobs.length - shown.length;
@@ -162,7 +173,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
       ...shown.map((job) =>
         el('li', { class: 'contact__job' }, [
           siteChip(job.site),
-          el('a', { href: detailHref(job.applicationId), title: job.title || 'Untitled job', text: job.title || 'Untitled job' }),
+          jobLink(job),
           job.company ? el('span', { class: 'muted', title: job.company, text: 'at ' + job.company }) : null,
         ]),
       ),
@@ -197,9 +208,11 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     columns,
     getKey: (row) => row.value,
     density: state.get('density'),
-    // A row opens the first job that held the value.
+    // A row opens the first job that held the value; a LinkedIn post has no application, so its row opens its post on the Posts page.
     onOpen: (row) => {
-      if (row.jobs[0]) window.location.hash = detailHref(row.jobs[0].applicationId);
+      const job = row.jobs[0];
+      if (!job) return;
+      window.location.hash = job.site === 'linkedin' ? hrefFor(['posts', job.applicationId.replace(/^linkedin:/, '')]) : detailHref(job.applicationId);
     },
   });
   state.subscribe('density', (value) => table.setDensity(value), { signal });

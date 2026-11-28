@@ -479,6 +479,11 @@ input[type="radio"] {
   background: var(--site-wellfound-fill);
   color: var(--site-wellfound-text);
 }
+.site-chip--linkedin {
+  border-color: var(--site-linkedin-line);
+  background: var(--site-linkedin-fill);
+  color: var(--site-linkedin-text);
+}
 /* The line that stands where the site switch would be, on a page that does not split by site */
 .site-note {
   color: var(--text-2);
