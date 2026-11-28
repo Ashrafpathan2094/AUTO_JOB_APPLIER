@@ -162,7 +162,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     if (job.site !== 'linkedin') return el('a', { href: detailHref(job.applicationId), title: job.title || 'Untitled job', text: job.title || 'Untitled job' });
     const text = job.author ? 'post by ' + job.author : 'LinkedIn post';
     if (!isHttps(job.postUrl)) return el('span', { title: text, text });
-    return el('a', { href: job.postUrl, target: '_blank', rel: 'noopener noreferrer', title: 'Search LinkedIn for the post in a new tab (LinkedIn gives no link to the post itself)' +(job.title ? '. Opening: ' + job.title : ''), text });
+    return el('a', { href: job.postUrl, target: '_blank', rel: 'noopener noreferrer', title: 'Search LinkedIn for the post in a new tab (LinkedIn gives no link to the post itself)' + (job.title ? '. Opening: ' + job.title : ''), text });
   }
 
   function jobsCell(row) {
