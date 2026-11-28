@@ -16,24 +16,24 @@ export const LINKEDIN_URLS = {
 export const LINKEDIN_PROFILE_DIR = (dataDir: string): string => join(dataDir, 'linkedin', 'browser-profile');
 
 /**
- * What the LinkedIn pages are read by. Every string here is a guess from how LinkedIn has looked before, not a thing seen on
- * the owner's own pages: `npm run spike:linkedin` studies the posts search page and shows which of them match, and these are
- * corrected from what it shows.
+ * What the LinkedIn pages are read by. These were confirmed on 2026-11-28 by read-only studies of the owner's own pages and
+ * the spike (`npm run spike:linkedin`): LinkedIn serves generated class names, so a post is found by its data attributes.
+ * When a site changes its pages the spike shows which of these no longer match.
  */
 export const LINKEDIN_SELECTORS = {
-  /** The top bar a logged-in page has and the login page does not. */
-  loggedInMarker: '#global-nav',
-  loginForm: 'form.login__form, #username',
+  /** The messaging link of the top bar: a logged-in page has it and the login page does not. */
+  loggedInMarker: '[data-view-name="navigation-messaging"], a[href*="/messaging/"]',
+  loginForm: 'form.login__form, #username, input[name="session_key"]',
   postSearch: {
-    list: 'div.search-results-container',
-    post: 'div.feed-shared-update-v2[data-urn^="urn:li:activity:"]',
-    text: '.update-components-text',
-    more: 'button.feed-shared-inline-show-more-text__see-more-less-toggle',
-    actorName: '.update-components-actor__title span[aria-hidden="true"]',
-    actorHeadline: '.update-components-actor__description',
-    actorLink: 'a.update-components-actor__meta-link',
-    age: '.update-components-actor__sub-description',
-    loadMore: 'button.scaffold-finite-scroll__load-button',
+    post: 'div[data-view-name="feed-full-update"]',
+    /** The post's text box: clamped to three lines by its style, but its text is the whole post. */
+    text: '[data-testid="expandable-text-box"]',
+    /** Where the text is read from when the box above is missing: the post's outermost commentary. */
+    commentary: 'p[data-view-name="feed-commentary"]',
+    /** The author's name link (the photo's link has no text) and its page. */
+    actorLink: 'a[data-view-name="feed-actor"]',
+    /** The pane the results scroll in: the window itself does not scroll. */
+    pane: 'main#workspace',
   },
 } as const;
 
