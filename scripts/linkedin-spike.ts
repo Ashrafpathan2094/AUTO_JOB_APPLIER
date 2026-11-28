@@ -1,7 +1,7 @@
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import type { Locator, Page } from 'playwright';
+import type { Page } from 'playwright';
 import { loadConfig } from '../src/config/env';
 import { redact, stripHtml } from '../src/core/captures';
 import { redactContacts } from '../src/core/contacts';
@@ -14,8 +14,8 @@ import { CHECK_MESSAGE, isCheckPage, isLoggedIn, launchLinkedIn, LOGIN_MESSAGE, 
  * The study of LinkedIn's posts search page: `npm run spike:linkedin -- login` or
  * `npm run spike:linkedin -- search "<words>" [past-24h|past-week|past-month]`. Each step opens the saved LinkedIn profile,
  * saves a masked copy of the page it visits under data/linkedin/study/<step>-<time>/, and closes the browser. The owner logs
- * in, and passes any check LinkedIn shows, in the window. The only thing the search step does to the page is scroll it twice:
- * nothing is clicked, typed, or sent.
+ * in, and passes any check LinkedIn shows, in the window. The only thing the search step does to the page is scroll its results
+ * pane twice: nothing is clicked, typed, or sent.
  *
  * What it prints is structure only: counts and lengths, never a post's text, a name, or an address. The saved copy has
  * emails and phone numbers masked, but names and posts stay in it, so it lives under the gitignored data folder and is read
@@ -121,15 +121,47 @@ async function login(page: Page): Promise<void> {
   await saveHtml(dir, 'home', page);
   console.log(`logged in: ${await isLoggedIn(page)}, landing path: ${new URL(page.url()).pathname}`);
   console.log(`loggedInMarker: ${await page.locator(LINKEDIN_SELECTORS.loggedInMarker).count()} match(es)`);
+  console.log(`loggedInMarker visible: ${await page.locator(LINKEDIN_SELECTORS.loggedInMarker).first().isVisible().catch(() => false)}`);
   console.log(`loginForm: ${await page.locator(LINKEDIN_SELECTORS.loginForm).count()} match(es)`);
 }
 
-/** The length of an element's text inside a post, or `none` when the selector finds nothing there. */
-async function lengthOf(post: Locator, selector: string): Promise<string> {
-  const part = post.locator(selector).first();
-  if ((await part.count()) === 0) return 'none';
-  return String((await part.innerText().catch(() => '')).trim().length);
-}
+/**
+ * Runs in the page: for the first posts, the structure of each as lengths and kinds, never its words. A post's name is the first
+ * line of its name link; its headline and age are the text between that link and the text box; the age is shown by its unit only.
+ */
+const POST_STRUCTURE = `((postSel, textSel, actorSel, shown) => {
+  const posts = Array.from(document.querySelectorAll(postSel)).slice(0, shown);
+  return posts.map((post) => {
+    const links = Array.from(post.querySelectorAll(actorSel));
+    const nameLink = links.find((link) => (link.innerText || '').trim() !== '') || null;
+    const box = post.querySelector(textSel);
+    const pieces = [];
+    if (nameLink) {
+      const walker = document.createTreeWalker(post, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (nameLink.contains(node) || !(nameLink.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+        if (box && (box.contains(node) || !(box.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING))) continue;
+        const piece = (node.textContent || '').replace(/\\s+/g, ' ').trim();
+        if (piece) pieces.push(piece);
+      }
+    }
+    const AGE = /(\\d+)\\s?(mo|yr|s|m|h|d|w|y)\\b/;
+    const ageIndex = pieces.findIndex((piece) => piece.length <= 30 && AGE.test(piece));
+    const ageUnit = ageIndex === -1 ? 'none' : AGE.exec(pieces[ageIndex])[2];
+    const headline = pieces.find((piece, index) => index !== ageIndex && piece.length >= 15);
+    const href = nameLink ? nameLink.getAttribute('href') || '' : '';
+    const author = href.indexOf('/in/') !== -1 ? 'person' : href.indexOf('/company/') !== -1 || href.indexOf('/showcase/') !== -1 ? 'company' : href ? 'other' : 'none';
+    const style = box ? getComputedStyle(box) : null;
+    return {
+      name: nameLink ? (nameLink.innerText || '').trim().split('\\n')[0].length : 'none',
+      headline: headline ? headline.length : 'none',
+      ageUnit,
+      text: box ? (box.innerText || '').trim().length : 'none',
+      author,
+      clamped: box ? { lineClamp: style.webkitLineClamp, overflow: style.overflow, clientHeight: box.clientHeight, scrollHeight: box.scrollHeight } : 'no text box',
+    };
+  });
+})`;
 
 async function search(page: Page, words: string, date: string): Promise<void> {
   const dir = await stepDir('search');
@@ -138,26 +170,23 @@ async function search(page: Page, words: string, date: string): Promise<void> {
   await open(page, postSearchUrl(words, date as PostDate));
   console.log(`landing path: ${new URL(page.url()).pathname}`);
   const selectors = LINKEDIN_SELECTORS.postSearch;
-  for (const [name, selector] of Object.entries(selectors)) {
-    console.log(`${name}: ${await page.locator(selector).count()} match(es)`);
-  }
+  console.log(`loggedInMarker visible: ${await page.locator(LINKEDIN_SELECTORS.loggedInMarker).first().isVisible().catch(() => false)}`);
   const posts = page.locator(selectors.post);
-  const shown = Math.min(await posts.count(), POSTS_SHOWN);
-  for (let n = 0; n < shown; n += 1) {
-    const post = posts.nth(n);
-    const text = await lengthOf(post, selectors.text);
-    const name = await lengthOf(post, selectors.actorName);
-    const headline = await lengthOf(post, selectors.actorHeadline);
-    const age = await lengthOf(post, selectors.age);
-    const more = (await post.locator(selectors.more).count()) > 0;
-    console.log(`post ${n + 1}: text ${text}, name ${name}, headline ${headline}, age ${age}, more found: ${more}`);
-  }
+  console.log(`posts: ${await posts.count()}`);
+  const shown = (await page.evaluate(`(${POST_STRUCTURE})(${JSON.stringify(selectors.post)}, ${JSON.stringify(selectors.text)}, ${JSON.stringify(selectors.actorLink)}, ${POSTS_SHOWN})`)) as Array<Record<string, unknown>>;
+  shown.forEach((post, n) => {
+    console.log(`post ${n + 1}: name ${post.name}, headline ${post.headline}, age unit ${post.ageUnit}, text ${post.text}, author ${post.author}, text box ${JSON.stringify(post.clamped)}`);
+  });
+  // The results scroll inside a pane of their own; setting its scroll position is all the study does to the page.
+  const paneSize = `(() => { const pane = document.querySelector(${JSON.stringify(selectors.pane)}); return pane ? { clientHeight: pane.clientHeight, scrollHeight: pane.scrollHeight } : null; })()`;
+  console.log(`pane ${selectors.pane}: ${JSON.stringify(await page.evaluate(paneSize))}`);
   for (let n = 1; n <= SCROLLS; n += 1) {
-    await page.mouse.wheel(0, 4000);
+    await page.evaluate(
+      `(() => { const pane = document.querySelector(${JSON.stringify(selectors.pane)}) || document.scrollingElement; pane.scrollTop = pane.scrollHeight; })()`,
+    );
     await page.waitForTimeout(SCROLL_PAUSE_MS);
-    console.log(`after scroll ${n}: ${await posts.count()} post(s)`);
+    console.log(`after scroll ${n}: ${await posts.count()} post(s), pane ${JSON.stringify(await page.evaluate(paneSize))}`);
   }
-  console.log(`load more button: ${(await page.locator(selectors.loadMore).count()) > 0 ? 'exists' : 'none'}`);
   await saveHtml(dir, 'search', page);
 }
 
