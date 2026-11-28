@@ -27,6 +27,8 @@ export async function isCheckPage(page: Page): Promise<boolean> {
     path = '';
   }
   if (path.includes('/checkpoint/')) return true;
+  // A search results page is never a check, whatever its title says: the title carries the owner's search words.
+  if (path.startsWith('/search/')) return false;
   return CHECK_TITLE.test(await page.title().catch(() => ''));
 }
 
