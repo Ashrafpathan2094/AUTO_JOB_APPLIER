@@ -867,7 +867,8 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  * - `GET /api/applications` and `GET /api/export.csv`: `search`, `kind` (application, unknown, site_only, failed, skipped;
  *   `naukri_only` still reads as site_only;
  *   several with commas; the real applications when left out), `stage`, `status` (the site's newest status text), `company`,
- *   `run`, `source` (ai, rule, cache, human), `from`, `to`, `matchMin` (Naukri's own match, 0 to 100), `questions` (yes or
+ *   `run`, `source` (ai, rule, cache, human), `from`, `to`, `matchMin` and `matchBelow` (Naukri's own match, 0 to 100: at least
+ *   `matchMin`, under `matchBelow`; a row with no match score passes neither), `questions` (yes or
  *   no), `starred` (yes or no), `followUp=due`, `aiMin` and `aiMax` (the AI score, whole numbers 0 to 100, `aiMin` no more than
  *   `aiMax`; a row with no score passes neither), `ai` (scored or unscored), `sort` (appliedAt, title, company, location, stage,
  *   match, questions, followUp, statusAt, aiScore), `dir`, `page`, `pageSize` (50, at most 200). A list filter takes a value

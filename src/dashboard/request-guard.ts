@@ -121,6 +121,14 @@ function scoreOf(params: URLSearchParams, name: string): Parsed<number | undefin
   return { value: Number(raw) };
 }
 
+/** A bound of Naukri's own match score: a number from 0 to 100, decimals allowed, or none when the parameter is absent. */
+function matchScoreOf(params: URLSearchParams, name: string): Parsed<number | undefined> {
+  const raw = (params.get(name) ?? '').trim();
+  if (raw === '') return { value: undefined };
+  if (!/^\d{1,3}(\.\d+)?$/.test(raw) || Number(raw) > 100) return { error: `invalid ${name}` };
+  return { value: Number(raw) };
+}
+
 /** The least and the most AI score a request asks for (`<prefix>Min`, `<prefix>Max`), the least no more than the most. */
 function scoreRangeOf(params: URLSearchParams, prefix: string): Parsed<{ min?: number; max?: number }> {
   const min = scoreOf(params, `${prefix}Min`);
@@ -173,12 +181,11 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
   const followUp = (params.get('followUp') ?? '').trim();
   if (followUp !== '' && followUp !== 'due') return { error: 'invalid followUp' };
 
-  const matchRaw = (params.get('matchMin') ?? '').trim();
-  let matchMin: number | undefined;
-  if (matchRaw !== '') {
-    matchMin = /^\d{1,3}(\.\d+)?$/.test(matchRaw) ? Number(matchRaw) : Number.NaN;
-    if (Number.isNaN(matchMin) || matchMin > 100) return { error: 'invalid matchMin' };
-  }
+  // Naukri's own match: at least `matchMin`, and under `matchBelow`.
+  const matchMin = matchScoreOf(params, 'matchMin');
+  if ('error' in matchMin) return matchMin;
+  const matchBelow = matchScoreOf(params, 'matchBelow');
+  if ('error' in matchBelow) return matchBelow;
 
   // The AI's score, apart from Naukri's own match above: `aiMin` and `aiMax`, and `ai` (scored or unscored).
   const ai = scoreRangeOf(params, 'ai');
@@ -210,7 +217,8 @@ export function parseApplicationsQuery(params: URLSearchParams): Parsed<Applicat
         to: to.value,
         runs: runs === undefined ? undefined : new Set(runs),
         sources: knownSources === undefined ? undefined : new Set(knownSources),
-        matchMin,
+        matchMin: matchMin.value,
+        matchBelow: matchBelow.value,
         questions: questions.value,
         starred: starred.value,
         followUpDue: followUp === 'due' ? true : undefined,

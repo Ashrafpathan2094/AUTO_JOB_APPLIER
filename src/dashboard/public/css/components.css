@@ -1587,6 +1587,54 @@ select option,
   font-variant-numeric: tabular-nums;
 }
 
+/* A score filter's popover: At least, Below (and Not scored), the score box, and the quick picks that fill it */
+.score-filter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 272px;
+  max-width: 100%;
+}
+
+.score-filter__ops {
+  display: flex;
+}
+
+.score-filter__ops .segmented__btn {
+  flex: 1 1 0;
+}
+
+.score-filter__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+}
+
+.score-filter__input {
+  width: 96px;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-filter__input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.score-filter__picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.score-filter__hint {
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.score-filter__hint.is-error {
+  color: var(--danger-text);
+}
+
 .applied {
   display: flex;
   flex-wrap: wrap;

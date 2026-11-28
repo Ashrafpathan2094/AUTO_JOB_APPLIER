@@ -4,6 +4,7 @@
 // breaking the page.
 
 import { addDays, dayKey, formatDay, parseDay } from './format.js';
+import { cleanScoreFilter, leastScoreFilter } from './score-filter.js';
 
 export const STORAGE_KEY = 'jobApplier.dashboard.v1';
 
@@ -25,11 +26,6 @@ export const SORT_KEYS = ['appliedAt', 'title', 'company', 'location', 'stage', 
 export const PAGE_SIZES = [25, 50, 100];
 export const RANGE_PRESETS = ['7d', '30d', '90d', 'all', 'custom'];
 export const OPTIONAL_COLUMNS = ['location', 'applied', 'status', 'match', 'ai', 'questions', 'stage', 'followUp'];
-/**
- * The choices of the AI score filter on Applications and Skipped, apart from any score: at or above your score
- * (AI_MATCH_MIN_SCORE), below it, 85 or more, 70 or more, and not scored.
- */
-export const AI_SCORE_FILTERS = ['pass', 'below', '85', '70', 'none'];
 
 const MAX_LIST = 100;
 const MAX_TEXT = 200;
@@ -42,7 +38,8 @@ export function defaultApplications() {
     companies: [],
     runs: [],
     sources: [],
-    matchMin: 0,
+    // The score filters, as texts of score-filter.js: Naukri's own match, and the AI's score.
+    match: null,
     ai: null,
     questions: null,
     starred: null,
@@ -97,7 +94,6 @@ function cleanApplications(value) {
   // A state saved before the kind was renamed still names the old kind.
   const kinds = textList(Array.isArray(input.kinds) ? input.kinds.map((kind) => (kind === LEGACY_KIND ? 'site_only' : kind)) : input.kinds, KINDS);
   const columns = isObject(input.columns) ? input.columns : {};
-  const match = Number(input.matchMin);
   return {
     kinds: kinds.length > 0 ? kinds : base.kinds,
     stages: textList(input.stages),
@@ -105,8 +101,9 @@ function cleanApplications(value) {
     companies: textList(input.companies),
     runs: textList(input.runs),
     sources: textList(input.sources, ['ai', 'note', 'rule', 'cache', 'human', 'guess']),
-    matchMin: Number.isFinite(match) ? Math.min(100, Math.max(0, Math.round(match))) : 0,
-    ai: oneOf(input.ai, AI_SCORE_FILTERS, null),
+    // A state saved before the score box held Naukri's match as its least score, `matchMin`.
+    match: 'match' in input ? cleanScoreFilter(input.match, { unscored: false }) : leastScoreFilter(input.matchMin),
+    ai: cleanScoreFilter(input.ai),
     questions: oneOf(input.questions, ['yes', 'no'], null),
     starred: oneOf(input.starred, ['yes', 'no'], null),
     followUp: oneOf(input.followUp, ['due'], null),

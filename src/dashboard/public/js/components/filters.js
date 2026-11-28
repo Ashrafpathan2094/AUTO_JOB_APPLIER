@@ -1,25 +1,33 @@
-// Filter chips that open a popover (a checkbox list for several values, radios for one), the bar of applied filters with
-// removable tokens and Clear all, and the AI score filter's choices.
+// Filter chips that open a popover (a checkbox list for several values, radios for one, or a box for a score), and the bar of
+// applied filters with removable tokens and Clear all.
 
 import { el, icon, uid } from '../dom.js';
+import { parseScoreFilter, scoreFilterBadge, scoreFilterText, scoreFilterWords } from '../score-filter.js';
 import { optionRow } from './controls.js';
-import { togglePopover } from './popover.js';
+import { closePopover, togglePopover } from './popover.js';
 
 /**
- * A chip button that opens a popover. `build()` returns the popover's content. `setCount(n)` shows how many values are applied
- * (the chip turns accent and carries the number) or, with 0, goes back to plain.
+ * A chip button that opens a popover. `build()` returns the popover's content; `onClose()`, when given, is called whenever the
+ * popover closes. `setCount(n)` shows how many values are applied (the chip turns accent and carries the number) or, with 0, goes
+ * back to plain; `setValue(text, words)` shows the value applied instead, read out as `words`, or with null goes back to plain.
  */
-export function filterChip({ label, build }) {
+export function filterChip({ label, build, onClose }) {
   const count = el('span', { class: 'filter-chip__count', hidden: true });
   const button = el('button', { type: 'button', class: 'filter-chip', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, [el('span', { text: label }), count, icon('chevron')]);
-  button.addEventListener('click', () => togglePopover(button, build, { label: `Filter by ${label.toLowerCase()}` }));
+  button.addEventListener('click', () => togglePopover(button, build, { label: `Filter by ${label.toLowerCase()}`, onClose }));
+  const show = (text, name) => {
+    count.hidden = text === null;
+    count.textContent = text ?? '';
+    button.classList.toggle('is-active', text !== null);
+    button.setAttribute('aria-label', name);
+  };
   return {
     root: button,
     setCount(n) {
-      count.hidden = n === 0;
-      count.textContent = String(n);
-      button.classList.toggle('is-active', n > 0);
-      button.setAttribute('aria-label', n > 0 ? `${label}, ${n} applied` : label);
+      show(n === 0 ? null : String(n), n > 0 ? `${label}, ${n} applied` : label);
+    },
+    setValue(text, words = text) {
+      show(text, text === null ? label : `${label}: ${words}`);
     },
   };
 }
@@ -105,43 +113,198 @@ export function singleSelectContent({ label, options, selected, onChange }) {
   return [body];
 }
 
-// The AI score filter of Applications and Skipped (the values of AI_SCORE_FILTERS in state.js), apart from Naukri's own match.
-// `min` is AI_MATCH_MIN_SCORE as the list's answer carries it, or null before the first answer.
-
-const yourScore = (min) => (Number.isInteger(min) ? ` (${min})` : '');
-const AI_SCORE_WORDS = {
-  pass: (min) => `At or above your score${yourScore(min)}`,
-  below: (min) => `Below your score${yourScore(min)}`,
-  85: () => '85 or more',
-  70: () => '70 or more',
-  none: () => 'Not scored',
-};
-
-/** The filter's choices as radios: any score (the value ''), then each choice. */
-export function aiScoreOptions(min) {
-  return [{ value: '', label: 'Any score' }, ...Object.entries(AI_SCORE_WORDS).map(([value, words]) => ({ value, label: words(min) }))];
-}
-
-/** A choice as the bar of applied filters names it: "AI score: 85 or more". */
-export function aiScoreToken(value, min) {
-  const words = AI_SCORE_WORDS[value]?.(min) ?? value;
-  return `AI score: ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
-}
+// A typed score is applied after this pause, as the search boxes wait, so a score of two digits asks for one list.
+const TYPE_DELAY_MS = 250;
 
 /**
- * The scores a choice keeps, as the API takes them: the least (`min`) and the most (`max`) score, and whether the job is scored
- * at all (`scored`); an empty object for any score. Null while a choice that goes by your score has no `min` to go by yet.
+ * The chip of a score filter (score-filter.js has its texts). Its popover has At least and Below, and with `unscored` Not scored
+ * too, a box for a whole score from 0 to 100, and quick picks that fill the box. A change applies at once: a typed score after a
+ * short pause, at Enter (which closes the popover), or when the popover closes. An empty box is any score; a box that holds no
+ * whole number from 0 to 100 says so and leaves the filter as it was. `value()` reads the filter's text now, and
+ * `onChange(text, { replace })` sets it, `replace` being true after the first change of one opening, so one visit to the box is
+ * one step of Back. `picks()` gives the quick picks, `{ score, label, title }`, as the popover opens. Returns `{ root, render }`:
+ * `render()` puts the filter applied on the chip ("≥ 70") and is called after it changes.
  */
-export function aiScoreBounds(value, min) {
-  if (value === 'pass' || value === 'below') {
-    if (!Number.isInteger(min)) return null;
-    if (value === 'pass') return { min };
-    // No score is below 0: with your score at 0 nothing is kept, which the API reads as a scored job that is not scored.
-    return min > 0 ? { max: min - 1 } : { min: 0, scored: false };
+export function scoreFilterChip({ label, value, onChange, picks = () => [], unscored = false }) {
+  let flush = () => {};
+  const chip = filterChip({ label, build: () => content(), onClose: () => flush() });
+
+  function content() {
+    const start = parseScoreFilter(value());
+    let op = start?.op ?? 'atLeast';
+    let timer = 0;
+    let changed = false;
+
+    const apply = (text) => {
+      if (text === value()) return;
+      onChange(text, { replace: changed });
+      changed = true;
+    };
+
+    const inputId = uid('score');
+    const hintId = uid('score-hint');
+    const input = el('input', {
+      type: 'number',
+      class: 'input score-filter__input',
+      id: inputId,
+      min: '0',
+      max: '100',
+      step: '1',
+      inputmode: 'numeric',
+      placeholder: '0 to 100',
+      autocomplete: 'off',
+      'aria-describedby': hintId,
+      value: start === null || start.op === 'none' ? '' : String(start.score),
+      disabled: op === 'none',
+    });
+    const hint = el('span', { class: 'score-filter__hint', id: hintId, 'aria-live': 'polite' });
+
+    // The score in the box: null while the box is empty, undefined when it holds anything but a whole number from 0 to 100.
+    const typed = () => {
+      if (input.validity.badInput) return undefined;
+      const raw = input.value.trim();
+      if (raw === '') return null;
+      return /^\d{1,3}$/.test(raw) && Number(raw) <= 100 ? Number(raw) : undefined;
+    };
+
+    function describe() {
+      const score = typed();
+      const wrong = op !== 'none' && score === undefined;
+      input.setAttribute('aria-invalid', String(wrong));
+      hint.classList.toggle('is-error', wrong);
+      if (op === 'none') hint.textContent = 'Shows only what has no score.';
+      else if (wrong) hint.textContent = 'Type a whole number from 0 to 100.';
+      else if (score === null) hint.textContent = 'Type a score from 0 to 100.';
+      else if (op === 'below') hint.textContent = score === 0 ? 'Nothing scores below 0.' : `Shows scores below ${score}.`;
+      else hint.textContent = `Shows scores of ${score} or more.`;
+    }
+
+    function commit() {
+      window.clearTimeout(timer);
+      timer = 0;
+      describe();
+      if (op === 'none') {
+        apply('none');
+        return;
+      }
+      const score = typed();
+      if (score !== undefined) apply(score === null ? null : scoreFilterText(op, score));
+    }
+    flush = () => {
+      if (timer !== 0) commit();
+    };
+
+    const ops = [
+      { key: 'atLeast', text: 'At least', title: 'Scores of the number or more' },
+      { key: 'below', text: 'Below', title: 'Scores under the number' },
+      ...(unscored ? [{ key: 'none', text: 'Not scored', title: 'Only what has no score' }] : []),
+    ];
+    const opButtons = ops.map((entry) =>
+      el('button', { type: 'button', class: 'segmented__btn', title: entry.title, 'aria-pressed': String(entry.key === op), on: { click: () => choose(entry.key) } }, entry.text),
+    );
+    function setOp(next) {
+      op = next;
+      opButtons.forEach((control, index) => control.setAttribute('aria-pressed', String(ops[index].key === op)));
+      input.disabled = op === 'none';
+    }
+    function choose(next) {
+      setOp(next);
+      commit();
+      if (op !== 'none') input.focus();
+    }
+
+    // A pick fills the box and keeps At least or Below as chosen; from Not scored it goes to At least.
+    const pickButtons = picks().map((pick) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn--sm',
+          title: pick.title,
+          on: {
+            click: () => {
+              if (op === 'none') setOp('atLeast');
+              input.value = String(pick.score);
+              commit();
+              input.focus();
+            },
+          },
+        },
+        pick.label,
+      ),
+    );
+
+    input.addEventListener('input', () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(commit, TYPE_DELAY_MS);
+      describe();
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      commit();
+      closePopover({ restoreFocus: true });
+    });
+
+    const clearButton = el(
+      'button',
+      {
+        type: 'button',
+        class: 'link-btn',
+        on: {
+          click: () => {
+            input.value = '';
+            setOp('atLeast');
+            commit();
+            input.focus();
+          },
+        },
+      },
+      'Clear',
+    );
+
+    describe();
+    // The popover gives the focus to its first control; the box takes it, so a score can be typed at once.
+    queueMicrotask(() => {
+      if (input.isConnected && !input.disabled) {
+        input.focus();
+        input.select();
+      }
+    });
+
+    return [
+      el('div', { class: 'popover__body score-filter' }, [
+        el('div', { class: 'segmented score-filter__ops', role: 'group', 'aria-label': 'Which scores' }, opButtons),
+        el('div', { class: 'score-filter__row' }, [el('label', { class: 'sr-only', for: inputId, text: `${label}, from 0 to 100` }), input, el('span', { class: 'muted', text: 'of 100' })]),
+        pickButtons.length > 0 ? el('div', { class: 'score-filter__picks', role: 'group', 'aria-label': 'Quick picks' }, pickButtons) : null,
+      ]),
+      el('div', { class: 'popover__footer' }, [hint, clearButton]),
+    ];
   }
-  if (value === '85' || value === '70') return { min: Number(value) };
-  if (value === 'none') return { scored: false };
-  return {};
+
+  return {
+    root: chip.root,
+    render() {
+      const text = value();
+      chip.setValue(scoreFilterBadge(text), scoreFilterWords(text));
+    },
+  };
+}
+
+// The AI's scale (the rubric jobs and posts are scored on), which the quick picks' tooltips give.
+const AI_SCALE_PICKS = [
+  { score: 50, title: '50 to 69: the right role and several core skills, but one must-have missing' },
+  { score: 70, title: '70 to 84: the must-haves met, with small gaps' },
+  { score: 85, title: '85 to 100: every must-have and most of the nice-to-haves' },
+];
+
+/**
+ * The quick picks of an AI score filter: your score (`min`, while the list's answer has not brought it yet left out), its tooltip
+ * `title` naming the setting it comes from, then 50, 70, and 85 from the AI's scale, without the one that is your score.
+ */
+export function aiScorePicks(min, title) {
+  const yours = Number.isInteger(min) ? [{ score: min, label: `Your score (${min})`, title }] : [];
+  return [...yours, ...AI_SCALE_PICKS.filter((pick) => pick.score !== min).map((pick) => ({ ...pick, label: String(pick.score) }))];
 }
 
 /** The bar of applied filters: a removable token for each, and Clear all. Returns null when there are none. */
