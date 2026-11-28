@@ -6,7 +6,7 @@ import { loadConfig } from '../src/config/env';
 import { redact, stripHtml } from '../src/core/captures';
 import { redactContacts } from '../src/core/contacts';
 import { stripTerminalControls } from '../src/core/terminal-text';
-import { postSearchUrl, type PostDate } from '../src/portals/linkedin/posts';
+import { postSearchUrl, readPostParts, type PostDate, type RawPost } from '../src/portals/linkedin/posts';
 import { LINKEDIN_PROFILE_DIR, LINKEDIN_SELECTORS, LINKEDIN_URLS } from '../src/portals/linkedin/selectors';
 import { CHECK_MESSAGE, isCheckPage, isLoggedIn, launchLinkedIn, LOGIN_MESSAGE, probeSession } from '../src/portals/linkedin/session';
 
@@ -125,44 +125,6 @@ async function login(page: Page): Promise<void> {
   console.log(`loginForm: ${await page.locator(LINKEDIN_SELECTORS.loginForm).count()} match(es)`);
 }
 
-/**
- * Runs in the page: for the first posts, the structure of each as lengths and kinds, never its words. A post's name is the first
- * line of its name link; its headline and age are the text between that link and the text box; the age is shown by its unit only.
- */
-const POST_STRUCTURE = `((postSel, textSel, actorSel, shown) => {
-  const posts = Array.from(document.querySelectorAll(postSel)).slice(0, shown);
-  return posts.map((post) => {
-    const links = Array.from(post.querySelectorAll(actorSel));
-    const nameLink = links.find((link) => (link.innerText || '').trim() !== '') || null;
-    const box = post.querySelector(textSel);
-    const pieces = [];
-    if (nameLink) {
-      const walker = document.createTreeWalker(post, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (nameLink.contains(node) || !(nameLink.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-        if (box && (box.contains(node) || !(box.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING))) continue;
-        const piece = (node.textContent || '').replace(/\\s+/g, ' ').trim();
-        if (piece) pieces.push(piece);
-      }
-    }
-    const AGE = /(\\d+)\\s?(mo|yr|s|m|h|d|w|y)\\b/;
-    const ageIndex = pieces.findIndex((piece) => piece.length <= 30 && AGE.test(piece));
-    const ageUnit = ageIndex === -1 ? 'none' : AGE.exec(pieces[ageIndex])[2];
-    const headline = pieces.find((piece, index) => index !== ageIndex && piece.length >= 15);
-    const href = nameLink ? nameLink.getAttribute('href') || '' : '';
-    const author = href.indexOf('/in/') !== -1 ? 'person' : href.indexOf('/company/') !== -1 || href.indexOf('/showcase/') !== -1 ? 'company' : href ? 'other' : 'none';
-    const style = box ? getComputedStyle(box) : null;
-    return {
-      name: nameLink ? (nameLink.innerText || '').trim().split('\\n')[0].length : 'none',
-      headline: headline ? headline.length : 'none',
-      ageUnit,
-      text: box ? (box.innerText || '').trim().length : 'none',
-      author,
-      clamped: box ? { lineClamp: style.webkitLineClamp, overflow: style.overflow, clientHeight: box.clientHeight, scrollHeight: box.scrollHeight } : 'no text box',
-    };
-  });
-})`;
-
 async function search(page: Page, words: string, date: string): Promise<void> {
   const dir = await stepDir('search');
   await ensureLogin(page);
@@ -171,12 +133,17 @@ async function search(page: Page, words: string, date: string): Promise<void> {
   console.log(`landing path: ${new URL(page.url()).pathname}`);
   const selectors = LINKEDIN_SELECTORS.postSearch;
   console.log(`loggedInMarker visible: ${await page.locator(LINKEDIN_SELECTORS.loggedInMarker).first().isVisible().catch(() => false)}`);
-  const posts = page.locator(selectors.post);
-  console.log(`posts: ${await posts.count()}`);
-  const shown = (await page.evaluate(`(${POST_STRUCTURE})(${JSON.stringify(selectors.post)}, ${JSON.stringify(selectors.text)}, ${JSON.stringify(selectors.actorLink)}, ${POSTS_SHOWN})`)) as Array<Record<string, unknown>>;
-  shown.forEach((post, n) => {
-    console.log(`post ${n + 1}: name ${post.name}, headline ${post.headline}, age unit ${post.ageUnit}, text ${post.text}, author ${post.author}, text box ${JSON.stringify(post.clamped)}`);
+  // The posts are read by the reader's own in-page code, so this study tests what a run will use.
+  const partSelectors = { item: selectors.item, fallbackItem: selectors.fallbackItem, text: selectors.text, commentary: selectors.commentary, more: selectors.more };
+  const postsOnPage = async (): Promise<RawPost[]> => page.evaluate(readPostParts, partSelectors);
+  console.log(`posts: ${(await postsOnPage()).length}`);
+  const authorKind = (link: string): string => (/\/in\//.test(link) ? 'person' : /\/(company|showcase)\//.test(link) ? 'company' : link ? 'other' : 'none');
+  (await postsOnPage()).slice(0, POSTS_SHOWN).forEach((post, n) => {
+    const unit = /(mo|yr|[smhdwy])$/.exec(post.age)?.[1] ?? 'none';
+    console.log(`post ${n + 1}: name ${post.name.length || 'none'}, headline ${post.headline.length || 'none'}, age unit ${unit}, text ${post.text.length || 'none'}, author ${authorKind(post.link)}`);
   });
+  const clamp = `Array.from(document.querySelectorAll(${JSON.stringify(selectors.text)})).slice(0, ${POSTS_SHOWN}).map((box) => { const style = getComputedStyle(box); return { lineClamp: style.webkitLineClamp, overflow: style.overflow, clientHeight: box.clientHeight, scrollHeight: box.scrollHeight, holdsMoreButton: !!box.querySelector(${JSON.stringify(selectors.more)}) }; })`;
+  console.log(`text boxes: ${JSON.stringify(await page.evaluate(clamp))}`);
   // The results scroll inside a pane of their own; setting its scroll position is all the study does to the page.
   const paneSize = `(() => { const pane = document.querySelector(${JSON.stringify(selectors.pane)}); return pane ? { clientHeight: pane.clientHeight, scrollHeight: pane.scrollHeight } : null; })()`;
   console.log(`pane ${selectors.pane}: ${JSON.stringify(await page.evaluate(paneSize))}`);
@@ -185,7 +152,7 @@ async function search(page: Page, words: string, date: string): Promise<void> {
       `(() => { const pane = document.querySelector(${JSON.stringify(selectors.pane)}) || document.scrollingElement; pane.scrollTop = pane.scrollHeight; })()`,
     );
     await page.waitForTimeout(SCROLL_PAUSE_MS);
-    console.log(`after scroll ${n}: ${await posts.count()} post(s), pane ${JSON.stringify(await page.evaluate(paneSize))}`);
+    console.log(`after scroll ${n}: ${(await postsOnPage()).length} post(s), pane ${JSON.stringify(await page.evaluate(paneSize))}`);
   }
   await saveHtml(dir, 'search', page);
 }
