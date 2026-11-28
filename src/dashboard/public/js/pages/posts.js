@@ -12,7 +12,7 @@ import { bindAddress, rangePhrase, rangeQuery } from '../address.js';
 import { chip, scoreChip, siteChip } from '../components/chip.js';
 import { button, iconButton, selectControl } from '../components/controls.js';
 import { emptyState, errorCard } from '../components/empty.js';
-import { aiScoreBounds, aiScoreOptions, aiScoreToken, appliedBar, filterChip, singleSelectContent } from '../components/filters.js';
+import { aiScorePicks, appliedBar, scoreFilterChip } from '../components/filters.js';
 import { openPanel } from '../components/panel.js';
 import { skeleton, skeletonLines } from '../components/skeleton.js';
 import { DataTable } from '../components/table.js';
@@ -20,7 +20,8 @@ import { toast } from '../components/toast.js';
 import { el, externalLink, icon, isHttps, keepFocus } from '../dom.js';
 import { exactTime, NO_VALUE, number, plural, relativeTime } from '../format.js';
 import { hrefFor } from '../router.js';
-import { AI_SCORE_FILTERS, rangeLabel, rangeParams, state } from '../state.js';
+import { cleanScoreFilter, scoreBounds, scoreFilterWords } from '../score-filter.js';
+import { rangeLabel, rangeParams, state } from '../state.js';
 
 const VIEWS = ['jobs', 'all', 'fit', 'address', 'emailed', 'not_job'];
 const DEFAULT_VIEW = 'jobs';
@@ -385,7 +386,7 @@ const read = (query) => {
   return {
     view: VIEWS.includes(query.get('view')) ? query.get('view') : DEFAULT_VIEW,
     q: (query.get('q') ?? '').trim().slice(0, 200),
-    ai: AI_SCORE_FILTERS.includes(query.get('ai')) ? query.get('ai') : null,
+    ai: cleanScoreFilter(query.get('ai')),
     sort,
     dir: ['asc', 'desc'].includes(query.get('dir')) ? query.get('dir') : DEFAULT_DIR[sort],
     page: Number.isInteger(page) && page >= 1 ? page : 1,
@@ -410,7 +411,7 @@ export function mount(root, ctx) {
   let loaded = false;
   let searchTimer = 0;
   let queryKey = null;
-  // LINKEDIN_POST_MIN_SCORE, from the list's answer: each score is toned against it, and the filter's "your score" choices go by it.
+  // LINKEDIN_POST_MIN_SCORE, from the list's answer: each score is toned against it, and the filter's Your score pick fills it in.
   let minScore = null;
   let panel = null;
   let closingFromRoute = false;
@@ -568,25 +569,23 @@ export function mount(root, ctx) {
   });
   signal.addEventListener('abort', () => window.clearTimeout(searchTimer), { once: true });
 
-  const scoreFilter = filterChip({
+  const scoreFilter = scoreFilterChip({
     label: 'AI score',
-    build: () =>
-      singleSelectContent({
-        label: 'AI score',
-        selected: address.view.ai ?? '',
-        options: aiScoreOptions(minScore),
-        onChange: (value) => address.set({ ai: value === '' ? null : value, page: 1 }),
-      }),
+    value: () => address.view.ai,
+    onChange: (text, { replace }) => address.set({ ai: text, page: 1 }, { replace }),
+    picks: () => aiScorePicks(minScore, 'LINKEDIN_POST_MIN_SCORE: an opening scored this or more fits'),
+    unscored: true,
+    signal,
   });
   const appliedHost = el('div');
   function renderScoreFilter() {
     const { ai } = address.view;
-    scoreFilter.setCount(ai === null ? 0 : 1);
+    scoreFilter.render();
     const clearScore = () => address.set({ ai: null, page: 1 });
     keepFocus(
       appliedHost,
       () => {
-        const bar = ai === null ? null : appliedBar({ tokens: [{ label: aiScoreToken(ai, minScore), remove: clearScore }], onClearAll: clearScore });
+        const bar = ai === null ? null : appliedBar({ tokens: [{ label: `AI score: ${scoreFilterWords(ai)}`, remove: clearScore }], onClearAll: clearScore });
         appliedHost.replaceChildren(...(bar ? [bar] : []));
       },
       { fallback: () => scoreFilter.root.focus({ preventScroll: true }) },
@@ -596,8 +595,7 @@ export function mount(root, ctx) {
   /** The posts that match the filters as a file: every page of the view, with the date range and the search. */
   const exportParams = () => {
     const view = address.view;
-    const bounds = aiScoreBounds(view.ai, minScore) ?? {};
-    return { ...listParams(view, bounds), format: 'csv', page: undefined, pageSize: undefined };
+    return { ...listParams(view, scoreBounds(view.ai)), format: 'csv', page: undefined, pageSize: undefined };
   };
   const exportButton = button({
     text: 'Export',
@@ -734,21 +732,13 @@ export function mount(root, ctx) {
     note.textContent = limited ? 'Date range: ' + rangeLabel(state.get('range')) + '. Posts read in that period.' : 'All time.';
     if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
     try {
-      const bounds = aiScoreBounds(view.ai, minScore) ?? {};
-      const result = await loader.run((s) => api.get('/api/posts', listParams(view, bounds), { signal: s }));
+      const result = await loader.run((s) => api.get('/api/posts', listParams(view, scoreBounds(view.ai)), { signal: s }));
       if (result === null) return;
       data = result.value;
       loaded = true;
-      const answered = Number.isInteger(data.aiMinScore) ? data.aiMinScore : null;
-      if (answered !== null && answered !== minScore) {
-        minScore = answered;
-        postsMinScore = answered;
-        // A filter by your score asks again with the score the answer carries, as the Skipped page does.
-        if (view.ai === 'pass' || view.ai === 'below') {
-          loaded = false;
-          void load({ quiet: true });
-          return;
-        }
+      if (Number.isInteger(data.aiMinScore)) {
+        minScore = data.aiMinScore;
+        postsMinScore = data.aiMinScore;
       }
       renderScoreFilter();
       const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));

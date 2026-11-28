@@ -693,8 +693,9 @@ export interface RowFilter {
   runs?: ReadonlySet<string>;
   /** A row matches when any of these sources answered one of its questions. */
   sources?: ReadonlySet<AnswerSource>;
-  /** The least Naukri match score, 0 to 100. */
+  /** Naukri's match score, 0 to 100: at least `matchMin`, under `matchBelow`. A row with no match score is outside either. */
   matchMin?: number;
+  matchBelow?: number;
   /** True for rows with questions, false for rows without. */
   questions?: boolean;
   starred?: boolean;
@@ -745,7 +746,9 @@ function matchesFilter(dataset: Dataset, row: Row, filter: RowFilter): boolean {
   }
   if (filter.runs && (row.runId === null || !filter.runs.has(row.runId))) return false;
   if (filter.sources && ![...filter.sources].some((source) => row.sources[source] > 0)) return false;
-  if (filter.matchMin !== undefined && filter.matchMin > 0 && (row.naukri?.arsScore ?? -1) < filter.matchMin) return false;
+  const matchScore = row.naukri?.arsScore ?? null;
+  if (filter.matchMin !== undefined && (matchScore === null || matchScore < filter.matchMin)) return false;
+  if (filter.matchBelow !== undefined && (matchScore === null || matchScore >= filter.matchBelow)) return false;
   if (!scoreFits(row.match, filter.aiMin, filter.aiMax, filter.aiScored)) return false;
   if (filter.questions !== undefined && row.questionsAsked > 0 !== filter.questions) return false;
   if (filter.starred !== undefined && (row.annotation?.starred === true) !== filter.starred) return false;
