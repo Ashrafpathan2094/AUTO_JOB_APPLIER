@@ -6,6 +6,7 @@ import { loadConfig } from '../src/config/env';
 import { redact, stripHtml } from '../src/core/captures';
 import { redactContacts } from '../src/core/contacts';
 import { stripTerminalControls } from '../src/core/terminal-text';
+import { postSearchUrl, type PostDate } from '../src/portals/linkedin/posts';
 import { LINKEDIN_PROFILE_DIR, LINKEDIN_SELECTORS, LINKEDIN_URLS } from '../src/portals/linkedin/selectors';
 import { CHECK_MESSAGE, isCheckPage, isLoggedIn, launchLinkedIn, LOGIN_MESSAGE, probeSession } from '../src/portals/linkedin/session';
 
@@ -133,8 +134,8 @@ async function lengthOf(post: Locator, selector: string): Promise<string> {
 async function search(page: Page, words: string, date: string): Promise<void> {
   const dir = await stepDir('search');
   await ensureLogin(page);
-  const query = new URLSearchParams({ keywords: words, datePosted: `"${date}"`, sortBy: '"date_posted"', origin: 'FACETED_SEARCH' });
-  await open(page, `${LINKEDIN_URLS.postSearch}?${query.toString()}`);
+  // The address `npm run posts` opens for the same words and date, so the study shows the page the run will read.
+  await open(page, postSearchUrl(words, date as PostDate));
   console.log(`landing path: ${new URL(page.url()).pathname}`);
   const selectors = LINKEDIN_SELECTORS.postSearch;
   for (const [name, selector] of Object.entries(selectors)) {

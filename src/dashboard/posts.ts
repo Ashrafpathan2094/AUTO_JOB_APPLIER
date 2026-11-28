@@ -3,8 +3,12 @@ import type { OutboxStatus } from '../storage/email-outbox-store';
 import type { PostLine, PostOpening } from '../storage/linkedin-posts-store';
 import type { CsvCell } from './csv';
 
-/** How a post's address stands in the emailing: its outbox state, `queued` (handed over, no email yet), `waiting` (fits, not handed over), or none. */
-export type PostEmailState = OutboxStatus | 'waiting' | 'queued' | null;
+/**
+ * How a post's address stands in the emailing: its outbox state, `queued` (on the Emails page, no email written yet),
+ * `not_listed` (handed over, but the Emails page leaves it out: a no-reply or support address), `waiting` (fits, not handed
+ * over), or none.
+ */
+export type PostEmailState = OutboxStatus | 'waiting' | 'queued' | 'not_listed' | null;
 
 /** The opening of a post that stands for it on the Posts page. */
 export interface PostBest {
@@ -48,6 +52,8 @@ export interface PostRow {
   emails: PostEmail[];
   links: number;
   emailed: boolean;
+  /** True when an opening of the post fits and names an address the post holds: what a run counts as `with an address`. */
+  withAddress: boolean;
   /** True for a line a dry run wrote. */
   dryRun: boolean;
 }
@@ -131,8 +137,12 @@ function bestOf(line: PostLine, resumeHash: string | null): PostBest | null {
   };
 }
 
-/** Each address of the post with where it stands in the emailing; `outbox` is keyed by address in lower case. */
-function emailsOf(line: PostLine, outbox: ReadonlyMap<string, string>): PostEmail[] {
+/**
+ * Each address of the post with where it stands in the emailing; `outbox` is keyed by address in lower case. The Emails page's own
+ * `waiting` and `needs_detail` mean it lists the address and will write to it, which reads as Ready. With `listing`, an address the
+ * run handed over that the Emails page does not list reads `not_listed`.
+ */
+function emailsOf(line: PostLine, outbox: ReadonlyMap<string, string>, listing: boolean): PostEmail[] {
   const queued = new Set(line.queued.map((address) => address.toLowerCase()));
   const fitting = new Set<string>();
   if (!('unscored' in line.verdict)) {
@@ -146,15 +156,20 @@ function emailsOf(line: PostLine, outbox: ReadonlyMap<string, string>): PostEmai
     const own = outbox.get(key);
     let state: PostEmailState = null;
     if (own !== undefined && OUTBOX_STATES.includes(own)) state = own as OutboxStatus;
-    else if (queued.has(key)) state = 'queued';
+    else if (own === 'waiting' || own === 'needs_detail') state = 'queued';
+    else if (queued.has(key)) state = listing ? 'not_listed' : 'queued';
     else if (fitting.has(key)) state = 'waiting';
     return { address, state, queued: queued.has(key) };
   });
 }
 
-function rowOf(line: PostLine, outbox: ReadonlyMap<string, string>, resumeHash: string | null): PostRow {
+/** True when some fitting opening of the post names an address the post holds. */
+const hasFittingAddress = (line: PostLine): boolean =>
+  !('unscored' in line.verdict) && line.verdict.openings.some((opening) => opening.fits && addressOf(line, opening) !== null);
+
+function rowOf(line: PostLine, outbox: ReadonlyMap<string, string>, resumeHash: string | null, listing: boolean): PostRow {
   const verdict = line.verdict;
-  const emails = emailsOf(line, outbox);
+  const emails = emailsOf(line, outbox, listing);
   return {
     id: line.id,
     url: line.url,
@@ -171,6 +186,7 @@ function rowOf(line: PostLine, outbox: ReadonlyMap<string, string>, resumeHash: 
     emails,
     links: line.links.length,
     emailed: emails.some((email) => email.state === 'sent'),
+    withAddress: hasFittingAddress(line),
     dryRun: line.dryRun === true,
   };
 }
@@ -194,7 +210,7 @@ const inView = (row: PostRow, view: PostView): boolean => {
     case 'fit':
       return row.job === 'job' && row.best?.fits === true;
     case 'address':
-      return row.job === 'job' && row.emails.length > 0;
+      return row.job === 'job' && row.withAddress;
     case 'emailed':
       return row.emailed;
     case 'not_job':
@@ -223,8 +239,8 @@ function matchesFilters(entry: PostEntry, query: PostsQuery, dayKey: (iso: strin
 /**
  * The Posts page's rows: each post's newest line, kept by the query's filters (date read, score, search), counted per view, then
  * kept by the view and sorted. A score is the best opening's, and a post with none sorts after the ones with one whichever way
- * the sort runs. `outbox` is each address's own state in the emailing (as the outreach service gives them); `resumeHash` only
- * marks scores from an earlier resume and is never sent.
+ * the sort runs. `outbox` is each address's own state in the emailing (as the outreach service gives them, with `listing` false
+ * when there is no outreach service); `resumeHash` only marks scores from an earlier resume and is never sent.
  */
 export function postRows(
   lines: readonly PostLine[],
@@ -232,10 +248,11 @@ export function postRows(
   resumeHash: string | null,
   query: PostsQuery,
   dayKey: (iso: string) => string,
+  listing = true,
 ): { entries: PostEntry[]; counts: PostCounts } {
   const states = lowerKeys(outbox);
   const matching = newestPerPost(lines)
-    .map((line): PostEntry => ({ row: rowOf(line, states, resumeHash), line }))
+    .map((line): PostEntry => ({ row: rowOf(line, states, resumeHash, listing), line }))
     .filter((entry) => matchesFilters(entry, query, dayKey));
   const counts: PostCounts = {
     jobs: matching.filter((entry) => inView(entry.row, 'jobs')).length,
@@ -351,9 +368,9 @@ export interface PostDetail extends Omit<PostRow, 'openings' | 'links'> {
 }
 
 /** The post as the detail panel shows it: its row, the masked text, every opening, and the links. */
-export function postDetail(line: PostLine, outbox: ReadonlyMap<string, string>, resumeHash: string | null): PostDetail {
+export function postDetail(line: PostLine, outbox: ReadonlyMap<string, string>, resumeHash: string | null, listing = true): PostDetail {
   const scored = 'unscored' in line.verdict ? null : line.verdict;
-  const { openings: _openingCount, links: _linkCount, ...row } = rowOf(line, lowerKeys(outbox), resumeHash);
+  const { openings: _openingCount, links: _linkCount, ...row } = rowOf(line, lowerKeys(outbox), resumeHash, listing);
   return {
     ...row,
     text: redactContacts(line.text),

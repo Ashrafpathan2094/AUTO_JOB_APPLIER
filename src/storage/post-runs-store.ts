@@ -62,15 +62,16 @@ export class PostRunsStore {
     });
   }
 
-  /** The newest run's started line and its finished line, if it has one yet; null when no run has been written. */
-  async latest(): Promise<{ started?: PostRunLine; finished?: PostRunLine } | null> {
+  /**
+   * The newest run that finished: its finished line and its started line, if that was kept. A run still going, or a newer one
+   * with no finished line, does not hide it. Null when no run has finished.
+   */
+  async latestFinished(): Promise<{ started?: PostRunLine; finished: PostRunLine } | null> {
     const lines = await this.readAll();
-    const last = lines[lines.length - 1];
-    if (last === undefined) return null;
-    const ofRun = lines.filter((line) => line.runId === last.runId);
-    const started = ofRun.find((line) => line.event === 'started');
-    const finished = ofRun.find((line) => line.event === 'finished');
-    return { ...(started ? { started } : {}), ...(finished ? { finished } : {}) };
+    const finished = [...lines].reverse().find((line) => line.event === 'finished');
+    if (finished === undefined) return null;
+    const started = lines.find((line) => line.runId === finished.runId && line.event === 'started');
+    return { ...(started ? { started } : {}), finished };
   }
 
   async append(line: PostRunLine): Promise<void> {

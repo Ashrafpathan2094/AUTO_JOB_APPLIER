@@ -45,8 +45,9 @@ const postHref = (id) => hrefFor(['posts', id]);
 
 /** Where an address stands in the emailing: the word, the chip's tone, and what it means. */
 const EMAIL_STATES = {
-  waiting: { label: 'Waiting', tone: 'neutral', title: 'The opening fits, but the address was not handed to the Emails page (a dry run, or LINKEDIN_POST_MIN_SCORE not met).' },
+  waiting: { label: 'Waiting', tone: 'neutral', title: 'The opening fits, but its address was not handed to the Emails page, as after a dry run.' },
   queued: { label: 'Ready', tone: 'info', title: 'On the Emails page, no email written yet.' },
+  not_listed: { label: 'Not emailed', tone: 'neutral', title: 'The run handed this address over, but the Emails page leaves it out: it is a no-reply or support address.' },
   draft: { label: 'Ready', tone: 'info', title: 'An email is written and waits on the Emails page.' },
   skipped: { label: 'Skipped', tone: 'neutral', title: 'The Emails page skipped this address.' },
   sending: { label: 'Sending', tone: 'info', title: 'The email is being sent now.' },
@@ -65,13 +66,11 @@ const APPLY_WORDS = { email: 'By email', link: 'By a link', comment: 'In a comme
 const whyWords = (best) => {
   switch (best.why) {
     case 'score':
-      return 'The score is below your score';
+      return 'The score is under LINKEDIN_POST_MIN_SCORE' + (Number.isInteger(postsMinScore) ? ' (' + postsMinScore + ')' : '');
     case 'elsewhere':
       return 'Its place is not one you search';
     case 'limit':
       return best.limit ? 'A limit: ' + best.limit : 'The post limits who may apply';
-    case 'no address':
-      return 'The post gives no address to apply through';
     default:
       return 'Does not fit';
   }
@@ -102,8 +101,9 @@ function timeCell(row) {
   const when = relativeTime(row.readAt);
   // LinkedIn's own age ("2h") is what the post says; the time is when the run read it.
   const posted = row.postedAt ? exactTime(row.postedAt) : '';
-  const title = (posted ? 'Posted ' + posted + '. ' : '') + 'Read ' + exactTime(row.readAt) + (row.age ? '. LinkedIn said: ' + row.age : '');
-  return el('span', { class: 'cell__text', title, text: row.age || when });
+  const title = (posted ? 'Posted about ' + posted + '. ' : '') + 'Read ' + exactTime(row.readAt) + (row.age ? '. LinkedIn said: ' + row.age : '');
+  // The time worked out from LinkedIn's age when the post was read; the age itself when that could not be worked out.
+  return el('span', { class: 'cell__text', title, text: row.postedAt ? relativeTime(row.postedAt) : row.age || when });
 }
 
 function authorCell(row) {
@@ -140,8 +140,19 @@ function whereCell(row) {
 
 function emailsCell(row) {
   if (row.emails.length === 0) return muted('0');
-  const kinds = [...new Set(row.emails.map((email) => email.state))].filter((value) => value !== null);
-  const title = row.emails.map((email) => email.address + ': ' + (email.state !== null && EMAIL_STATES[email.state] ? EMAIL_STATES[email.state].label : 'not handed over')).join('\n');
+  // One chip for each word: Ready covers an address with an email written and one with none yet.
+  const kinds = [];
+  const said = new Set();
+  for (const { state: value } of row.emails) {
+    if (value === null) continue;
+    const label = Object.hasOwn(EMAIL_STATES, value) ? EMAIL_STATES[value].label : value;
+    if (!said.has(label)) {
+      said.add(label);
+      kinds.push(value);
+    }
+  }
+  const stateWords = (value) => (value === null ? 'not handed over' : Object.hasOwn(EMAIL_STATES, value) ? EMAIL_STATES[value].label : 'in a state this page does not know');
+  const title = row.emails.map((email) => email.address + ': ' + stateWords(email.state)).join('\n');
   return el('span', { class: 'cell', title }, [
     el('span', { class: 'num', text: number(row.emails.length) }),
     ...kinds.slice(0, SHOWN_STATES).map(emailStateChip),
@@ -171,7 +182,12 @@ function openingBlock(detail, opening, index) {
       scoreChip({ score: opening.score, summary: opening.summary, at: detail.readAt, stale: detail.best?.stale === true }, postsMinScore),
       fitChip,
     ]),
-    opening.fits ? null : el('p', { class: 'post-opening__why', text: whyWords(opening) }),
+    // A fitting opening that names no address is a fact, not a fault: the run keeps it, and nothing is emailed.
+    opening.fits
+      ? opening.email
+        ? null
+        : el('p', { class: 'post-opening__why', text: 'Fits; the post gives no address, so nothing is emailed: apply by its link, a comment, or a message.' })
+      : el('p', { class: 'post-opening__why', text: whyWords(opening) }),
     el('dl', { class: 'facts' }, [
       place ? fact('Where', place) : null,
       opening.limit ? fact('Limit', opening.limit) : null,
@@ -349,8 +365,8 @@ function openPostPanel({ id, onLoaded, onClose }) {
 const viewWords = (minScore) => ({
   jobs: 'Job posts',
   all: 'All',
-  fit: Number.isInteger(minScore) ? 'Fit (score ≥ ' + minScore + ')' : 'Fit',
-  address: 'With an address',
+  fit: Number.isInteger(minScore) ? 'Fit (score ≥ ' + minScore + ', place, no limit)' : 'Fit',
+  address: 'Fit, with an address',
   emailed: 'Emailed',
   not_job: 'Not a job',
 });

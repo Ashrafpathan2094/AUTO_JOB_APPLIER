@@ -88,7 +88,7 @@ export interface DashboardDeps {
   /** Every LinkedIn post a run read (linkedin-posts.jsonl): the newest line of each post is what the Posts page shows. */
   posts: Pick<LinkedInPostsStore, 'readAll'>;
   /** The posts runs' start and finish lines (linkedin-post-runs.jsonl), for Health. */
-  postRuns: Pick<PostRunsStore, 'latest'>;
+  postRuns: Pick<PostRunsStore, 'latestFinished'>;
   /** The description kept for each scored job (job-descriptions), read when the detail panel asks for one. */
   descriptions: Pick<JobDescriptionStore, 'read'>;
   /** The owner's notes. The dashboard reads them and, on a POST, appends a line. */

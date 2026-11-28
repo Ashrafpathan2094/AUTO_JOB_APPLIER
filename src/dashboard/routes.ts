@@ -344,7 +344,7 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     readRunStates(deps),
     readProfileRefreshes(deps.dataDir, deps.logger),
     readResumeState(deps.dataDir),
-    deps.postRuns.latest().catch(orFallback(deps, 'linkedin-post-runs.jsonl', null)),
+    deps.postRuns.latestFinished().catch(orFallback(deps, 'linkedin-post-runs.jsonl', null)),
   ]);
   const snapshots = data.snapshots;
   // The AI match and posts settings go in their own blocks below, with what the scores and the runs say, not in `config`.
@@ -367,10 +367,10 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     version: deps.version,
     // Whether applying is gated, the company-site scoring, the kept descriptions, and the resume text's facts; no hash.
     aiMatch: buildAiMatchHealth(aiMatch, { dataset, resumeHash: data.resumeHash, state: resumeState }),
-    // The newest posts run that finished (a run still going, or one that was cut off, has no finish line), and the posts settings.
+    // The newest posts run that finished (a run going now, or one cut off, does not hide it), and the posts settings.
     posts: {
       lastRun:
-        postRun?.finished?.event === 'finished'
+        postRun?.finished.event === 'finished'
           ? {
               at: postRun.finished.at,
               dryRun: postRun.started?.event === 'started' ? postRun.started.dryRun : null,
@@ -398,7 +398,7 @@ async function listPosts({ deps, url, json, send }: RouteContext): Promise<void>
     return;
   }
   const [lines, outbox] = await Promise.all([deps.posts.readAll(), deps.outreach !== undefined ? deps.outreach.states() : new Map<string, string>()]);
-  const { entries, counts } = postRows(lines, outbox, deps.resumeHash(), query.value, dayKeyOf(deps.timeZone));
+  const { entries, counts } = postRows(lines, outbox, deps.resumeHash(), query.value, dayKeyOf(deps.timeZone), deps.outreach !== undefined);
   if (query.value.format === 'csv') {
     send(200, `${BYTE_ORDER_MARK}${toCsv(POSTS_CSV_HEADER, entries.map(postCsvRow))}`, {
       'content-type': 'text/csv; charset=utf-8',
@@ -427,7 +427,7 @@ async function postDetailRoute({ deps, params, json }: RouteContext): Promise<vo
     json(404, { error: 'not found' });
     return;
   }
-  json(200, { ...postDetail(line, outbox, deps.resumeHash()), aiMinScore: deps.settings.posts.minScore });
+  json(200, { ...postDetail(line, outbox, deps.resumeHash(), deps.outreach !== undefined), aiMinScore: deps.settings.posts.minScore });
 }
 
 /** The mark at the front of a text file that tells a spreadsheet the text is UTF-8. Written as a code point, not as the character. */

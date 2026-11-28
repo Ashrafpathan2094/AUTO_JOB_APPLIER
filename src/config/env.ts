@@ -184,7 +184,7 @@ export interface Config {
       /** Posts read for each search line (LINKEDIN_POST_MAX_PER_SEARCH), and in one run (LINKEDIN_POST_MAX_PER_RUN). */
       maxPerSearch: number;
       maxPerRun: number;
-      /** A post with fewer words than this is kept but not scored (LINKEDIN_POST_MIN_WORDS). */
+      /** A post with fewer words than this and no email address is kept unscored, with no AI request (LINKEDIN_POST_MIN_WORDS). */
       minWords: number;
       /** The lowest score an opening may get and still be emailed (LINKEDIN_POST_MIN_SCORE; AI_MATCH_MIN_SCORE when unset). */
       minScore: number;
@@ -195,7 +195,7 @@ export interface Config {
       locations: string[] | 'any';
       /** Whether a run writes and sends the emails it queued, through the Emails page's own emailing (LINKEDIN_POST_SEND_EMAILS). */
       sendEmails: boolean;
-      /** The random pause between two posts and between two scrolls (LINKEDIN_MIN_DELAY_MS, LINKEDIN_MAX_DELAY_MS). */
+      /** The random pause between two posts, not between scrolls (LINKEDIN_MIN_DELAY_MS, LINKEDIN_MAX_DELAY_MS). */
       minDelayMs: number;
       maxDelayMs: number;
     };
@@ -380,12 +380,18 @@ const postSearches = z
 
 /**
  * LINKEDIN_POST_LOCATIONS: places, comma-separated, in lower case, or `any` alone (in any case) for no place rule. Empty (or
- * only commas) gives undefined, for the places of NAUKRI_LOCATIONS to stand in.
+ * only commas) gives undefined, for the places of NAUKRI_LOCATIONS to stand in. `any` listed with places is a problem: it
+ * would read as a place, while whoever wrote it believes the rule is off.
  */
-const postLocations = z.preprocess(blankToUndefined, z.string().optional()).transform((value): string[] | 'any' | undefined => {
+const postLocations = z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): string[] | 'any' | undefined => {
   if (value === undefined) return undefined;
   if (value.trim().toLowerCase() === 'any') return 'any';
   const places = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (places.length === 1 && places[0] === 'any') return 'any';
+  if (places.includes('any')) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'any turns the place rule off, so it must stand alone; remove it, or remove the places' });
+    return z.NEVER;
+  }
   return places.length > 0 ? places : undefined;
 });
 

@@ -152,7 +152,7 @@ function aiMatchCard(aiMatch) {
 const LOGIN_WORDS = {
   ok: { text: 'Logged in', tone: 'ok' },
   needed: { text: 'Needs a login: run npm run check-login:linkedin', tone: 'warn' },
-  check: { text: 'Could not tell: run npm run check-login:linkedin', tone: 'warn' },
+  check: { text: 'LinkedIn showed a check: pass it with npm run check-login:linkedin', tone: 'warn' },
 };
 
 /**
@@ -180,7 +180,8 @@ function postsCard(posts) {
       fact('With an address', counts ? number(counts.withAddress) : muted(NO_VALUE)),
       fact('Addresses queued', counts ? number(counts.queued) : muted(NO_VALUE)),
       fact('Emails the run sent', counts ? number(counts.sent) : muted(NO_VALUE)),
-      fact('Not scored', counts ? number(counts.unscored) : muted(NO_VALUE)),
+      fact('Too short to score', counts ? number(counts.short ?? 0) : muted(NO_VALUE)),
+      fact('AI could not score', counts ? number(counts.unscored) : muted(NO_VALUE)),
       fact('Stopped early because', lastRun?.stoppedBecause ? lastRun.stoppedBecause : muted(lastRun ? 'It did not stop early' : NO_VALUE)),
       fact('Search lines', words(searches, 'none set')),
       fact('Posts from', date),
