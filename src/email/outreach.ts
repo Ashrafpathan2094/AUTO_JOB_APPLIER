@@ -7,7 +7,7 @@ import { indiaDay } from '../portals/sites';
 import type { OutboxEntry, OutboxStatus, OutboxStore } from '../storage/email-outbox-store';
 import { composeEmail, type Sender } from './compose';
 import type { EmailRequest, EmailText } from './email-writer';
-import { acquireOutboxLock } from './outbox-lock';
+import { acquireOutboxLock, outboxHeldByAnotherProcess } from './outbox-lock';
 import type { Recipient } from './recipients';
 import type { ResumePdf } from './resume-pdf';
 import { renderTemplate, TEMPLATE_FIELDS, type TemplateField, type TemplateRead } from './template';
@@ -266,6 +266,11 @@ export class EmailOutreach {
 
   /** Marks every send left going (the dashboard stopped under it) as unknown: it may have gone out, so it is never sent again. */
   async recover(): Promise<number> {
+    // A posts run that is sending holds the lock: the email it has in hand is going out, so it is not marked unknown.
+    if (this.deps.dataDir !== undefined && (await outboxHeldByAnotherProcess(this.deps.dataDir, OUTBOX_LOCK_STALE_MS))) {
+      this.deps.log.info('emails: another process is writing or sending emails now, so the emails going out are left as they are');
+      return 0;
+    }
     let marked = 0;
     for (const entry of (await this.deps.outbox.latest()).values()) {
       if (entry.status !== 'sending') continue;
@@ -376,6 +381,11 @@ export class EmailOutreach {
         tally.left += 1;
         continue;
       }
+      // The AI took a while: the owner may have removed or ticked out this address since, or the other process may have written it.
+      if (await this.hasEntryNow(recipient.address)) {
+        this.current = { ...this.current, total: Math.max(this.current.done, this.current.total - 1) };
+        continue;
+      }
       await this.deps.outbox.put(
         {
           address: recipient.address,
@@ -396,6 +406,11 @@ export class EmailOutreach {
       this.current = { ...this.current, done: this.current.done + 1 };
     }
     return this.finishWriting(tally);
+  }
+
+  /** True when the address has an entry in the outbox right now, whatever its status: a removal, a tick-out, or a written email. */
+  private async hasEntryNow(address: string): Promise<boolean> {
+    return (await this.deps.outbox.latest()).has(address);
   }
 
   /**
@@ -425,6 +440,11 @@ export class EmailOutreach {
           tally.unusable += 1;
           tally.unusableProblem ??= email.problem;
         }
+        continue;
+      }
+      // Read again just before the write: an address removed, ticked out, or written by the other process since the outbox was read is left alone.
+      if (await this.hasEntryNow(recipient.address)) {
+        this.current = { ...this.current, total: Math.max(this.current.done, this.current.total - 1) };
         continue;
       }
       await this.deps.outbox.put(

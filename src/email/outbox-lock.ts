@@ -50,6 +50,20 @@ async function readLock(path: string): Promise<{ raw: string; line?: LockLine; m
   return { raw, modifiedAt };
 }
 
+/** Deletes the lock file; one more try after a moment, since a scanner or indexer can have the small file open on Windows. A file already gone is fine. */
+async function removeLock(path: string): Promise<void> {
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      await unlink(path);
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (attempt === 2) return;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  }
+}
+
 /** Whether a process with this id is running: signal 0 throws when there is none, and a refusal for permission means there is. */
 function processAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -107,11 +121,7 @@ export async function acquireOutboxLock(dataDir: string, options: OutboxLockOpti
           await renewing;
           const held = await readLock(path);
           if (held?.line?.owner !== mine.owner || held.line.pid !== mine.pid) return;
-          try {
-            await unlink(path);
-          } catch {
-            // Already gone.
-          }
+          await removeLock(path);
         },
       };
     } catch (err) {
@@ -121,21 +131,31 @@ export async function acquireOutboxLock(dataDir: string, options: OutboxLockOpti
     // Gone since the create failed: try again at once.
     if (held === undefined) continue;
     const since = held.line !== undefined ? Date.parse(held.line.at) : held.modifiedAt;
-    // A lock whose process is gone (killed, so it never released) is stale at once, whatever its `at`.
-    const dead = held.line !== undefined && !processAlive(held.line.pid);
+    // A lock whose process is gone (killed, so it never released) is stale at once, whatever its `at`. So is one that names this
+    // owner and this process: a job of ours that was over would have released it, and one asking now has no job of its own, so
+    // it is what a release that could not delete the file left behind.
+    const dead = held.line !== undefined && (!processAlive(held.line.pid) || (held.line.owner === mine.owner && held.line.pid === process.pid));
     if (dead || !Number.isFinite(since) || now().getTime() - since > options.staleMs) {
       // Removed only if it still reads as the stale one, so a lock made a moment ago by another asker is not removed.
       const again = await readLock(path);
       if (again?.raw === held.raw) {
-        try {
-          await unlink(path);
-        } catch {
-          // Another asker took it over first.
-        }
+        await removeLock(path);
       }
       continue;
     }
     if (now().getTime() >= deadline) return { ok: false, heldBy: held.line?.owner ?? 'another process' };
     await new Promise((resolve) => setTimeout(resolve, Math.max(1, Math.min(pollMs, deadline - now().getTime()))));
   }
+}
+
+/**
+ * True when another running process holds the lock on the outbox now: a posts run that is writing or sending. The lock of a
+ * process that is gone, of this process, or older than `staleMs` does not count.
+ */
+export async function outboxHeldByAnotherProcess(dataDir: string, staleMs: number, now: () => Date = () => new Date()): Promise<boolean> {
+  const held = await readLock(join(dataDir, OUTBOX_LOCK_FILE));
+  if (held?.line === undefined) return false;
+  if (held.line.pid === process.pid || !processAlive(held.line.pid)) return false;
+  const since = Date.parse(held.line.at);
+  return Number.isFinite(since) && now().getTime() - since <= staleMs;
 }
