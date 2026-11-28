@@ -62,6 +62,12 @@ const emailStateChip = (value) => (value !== null && Object.hasOwn(EMAIL_STATES,
 const WORK_MODES = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site', unknown: null };
 const APPLY_WORDS = { email: 'By email', link: 'By a link', comment: 'In a comment on the post', message: 'By a message to the author', unknown: 'Not said' };
 
+/**
+ * The Unscored chip's tone: a post too short to be a job post is not a fault, so it is not in the warning tone; one the AI could
+ * not score is. The short reason is the words the run writes (`fewer than N words`).
+ */
+const unscoredTone = (why) => (/^fewer than \d+ words$/.test(why || '') ? 'neutral' : 'warn');
+
 /** Why an opening that does not fit does not, in words. */
 const whyWords = (best) => {
   switch (best.why) {
@@ -122,7 +128,7 @@ function jobChip(row) {
     return el('div', { class: 'job__text' }, [chip('Job post', { tone: 'accent', title }), several ? el('span', { class: 'job__company', text: row.openings + ' openings', title: 'The post lists ' + row.openings + ' openings; the score is the best one\'s.' }) : null]);
   }
   if (row.job === 'not_job') return chip('Not a job', { title: 'The AI read the post and it is not a job post.' });
-  return chip('Unscored', { tone: 'warn', title: row.unscoredWhy ? 'Not scored: ' + row.unscoredWhy : 'The AI did not score this post.' });
+  return chip('Unscored', { tone: unscoredTone(row.unscoredWhy), title: row.unscoredWhy ? 'Not scored: ' + row.unscoredWhy : 'The AI did not score this post.' });
 }
 
 /** The best opening's place, or why it does not fit when that is the place or a limit. */
@@ -162,7 +168,7 @@ function emailsCell(row) {
 
 function openCell(row) {
   if (!isHttps(row.url)) return muted(NO_VALUE, { title: 'No address of the post was kept.' });
-  return externalLink(row.url, [icon('external'), el('span', { text: 'Open' })], { class: 'btn btn--sm', title: 'Open the post on LinkedIn in a new tab', 'aria-label': 'Open the post by ' + (row.author.name || 'this author') + ' on LinkedIn (opens in a new tab)' });
+  return externalLink(row.url, [icon('external'), el('span', { text: 'Find' })], { class: 'btn btn--sm', title: 'Search LinkedIn for the post in a new tab (LinkedIn gives no link to the post itself)', 'aria-label': 'Find the post by ' + (row.author.name || 'this author') + ' on LinkedIn (searches LinkedIn in a new tab)' });
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the detail panel
@@ -230,7 +236,7 @@ function renderDetail(panel, detail, closeButton) {
       ]),
       el('div', { class: 'panel__actions' }, [
         isHttps(detail.url)
-          ? externalLink(detail.url, icon('external'), { class: 'icon-btn', 'aria-label': 'Open the post on LinkedIn (opens in a new tab)', title: 'Open the post on LinkedIn' })
+          ? externalLink(detail.url, icon('external'), { class: 'icon-btn', 'aria-label': 'Find the post on LinkedIn (searches LinkedIn in a new tab)', title: 'Find the post on LinkedIn: searches LinkedIn for its opening words' })
           : null,
         closeButton,
       ]),
@@ -243,7 +249,7 @@ function renderDetail(panel, detail, closeButton) {
       ? chip('Job post', { tone: 'accent' })
       : detail.job === 'not_job'
         ? chip('Not a job')
-        : chip('Unscored', { tone: 'warn' });
+        : chip('Unscored', { tone: unscoredTone(detail.unscoredWhy) });
   const author = el('div', {}, [
     el('div', {}, safeLink(detail.author.url, detail.author.name || 'Unknown author', { class: 'post-link', title: 'Open the author\'s LinkedIn profile in a new tab' })),
     detail.author.headline ? el('div', { class: 'muted', text: detail.author.headline }) : null,
@@ -435,7 +441,7 @@ export function mount(root, ctx) {
     { key: 'score', label: 'AI score', width: 84, sort: 'score', render: (row) => (row.best ? scoreChip({ score: row.best.score, summary: row.best.summary, at: row.readAt, stale: row.best.stale }, minScore) : muted(NO_VALUE, { title: 'Not scored by the AI' })), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
     { key: 'emails', label: 'Emails', width: 150, render: emailsCell },
     { key: 'links', label: 'Links', width: 64, optional: true, priority: 20, render: (row) => (row.links > 0 ? el('span', { class: 'num', text: number(row.links) }) : muted('0')) },
-    { key: 'open', label: 'Open', width: 92, render: openCell },
+    { key: 'open', label: 'Find', width: 92, render: openCell },
   ];
 
   function postCell(row) {
