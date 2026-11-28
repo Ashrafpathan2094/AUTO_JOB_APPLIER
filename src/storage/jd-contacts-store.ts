@@ -1,9 +1,8 @@
-import { readFile } from 'node:fs/promises';
 import { normalizeLink, type FoundContact } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
 import type { ContactSite } from '../core/types';
 import { isSiteId } from '../portals/sites';
-import { appendJsonl } from './jsonl';
+import { appendJsonl, readJsonl } from './jsonl';
 
 /** One link or address found in one job's description, written the first time that job showed it (spec section 9). */
 export interface JdContactLine {
@@ -25,6 +24,10 @@ const keyOf = (line: Pick<JdContactLine, 'site' | 'jobId' | 'kind' | 'value'>): 
 
 /** True for a site the contacts come from: one of the sites, or LinkedIn's posts. */
 const isContactSite = (value: unknown): value is ContactSite => typeof value === 'string' && (isSiteId(value) || value === 'linkedin');
+
+/** A parsed line as a contact line when it is an object naming a site the contacts come from; its other fields are the readers' to check. */
+const namingContactSite = (value: unknown): JdContactLine | undefined =>
+  value !== null && typeof value === 'object' && isContactSite((value as { site?: unknown }).site) ? (value as JdContactLine) : undefined;
 
 /**
  * A line with its link as the address a browser makes of it (normalizeLink), as lines written before links were kept that way
@@ -56,32 +59,11 @@ export class JdContactsStore {
    * from, is left out with a warning that names only its line number.
    */
   async readAll(): Promise<JdContactLine[]> {
-    let text: string;
-    try {
-      text = await readFile(this.path, 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
-      throw err;
-    }
-    const lines: JdContactLine[] = [];
-    // Read here rather than with readJsonl, so a line that parses but does not fit is named by its own line number too.
-    text.split('\n').forEach((raw, index) => {
-      if (raw.trim() === '') return;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        this.log.warn(`jd-contacts: skipped a line that does not parse (line ${index + 1})`);
-        return;
-      }
-      if (parsed === null || typeof parsed !== 'object' || !isContactSite((parsed as { site?: unknown }).site)) {
-        this.log.warn(`jd-contacts: skipped a line that does not fit (line ${index + 1})`);
-        return;
-      }
-      const line = withParsedLink(parsed as JdContactLine);
-      if (line !== undefined) lines.push(line);
+    const lines = await readJsonl<JdContactLine>(this.path, (_line, lineNumber) => this.log.warn(`jd-contacts: skipped a line that does not parse (line ${lineNumber})`), {
+      read: namingContactSite,
+      onMisfit: (lineNumber) => this.log.warn(`jd-contacts: skipped a line that does not fit (line ${lineNumber})`),
     });
-    return lines;
+    return lines.flatMap((line) => withParsedLink(line) ?? []);
   }
 
   /**

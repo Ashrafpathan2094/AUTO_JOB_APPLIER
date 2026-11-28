@@ -1,6 +1,5 @@
-import { readFile } from 'node:fs/promises';
 import type { Logger } from '../core/logger';
-import { appendJsonl } from './jsonl';
+import { appendJsonl, readJsonl } from './jsonl';
 
 /** The file in the data folder that keeps the addresses the owner added by hand on the Emails page. */
 export const ADDED_EMAILS_FILE = 'email-added.jsonl';
@@ -57,32 +56,15 @@ export class AddedEmailsStore {
 
   /** Each added address's newest line, in the order the addresses were first added (since a `deleted` line, if any). */
   async latest(): Promise<Map<string, AddedAddress>> {
-    let text: string;
-    try {
-      text = await readFile(this.path, 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return new Map();
-      throw err;
-    }
+    const lines = await readJsonl<AddedAddress | DeletedLine>(this.path, (_line, lineNumber) => this.log.warn(`email-added: skipped a line that does not parse (line ${lineNumber})`), {
+      read: lineOf,
+      onMisfit: (lineNumber) => this.log.warn(`email-added: skipped a line that does not fit (line ${lineNumber})`),
+    });
     const latest = new Map<string, AddedAddress>();
-    // Read here rather than with readJsonl, so a line that parses but does not fit is named by its own line number too.
-    text.split('\n').forEach((raw, index) => {
-      if (raw.trim() === '') return;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        this.log.warn(`email-added: skipped a line that does not parse (line ${index + 1})`);
-        return;
-      }
-      const line = lineOf(parsed);
-      if (line === undefined) {
-        this.log.warn(`email-added: skipped a line that does not fit (line ${index + 1})`);
-        return;
-      }
+    for (const line of lines) {
       if ('deleted' in line) latest.delete(line.address);
       else latest.set(line.address, line);
-    });
+    }
     return latest;
   }
 
