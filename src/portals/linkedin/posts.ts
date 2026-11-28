@@ -169,8 +169,9 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
     if (urn === undefined) {
       if (loadTries >= LOAD_MORE_TRIES) return { posts, seen: handled.size, stoppedBy: 'end' };
       loadTries += 1;
-      // The count of tries is of tries in a row: a scroll that brings posts starts it again.
-      if (await loadMorePosts(page, urns.length)) loadTries = 0;
+      // The tries are counted in a row: only a post the run will use starts the count again (below), so a page that keeps
+      // adding posts already read or skipped ends the walk after six scrolls, as a feed with nothing new does.
+      await loadMorePosts(page, urns.length);
       continue;
     }
     handled.add(urn);
@@ -180,6 +181,7 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
       continue;
     }
     if (options.skip(digits)) continue;
+    loadTries = 0;
 
     if (readOne) await sleep(randomDelayMs(options.minDelayMs, options.maxDelayMs));
     readOne = true;
