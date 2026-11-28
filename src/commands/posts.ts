@@ -16,12 +16,11 @@ import { EmailOutreach, type OutreachDeps } from '../email/outreach';
 import { PostScanner } from '../matching/post-scanner';
 import { recordResume, resumeHashOf } from '../matching/resume-state';
 import { LINKEDIN_PROFILE_DIR } from '../portals/linkedin/selectors';
-import { ensureLoggedIn, launchLinkedIn } from '../portals/linkedin/session';
+import { isCheckPage, launchLinkedIn, probeSession } from '../portals/linkedin/session';
 import { readPosts } from '../portals/linkedin/posts';
 import { isFresh, readHeartbeat, startHeartbeat } from '../runner/heartbeat';
-import { createTerminalPrompt, waitForEnter } from '../runner/pause';
 import { makeRunId } from '../runner/run';
-import { OFF_SITE_STOP, runPosts } from '../runner/post-run';
+import { OFF_SITE_STOP, recordRunNotStarted, runPosts } from '../runner/post-run';
 import { ADDED_EMAILS_FILE, AddedEmailsStore } from '../storage/added-emails-store';
 import { ApplicationStore } from '../storage/application-store';
 import { OutboxStore } from '../storage/email-outbox-store';
@@ -123,7 +122,8 @@ export async function sendQueuedEmails(input: { deps: OutreachDeps; queued: Read
  * openings that fit to the Emails page. Exit 1 when the login or a check stopped the run, or it could not start.
  */
 export async function run(_context: CommandContext): Promise<number> {
-  const config = loadConfig({ requireAi: false, requireKeywords: false });
+  // The AI providers are loaded as test-match loads them: AI_PROVIDERS=none still passes, with no providers and posts left unscored.
+  const config = loadConfig({ requireKeywords: false });
   const log = createLogger(config.run.logLevel);
   const settings = config.linkedin.posts;
   if (settings.searches.length === 0) {
@@ -170,7 +170,6 @@ export async function run(_context: CommandContext): Promise<number> {
     log.info('posts are not scored: AI_PROVIDERS lists no provider');
   }
 
-  const prompt = createTerminalPrompt();
   const { context, page } = await launchLinkedIn({ userDataDir: LINKEDIN_PROFILE_DIR(dataDir), headless: config.run.headless });
   const runId = makeRunId(new Date());
   const heartbeat = startHeartbeat({ path: statePath, runId, now: () => new Date(), log });
@@ -179,12 +178,30 @@ export async function run(_context: CommandContext): Promise<number> {
     log.warn('interrupt received, finishing the current post before stopping');
   });
   try {
+    // The login is only looked at, never asked for: a missing login or a check ends the run with one line, so the account is not
+    // used straight after LinkedIn asked whether it is a person. Nothing is typed or retried.
+    let signedIn: boolean;
     try {
-      await ensureLoggedIn(page, { waitForEnter: (message) => waitForEnter(message, prompt), log });
+      signedIn = await probeSession(page, { log });
     } catch (err) {
-      // A login that was not completed has its own words; a page that would not open (a timeout, a network drop) is one plain line.
-      const message = err instanceof Error && err.message === 'LinkedIn login was not completed' ? err.message : `LinkedIn could not be opened: ${plainFailure(err)}`;
-      console.log(message);
+      // A page that would not open (a timeout, a network drop) is one plain line.
+      console.log(`LinkedIn could not be opened: ${plainFailure(err)}`);
+      return 1;
+    }
+    if (!signedIn) {
+      const check = await isCheckPage(page);
+      console.log(
+        check
+          ? 'LinkedIn showed a check: pass it with npm run check-login:linkedin, then run this again.'
+          : 'You are not logged in to LinkedIn: log in with npm run check-login:linkedin, then run this again.',
+      );
+      await recordRunNotStarted({
+        runs: new PostRunsStore(join(dataDir, POST_RUNS_FILE), log),
+        runId,
+        settings: { ...settings, dryRun: config.run.dryRun },
+        login: check ? 'check' : 'needed',
+        stoppedBecause: check ? 'LinkedIn showed a check' : 'LinkedIn asked for a login',
+      });
       return 1;
     }
     const summary = await runPosts({

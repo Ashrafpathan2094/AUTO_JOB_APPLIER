@@ -51,6 +51,39 @@ export interface PostRunSummary {
 /** Why a run ends when LinkedIn sends the browser off its own site; the command exits 1 on it. */
 export const OFF_SITE_STOP = 'LinkedIn sent the browser off linkedin.com';
 
+/**
+ * Writes the two lines of a run that stopped at its start, before any search: LinkedIn showed no login or showed a check. The
+ * finished line carries the login state and no counts, as a stop in the middle of a run does.
+ */
+export async function recordRunNotStarted(input: {
+  runs: Pick<PostRunsStore, 'append'>;
+  runId: string;
+  settings: Pick<Config['linkedin']['posts'], 'searches' | 'date' | 'sendEmails'> & { dryRun: boolean };
+  login: 'needed' | 'check';
+  stoppedBecause: string;
+  now?: () => Date;
+}): Promise<void> {
+  const now = input.now ?? (() => new Date());
+  const { settings } = input;
+  await input.runs.append({
+    runId: input.runId,
+    event: 'started',
+    at: now().toISOString(),
+    searches: settings.searches,
+    date: settings.date,
+    dryRun: settings.dryRun,
+    sendEmails: settings.sendEmails,
+  });
+  await input.runs.append({
+    runId: input.runId,
+    event: 'finished',
+    at: now().toISOString(),
+    counts: { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0 },
+    stoppedBecause: input.stoppedBecause,
+    login: input.login,
+  });
+}
+
 /** What a post with no role in it is recorded as, so the email writer has a title to go on. */
 const DEFAULT_ROLE = 'the role in your post';
 
