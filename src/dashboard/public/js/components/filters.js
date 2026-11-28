@@ -4,7 +4,7 @@
 import { el, icon, uid } from '../dom.js';
 import { parseScoreFilter, scoreFilterBadge, scoreFilterText, scoreFilterWords } from '../score-filter.js';
 import { optionRow } from './controls.js';
-import { closePopover, togglePopover } from './popover.js';
+import { closePopover, isOpenFor, togglePopover } from './popover.js';
 
 /**
  * A chip button that opens a popover. `build()` returns the popover's content; `onClose()`, when given, is called whenever the
@@ -122,21 +122,43 @@ const TYPE_DELAY_MS = 250;
  * short pause, at Enter (which closes the popover), or when the popover closes. An empty box is any score; a box that holds no
  * whole number from 0 to 100 says so and leaves the filter as it was. `value()` reads the filter's text now, and
  * `onChange(text, { replace })` sets it, `replace` being true after the first change of one opening, so one visit to the box is
- * one step of Back. `picks()` gives the quick picks, `{ score, label, title }`, as the popover opens. Returns `{ root, render }`:
- * `render()` puts the filter applied on the chip ("≥ 70") and is called after it changes.
+ * one step of Back. `picks()` gives the quick picks, `{ score, label, title }`, as the popover opens. `signal` is the page's: when
+ * the page is left, a score still waiting is dropped and the popover closes. Returns `{ root, render }`: `render()` puts the
+ * filter applied on the chip ("≥ 70") and is called after it changes; when it changed under the open popover (Back or Forward),
+ * the popover closes, so the next opening starts from the filter as it is.
  */
-export function scoreFilterChip({ label, value, onChange, picks = () => [], unscored = false }) {
+export function scoreFilterChip({ label, value, onChange, picks = () => [], unscored = false, signal }) {
   let flush = () => {};
-  const chip = filterChip({ label, build: () => content(), onClose: () => flush() });
+  let cancel = () => {};
+  // The filter's text as the open popover last set or found it; undefined while the popover is closed.
+  let shown;
+  const chip = filterChip({
+    label,
+    build: () => content(),
+    onClose: () => {
+      flush();
+      shown = undefined;
+    },
+  });
+  signal?.addEventListener(
+    'abort',
+    () => {
+      cancel();
+      if (isOpenFor(chip.root)) closePopover();
+    },
+    { once: true },
+  );
 
   function content() {
     const start = parseScoreFilter(value());
     let op = start?.op ?? 'atLeast';
     let timer = 0;
     let changed = false;
+    shown = value();
 
     const apply = (text) => {
-      if (text === value()) return;
+      if (signal?.aborted || text === value()) return;
+      shown = text;
       onChange(text, { replace: changed });
       changed = true;
     };
@@ -192,6 +214,10 @@ export function scoreFilterChip({ label, value, onChange, picks = () => [], unsc
     }
     flush = () => {
       if (timer !== 0) commit();
+    };
+    cancel = () => {
+      window.clearTimeout(timer);
+      timer = 0;
     };
 
     const ops = [
@@ -287,6 +313,10 @@ export function scoreFilterChip({ label, value, onChange, picks = () => [], unsc
     render() {
       const text = value();
       chip.setValue(scoreFilterBadge(text), scoreFilterWords(text));
+      if (shown !== undefined && text !== shown && isOpenFor(chip.root)) {
+        cancel();
+        closePopover({ restoreFocus: true });
+      }
     },
   };
 }

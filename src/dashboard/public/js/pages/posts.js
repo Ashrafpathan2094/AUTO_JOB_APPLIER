@@ -575,6 +575,7 @@ export function mount(root, ctx) {
     onChange: (text, { replace }) => address.set({ ai: text, page: 1 }, { replace }),
     picks: () => aiScorePicks(minScore, 'LINKEDIN_POST_MIN_SCORE: an opening scored this or more fits'),
     unscored: true,
+    signal,
   });
   const appliedHost = el('div');
   function renderScoreFilter() {

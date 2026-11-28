@@ -427,6 +427,7 @@ export function mount(root, ctx) {
         replaceAddress = replace;
         setFilters({ [field]: text });
       },
+      signal,
       ...options,
     }),
   });

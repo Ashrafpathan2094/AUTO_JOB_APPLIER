@@ -490,6 +490,7 @@ export function mount(root, ctx) {
     onChange: (text, { replace }) => address.set({ ai: text, page: 1 }, { replace }),
     picks: () => aiScorePicks(minScore, 'AI_MATCH_MIN_SCORE: a run applies to a job scored this or more'),
     unscored: true,
+    signal,
   });
   const appliedHost = el('div');
   function renderScoreFilter() {
