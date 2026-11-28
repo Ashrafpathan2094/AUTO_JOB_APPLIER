@@ -21,8 +21,9 @@ const MAX_OPENINGS = 10;
 const MAX_FIELD_CHARS = 200;
 /** The longest single sleep while a cooldown is waited out, so a stop asked for ends the wait within a second. */
 const WAIT_SLICE_MS = 1000;
-/** The most of a raw reply that goes into the debug log. */
-const MAX_REPLY_SHOWN = 600;
+
+/** What a model writes for a limit when the post sets none, though the prompt says to leave it out. */
+const NO_LIMIT = /^(none|n[/]a|na|no limit|not specified|not mentioned|null)$/i;
 
 const WORK_MODES = ['remote', 'hybrid', 'onsite', 'unknown'] as const;
 const APPLY_HOWS = ['email', 'link', 'comment', 'message', 'unknown'] as const;
@@ -56,7 +57,7 @@ const POST_SYSTEM_PROMPT = [
   '- role: the role hired for.',
   '- company: only if the post names it; otherwise leave it out. Never use the name of the person who wrote the post as the company.',
   '- location and workMode (remote, hybrid, onsite, or unknown).',
-  '- limit: any eligibility limit the post states (citizenship, work permit, country of residence, notice period), in the post\'s own words; leave it out when there is none.',
+  '- limit: any eligibility limit the post states (citizenship, work permit, country of residence, notice period), in the post\'s own words; leave it out when the post sets none; never write "none" or "n/a".',
   '- emailRef or linkRef: the number N of the [email N] or [link N] placeholder the opening says to apply through; leave it out when none.',
   '- applyHow: email, link, comment, message, or unknown, as the post asks to apply.',
   "- score: how well the candidate's resume fits the opening, a whole number 0 to 100.",
@@ -80,12 +81,6 @@ const POST_SYSTEM_PROMPT = [
 
 /** A text on one line: every run of whitespace, line breaks included, made one space. */
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
-
-/** A raw reply on one line, cut to MAX_REPLY_SHOWN characters, for the debug log. */
-function shortReply(text: string): string {
-  const squashed = oneLine(text);
-  return squashed.length > MAX_REPLY_SHOWN ? `${squashed.slice(0, MAX_REPLY_SHOWN - 1)}…` : squashed;
-}
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
@@ -157,17 +152,17 @@ function readOpening(
   }
   let applyHow: PostOpening['applyHow'] = 'unknown';
   if (obj.applyHow !== undefined && obj.applyHow !== null) {
-    if (typeof obj.applyHow !== 'string' || !(APPLY_HOWS as readonly string[]).includes(obj.applyHow)) {
+    if (typeof obj.applyHow !== 'string' || !(APPLY_HOWS as readonly string[]).includes(obj.applyHow.trim().toLowerCase())) {
       return { problem: `${at}.applyHow must be one of ${APPLY_HOWS.join(', ')}` };
     }
-    applyHow = obj.applyHow as PostOpening['applyHow'];
+    applyHow = obj.applyHow.trim().toLowerCase() as PostOpening['applyHow'];
   }
   let workMode: PostOpening['workMode'];
   if (obj.workMode !== undefined && obj.workMode !== null) {
-    if (typeof obj.workMode !== 'string' || !(WORK_MODES as readonly string[]).includes(obj.workMode)) {
+    if (typeof obj.workMode !== 'string' || !(WORK_MODES as readonly string[]).includes(obj.workMode.trim().toLowerCase())) {
       return { problem: `${at}.workMode must be one of ${WORK_MODES.join(', ')}` };
     }
-    workMode = obj.workMode as PostOpening['workMode'];
+    workMode = obj.workMode.trim().toLowerCase() as PostOpening['workMode'];
   }
   const email = readRef(obj.emailRef, counts.emailCount, `${at}.emailRef`);
   if (email.problem) return { problem: email.problem };
@@ -182,7 +177,8 @@ function readOpening(
   const role = textField(obj.role, MAX_FIELD_CHARS);
   const company = textField(obj.company, MAX_FIELD_CHARS);
   const location = textField(obj.location, MAX_FIELD_CHARS);
-  const limit = textField(obj.limit, MAX_FIELD_CHARS);
+  const limitText = textField(obj.limit, MAX_FIELD_CHARS);
+  const limit = limitText !== undefined && NO_LIMIT.test(limitText) ? undefined : limitText;
   if (role !== undefined) opening.role = role;
   if (company !== undefined) opening.company = company;
   if (location !== undefined) opening.location = location;
@@ -221,7 +217,8 @@ export function parsePostReply(raw: string, counts: { emailCount: number; linkCo
 /**
  * Reads one LinkedIn post with the same flow as the job matcher: one request, one correction from the same provider for an
  * invalid reply, and a wait for the soonest cooldown when every provider is cooling down. A provider failure never throws.
- * The post's text is never logged: the log names counts only.
+ * Neither the post's text nor the AI's reply is logged, since a reply quotes the post: the log names lengths and the problem
+ * found, which names a field.
  */
 export class PostScanner {
   private readonly log?: Logger;
@@ -254,7 +251,7 @@ export class PostScanner {
       }
       throw err;
     }
-    this.log?.debug(`posts: ${first.provider} (${first.model}) replied: ${shortReply(first.text)}`);
+    this.log?.debug(`posts: ${first.provider} (${first.model}) replied with ${first.text.length} characters`);
 
     let reply = first;
     let parsed = parsePostReply(first.text, counts);
@@ -266,7 +263,7 @@ export class PostScanner {
         this.log?.debug(`posts: ${first.provider} could not correct it (${describeFailure(err)})`);
         return { kind: 'invalid', provider: first.provider };
       }
-      this.log?.debug(`posts: ${reply.provider} (${reply.model}) replied to the correction: ${shortReply(reply.text)}`);
+      this.log?.debug(`posts: ${reply.provider} (${reply.model}) replied to the correction with ${reply.text.length} characters`);
       parsed = parsePostReply(reply.text, counts);
       if (!parsed.ok) {
         this.log?.debug(`posts: ${first.provider} correction was still invalid (${parsed.problem})`);
@@ -308,23 +305,29 @@ export class PostScanner {
 /** The words of a place, lower-cased, split on anything that is not a letter. */
 const placeWords = (text: string): string[] => text.toLowerCase().split(/[^\p{L}]+/u).filter((word) => word !== '');
 
+/** True when every word of some listed place is a word of the location, so `new delhi` matches "New Delhi, India" but not "Delhi". */
+function matchesPlace(location: string, listed: string[][]): boolean {
+  const words = new Set(placeWords(location));
+  return listed.some((place) => place.every((word) => words.has(word)));
+}
+
 /**
  * Says which openings fit the owner and why the others do not, in this order: a stated limit; a place the owner did not list
  * (an onsite or hybrid opening, or one of unknown work mode with a location, none of whose location words is in `places`;
  * a remote opening fits whatever its location says); a score under `minScore`; no usable address (`emailRef` missing or
- * outside the post's addresses). A word is matched as it is written: `Bangalore` is not `bengaluru` unless listed.
+ * outside the post's addresses). A place matches when all of its words are in the location, each as written: `Bangalore` is not `bengaluru` unless listed.
  */
 export function judgeOpenings(
   openings: ReadonlyArray<Omit<PostOpening, 'fits' | 'why'>>,
   rule: { minScore: number; places: string[] | 'any'; emailCount: number },
 ): PostOpening[] {
-  const listed = rule.places === 'any' ? undefined : new Set(rule.places.map((place) => place.toLowerCase().trim()));
+  const listed = rule.places === 'any' ? undefined : rule.places.map(placeWords).filter((words) => words.length > 0);
   return openings.map((opening): PostOpening => {
     const verdict = (fits: boolean, why?: PostOpening['why']): PostOpening => (fits ? { ...opening, fits } : { ...opening, fits, why });
     if (opening.limit !== undefined && opening.limit.trim() !== '') return verdict(false, 'limit');
     const mode = opening.workMode;
     const placed = mode === 'onsite' || mode === 'hybrid' || ((mode === undefined || mode === 'unknown') && opening.location !== undefined);
-    if (placed && listed !== undefined && opening.location !== undefined && !placeWords(opening.location).some((word) => listed.has(word))) {
+    if (placed && listed !== undefined && opening.location !== undefined && !matchesPlace(opening.location, listed)) {
       return verdict(false, 'elsewhere');
     }
     if (opening.score < rule.minScore) return verdict(false, 'score');
