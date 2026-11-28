@@ -15,6 +15,7 @@ import {
 import { isSiteId, SITES } from '../portals/sites';
 import { runStatePath } from '../runner/heartbeat';
 import { ADDED_EMAILS_FILE } from '../storage/added-emails-store';
+import { LINKEDIN_POSTS_FILE } from '../storage/linkedin-posts-store';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
 import { COMPANY_SITE_FILE, CompanySiteStore, type CompanySiteOpen } from '../storage/company-site-store';
@@ -22,6 +23,7 @@ import { JOB_MATCH_FILE } from '../storage/job-match-store';
 import type { JdContactLine, JdContactsStore } from '../storage/jd-contacts-store';
 import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
+import { POST_RUNS_FILE } from '../storage/post-runs-store';
 import { createProfileRefreshStore, PROFILE_REFRESH_FILE, type ProfileRefreshRecord } from '../storage/profile-refresh-store';
 import type { QaStore } from '../storage/qa-store';
 import type { RunStore } from '../storage/run-store';
@@ -344,6 +346,9 @@ export const DATA_FILES: readonly string[] = [
   COMPANY_SITE_FILE,
   'email-outbox.jsonl',
   ADDED_EMAILS_FILE,
+  LINKEDIN_POSTS_FILE,
+  POST_RUNS_FILE,
+  'run-state-linkedin-posts.json',
   'ai-state.json',
   // Named as the runner names them, one for every site, so a site added later is listed too.
   ...SITES.map((site) => basename(runStatePath('', site.id))),

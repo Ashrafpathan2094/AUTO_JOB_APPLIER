@@ -1,0 +1,75 @@
+import type { Logger } from '../core/logger';
+import { appendJsonl, readJsonl } from './jsonl';
+
+/** The file in the data folder that keeps when each LinkedIn posts run started and finished, and its counts. */
+export const POST_RUNS_FILE = 'linkedin-post-runs.jsonl';
+
+/** One event of a posts run: the line written when it starts, and the line written when it ends. */
+export type PostRunLine =
+  | { runId: string; event: 'started'; at: string; searches: string[]; date: string; dryRun: boolean; sendEmails: boolean }
+  | {
+      runId: string;
+      event: 'finished';
+      at: string;
+      counts: { read: number; new: number; scored: number; jobs: number; fit: number; withAddress: number; queued: number; sent: number; unscored: number };
+      /** Why the run stopped before its searches were done, if it did. */
+      stoppedBecause?: string;
+      login: 'ok' | 'needed' | 'check';
+    };
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+const COUNT_KEYS = ['read', 'new', 'scored', 'jobs', 'fit', 'withAddress', 'queued', 'sent', 'unscored'];
+
+/** The line as a run event when it has the fields of one, or undefined when it does not fit. */
+function lineOf(value: unknown): PostRunLine | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const line = value as Record<string, unknown>;
+  if (!isText(line.runId) || line.runId === '' || !isText(line.at)) return undefined;
+  if (line.event === 'started') {
+    const fits =
+      Array.isArray(line.searches) && line.searches.every(isText) && isText(line.date) && typeof line.dryRun === 'boolean' && typeof line.sendEmails === 'boolean';
+    return fits ? (line as unknown as PostRunLine) : undefined;
+  }
+  if (line.event === 'finished') {
+    const counts = line.counts;
+    const fits =
+      counts !== null &&
+      typeof counts === 'object' &&
+      COUNT_KEYS.every((key) => typeof (counts as Record<string, unknown>)[key] === 'number') &&
+      (line.stoppedBecause === undefined || isText(line.stoppedBecause)) &&
+      (line.login === 'ok' || line.login === 'needed' || line.login === 'check');
+    return fits ? (line as unknown as PostRunLine) : undefined;
+  }
+  return undefined;
+}
+
+/** `data/linkedin-post-runs.jsonl`: one line when a posts run starts and one when it finishes. */
+export class PostRunsStore {
+  constructor(
+    private readonly path: string,
+    private readonly log: Logger,
+  ) {}
+
+  /** Every line, in the order written; a line that does not parse or fit is left out with a warning that names only its number. */
+  async readAll(): Promise<PostRunLine[]> {
+    return readJsonl<PostRunLine>(this.path, (_line, lineNumber) => this.log.warn(`linkedin-post-runs: skipped a line that does not parse (line ${lineNumber})`), {
+      read: lineOf,
+      onMisfit: (lineNumber) => this.log.warn(`linkedin-post-runs: skipped a line that does not fit (line ${lineNumber})`),
+    });
+  }
+
+  /** The newest run's started line and its finished line, if it has one yet; null when no run has been written. */
+  async latest(): Promise<{ started?: PostRunLine; finished?: PostRunLine } | null> {
+    const lines = await this.readAll();
+    const last = lines[lines.length - 1];
+    if (last === undefined) return null;
+    const ofRun = lines.filter((line) => line.runId === last.runId);
+    const started = ofRun.find((line) => line.event === 'started');
+    const finished = ofRun.find((line) => line.event === 'finished');
+    return { ...(started ? { started } : {}), ...(finished ? { finished } : {}) };
+  }
+
+  async append(line: PostRunLine): Promise<void> {
+    await appendJsonl(this.path, line);
+  }
+}
