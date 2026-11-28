@@ -39,6 +39,7 @@ import {
 } from './aggregate';
 import { contactCsvRow, contactRows, contactsCsvHeader, withOutreachStates } from './contacts';
 import { toCsv, type CsvCell } from './csv';
+import { postCsvRow, postDetail, postOrigins, postRows, POSTS_CSV_HEADER } from './posts';
 import {
   readAnnotations,
   readApplications,
@@ -53,7 +54,7 @@ import {
   readRunState,
   readStatuses,
 } from './records';
-import { parseApplicationsQuery, parseContactsQuery, parseOverviewQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
+import { parseApplicationsQuery, parseContactsQuery, parseOverviewQuery, parsePostsQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
 import type { DashboardDeps, Route, RouteContext } from './server';
 import { computeStats, dayKeyOf } from './stats';
 import {
@@ -77,6 +78,18 @@ const isMissing = (err: unknown): boolean => {
 };
 
 const nowOf = (deps: DashboardDeps): Date => deps.now?.() ?? new Date();
+
+/**
+ * A read of a LinkedIn posts file that Health or the contacts pages make on the side: when the file cannot be read they carry on
+ * without it (the warning names the file and the error's code, never a line), so a file that is broken does not take them down.
+ */
+function orFallback<T>(deps: DashboardDeps, file: string, fallback: T): (err: unknown) => T {
+  return (err) => {
+    const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
+    deps.logger?.warn(`dashboard: ${file} could not be read (${typeof code === 'string' ? code : 'unreadable'})`);
+    return fallback;
+  };
+}
 
 /** Each site's run-in-progress file, as it reads now. */
 const readRunStates = (deps: DashboardDeps) =>
@@ -322,7 +335,7 @@ async function visibility({ deps, json }: RouteContext): Promise<void> {
 async function health({ deps, json }: RouteContext): Promise<void> {
   // The dataset is made as the pages' is, so the AI match block counts the scores of the jobs they show; its statuses are the
   // Naukri statuses the last sync is read from.
-  const [{ dataset, data }, performance, state, files, lines, states, refreshes, resumeState] = await Promise.all([
+  const [{ dataset, data }, performance, state, files, lines, states, refreshes, resumeState, postRun] = await Promise.all([
     loadDataset(deps),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
@@ -331,10 +344,11 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     readRunStates(deps),
     readProfileRefreshes(deps.dataDir, deps.logger),
     readResumeState(deps.dataDir),
+    deps.postRuns.latestFinished().catch(orFallback(deps, 'linkedin-post-runs.jsonl', null)),
   ]);
   const snapshots = data.snapshots;
-  // The AI match settings go in their own block below, with what the scores and the resume state say, not in `config`.
-  const { providers, aiMatch, ...settings } = deps.settings;
+  // The AI match and posts settings go in their own blocks below, with what the scores and the runs say, not in `config`.
+  const { providers, aiMatch, posts, ...settings } = deps.settings;
   // Which sites have a run going now, from their run-in-progress files.
   const running: Partial<Record<PortalId, boolean>> = Object.fromEntries(SITES.map((site) => [site.id, false]));
   for (const run of runsInProgressOf(lines, states, [], nowOf(deps))) running[run.site] = true;
@@ -353,7 +367,67 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     version: deps.version,
     // Whether applying is gated, the company-site scoring, the kept descriptions, and the resume text's facts; no hash.
     aiMatch: buildAiMatchHealth(aiMatch, { dataset, resumeHash: data.resumeHash, state: resumeState }),
+    // The newest posts run that finished (a run going now, or one cut off, does not hide it), and the posts settings.
+    posts: {
+      lastRun:
+        postRun?.finished.event === 'finished'
+          ? {
+              at: postRun.finished.at,
+              dryRun: postRun.started?.event === 'started' ? postRun.started.dryRun : null,
+              counts: postRun.finished.counts,
+              stoppedBecause: postRun.finished.stoppedBecause === undefined ? null : redactContacts(postRun.finished.stoppedBecause),
+              login: postRun.finished.login,
+            }
+          : null,
+      searches: posts.searches.map(redactContacts),
+      sendEmails: posts.sendEmails,
+      date: posts.date,
+    },
   });
+}
+
+/**
+ * The LinkedIn posts the tool read, a page at a time (`view` keeps job posts, all, the ones that fit, the ones with an address,
+ * the emailed ones, or the ones that are not a job; the counts of every view come with the rows); with `format=csv`, every row
+ * of the view as a file. A post's addresses carry their state in the emailing.
+ */
+async function listPosts({ deps, url, json, send }: RouteContext): Promise<void> {
+  const query = parsePostsQuery(url.searchParams);
+  if ('error' in query) {
+    json(400, { error: query.error });
+    return;
+  }
+  const [lines, outbox] = await Promise.all([deps.posts.readAll(), deps.outreach !== undefined ? deps.outreach.states() : new Map<string, string>()]);
+  const { entries, counts } = postRows(lines, outbox, deps.resumeHash(), query.value, dayKeyOf(deps.timeZone), deps.outreach !== undefined);
+  if (query.value.format === 'csv') {
+    send(200, `${BYTE_ORDER_MARK}${toCsv(POSTS_CSV_HEADER, entries.map(postCsvRow))}`, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': 'attachment; filename="posts.csv"',
+    });
+    return;
+  }
+  const { page, pageSize } = query.value;
+  json(200, {
+    rows: entries.slice((page - 1) * pageSize, page * pageSize).map((entry) => entry.row),
+    total: entries.length,
+    page,
+    pageSize,
+    counts,
+    // LINKEDIN_POST_MIN_SCORE, which the page tones a post's score against.
+    aiMinScore: deps.settings.posts.minScore,
+  });
+}
+
+/** One post in full: its masked text, its openings, its addresses with their state, and its links. */
+async function postDetailRoute({ deps, params, json }: RouteContext): Promise<void> {
+  const id = params.id;
+  const [lines, outbox] = await Promise.all([deps.posts.readAll(), deps.outreach !== undefined ? deps.outreach.states() : new Map<string, string>()]);
+  const line = id.length > MAX_ID_LENGTH ? undefined : lines.reduce<(typeof lines)[number] | undefined>((found, candidate) => (candidate.id === id ? candidate : found), undefined);
+  if (line === undefined) {
+    json(404, { error: 'not found' });
+    return;
+  }
+  json(200, { ...postDetail(line, outbox, deps.resumeHash(), deps.outreach !== undefined), aiMinScore: deps.settings.posts.minScore });
 }
 
 /** The mark at the front of a text file that tells a spreadsheet the text is UTF-8. Written as a code point, not as the character. */
@@ -465,7 +539,11 @@ async function contacts({ deps, url, json, send }: RouteContext): Promise<void> 
     emails && deps.outreach !== undefined ? deps.outreach.states() : new Map(),
     emails && deps.addedEmails !== undefined ? deps.addedEmails.latest() : undefined,
   ]);
-  const rows = withOutreachStates(contactRows(lines, query.value, dayKeyOf(deps.timeZone), added), query.value, states);
+  // The posts are read only when a contact came from one.
+  const origins = lines.some((line) => line.site === 'linkedin')
+    ? postOrigins(await deps.posts.readAll().catch(orFallback(deps, 'linkedin-posts.jsonl', [])))
+    : undefined;
+  const rows = withOutreachStates(contactRows(lines, query.value, dayKeyOf(deps.timeZone), added, origins), query.value, states);
   if (query.value.format === 'csv') {
     send(200, `${BYTE_ORDER_MARK}${toCsv(contactsCsvHeader(query.value.kind), rows.map(contactCsvRow))}`, {
       'content-type': 'text/csv; charset=utf-8',
@@ -644,7 +722,7 @@ async function emailsWrite({ deps, req, json }: RouteContext): Promise<void> {
   if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
   const body = await emailBody(req, []);
   if (!body.ok) return refuse(json, body.status, body.error);
-  const result = deps.outreach.write();
+  const result = await deps.outreach.write();
   if ('error' in result) return refuse(json, 409, result.error);
   json(202, result);
 }
@@ -848,7 +926,14 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  *   the email rows, `state` (active, the default, removed, or all). An email row's `outreach` is its address's state in the
  *   emailing, `added` the details of an address added by hand, `foundToo` whether a job description on any site holds it,
  *   whatever `site` asks for, and `writesAsFound` whether the page writes to it as found there (not for a no-reply or support
- *   kind of address; see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for.
+ *   kind of address; see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for. A job of site
+ *   `linkedin` (a LinkedIn post) carries `postUrl` and `author` when the post is in linkedin-posts.jsonl.
+ * - `GET /api/posts`: `view` (jobs, the default, all, fit, address, emailed, or not_job), `search`, `from`, `to` (the days the
+ *   post was read), `scoreMin`, `scoreMax`, `scored`, `sort` (readAt or score), `dir`, `page`, `pageSize`, `format=csv`. It answers
+ *   `{ rows, total, page, pageSize, counts: { jobs, all, fit, address, emailed, notJob }, aiMinScore }`; the counts follow every
+ *   filter but `view`. A post's text and the AI's words are masked; its addresses are listed in `emails` with their state in
+ *   the emailing (see posts.ts). `GET /api/posts/:id` is one post in full (404 when unknown). Health's `posts` block holds the
+ *   newest finished posts run and the posts settings.
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
@@ -874,6 +959,8 @@ export const ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/api\/emails\/template$/, handler: emailsSaveTemplate },
   { method: 'GET', pattern: /^\/api\/skipped$/, handler: skipped },
   { method: 'GET', pattern: /^\/api\/contacts$/, handler: contacts },
+  { method: 'GET', pattern: /^\/api\/posts$/, handler: listPosts },
+  { method: 'GET', pattern: /^\/api\/posts\/(?<id>[^/]+)$/, handler: postDetailRoute },
   { method: 'GET', pattern: /^\/api\/companies$/, handler: companies },
   { method: 'GET', pattern: /^\/api\/answers$/, handler: answers },
   { method: 'GET', pattern: /^\/api\/runs$/, handler: runs },

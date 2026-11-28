@@ -105,7 +105,7 @@ const SYSTEM_PROMPT = [
   'You write the short email a job seeker sends to a recruiter about one job, with the resume attached.',
   'Write in the first person, as the candidate, in plain text: no markdown, no lists, no placeholders such as [Company].',
   'Start the body with "Hello," and greet no one by a name the job description does not give.',
-  'Say which role you are writing about and at which company.',
+  'Say which role you are writing about, and at which company only when the Job line gives one; when it gives none, name no company and take none from the description.',
   'Make two or three specific points where the candidate resume meets what the job description asks, using only facts the',
   'resume states: never invent experience, employers, numbers, or skills.',
   'Say the resume is attached, and ask for a chance to talk.',
@@ -114,7 +114,8 @@ const SYSTEM_PROMPT = [
 ].join(' ');
 
 /** The job as the prompt and the log name it, without any contact detail a title or company name might hold. */
-const jobName = (request: EmailRequest): string => redactContacts(`${request.job.title} at ${request.job.company}`);
+const jobName = (request: EmailRequest): string =>
+  redactContacts(request.job.company.trim() === '' ? request.job.title : `${request.job.title} at ${request.job.company}`);
 
 function emailMessages(candidate: CandidateProfile, request: EmailRequest): ChatMessage[] {
   const user = [

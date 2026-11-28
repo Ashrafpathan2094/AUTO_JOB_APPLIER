@@ -1,5 +1,5 @@
 import { isPlainAddress } from '../core/jd-contacts';
-import type { PortalId } from '../core/types';
+import type { ContactSite } from '../core/types';
 import type { AddedAddress } from '../storage/added-emails-store';
 import type { OutboxEntry } from '../storage/email-outbox-store';
 import type { JdContactLine } from '../storage/jd-contacts-store';
@@ -14,8 +14,8 @@ export interface Recipient {
   source: 'jd' | 'added';
   /** The person's name, when the owner typed one with an added address. */
   name?: string;
-  /** The job's site and ids; an added address has none. */
-  site?: PortalId;
+  /** The job's site and ids (`linkedin` and the post's id for a LinkedIn post); an added address has none. */
+  site?: ContactSite;
   jobId?: string;
   applicationId?: string;
   /** The job's title, or an added address's role (empty when none was typed). */

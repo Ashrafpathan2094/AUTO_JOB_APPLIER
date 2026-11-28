@@ -1,17 +1,24 @@
-import type { PortalId } from '../core/types';
+import type { ContactSite, PortalId } from '../core/types';
 import { writtenAsFound } from '../email/recipients';
+import { isSiteId } from '../portals/sites';
 import type { AddedAddress } from '../storage/added-emails-store';
 import type { OutboxStatus } from '../storage/email-outbox-store';
 import type { JdContactLine } from '../storage/jd-contacts-store';
 import type { CsvCell } from './csv';
 
-/** A job whose description held the link or address. */
+/** A job whose description held the link or address, or the LinkedIn post that held it (site `linkedin`). */
 export interface ContactJob {
   applicationId: string;
   title: string;
   company: string;
-  site: PortalId;
+  site: ContactSite;
+  /** For a LinkedIn post: the post's link and its author's name (masked), from the Posts store; left out when the post is not in it. */
+  postUrl?: string;
+  author?: string;
 }
+
+/** The post behind a contact of site `linkedin`, by the contact's application id (`linkedin:<post id>`). */
+export type PostOrigins = ReadonlyMap<string, { url: string; author: string }>;
 
 /** One link or address, with every job whose description held it (spec section 9). */
 export interface ContactRow {
@@ -21,7 +28,7 @@ export interface ContactRow {
   text: string | null;
   /** When the tool first found it, over the lines the query keeps. */
   firstSeenAt: string;
-  sites: PortalId[];
+  sites: ContactSite[];
   jobs: ContactJob[];
   /**
    * For an email row, where the address stands in the Emails page's emailing: its outbox state, `waiting` when no email is
@@ -73,7 +80,13 @@ export interface ContactsQuery {
  * row says whether a job description on any site holds it (`foundToo`), and whether the page writes to it as found
  * (`writesAsFound`), whatever the query keeps.
  */
-export function contactRows(lines: readonly JdContactLine[], query: ContactsQuery, dayKey: (iso: string) => string, added?: ReadonlyMap<string, AddedAddress>): ContactRow[] {
+export function contactRows(
+  lines: readonly JdContactLine[],
+  query: ContactsQuery,
+  dayKey: (iso: string) => string,
+  added?: ReadonlyMap<string, AddedAddress>,
+  posts?: PostOrigins,
+): ContactRow[] {
   const groups = new Map<string, ContactRow & { firstTime: number }>();
   // Every address a job description held, on every site and day, in lower case.
   const foundAnywhere = new Set<string>();
@@ -86,7 +99,8 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
   };
   for (const line of lines) {
     if (line.kind !== query.kind) continue;
-    if (query.portals !== undefined && !query.portals.has(line.site)) continue;
+    // A LinkedIn post's line is no site's, so a site switch set to one site leaves it out.
+    if (query.portals !== undefined && !(isSiteId(line.site) && query.portals.has(line.site))) continue;
     const time = Date.parse(line.at);
     let row = groups.get(line.value);
     if (row === undefined) {
@@ -104,7 +118,14 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
     if (row.text === null && line.text) row.text = line.text;
     if (!row.sites.includes(line.site)) row.sites.push(line.site);
     if (!row.jobs.some((job) => job.applicationId === line.applicationId)) {
-      row.jobs.push({ applicationId: line.applicationId, title: line.title, company: line.company, site: line.site });
+      const post = line.site === 'linkedin' ? posts?.get(line.applicationId) : undefined;
+      row.jobs.push({
+        applicationId: line.applicationId,
+        title: line.title,
+        company: line.company,
+        site: line.site,
+        ...(post === undefined ? {} : { postUrl: post.url, author: post.author }),
+      });
     }
   }
   if (query.kind === 'email' && added !== undefined) {
@@ -139,7 +160,7 @@ export function contactRows(lines: readonly JdContactLine[], query: ContactsQuer
   if (query.search !== undefined) {
     const search = query.search;
     rows = rows.filter((row) =>
-      [row.value, row.text ?? '', ...row.jobs.flatMap((job) => [job.title, job.company]), row.added?.name ?? '', row.added?.company ?? '', row.added?.role ?? ''].some((text) =>
+      [row.value, row.text ?? '', ...row.jobs.flatMap((job) => [job.title, job.company, job.author ?? '']), row.added?.name ?? '', row.added?.company ?? '', row.added?.role ?? ''].some((text) =>
         text.toLowerCase().includes(search),
       ),
     );

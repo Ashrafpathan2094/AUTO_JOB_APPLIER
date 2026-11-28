@@ -1,5 +1,11 @@
 export type PortalId = 'naukri' | 'indeed' | 'wellfound';
 
+/**
+ * Where a found link or address came from: one of the sites the tool applies on, or LinkedIn's posts, which are a source of
+ * addresses and links and never a site the tool applies on.
+ */
+export type ContactSite = PortalId | 'linkedin';
+
 export interface JobRef {
   portal: PortalId;
   id: string;

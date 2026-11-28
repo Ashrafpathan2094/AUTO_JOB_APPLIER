@@ -1,5 +1,5 @@
 import type { Logger } from '../core/logger';
-import type { JobRef } from '../core/types';
+import type { ContactSite } from '../core/types';
 import { appendJsonl, readJsonl } from './jsonl';
 
 /** The most of one description kept: enough for any real job description, and a bound on the file. */
@@ -34,8 +34,8 @@ export class JdTextStore {
     return texts;
   }
 
-  /** Keeps the job's description, unless one is kept already or it is empty. True when it wrote it. */
-  async record(job: Pick<JobRef, 'portal' | 'id'>, text: string, at: string): Promise<boolean> {
+  /** Keeps the job's description (or a LinkedIn post's text), unless one is kept already or it is empty. True when it wrote it. */
+  async record(job: { portal: ContactSite; id: string }, text: string, at: string): Promise<boolean> {
     const applicationId = `${job.portal}:${job.id}`;
     const trimmed = text.trim();
     if (trimmed === '') return false;

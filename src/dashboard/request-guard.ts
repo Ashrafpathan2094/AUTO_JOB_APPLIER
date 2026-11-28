@@ -16,6 +16,7 @@ import {
   type Stage,
 } from './aggregate';
 import type { ContactsQuery } from './contacts';
+import { POST_SORT_KEYS, POST_VIEWS, type PostsQuery } from './posts';
 
 export type Parsed<T> = { value: T } | { error: string };
 
@@ -273,6 +274,57 @@ export function parseContactsQuery(params: URLSearchParams): Parsed<ContactsRequ
       page: page.value,
       pageSize: pageSize.value,
       format: formatRaw,
+    },
+  };
+}
+
+export interface PostsRequest extends PostsQuery {
+  /** `csv` answers the whole list as a file; `json`, one page. */
+  format: 'json' | 'csv';
+}
+
+/**
+ * Reads the query of `/api/posts`: `view` (jobs, the default, all, fit, address, emailed, or not_job), `search`, `from` and `to`
+ * (days the post was read), `scoreMin` and `scoreMax`, `scored`, `sort` (readAt, the default, or score), `dir`, `page`,
+ * `pageSize`, and `format` (csv for the export). A value that is not one of the known ones is an error.
+ */
+export function parsePostsQuery(params: URLSearchParams): Parsed<PostsRequest> {
+  const view = (params.get('view') ?? '').trim() || 'jobs';
+  if (!(POST_VIEWS as readonly string[]).includes(view)) return { error: 'invalid view' };
+  const from = dayOf(params, 'from');
+  if ('error' in from) return from;
+  const to = dayOf(params, 'to');
+  if ('error' in to) return to;
+  if (from.value !== undefined && to.value !== undefined && from.value > to.value) return { error: 'from is after to' };
+  const score = scoreRangeOf(params, 'score');
+  if ('error' in score) return score;
+  const scored = flagOf(params, 'scored');
+  if ('error' in scored) return scored;
+  const sort = (params.get('sort') ?? '').trim() || 'readAt';
+  if (!(POST_SORT_KEYS as readonly string[]).includes(sort)) return { error: 'invalid sort' };
+  const dir = (params.get('dir') ?? '').trim() || 'desc';
+  if (dir !== 'asc' && dir !== 'desc') return { error: 'invalid dir' };
+  const page = integerOf(params, 'page', 1, 1, MAX_PAGE);
+  if ('error' in page) return page;
+  const pageSize = integerOf(params, 'pageSize', DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
+  if ('error' in pageSize) return pageSize;
+  const format = (params.get('format') ?? '').trim() || 'json';
+  if (format !== 'json' && format !== 'csv') return { error: 'invalid format' };
+  const search = capped(params.get('search') ?? '').toLowerCase();
+  return {
+    value: {
+      view: view as PostsQuery['view'],
+      ...(search === '' ? {} : { search }),
+      ...(score.value.min === undefined ? {} : { scoreMin: score.value.min }),
+      ...(score.value.max === undefined ? {} : { scoreMax: score.value.max }),
+      ...(scored.value === undefined ? {} : { scored: scored.value }),
+      ...(from.value === undefined ? {} : { from: from.value }),
+      ...(to.value === undefined ? {} : { to: to.value }),
+      sort: sort as PostsQuery['sort'],
+      dir,
+      page: page.value,
+      pageSize: pageSize.value,
+      format,
     },
   };
 }

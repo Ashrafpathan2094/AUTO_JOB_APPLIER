@@ -1,6 +1,6 @@
 # The email sent to the addresses you add by hand on the dashboard's Emails page, and to the
-# addresses found in job descriptions when the AI cannot write to them (no AI provider set
-# up, or none answering).
+# addresses found in job descriptions and LinkedIn posts when the AI cannot write to them (no
+# AI provider set up, or none answering).
 # Copy this file to profile/email-template.txt and write your own words in it, or press
 # Edit template on the Emails page, then Start from the example.
 # Lines starting with # are notes and are never sent.
@@ -8,7 +8,9 @@
 # The first line is the subject. Everything after it is the body.
 # {name}, {company} and {role} are filled from what you typed when you added the address.
 # For an address found in a job description, {company} is the job's company and {role} its
-# title, and {name} has no value.
+# title, and {name} has no value. For one found in a LinkedIn post, {company} is the company
+# the post names (nothing when it names none) and {role} the role the post gives (the words
+# "the role in your post" when it gives none), and {name} has no value.
 # {company|your company} says what to write when a placeholder has no value. A placeholder
 # without such words, with no value, leaves that address's email unwritten.
 # Replace every part in [square brackets]: no email is written while one is left.

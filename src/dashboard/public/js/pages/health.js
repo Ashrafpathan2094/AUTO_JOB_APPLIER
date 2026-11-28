@@ -149,6 +149,49 @@ function aiMatchCard(aiMatch) {
   return card('AI match', { id: 'health-ai-match', body });
 }
 
+const LOGIN_WORDS = {
+  ok: { text: 'Logged in', tone: 'ok' },
+  needed: { text: 'Needs a login: run npm run check-login:linkedin', tone: 'warn' },
+  check: { text: 'LinkedIn showed a check: pass it with npm run check-login:linkedin', tone: 'warn' },
+};
+
+/**
+ * The LinkedIn posts: the newest run that finished (when, what it read, kept, queued and sent, why it stopped early, and whether
+ * LinkedIn's login was good when it ended), the search lines, and whether the run itself sends the emails. The settings are
+ * .env's, named at the foot.
+ */
+function postsCard(posts) {
+  if (!posts) return null;
+  const { lastRun, searches, sendEmails, date } = posts;
+  const counts = lastRun?.counts;
+  const login = lastRun ? (LOGIN_WORDS[lastRun.login] ?? { text: String(lastRun.login), tone: 'neutral' }) : null;
+  const body = [
+    el('dl', { class: 'facts' }, [
+      fact(
+        'Last run',
+        lastRun
+          ? el('span', { title: exactTime(lastRun.at) }, [formatDateTime(lastRun.at), ' ', muted('(' + relativeTime(lastRun.at) + ')'), lastRun.dryRun ? ' ' : null, lastRun.dryRun ? chip('Dry run', { title: 'A dry run queues and sends nothing' }) : null])
+          : muted('No run has finished yet'),
+      ),
+      fact('Login when it ended', login ? chip(login.text, { tone: login.tone }) : muted(NO_VALUE)),
+      fact('Posts read', counts ? number(counts.read) + ' (' + number(counts.new) + ' new)' : muted(NO_VALUE)),
+      fact('Job posts', counts ? number(counts.jobs) + ' of ' + number(counts.scored) + ' scored' : muted(NO_VALUE)),
+      fact('Fit your resume', counts ? number(counts.fit) : muted(NO_VALUE)),
+      fact('With an address', counts ? number(counts.withAddress) : muted(NO_VALUE)),
+      fact('Addresses queued', counts ? number(counts.queued) : muted(NO_VALUE)),
+      fact('Emails the run sent', counts ? number(counts.sent) : muted(NO_VALUE)),
+      fact('Too short to score', counts ? number(counts.short ?? 0) : muted(NO_VALUE)),
+      fact('AI could not score', counts ? number(counts.unscored) : muted(NO_VALUE)),
+      fact('Stopped early because', lastRun?.stoppedBecause ? lastRun.stoppedBecause : muted(lastRun ? 'It did not stop early' : NO_VALUE)),
+      fact('Search lines', words(searches, 'none set')),
+      fact('Posts from', date),
+      fact('The run sends the emails', sendEmails ? 'Yes' : 'No, the Emails page sends them'),
+    ]),
+    el('p', { class: 'hint' }, ['Set in ', code('.env'), ': ', code('LINKEDIN_POST_SEARCHES'), ', ', code('LINKEDIN_POST_DATE'), ' and ', code('LINKEDIN_POST_SEND_EMAILS'), '. The run is ', code('npm run posts'), '.']),
+  ];
+  return card('LinkedIn posts', { id: 'health-posts', body });
+}
+
 function settingsCard(config) {
   const body = el('dl', { class: 'facts' }, [
     fact('Search keywords', words(config.keywords, 'none set')),
@@ -394,6 +437,7 @@ export function mount(root, ctx) {
       note,
       card('Providers', { id: 'health-providers', flush: true, aside: plural(health.providers.length, 'provider'), body: providers }),
       aiMatchCard(health.aiMatch),
+      postsCard(health.posts),
       sitesCard(health.config?.sites, health.running, health.lastSyncBySite, ctx),
       refreshCard(health.profileRefresh),
       el('div', { class: 'card-grid' }, [lastSyncCard(health.lastSync, ctx), aboutCard(health)]),

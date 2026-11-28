@@ -65,6 +65,11 @@
   --site-wellfound-text: #ff78be;
   --site-wellfound-fill: color-mix(in srgb, var(--site-wellfound) 16%, transparent);
   --site-wellfound-line: color-mix(in srgb, var(--site-wellfound) 40%, transparent);
+  /* LinkedIn's own blue, which no status uses */
+  --site-linkedin: #3b8fe0;
+  --site-linkedin-text: #7ab8f5;
+  --site-linkedin-fill: color-mix(in srgb, var(--site-linkedin) 16%, transparent);
+  --site-linkedin-line: color-mix(in srgb, var(--site-linkedin) 40%, transparent);
 
   /* Stage colours (donut, dots): the status colours, and two mixes of them */
   --stage-applied: var(--accent);
@@ -169,6 +174,8 @@
   --site-indeed-text: #8a4b05;
   --site-wellfound: #bf2a82;
   --site-wellfound-text: #a7016d;
+  --site-linkedin: #0a66c2;
+  --site-linkedin-text: #0a5aa8;
 
   --scrim: rgba(20, 26, 36, 0.4);
 }

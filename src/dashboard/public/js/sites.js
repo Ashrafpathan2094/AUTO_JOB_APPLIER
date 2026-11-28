@@ -12,6 +12,10 @@ const FALLBACK = [
   { id: 'wellfound', name: 'Wellfound', short: 'W', syncs: true },
 ];
 
+// LinkedIn is a source of posts, not a site the tool applies on: it is not in /api/sites and not in the site switch, but a post's
+// addresses on the Emails and Links pages carry its chip.
+const EXTRA = { linkedin: { name: 'LinkedIn', short: 'Li' } };
+
 let list = FALLBACK;
 let loaded = false;
 
@@ -35,6 +39,6 @@ export const sites = () => list;
 /** Whether the list has been read from the server yet. */
 export const sitesLoaded = () => loaded;
 
-export const siteName = (id) => list.find((site) => site.id === id)?.name ?? String(id);
+export const siteName = (id) => list.find((site) => site.id === id)?.name ?? EXTRA[id]?.name ?? String(id);
 
-export const siteShort = (id) => list.find((site) => site.id === id)?.short ?? String(id).slice(0, 2);
+export const siteShort = (id) => list.find((site) => site.id === id)?.short ?? EXTRA[id]?.short ?? String(id).slice(0, 2);

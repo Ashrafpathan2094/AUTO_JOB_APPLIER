@@ -7,6 +7,7 @@ import { indiaDay } from '../portals/sites';
 import type { OutboxEntry, OutboxStatus, OutboxStore } from '../storage/email-outbox-store';
 import { composeEmail, type Sender } from './compose';
 import type { EmailRequest, EmailText } from './email-writer';
+import { acquireOutboxLock, outboxHeldByAnotherProcess } from './outbox-lock';
 import type { Recipient } from './recipients';
 import type { ResumePdf } from './resume-pdf';
 import { renderTemplate, TEMPLATE_FIELDS, type TemplateField, type TemplateRead } from './template';
@@ -54,7 +55,24 @@ export interface OutreachDeps {
   now?: () => Date;
   /** Waits between two sends; checks replace it. The default wait ends early when Stop is pressed. */
   wait?: (ms: number) => Promise<void>;
+  /**
+   * The data folder, where the lock on the outbox lives (`email-outbox.lock`): Write emails and Send all take it for the job's
+   * length, so the dashboard and a posts run never write the outbox at once. With none, no lock is taken.
+   */
+  dataDir?: string;
+  /** Who holds the lock: `dashboard` (the default), or a posts run's id. */
+  lockOwner?: string;
+  /** How long a job waits for a lock another holds before it is refused: 5 s (the dashboard's) by default, the run's is 60 s. */
+  lockWaitMs?: number;
   log: Logger;
+}
+
+/** A lock older than this is a holder that died, and is taken over. */
+export const OUTBOX_LOCK_STALE_MS = 20 * 60 * 1000;
+
+/** Which addresses a job takes: the ones in `only` (in lower case), or every one when there is none. */
+export interface JobScope {
+  only?: ReadonlySet<string>;
 }
 
 export type OutreachState = 'idle' | 'writing' | 'sending';
@@ -232,6 +250,8 @@ export class EmailOutreach {
   private changing = 0;
   /** The last change: each change runs after the one before it ends (see `serialized`). */
   private changes: Promise<unknown> = Promise.resolve();
+  /** Gives back the lock on the outbox the job going holds; `finish` calls it before the job reads as ended. */
+  private releaseLock?: () => Promise<void>;
 
   constructor(private readonly deps: OutreachDeps) {}
 
@@ -246,6 +266,11 @@ export class EmailOutreach {
 
   /** Marks every send left going (the dashboard stopped under it) as unknown: it may have gone out, so it is never sent again. */
   async recover(): Promise<number> {
+    // A posts run that is sending holds the lock: the email it has in hand is going out, so it is not marked unknown.
+    if (this.deps.dataDir !== undefined && (await outboxHeldByAnotherProcess(this.deps.dataDir, OUTBOX_LOCK_STALE_MS))) {
+      this.deps.log.info('emails: another process is writing or sending emails now, so the emails going out are left as they are');
+      return 0;
+    }
     let marked = 0;
     for (const entry of (await this.deps.outbox.latest()).values()) {
       if (entry.status !== 'sending') continue;
@@ -260,14 +285,51 @@ export class EmailOutreach {
    * Starts writing an email for every address that has none yet (a removed address has its entry, so it is never written to).
    * An error says why it cannot start: a job is going, or, for the moment, an address is being changed.
    */
-  startWriting(): { started: true } | { error: string } {
+  async startWriting(scope: JobScope = {}): Promise<{ started: true } | { error: string }> {
     if (this.current.state !== 'idle') return { error: 'emails are being written or sent already' };
     if (this.changing > 0) return { error: CHANGING };
+    // Taken at once, before the lock is waited for, so a second press cannot start a second job.
+    const before = this.current;
     this.stopRequested = false;
     // The AI is named only once it is being set up: the emails may all be the template's.
     this.current = { state: 'writing', done: 0, total: 0, message: 'writing emails' };
-    void this.writeAll().catch((err) => this.finish(`writing stopped: ${describeFailure(err)}`));
+    const refused = await this.takeLock();
+    if (refused !== undefined) {
+      this.current = before;
+      return refused;
+    }
+    void this.writeAll(scope.only).catch((err) => this.finish(`writing stopped: ${describeFailure(err)}`));
     return { started: true };
+  }
+
+  /** Takes the lock on the outbox for the job being started; an error says who holds it. */
+  private async takeLock(): Promise<{ error: string } | undefined> {
+    if (this.deps.dataDir === undefined) return undefined;
+    try {
+      const lock = await acquireOutboxLock(this.deps.dataDir, {
+        owner: this.deps.lockOwner ?? 'dashboard',
+        waitMs: this.deps.lockWaitMs ?? 5000,
+        staleMs: OUTBOX_LOCK_STALE_MS,
+        onWarn: (message) => this.deps.log.warn(message),
+      });
+      if (!lock.ok) return { error: `the outbox is in use by ${lock.heldBy}: try again in a moment` };
+      this.releaseLock = lock.release;
+      return undefined;
+    } catch (err) {
+      return { error: `the outbox could not be locked (${describeFailure(err)})` };
+    }
+  }
+
+  /** Gives the lock back, whatever went wrong before; a lock that cannot be deleted is left for the stale check. */
+  private async dropLock(): Promise<void> {
+    const release = this.releaseLock;
+    this.releaseLock = undefined;
+    if (release === undefined) return;
+    try {
+      await release();
+    } catch {
+      this.deps.log.warn('emails: the lock on the outbox could not be released; it is taken over after 20 minutes');
+    }
   }
 
   /**
@@ -276,9 +338,9 @@ export class EmailOutreach {
    * written are written from the template instead; when the settings do not load at all, they wait. A template that cannot be
    * used never holds up the AI's emails, and an AI that cannot write never undoes the template's.
    */
-  private async writeAll(): Promise<void> {
+  private async writeAll(only?: ReadonlySet<string>): Promise<void> {
     const outbox = await this.deps.outbox.latest();
-    const unwritten = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.address));
+    const unwritten = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.address) && (only === undefined || only.has(recipient.address)));
     // An address added by hand is never written by the AI, nor are the details typed with it given to one. Only the two kinds
     // are written and counted, so the counts always add up.
     const byHand = unwritten.filter((recipient) => recipient.source === 'added');
@@ -319,6 +381,11 @@ export class EmailOutreach {
         tally.left += 1;
         continue;
       }
+      // The AI took a while: the owner may have removed or ticked out this address since, or the other process may have written it.
+      if (await this.hasEntryNow(recipient.address)) {
+        this.current = { ...this.current, total: Math.max(this.current.done, this.current.total - 1) };
+        continue;
+      }
       await this.deps.outbox.put(
         {
           address: recipient.address,
@@ -339,6 +406,11 @@ export class EmailOutreach {
       this.current = { ...this.current, done: this.current.done + 1 };
     }
     return this.finishWriting(tally);
+  }
+
+  /** True when the address has an entry in the outbox right now, whatever its status: a removal, a tick-out, or a written email. */
+  private async hasEntryNow(address: string): Promise<boolean> {
+    return (await this.deps.outbox.latest()).has(address);
   }
 
   /**
@@ -368,6 +440,11 @@ export class EmailOutreach {
           tally.unusable += 1;
           tally.unusableProblem ??= email.problem;
         }
+        continue;
+      }
+      // Read again just before the write: an address removed, ticked out, or written by the other process since the outbox was read is left alone.
+      if (await this.hasEntryNow(recipient.address)) {
+        this.current = { ...this.current, total: Math.max(this.current.done, this.current.total - 1) };
         continue;
       }
       await this.deps.outbox.put(
@@ -452,7 +529,7 @@ export class EmailOutreach {
   }
 
   /** Starts sending every ticked draft (and every one Gmail refused for now), paced and capped. An error says why it cannot start. */
-  async startSending(): Promise<{ started: true } | { error: string }> {
+  async startSending(scope: JobScope = {}): Promise<{ started: true } | { error: string }> {
     if (this.current.state !== 'idle') return { error: 'emails are being written or sent already' };
     if (this.changing > 0) return { error: CHANGING };
     // Taken at once, before anything is awaited, so a second press (another tab) cannot start a second round; a Stop pressed
@@ -460,24 +537,30 @@ export class EmailOutreach {
     const before = this.current;
     this.current = { state: 'sending', done: 0, total: 0, message: 'checking Gmail' };
     this.stopRequested = false;
-    const refuse = (error: string): { error: string } => {
+    const refuse = async (error: string): Promise<{ error: string }> => {
+      await this.dropLock();
       this.current = before;
       return { error };
     };
     try {
+      const refused = await this.takeLock();
+      if (refused !== undefined) {
+        this.current = before;
+        return refused;
+      }
       const from = this.deps.sender();
-      if ('error' in from) return refuse(from.error);
+      if ('error' in from) return await refuse(from.error);
       const resume = await this.deps.resume();
-      if (!resume.ok) return refuse(resume.problem);
-      const queue = [...(await this.deps.outbox.latest()).values()].filter((entry) => SENDABLE.has(entry.status));
-      if (queue.length === 0) return refuse('no emails to send: press Write emails first, or tick the ones to send');
+      if (!resume.ok) return await refuse(resume.problem);
+      const queue = [...(await this.deps.outbox.latest()).values()].filter((entry) => SENDABLE.has(entry.status) && (scope.only === undefined || scope.only.has(entry.address)));
+      if (queue.length === 0) return await refuse('no emails to send: press Write emails first, or tick the ones to send');
       // The login is tried before any email is touched: a wrong password or no connection changes nothing.
       if (from.transport.verify) {
         try {
           await from.transport.verify();
         } catch (err) {
           this.deps.log.warn(`emails: Gmail could not be used (${redactContacts(describeFailure(err))})`);
-          return refuse(failureText(failureOf(err), err, 'the login'));
+          return await refuse(failureText(failureOf(err), err, 'the login'));
         }
       }
       this.current = { state: 'sending', done: 0, total: queue.length, message: `sending ${queue.length} email${queue.length === 1 ? '' : 's'}` };
@@ -487,7 +570,7 @@ export class EmailOutreach {
       });
       return { started: true };
     } catch (err) {
-      return refuse(`sending could not start (${describeFailure(err)})`);
+      return await refuse(`sending could not start (${describeFailure(err)})`);
     }
   }
 
@@ -690,9 +773,18 @@ export class EmailOutreach {
     while (Date.now() < end && !this.stopRequested) await new Promise((resolve) => setTimeout(resolve, Math.min(500, end - Date.now())));
   }
 
+  /** Ends the job: the lock is given back first, so the next job (here or in the dashboard) never finds it still held. */
   private finish(message: string): void {
-    this.current = { state: 'idle', done: this.current.done, total: this.current.total, message };
-    this.stopRequested = false;
+    const ended: OutreachStatus = { state: 'idle', done: this.current.done, total: this.current.total, message };
+    if (this.releaseLock === undefined) {
+      this.current = ended;
+      this.stopRequested = false;
+      return;
+    }
+    void this.dropLock().finally(() => {
+      this.current = ended;
+      this.stopRequested = false;
+    });
   }
 
   private now(): Date {

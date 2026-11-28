@@ -29,9 +29,24 @@ export async function appendJsonl(path: string, record: unknown): Promise<void> 
   await appendFile(path, `${prefix}${JSON.stringify(record)}\n`, 'utf8');
 }
 
+/**
+ * How a reader checks each line that parses: `read` gives the line as a record, or undefined when it does not fit, and
+ * `onMisfit` is told the line number of each line left out that way.
+ */
+export interface JsonlLineCheck<T> {
+  read: (value: unknown) => T | undefined;
+  onMisfit: (lineNumber: number) => void;
+}
+
+/**
+ * Every line of the file that parses, in order; a file that is not there reads as none. A line that does not parse goes to
+ * `onBadLine`. With `check`, a line that parses but does not fit is left out and its line number goes to `check.onMisfit`;
+ * without it, every line that parses is kept as it is.
+ */
 export async function readJsonl<T>(
   path: string,
   onBadLine?: (line: string, lineNumber: number) => void,
+  check?: JsonlLineCheck<T>,
 ): Promise<T[]> {
   let text: string;
   try {
@@ -43,11 +58,20 @@ export async function readJsonl<T>(
   const records: T[] = [];
   text.split('\n').forEach((line, index) => {
     if (!line.trim()) return;
+    let value: unknown;
     try {
-      records.push(JSON.parse(line) as T);
+      value = JSON.parse(line);
     } catch {
       onBadLine?.(line, index + 1);
+      return;
     }
+    if (check === undefined) {
+      records.push(value as T);
+      return;
+    }
+    const record = check.read(value);
+    if (record === undefined) check.onMisfit(index + 1);
+    else records.push(record);
   });
   return records;
 }
