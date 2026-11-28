@@ -98,13 +98,14 @@ const readPostParts = withNameHelper(
   (
     el: Element,
     sel: { text: string; actorName: string; actorHeadline: string; actorLink: string; age: string },
-  ): Omit<RawPost, 'urn'> => {
+  ): RawPost => {
     const textOf = (selector: string): string => {
       const node = el.querySelector(selector) as HTMLElement | null;
       return node ? (node.innerText ?? node.textContent ?? '').trim() : '';
     };
     const link = el.querySelector(sel.actorLink) as HTMLAnchorElement | null;
     return {
+      urn: el.getAttribute('data-urn') || '',
       name: textOf(sel.actorName),
       headline: textOf(sel.actorHeadline),
       link: link ? link.href : '',
@@ -113,6 +114,9 @@ const readPostParts = withNameHelper(
     };
   },
 );
+
+/** Runs inside the page: the id of every post element, in order of the page. */
+const readUrns = withNameHelper((els: Element[]): string[] => els.map((e) => e.getAttribute('data-urn') || ''));
 
 /** The first token of the age line, before the dot: "2h", "1d", "3w". */
 function ageToken(raw: string): string {
@@ -130,6 +134,8 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
   const posts: PostRead[] = [];
   const handled = new Set<string>();
 
+  if (options.max <= 0) return { posts: [], seen: 0, stoppedBy: 'cap' };
+
   await page.goto(postSearchUrl(options.words, options.date), { waitUntil: 'domcontentloaded', timeout: NAVIGATE_TIMEOUT_MS });
   await assertSearchPage(page);
 
@@ -143,31 +149,30 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
   await assertSearchPage(page);
   if (!appeared) return { posts: [], seen: 0, stoppedBy: 'end' };
 
-  const urnAt = async (index: number): Promise<string | undefined> =>
-    page.locator(sel.post).nth(index).getAttribute('data-urn', { timeout: 2_000 }).then((v) => v ?? undefined, () => undefined);
+  const urnsOnPage = async (): Promise<string[]> =>
+    page.locator(sel.post).evaluateAll(readUrns);
 
-  let index = 0;
   let loadTries = 0;
   let readOne = false;
+  let failed = 0;
 
   for (;;) {
     if (options.shouldStop?.()) return { posts, seen: handled.size, stoppedBy: 'stop' };
     if (posts.length >= options.max) return { posts, seen: handled.size, stoppedBy: 'cap' };
+    // A login, check, or off-site page that lands between two posts stops the run here, not after the posts left are skipped.
+    await assertSearchPage(page);
 
-    const count = await page.locator(sel.post).count();
-    if (index >= count) {
+    // The next post is the first one on the page not handled yet, found by its own id, so an element inserted or removed
+    // above it while the run waits cannot change which post is meant.
+    const urns = await urnsOnPage();
+    const urn = urns.find((candidate) => !handled.has(candidate));
+    if (urn === undefined) {
       if (loadTries >= LOAD_MORE_TRIES) return { posts, seen: handled.size, stoppedBy: 'end' };
       loadTries += 1;
-      const grew = await loadMorePosts(page, count);
-      await assertSearchPage(page);
-      if (!grew) return { posts, seen: handled.size, stoppedBy: 'end' };
+      // The count of tries is of tries in a row: a scroll that brings posts starts it again.
+      if (await loadMorePosts(page, urns.length)) loadTries = 0;
       continue;
     }
-
-    const post = page.locator(sel.post).nth(index);
-    index += 1;
-    const urn = await urnAt(index - 1);
-    if (!urn || handled.has(urn)) continue;
     handled.add(urn);
     const digits = urn.startsWith(URN_PREFIX) ? urn.slice(URN_PREFIX.length) : '';
     if (!/^\d+$/.test(digits)) {
@@ -181,12 +186,20 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
     if (options.shouldStop?.()) return { posts, seen: handled.size, stoppedBy: 'stop' };
 
     try {
+      await assertSearchPage(page);
+      // Found again by its id after the pause: a position on the page may be another post by now.
+      const post = page.locator(`${sel.post}[data-urn="${URN_PREFIX}${digits}"]`).first();
       await post.scrollIntoViewIfNeeded({ timeout: 5_000 });
       const more = post.locator(sel.more).first();
       if (await more.isVisible().catch(() => false)) {
-        // The one press allowed: the post's own "...more", which opens the rest of its text.
-        await more.click({ timeout: 5_000 });
-        await page.waitForTimeout(MORE_SETTLE_MS);
+        // The toggle is "see more" and "see less" in one class, so a post that came open is left as it is.
+        const label = ((await more.innerText().catch(() => '')) || '').toLowerCase();
+        const expanded = await more.getAttribute('aria-expanded').catch(() => null);
+        if (expanded !== 'true' && !label.includes('less')) {
+          // The one press allowed: the post's own "...more", which opens the rest of its text.
+          await more.click({ timeout: 5_000 });
+          await page.waitForTimeout(MORE_SETTLE_MS);
+        }
       }
       const parts = await post.evaluate(readPostParts, {
         text: sel.text,
@@ -195,6 +208,11 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
         actorLink: sel.actorLink,
         age: sel.age,
       });
+      if (parts.urn !== urn) {
+        failed += 1;
+        options.log.debug(`linkedin: a post changed while it was read, skipped (${failed} not read)`);
+        continue;
+      }
       const text = parts.text.slice(0, MAX_TEXT_CHARS).trim();
       if (!text) {
         options.log.debug('linkedin: a post had no readable text, skipped');
@@ -212,7 +230,10 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
         text,
       });
     } catch {
-      options.log.debug('linkedin: a post could not be read, skipped');
+      // A page that left to a login, check, or off-site address is the run's stop, not a post to skip.
+      await assertSearchPage(page);
+      failed += 1;
+      options.log.debug(`linkedin: a post could not be read, skipped (${failed} not read)`);
     }
   }
 }
