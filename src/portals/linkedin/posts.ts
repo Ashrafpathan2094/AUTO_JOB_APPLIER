@@ -40,7 +40,9 @@ export interface ReadPostsOptions {
 export interface ReadPostsResult {
   posts: PostRead[];
   seen: number;
-  stoppedBy?: 'cap' | 'end' | 'stop';
+  /** How many posts of this search could not be read (no text, or the post changed while it was read). */
+  unreadable: number;
+  stoppedBy?: 'cap' | 'end' | 'stop' | 'unreadable';
 }
 
 const NAVIGATE_TIMEOUT_MS = 60_000;
@@ -48,6 +50,10 @@ const FIRST_POST_WAIT_MS = 15_000;
 const MORE_POSTS_WAIT_MS = 10_000;
 const MORE_POSTS_POLL_MS = 500;
 const LOAD_MORE_TRIES = 6;
+/** Posts in a row that cannot be read before the search ends: the page is probably not what the reader expects. */
+const UNREADABLE_IN_A_ROW = 3;
+/** The path every posts search page starts with. */
+const SEARCH_PATH = '/search/results/content';
 const MORE_SETTLE_MS = 300;
 const MAX_TEXT_CHARS = 6_000;
 const URN_PREFIX = 'urn:li:activity:';
@@ -72,7 +78,7 @@ function isLinkedInHost(url: string): boolean {
   }
 }
 
-/** Stops the run when the page is not a LinkedIn page, or is a login or check page. */
+/** Stops the run when the page is not a LinkedIn page, is a login or check page, or is no longer the posts search. */
 async function assertSearchPage(page: Page): Promise<void> {
   const url = page.url();
   if (!isLinkedInHost(url)) throw new LinkedInStop('off_site', 'The page left linkedin.com, so the run stopped.');
@@ -82,6 +88,14 @@ async function assertSearchPage(page: Page): Promise<void> {
     throw new LinkedInStop('login', 'LinkedIn is showing its login page.');
   }
   if (await isCheckPage(page)) throw new LinkedInStop('check', 'LinkedIn is showing a check.');
+  // The feed or a post's own page uses the same markup, and reading it would scan more than the search the owner asked for.
+  let path = '';
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    path = '';
+  }
+  if (!path.startsWith(SEARCH_PATH)) throw new LinkedInStop('off_site', 'LinkedIn left the posts search, so the run stopped.');
 }
 
 interface RawPost {
@@ -124,6 +138,27 @@ function ageToken(raw: string): string {
   return (first.split('•')[0] ?? '').trim().split(/\s+/)[0] ?? '';
 }
 
+const AGE_UNIT_MS: Record<string, number> = {
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+  mo: 30 * 86_400_000,
+  yr: 365 * 86_400_000,
+  y: 365 * 86_400_000,
+};
+
+/**
+ * When a post was made, worked out from the age LinkedIn shows ("5m", "2h", "3d", "1w", "2mo", "1yr") and the time it was read:
+ * an estimate, since the age is rounded down to its unit. Undefined when the age is not in that form.
+ */
+export function postedAtFrom(age: string, readAt: Date): string | undefined {
+  const found = /^(\d{1,3})\s*(mo|yr|y|m|h|d|w)$/i.exec(age.trim());
+  if (!found) return undefined;
+  const at = readAt.getTime() - Number(found[1]) * (AGE_UNIT_MS[(found[2] as string).toLowerCase()] as number);
+  return Number.isFinite(at) ? new Date(at).toISOString() : undefined;
+}
+
 /**
  * Reads the newest posts of one search, in the order of the page. It scrolls and presses each post's own "...more" and
  * nothing else: no like, comment, follow, connect, message, or form is ever touched.
@@ -134,7 +169,7 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
   const posts: PostRead[] = [];
   const handled = new Set<string>();
 
-  if (options.max <= 0) return { posts: [], seen: 0, stoppedBy: 'cap' };
+  if (options.max <= 0) return { posts: [], seen: 0, unreadable: 0, stoppedBy: 'cap' };
 
   await page.goto(postSearchUrl(options.words, options.date), { waitUntil: 'domcontentloaded', timeout: NAVIGATE_TIMEOUT_MS });
   await assertSearchPage(page);
@@ -147,18 +182,28 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
     .catch(() => false);
   // A redirect to a login or check page can land after the first load, so the address is checked again.
   await assertSearchPage(page);
-  if (!appeared) return { posts: [], seen: 0, stoppedBy: 'end' };
+  if (!appeared) return { posts: [], seen: 0, unreadable: 0, stoppedBy: 'end' };
 
   const urnsOnPage = async (): Promise<string[]> =>
     page.locator(sel.post).evaluateAll(readUrns);
 
   let loadTries = 0;
   let readOne = false;
-  let failed = 0;
+  // Posts that could not be read: all of them, and the ones in a row since the last post that could be.
+  let unreadable = 0;
+  let unreadableInARow = 0;
+  const result = (stoppedBy: NonNullable<ReadPostsResult['stoppedBy']>): ReadPostsResult => ({ posts, seen: handled.size, unreadable, stoppedBy });
+  const partSelectors = { text: sel.text, actorName: sel.actorName, actorHeadline: sel.actorHeadline, actorLink: sel.actorLink, age: sel.age };
 
   for (;;) {
-    if (options.shouldStop?.()) return { posts, seen: handled.size, stoppedBy: 'stop' };
-    if (posts.length >= options.max) return { posts, seen: handled.size, stoppedBy: 'cap' };
+    if (options.shouldStop?.()) return result('stop');
+    if (posts.length >= options.max) return result('cap');
+    if (unreadableInARow >= UNREADABLE_IN_A_ROW) {
+      options.log.warn(
+        `linkedin: ${unreadableInARow} posts in a row could not be read, so this search ended: LinkedIn's page may have changed; run npm run spike:linkedin`,
+      );
+      return result('unreadable');
+    }
     // A login, check, or off-site page that lands between two posts stops the run here, not after the posts left are skipped.
     await assertSearchPage(page);
 
@@ -167,30 +212,39 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
     const urns = await urnsOnPage();
     const urn = urns.find((candidate) => !handled.has(candidate));
     if (urn === undefined) {
-      if (loadTries >= LOAD_MORE_TRIES) return { posts, seen: handled.size, stoppedBy: 'end' };
+      if (loadTries >= LOAD_MORE_TRIES) return result('end');
       loadTries += 1;
-      // The tries are counted in a row: only a post the run will use starts the count again (below), so a page that keeps
-      // adding posts already read or skipped ends the walk after six scrolls, as a feed with nothing new does.
+      // The tries are counted in a row: only a post that was read starts the count again (below), so a page that keeps adding
+      // posts already skipped or that cannot be read ends the walk after six scrolls, as a feed with nothing new does.
       await loadMorePosts(page, urns.length);
       continue;
     }
     handled.add(urn);
     const digits = urn.startsWith(URN_PREFIX) ? urn.slice(URN_PREFIX.length) : '';
     if (!/^\d+$/.test(digits)) {
-      options.log.debug('linkedin: a post had no readable id, skipped');
+      unreadable += 1;
+      unreadableInARow += 1;
+      options.log.debug(`linkedin: a post had no readable id, skipped (${unreadable} not read)`);
       continue;
     }
     if (options.skip(digits)) continue;
-    loadTries = 0;
-
-    if (readOne) await sleep(randomDelayMs(options.minDelayMs, options.maxDelayMs));
-    readOne = true;
-    if (options.shouldStop?.()) return { posts, seen: handled.size, stoppedBy: 'stop' };
 
     try {
       await assertSearchPage(page);
-      // Found again by its id after the pause: a position on the page may be another post by now.
       const post = page.locator(`${sel.post}[data-urn="${URN_PREFIX}${digits}"]`).first();
+      // A look at the post before the pause, pressing nothing: a post with no text costs no pause.
+      const peek = await post.evaluate(readPostParts, partSelectors);
+      if (peek.urn !== urn || !peek.text.trim()) {
+        unreadable += 1;
+        unreadableInARow += 1;
+        options.log.debug(`linkedin: a post had no readable text, skipped (${unreadable} not read)`);
+        continue;
+      }
+      if (readOne) await sleep(randomDelayMs(options.minDelayMs, options.maxDelayMs));
+      readOne = true;
+      if (options.shouldStop?.()) return result('stop');
+      await assertSearchPage(page);
+      // Found again by its id after the pause: a position on the page may be another post by now.
       await post.scrollIntoViewIfNeeded({ timeout: 5_000 });
       const more = post.locator(sel.more).first();
       if (await more.isVisible().catch(() => false)) {
@@ -203,21 +257,12 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
           await page.waitForTimeout(MORE_SETTLE_MS);
         }
       }
-      const parts = await post.evaluate(readPostParts, {
-        text: sel.text,
-        actorName: sel.actorName,
-        actorHeadline: sel.actorHeadline,
-        actorLink: sel.actorLink,
-        age: sel.age,
-      });
-      if (parts.urn !== urn) {
-        failed += 1;
-        options.log.debug(`linkedin: a post changed while it was read, skipped (${failed} not read)`);
-        continue;
-      }
+      const parts = await post.evaluate(readPostParts, partSelectors);
       const text = parts.text.slice(0, MAX_TEXT_CHARS).trim();
-      if (!text) {
-        options.log.debug('linkedin: a post had no readable text, skipped');
+      if (parts.urn !== urn || !text) {
+        unreadable += 1;
+        unreadableInARow += 1;
+        options.log.debug(`linkedin: a post changed or had no text while it was read, skipped (${unreadable} not read)`);
         continue;
       }
       posts.push({
@@ -231,11 +276,14 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
         age: ageToken(parts.age),
         text,
       });
+      unreadableInARow = 0;
+      loadTries = 0;
     } catch {
       // A page that left to a login, check, or off-site address is the run's stop, not a post to skip.
       await assertSearchPage(page);
-      failed += 1;
-      options.log.debug(`linkedin: a post could not be read, skipped (${failed} not read)`);
+      unreadable += 1;
+      unreadableInARow += 1;
+      options.log.debug(`linkedin: a post could not be read, skipped (${unreadable} not read)`);
     }
   }
 }

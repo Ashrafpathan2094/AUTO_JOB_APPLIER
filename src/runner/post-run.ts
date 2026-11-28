@@ -49,7 +49,7 @@ export interface PostRunSummary {
 }
 
 /** Why a run ends when LinkedIn sends the browser off its own site; the command exits 1 on it. */
-export const OFF_SITE_STOP = 'LinkedIn sent the browser off linkedin.com';
+export const OFF_SITE_STOP = 'LinkedIn sent the browser away from the posts search';
 
 /**
  * Writes the two lines of a run that stopped at its start, before any search: LinkedIn showed no login or showed a check. The
@@ -157,6 +157,10 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
       throw err;
     }
     search.read += skipped.size;
+    // Posts were on the page but none could be read: the reader's guesses no longer match LinkedIn's page.
+    if (result.posts.length === 0 && result.unreadable > 0) {
+      log.warn(`"${words}": ${result.unreadable} posts were found but none could be read: LinkedIn's page may have changed; run npm run spike:linkedin`);
+    }
 
     for (const post of result.posts.slice(0, room)) {
       // The same post found again by another search line of this run is already handled.
