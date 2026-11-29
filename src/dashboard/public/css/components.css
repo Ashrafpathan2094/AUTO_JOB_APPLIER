@@ -2849,13 +2849,24 @@ select option,
   padding: var(--space-2) var(--space-3);
   border: 2px dashed var(--accent);
   border-radius: var(--radius-inner);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  /* A tint over the lane's own surface, so the cards that scroll under it do not show through */
+  background:
+    linear-gradient(color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent) 10%, transparent)),
+    var(--surface);
   color: var(--text);
   font-size: var(--fs-xs);
   line-height: var(--lh-xs);
   font-weight: 600;
   text-align: center;
   pointer-events: none;
+}
+
+/* In an open lane the slot sticks to the top of the lane's scrolling list, above the cards */
+.kanban__body > .kanban__drop {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: none;
 }
 
 /* In a collapsed lane the slot fills the lane's narrow strip */

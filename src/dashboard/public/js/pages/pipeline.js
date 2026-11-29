@@ -377,7 +377,9 @@ export function mount(root, ctx) {
     lane.classList.add('is-drop-target');
     const body = lane.querySelector('.kanban__body');
     const slot = el(body ? 'li' : 'div', { class: 'kanban__drop', 'aria-hidden': 'true', text: 'Drop to mark as ' + STAGE_LABELS[lane.dataset.stage].toLowerCase() });
-    (body ?? lane).append(slot);
+    // At the top of an open lane's list, where it stays in view while the list is scrolled; in a collapsed lane, after its header.
+    if (body) body.prepend(slot);
+    else lane.append(slot);
   }
 
   host.addEventListener('dragstart', (event) => {
