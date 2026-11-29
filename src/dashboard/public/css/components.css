@@ -1135,62 +1135,57 @@ input[type="radio"] {
   }
 }
 
-/* ---------------------------------------------------------------- The Overview's Today band */
-/* A greeting, the day in one sentence, the runs going, and a ring per site; a soft wash of the accent turning to rose behind it */
-.today {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+/* ---------------------------------------------------------------- The Overview's hero */
+/* At the left the greeting, the day in one sentence, the runs going, and today's meters; at the right the hunt calendar and the streaks */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   gap: var(--space-5) var(--space-6);
-  padding: var(--space-5) var(--space-6);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background:
-    radial-gradient(520px 220px at 0% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 72%),
-    radial-gradient(420px 220px at 100% 100%, color-mix(in srgb, var(--c-rose) 9%, transparent), transparent 72%),
-    var(--surface);
+  padding: var(--space-6);
+  border-radius: var(--radius-hero);
+  background: var(--surface);
   box-shadow: var(--shadow-card);
 }
 
-.today__main {
+.hero--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.hero__main {
   display: flex;
-  flex: 1 1 380px;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-width: 0;
 }
 
-.today__greeting {
+.hero__greeting {
   font-family: var(--font-display);
-  font-size: 26px;
-  line-height: 32px;
-  font-weight: 750;
-  letter-spacing: -0.03em;
+  font-size: var(--fs-hero);
+  line-height: var(--lh-hero);
+  font-weight: 700;
+  letter-spacing: var(--tracking-display);
 }
 
-.today__summary {
-  max-width: 68ch;
+.hero__summary {
+  max-width: 60ch;
   color: var(--text-2);
   font-size: var(--fs-lg);
   line-height: 26px;
 }
 
-.today__summary strong {
+.hero__summary strong {
   color: var(--text);
   font-weight: 700;
 }
 
-.today__runs {
+.hero__runs {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-top: var(--space-1);
 }
 
-.today__run {
+.hero__run {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -1202,92 +1197,140 @@ input[type="radio"] {
   font-size: var(--fs-sm);
 }
 
-.today__run--naukri {
+.hero__run--naukri {
   border-color: var(--site-naukri-line);
   background: var(--site-naukri-fill);
 }
 
-.today__run--indeed {
+.hero__run--indeed {
   border-color: var(--site-indeed-line);
   background: var(--site-indeed-fill);
 }
 
-.today__run--wellfound {
+.hero__run--wellfound {
   border-color: var(--site-wellfound-line);
   background: var(--site-wellfound-fill);
 }
 
-/* Today's applications against each site's daily limit: a ring per site in the site's colour, the count in the middle */
-.quota-rings {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-5);
+/* Today's applications against each site's daily limit: a tile per site, a bar in the site's colour */
+.meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-2);
 }
 
-.quota-ring {
+.meter {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
 }
 
-.quota-ring__figure {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-
-.quota-ring__svg {
-  grid-area: 1 / 1;
-  display: block;
-}
-
-.quota-ring__track {
-  fill: none;
-  stroke: var(--surface-3);
-}
-
-.quota-ring__arc {
-  fill: none;
-  stroke: var(--quota-colour, var(--accent));
-  stroke-linecap: round;
-  transition: stroke-dasharray 700ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.quota-ring[data-site="naukri"] {
-  --quota-colour: var(--site-naukri);
-}
-
-.quota-ring[data-site="indeed"] {
-  --quota-colour: var(--site-indeed);
-}
-
-.quota-ring[data-site="wellfound"] {
-  --quota-colour: var(--site-wellfound);
-}
-
-.quota-ring__count {
-  grid-area: 1 / 1;
+.meter__head {
   display: flex;
   align-items: baseline;
-  font-size: var(--fs-lg);
-  line-height: 1;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
-.quota-ring__count strong {
+.meter__name {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+
+.meter__count {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.meter__count strong {
+  color: var(--text);
+  font-size: var(--fs-lg);
   font-weight: 750;
 }
 
-.quota-ring__count span {
-  color: var(--text-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+.meter__track {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
 }
 
-.quota-ring__name {
+.meter__fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hero__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* The three streak tiles under the calendar */
+.streaks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.streak {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
+}
+
+.streak__label,
+.streak__note {
   color: var(--text-2);
   font-size: var(--fs-xs);
-  font-weight: 650;
+}
+
+.streak__value {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.streak__value strong {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: var(--fs-figure-sm);
+  line-height: var(--lh-figure-sm);
+  font-weight: 700;
+  letter-spacing: var(--tracking-display);
+}
+
+.hero--skeleton .skeleton {
+  border-radius: var(--radius-inner);
+}
+
+.hero--skeleton .hero__side {
+  width: 440px;
+}
+
+/* Under 1100px the calendar goes under the words, still in its own 12px cells */
+@media (max-width: 1099px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero--skeleton .hero__side {
+    width: auto;
+  }
 }
 
 /* The six figures, three by two, beside what needs the owner; the list takes the figures' height and scrolls inside it */
@@ -1334,7 +1377,7 @@ input[type="radio"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .today {
+  .hero {
     padding: var(--space-4);
   }
 }
@@ -2839,7 +2882,6 @@ select option,
 }
 
 /* A ring at nothing draws no arc: a rounded line end would otherwise leave a dot where the arc starts */
-.score-ring[data-empty] .score-ring__arc,
-.quota-ring[data-empty] .quota-ring__arc {
+.score-ring[data-empty] .score-ring__arc {
   visibility: hidden;
 }

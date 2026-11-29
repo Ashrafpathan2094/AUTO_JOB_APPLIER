@@ -1,10 +1,11 @@
-// The overview, in the order the owner reads it: Today (a greeting, the day in one sentence, each site's run going now, and a
-// ring per site for today's applications against its daily limit); the six figures beside what needs the owner; the applications
+// The overview, in the order the owner reads it: the hero (a greeting, the day in one sentence, each site's run going now, a
+// meter per site for today's applications against its daily limit, and the hunt calendar with its streaks); the six figures beside what needs the owner; the applications
 // per day stacked by site with the recruiter actions over them, beside the funnel; then the stages and the recent activity.
 
 import { api, createLoader } from '../api.js';
 import { bindAddress } from '../address.js';
 import { legend } from '../charts/common.js';
+import { createCalendar, streaks } from '../charts/calendar.js';
 import { createDonut } from '../charts/donut.js';
 import { createFunnel } from '../charts/funnel.js';
 import { createStackedChart } from '../charts/stacked.js';
@@ -14,7 +15,7 @@ import { button } from '../components/controls.js';
 import { errorCard, noApplicationsYet } from '../components/empty.js';
 import { kpiCard, kpiSkeleton } from '../components/kpi.js';
 import { skeleton, skeletonCard } from '../components/skeleton.js';
-import { el, icon, keepFocus, svg } from '../dom.js';
+import { el, icon, keepFocus } from '../dom.js';
 import { daysBetween, deltaOf, exactTime, formatDay, NO_VALUE, number, percent, plural, relativeTime } from '../format.js';
 import { detailHref, hrefFor } from '../router.js';
 import { siteName, sites } from '../sites.js';
@@ -25,9 +26,8 @@ const BUCKET_WEEK_FROM = 100;
 const BUCKET_MONTH_FROM = 400;
 /** The colour of the recruiter-action line over the columns, the blue of the Recruiter actions tile. */
 const LINE_COLOUR = 'var(--c-blue)';
-/** How long the figures count up and the rings fill, on the page's first load. */
+/** How long the figures count up and the meters fill, on the page's first load. */
 const COUNT_MS = 700;
-const RING = { box: 68, stroke: 6 };
 
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -123,7 +123,7 @@ function buildKpis(overview, { onAttention }) {
   ];
 }
 
-// ---------------------------------------------------------------------------------------------------------------- Today
+// ---------------------------------------------------------------------------------------------------------------- Hero
 
 /** "Good morning", "Good afternoon", or "Good evening", by the hour on this computer. */
 function greeting(now = new Date()) {
@@ -148,64 +148,67 @@ function daySentence(overview) {
   ];
 }
 
-/** A ring for one site: today's applications against its daily limit, in the site's colour, the count in the middle. */
-function quotaRing(entry, { animate }) {
-  const { box, stroke } = RING;
-  const radius = (box - stroke) / 2;
-  const length = 2 * Math.PI * radius;
-  const centre = box / 2;
+/** A meter for one site: today's applications against its daily limit, a bar in the site's colour, the count over it. */
+function quotaMeter(entry, { animate }) {
   const share = entry.cap > 0 ? Math.max(0, Math.min(1, entry.made / entry.cap)) : 0;
-  const final = `${(length * share).toFixed(2)} ${length.toFixed(2)}`;
-  const arc = svg('circle', {
-    class: 'quota-ring__arc',
-    cx: centre,
-    cy: centre,
-    r: radius,
-    'stroke-width': stroke,
-    'stroke-dasharray': animate ? `0 ${length.toFixed(2)}` : final,
-    transform: `rotate(-90 ${centre} ${centre})`,
-  });
-  if (animate) requestAnimationFrame(() => requestAnimationFrame(() => arc.setAttribute('stroke-dasharray', final)));
-  return el('li', { class: 'quota-ring', dataset: { site: entry.site, empty: share === 0 ? '' : undefined } }, [
-    el('span', { class: 'quota-ring__figure' }, [
-      svg('svg', { class: 'quota-ring__svg', viewBox: `0 0 ${box} ${box}`, width: box, height: box, 'aria-hidden': 'true', focusable: 'false' }, [
-        svg('circle', { class: 'quota-ring__track', cx: centre, cy: centre, r: radius, 'stroke-width': stroke }),
-        arc,
-      ]),
-      el('span', { class: 'quota-ring__count num' }, [el('strong', { text: number(entry.made) }), el('span', { text: `/${number(entry.cap)}` })]),
+  const final = `${(share * 100).toFixed(2)}%`;
+  const fill = el('span', { class: 'meter__fill', style: { width: animate ? '0%' : final, background: `var(--site-${entry.site})` } });
+  if (animate) requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = final; }));
+  return el('li', { class: 'meter', dataset: { site: entry.site } }, [
+    el('span', { class: 'meter__head' }, [
+      el('span', { class: 'meter__name', text: siteName(entry.site) }),
+      el('span', { class: 'meter__count num' }, [el('strong', { text: number(entry.made) }), ` / ${number(entry.cap)}`]),
     ]),
-    el('span', { class: 'quota-ring__name', text: siteName(entry.site) }),
+    el('span', { class: 'meter__track', 'aria-hidden': 'true' }, fill),
+  ]);
+}
+
+/** The three tiles under the calendar: the current streak, the longest, and the best day, over the weeks shown. */
+function streakTiles(calendar) {
+  const { current, longest, best } = streaks(calendar.days, calendar.days.length > 0 ? calendar.days[calendar.days.length - 1].day : '');
+  const tile = (label, value, note, title) =>
+    el('li', { class: 'streak', title }, [el('span', { class: 'streak__label', text: label }), el('span', { class: 'streak__value num' }, value), el('span', { class: 'streak__note', text: note })]);
+  const run = (count) => [el('strong', { text: number(count) }), ` ${count === 1 ? 'day' : 'days'}`];
+  return el('ul', { class: 'streaks', 'aria-label': 'Streaks of days with at least one application' }, [
+    tile('Current streak', run(current), current > 0 ? 'in a row' : 'none right now', 'Days in a row with at least one application, up to today; it stays alive until today ends.'),
+    tile('Longest streak', run(longest), 'in these 26 weeks', 'The longest run of days in a row with at least one application, over the weeks shown.'),
+    tile('Best day', best === null ? NO_VALUE : [el('strong', { text: number(best.count) }), best.count === 1 ? ' application' : ' applications'], best === null ? 'none yet' : formatDay(best.day, { weekday: true }), 'The day with the most applications, over the weeks shown.'),
   ]);
 }
 
 /**
- * The Today band: a greeting, the day in one sentence, a line for each site's run going now, and a ring per site for today's
- * live applications against its daily limit, India time, counted as a run counts them, whatever the range or site shown (a
- * company-site job the site took as an application when the tool pressed its button counts too). The rings' tooltip and words
- * are the ones the meter and the sentence before them gave.
+ * The hero: at the left a greeting, the day in one sentence, a line for each site's run going now, and a meter per site for
+ * today's live applications against its daily limit, India time, counted as a run counts them, whatever the range or site shown
+ * (a company-site job the site took as an application when the tool pressed its button counts too); at the right the hunt
+ * calendar with its streaks. The meters' tooltip and words are the ones the rings and the sentence before them gave. Returns the
+ * section and the host the calendar draws into.
  */
-function todayBand(overview, { animate }) {
+function hero(overview, { animate }) {
   const today = Array.isArray(overview.today) ? overview.today : [];
   const words = today.map((entry) => `${siteName(entry.site)} ${number(entry.made)} of ${number(entry.cap)}`).join(', ');
   const marked = today.filter((entry) => entry.marked > 0).map((entry) => `${siteName(entry.site)} ${number(entry.marked)}`);
   const pressed = marked.length > 0 ? ` Of these, company-site jobs the site took as applications when the tool pressed its button: ${marked.join(', ')}.` : '';
   const title = `Live applications made today against each site's daily limit, India time, counted as a run counts them: a company-site job the site lists as applied once the tool pressed its button counts too.${pressed} Not limited by the date range or the site switch.`;
   const runs = (overview.runsInProgress ?? []).map((run) =>
-    el('li', { class: `today__run today__run--${run.site}`, title: `Run ${run.runId}, last seen ${relativeTime(run.lastHeartbeat)}` }, [
+    el('li', { class: `hero__run hero__run--${run.site}`, title: `Run ${run.runId}, last seen ${relativeTime(run.lastHeartbeat)}` }, [
       el('span', { class: 'pulse-dot' }),
       el('span', {}, [el('strong', { text: siteName(run.site) }), ` run going: ${plural(run.applied, 'application')} so far`]),
     ]),
   );
-  return el('section', { class: 'today', 'aria-labelledby': 'today-title' }, [
-    el('div', { class: 'today__main' }, [
-      el('h2', { class: 'today__greeting', id: 'today-title', text: greeting() }),
-      el('p', { class: 'today__summary' }, daySentence(overview)),
-      runs.length > 0 ? el('ul', { class: 'today__runs' }, runs) : null,
+  const calendar = overview.calendar;
+  const calendarHost = el('div', { class: 'hunt-host' });
+  const section = el('section', { class: ['hero', calendar ? null : 'hero--single'], 'aria-labelledby': 'today-title' }, [
+    el('div', { class: 'hero__main' }, [
+      el('h2', { class: 'hero__greeting', id: 'today-title', text: greeting() }),
+      el('p', { class: 'hero__summary' }, daySentence(overview)),
+      runs.length > 0 ? el('ul', { class: 'hero__runs' }, runs) : null,
+      today.length > 0
+        ? el('ul', { class: 'meters', title, 'aria-label': `Today's applications against each site's daily limit: ${words}` }, today.map((entry) => quotaMeter(entry, { animate })))
+        : null,
     ]),
-    today.length > 0
-      ? el('ul', { class: 'quota-rings', title, 'aria-label': `Today's applications against each site's daily limit: ${words}` }, today.map((entry) => quotaRing(entry, { animate })))
-      : null,
+    calendar ? el('div', { class: 'hero__side' }, [calendarHost, streakTiles(calendar)]) : null,
   ]);
+  return { section, calendarHost };
 }
 
 /** Counts a figure up from 0 to what it says ("204", "2,288", "6.7%"), once, in COUNT_MS; a figure that is no number stays. */
@@ -314,9 +317,14 @@ function activityBody(items) {
 
 function skeletonView() {
   return el('div', { class: 'stack', 'aria-busy': 'true' }, [
-    el('div', { class: 'today today--skeleton', 'aria-hidden': 'true' }, [
-      el('div', { class: 'today__main' }, [skeleton({ width: 220, height: 26 }), el('div', { style: { height: '12px' } }), skeleton({ width: '70%', height: 14 })]),
-      el('div', { class: 'quota-rings' }, Array.from({ length: 3 }, () => skeleton({ width: 68, height: 68, shape: 'circle' }))),
+    el('div', { class: 'hero hero--skeleton', 'aria-hidden': 'true' }, [
+      el('div', { class: 'hero__main' }, [
+        skeleton({ width: 280, height: 40 }),
+        el('div', { style: { height: '12px' } }),
+        skeleton({ width: '70%', height: 14 }),
+        el('div', { class: 'meters' }, Array.from({ length: 3 }, () => skeleton({ height: 62 }))),
+      ]),
+      el('div', { class: 'hero__side' }, [skeleton({ height: 120 }), el('div', { class: 'streaks' }, Array.from({ length: 3 }, () => skeleton({ height: 64 })))]),
     ]),
     el('div', { class: 'overview-top' }, [el('div', { class: 'kpi-grid' }, Array.from({ length: 6 }, () => kpiSkeleton())), skeletonCard({ height: 240, flush: true })]),
     el('div', { class: 'dash-grid' }, [skeletonCard({ height: CHART_HEIGHT }), skeletonCard({ height: 248 })]),
@@ -329,7 +337,7 @@ export function mount(root, ctx) {
   const loader = createLoader(ctx.signal);
   const charts = [];
   let loaded = false;
-  // The figures count up and the rings fill once, on the page's first load, and never with reduced motion.
+  // The figures count up, the meters fill, and the calendar's cells sweep in once, on the page's first load, and never with reduced motion.
   let animateNext = !calm();
 
   function destroyCharts() {
@@ -365,10 +373,11 @@ export function mount(root, ctx) {
       attention.querySelector('#attention-title')?.focus({ preventScroll: true });
     };
     const kpis = buildKpis(overview, { onAttention: toAttention });
+    const top = hero(overview, { animate });
 
     root.replaceChildren(
       el('div', { class: 'stack' }, [
-        todayBand(overview, { animate }),
+        top.section,
         el('section', { class: 'overview-top', 'aria-label': 'Key figures and what needs you' }, [el('div', { class: 'kpi-grid' }, kpis), attention]),
         el('div', { class: 'dash-grid' }, [
           card('Applications per day', {
@@ -398,6 +407,12 @@ export function mount(root, ctx) {
     const slices = overview.stages.map((entry) => ({ key: entry.stage, label: stageLabel(entry.stage), value: entry.count, color: `var(--stage-${entry.stage})` }));
     donut.update({ slices, centerLabel: 'applications', summary: `Applications by stage, ${range}` });
     charts.push(chart, funnel, donut);
+    if (overview.calendar) {
+      const calendar = createCalendar(top.calendarHost, { onDay: (day) => ctx.router.navigate('/applications', { query: { range: 'custom', from: day, to: day } }) });
+      const days = overview.calendar.days;
+      calendar.update({ from: overview.calendar.from, days, today: days.length > 0 ? days[days.length - 1].day : '', animate });
+      charts.push(calendar);
+    }
   }
 
   // Everything counts as "no applications at all" only when there is none in all time (on the site shown), not just none in this range.
