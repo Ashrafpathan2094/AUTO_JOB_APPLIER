@@ -1,20 +1,28 @@
 // Hash routes: #/overview, #/applications, #/applications/<id>, and so on, with an optional query after a question mark
 // (#/applications?search=acme). The route table is here because the sidebar is built from it too.
 
-// `range`: the page takes the date range. `site`: the page splits by site, so the site switch shows on it.
+// The sidebar's groups, in order: the hunt itself, reaching out beyond the job sites, and the tool's own workings.
+export const NAV_GROUPS = [
+  { id: 'hunt', label: 'The hunt' },
+  { id: 'reach', label: 'Reach out' },
+  { id: 'tool', label: 'The tool' },
+];
+
+// `range`: the page takes the date range. `site`: the page splits by site, so the site switch shows on it. `hue`: the page's
+// colour (tokens.css), on its menu item and its page header. `group`: its sidebar group. The order here is the order in a group.
 export const ROUTES = [
-  { name: 'overview', path: '/overview', title: 'Overview', icon: 'overview', range: true, site: true, load: () => import('./pages/overview.js') },
-  { name: 'applications', path: '/applications/:id?', title: 'Applications', icon: 'applications', range: true, site: true, load: () => import('./pages/applications.js') },
-  { name: 'skipped', path: '/skipped', title: 'Skipped', icon: 'skipped', range: true, site: true, load: () => import('./pages/skipped.js') },
-  { name: 'links', path: '/links', title: 'Links', icon: 'links', range: true, site: true, load: () => import('./pages/links.js') },
-  { name: 'emails', path: '/emails', title: 'Emails', icon: 'emails', range: true, site: true, load: () => import('./pages/emails.js') },
-  { name: 'posts', path: '/posts/:id?', title: 'Posts', icon: 'posts', range: true, site: false, load: () => import('./pages/posts.js') },
-  { name: 'pipeline', path: '/pipeline', title: 'Pipeline', icon: 'pipeline', range: false, site: true, load: () => import('./pages/pipeline.js') },
-  { name: 'companies', path: '/companies', title: 'Companies', icon: 'companies', range: true, site: true, load: () => import('./pages/companies.js') },
-  { name: 'answers', path: '/answers', title: 'Answers', icon: 'answers', range: false, site: false, load: () => import('./pages/answers.js') },
-  { name: 'runs', path: '/runs', title: 'Runs', icon: 'runs', range: true, site: true, load: () => import('./pages/runs.js') },
-  { name: 'visibility', path: '/visibility', title: 'Visibility', icon: 'visibility', range: false, site: false, load: () => import('./pages/visibility.js') },
-  { name: 'health', path: '/health', title: 'Health', icon: 'health', range: false, site: false, load: () => import('./pages/health.js') },
+  { name: 'overview', path: '/overview', title: 'Overview', icon: 'overview', hue: 'violet', group: 'hunt', range: true, site: true, load: () => import('./pages/overview.js') },
+  { name: 'applications', path: '/applications/:id?', title: 'Applications', icon: 'applications', hue: 'blue', group: 'hunt', range: true, site: true, load: () => import('./pages/applications.js') },
+  { name: 'skipped', path: '/skipped', title: 'Skipped', icon: 'skipped', hue: 'amber', group: 'hunt', range: true, site: true, load: () => import('./pages/skipped.js') },
+  { name: 'pipeline', path: '/pipeline', title: 'Pipeline', icon: 'pipeline', hue: 'green', group: 'hunt', range: false, site: true, load: () => import('./pages/pipeline.js') },
+  { name: 'companies', path: '/companies', title: 'Companies', icon: 'companies', hue: 'orange', group: 'hunt', range: true, site: true, load: () => import('./pages/companies.js') },
+  { name: 'emails', path: '/emails', title: 'Emails', icon: 'emails', hue: 'rose', group: 'reach', range: true, site: true, load: () => import('./pages/emails.js') },
+  { name: 'links', path: '/links', title: 'Links', icon: 'links', hue: 'teal', group: 'reach', range: true, site: true, load: () => import('./pages/links.js') },
+  { name: 'posts', path: '/posts/:id?', title: 'Posts', icon: 'posts', hue: 'cyan', group: 'reach', range: true, site: false, load: () => import('./pages/posts.js') },
+  { name: 'answers', path: '/answers', title: 'Answers', icon: 'answers', hue: 'lime', group: 'tool', range: false, site: false, load: () => import('./pages/answers.js') },
+  { name: 'runs', path: '/runs', title: 'Runs', icon: 'runs', hue: 'slate', group: 'tool', range: true, site: true, load: () => import('./pages/runs.js') },
+  { name: 'visibility', path: '/visibility', title: 'Visibility', icon: 'visibility', hue: 'pink', group: 'tool', range: false, site: false, load: () => import('./pages/visibility.js') },
+  { name: 'health', path: '/health', title: 'Health', icon: 'health', hue: 'indigo', group: 'tool', range: false, site: false, load: () => import('./pages/health.js') },
 ];
 
 const DEFAULT_PATH = '/overview';
