@@ -1,13 +1,12 @@
 // The overview, in the order the owner reads it: the hero (a greeting, the day in one sentence, each site's run going now, a
 // meter per site for today's applications against its daily limit, and the hunt calendar with its streaks); the six figures beside what needs the owner; the applications
-// per day stacked by site with the recruiter actions over them, beside the funnel; then the stages and the recent activity.
+// per day stacked by site with the recruiter actions over them, beside how far the applications got (the funnel and where they
+// stand now); then what gets replies beside the recent activity.
 
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress } from '../address.js';
 import { legend } from '../charts/common.js';
 import { createCalendar, streaks } from '../charts/calendar.js';
-import { createDonut } from '../charts/donut.js';
-import { createFunnel } from '../charts/funnel.js';
 import { createStackedChart } from '../charts/stacked.js';
 import { card } from '../components/card.js';
 import { stageLabel } from '../components/chip.js';
@@ -21,6 +20,9 @@ import { addDays, dayKey, daysBetween, deltaOf, exactTime, formatDay, NO_VALUE, 
 import { detailHref, hrefFor } from '../router.js';
 import { siteName, sites } from '../sites.js';
 import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
+import { rateText, repliesSentence } from '../replies.js';
+
+export { repliesSentence };
 
 const CHART_HEIGHT = 260;
 const BUCKET_WEEK_FROM = 100;
@@ -87,10 +89,12 @@ function buildKpis(overview, { onAttention }) {
   const allTime = state.get('range').preset === 'all';
   const period = (kpi) => (deltaFor(kpi, days) === null ? { caption: { text: allTime ? 'all time' : 'no earlier period', title: 'There is no earlier period to compare with.' } } : { delta: deltaFor(kpi, days) });
   const rate = kpis.responseRate;
+  // The figures share one card, so each is a grouped cell.
+  const cell = (options) => kpiCard({ ...options, grouped: true });
   return [
-    kpiCard({ label: 'Applications', icon: 'applications', hue: 'violet', value: number(kpis.applications.value), spark: kpis.applications.spark, sparkLabel: 'Applications per day', ...period(kpis.applications) }),
-    kpiCard({ label: 'Recruiter actions', icon: 'users', hue: 'blue', value: number(kpis.recruiterActions.value), spark: kpis.recruiterActions.spark, sparkLabel: 'Applications with a recruiter action, per day', ...period(kpis.recruiterActions) }),
-    kpiCard({
+    cell({ label: 'Applications', icon: 'applications', hue: 'violet', value: number(kpis.applications.value), spark: kpis.applications.spark, sparkLabel: 'Applications per day', ...period(kpis.applications) }),
+    cell({ label: 'Recruiter actions', icon: 'users', hue: 'blue', value: number(kpis.recruiterActions.value), spark: kpis.recruiterActions.spark, sparkLabel: 'Applications with a recruiter action, per day', ...period(kpis.recruiterActions) }),
+    cell({
       label: 'Response rate',
       icon: 'reply',
       hue: 'cyan',
@@ -98,8 +102,8 @@ function buildKpis(overview, { onAttention }) {
       help: rate.definition,
       caption: { text: `${number(rate.numerator)} of ${number(rate.denominator)} applications`, title: rate.definition },
     }),
-    kpiCard({ label: 'Shortlisted or further', icon: 'star', hue: 'green', value: number(kpis.shortlisted.value), spark: kpis.shortlisted.spark, sparkLabel: 'Shortlisted or further, per day', ...period(kpis.shortlisted) }),
-    kpiCard({
+    cell({ label: 'Shortlisted or further', icon: 'star', hue: 'green', value: number(kpis.shortlisted.value), spark: kpis.shortlisted.spark, sparkLabel: 'Shortlisted or further, per day', ...period(kpis.shortlisted) }),
+    cell({
       label: 'Needs attention',
       icon: 'bell',
       hue: 'amber',
@@ -110,7 +114,7 @@ function buildKpis(overview, { onAttention }) {
       onClick: onAttention,
       title: 'Jump to the list of what needs you',
     }),
-    kpiCard({
+    cell({
       label: 'Follow-ups due',
       icon: 'calendar',
       hue: 'rose',
@@ -468,6 +472,104 @@ function activityBody(items) {
   );
 }
 
+// ---------------------------------------------------------------------------------------------------------------- How far they got, and what gets replies
+
+/** A labelled bar: the name (with an optional dot) at the left, its words at the right, and a track with the fill under them. The width is a share from 0 to 1. */
+function barRow({ name, dot, value, share, color, title }) {
+  const width = `${(Math.max(0, Math.min(1, share)) * 100).toFixed(2)}%`;
+  return el('li', { class: 'bar-row', title }, [
+    el('span', { class: 'bar-row__head' }, [
+      el('span', { class: 'bar-row__name' }, [dot ? el('span', { class: 'bar-row__dot', 'aria-hidden': 'true', style: { background: dot } }) : null, el('span', { text: name })]),
+      el('span', { class: 'bar-row__value num' }, value),
+    ]),
+    el('span', { class: 'bar-row__track', 'aria-hidden': 'true' }, el('span', { class: 'bar-row__fill', style: { width, background: color } })),
+  ]);
+}
+
+/** The funnel as labelled bars: each step's name, its share of the step before, its count, and a bar against the first step. */
+function funnelRows(funnel) {
+  const first = funnel.length > 0 ? funnel[0].count : 0;
+  return el(
+    'ul',
+    { class: 'bar-rows', 'aria-label': 'How far applications got, each step with its share of the step before' },
+    funnel.map((step, index) => {
+      const color = `var(--stage-${step.stage})`;
+      const share = index === 0 ? null : step.rate === null ? NO_VALUE : `${percent(step.rate)} of the step before`;
+      return barRow({
+        name: stageLabel(step.stage),
+        dot: color,
+        color,
+        share: first > 0 ? step.count / first : 0,
+        title: index === 0 ? undefined : 'The share of the step before that went on to this one.',
+        value: [share === null ? null : el('span', { class: 'bar-row__note', text: share }), el('strong', { text: number(step.count) })],
+      });
+    }),
+  );
+}
+
+/** Where the applications stand now: one stacked bar of the stages with a legend of each name and count. */
+function stagesBar(stages) {
+  const shown = stages.filter((entry) => entry.count > 0);
+  const total = shown.reduce((sum, entry) => sum + entry.count, 0);
+  if (total === 0) return el('p', { class: 'bar-empty', text: 'No applications in this range.' });
+  const words = shown.map((entry) => `${stageLabel(entry.stage)} ${number(entry.count)}`).join(', ');
+  return el('div', { class: 'stand' }, [
+    el(
+      'div',
+      { class: 'stand__bar', role: 'img', 'aria-label': `Where applications stand now: ${words}` },
+      shown.map((entry) => el('span', { class: 'stand__part', style: { flexGrow: String(entry.count), background: `var(--stage-${entry.stage})` }, title: `${stageLabel(entry.stage)}: ${number(entry.count)}` })),
+    ),
+    el(
+      'ul',
+      { class: 'legend' },
+      shown.map((entry) =>
+        el('li', { class: 'legend__item' }, [el('span', { class: 'legend__swatch', style: { background: `var(--stage-${entry.stage})` } }), `${stageLabel(entry.stage)} `, el('strong', { class: 'num', text: number(entry.count) })]),
+      ),
+    ),
+  ]);
+}
+
+function howFarBody(overview) {
+  return el('div', { class: 'howfar' }, [
+    funnelRows(overview.funnel),
+    el('h3', { class: 'howfar__rule', text: 'Where they stand now' }),
+    stagesBar(overview.stages),
+  ]);
+}
+
+const BAND_NAMES = { '85-100': '85 and up', '70-84': '70 to 84', '50-69': '50 to 69', '0-49': 'Under 50' };
+
+/** One bar per entry, its length the rate against the highest rate of the list, its words "{rate} of {applications}" or "none yet". */
+function rateRows(entries, label) {
+  const rate = (entry) => (entry.applications > 0 ? entry.replied / entry.applications : 0);
+  const most = Math.max(0, ...entries.map(rate));
+  return el(
+    'ul',
+    { class: 'bar-rows', 'aria-label': label },
+    entries.map((entry) =>
+      barRow({
+        name: entry.name,
+        color: entry.color,
+        share: most > 0 ? rate(entry) / most : 0,
+        title: entry.applications > 0 ? `${number(entry.replied)} replies to ${number(entry.applications)} applications` : undefined,
+        value: entry.applications > 0 ? [el('strong', { text: rateText(rate(entry)) }), ` of ${number(entry.applications)}`] : el('span', { class: 'bar-row__note', text: 'none yet' }),
+      }),
+    ),
+  );
+}
+
+function repliesBody(replies) {
+  if (!replies) return el('div', { class: 'attention__none' }, el('span', { text: 'Reply rates are not available yet.' }));
+  const sitesList = replies.bySite.map((entry) => ({ ...entry, name: siteName(entry.site), color: `var(--site-${entry.site})` }));
+  const scores = replies.byScore.map((entry) => ({ ...entry, name: BAND_NAMES[entry.band] ?? entry.band, color: 'var(--accent)' }));
+  if (replies.unscored && replies.unscored.applications > 0) scores.push({ ...replies.unscored, name: 'Not scored', color: 'var(--text-3)' });
+  return el('div', { class: 'replies' }, [
+    el('p', { class: 'replies__sentence', text: repliesSentence(replies) }),
+    el('div', { class: 'replies__group' }, [el('h3', { class: 'replies__heading', text: 'By site' }), rateRows(sitesList, 'Reply rate by site')]),
+    el('div', { class: 'replies__group' }, [el('h3', { class: 'replies__heading', text: 'By AI score' }), rateRows(scores, 'Reply rate by AI score')]),
+  ]);
+}
+
 function skeletonView() {
   return el('div', { class: 'stack', 'aria-busy': 'true' }, [
     el('div', { class: 'hero hero--skeleton', 'aria-hidden': 'true' }, [
@@ -479,7 +581,7 @@ function skeletonView() {
       ]),
       el('div', { class: 'hero__side' }, [skeleton({ height: 120 }), el('div', { class: 'streaks' }, Array.from({ length: 3 }, () => skeleton({ height: 64 })))]),
     ]),
-    el('div', { class: 'overview-top' }, [el('div', { class: 'kpi-grid' }, Array.from({ length: 6 }, () => kpiSkeleton())), skeletonCard({ height: 240, flush: true })]),
+    el('div', { class: 'overview-top' }, [el('div', { class: 'card card--flush' }, el('div', { class: 'kpi-grid' }, Array.from({ length: 6 }, () => kpiSkeleton({ grouped: true })))), skeletonCard({ height: 240, flush: true })]),
     el('div', { class: 'dash-grid' }, [skeletonCard({ height: CHART_HEIGHT }), skeletonCard({ height: 248 })]),
   ]);
 }
@@ -521,8 +623,6 @@ export function mount(root, ctx) {
     const keys = stackKeys(points);
     const range = rangeLabel(state.get('range'));
     const chartHost = el('div');
-    const funnelHost = el('div');
-    const donutHost = el('div');
     const attention = card('Needs attention', {
       id: 'attention',
       icon: 'bell',
@@ -545,7 +645,10 @@ export function mount(root, ctx) {
       el('div', { class: 'stack' }, [
         top.section,
         strip,
-        el('section', { class: 'overview-top', 'aria-label': 'Key figures and what needs you' }, [el('div', { class: 'kpi-grid' }, kpis), attention]),
+        el('section', { class: 'overview-top', 'aria-label': 'Key figures and what needs you' }, [
+          card(range, { id: 'figures', icon: 'applications', hue: 'violet', className: 'figures-card', flush: true, body: el('div', { class: 'kpi-grid' }, kpis) }),
+          attention,
+        ]),
         el('div', { class: 'dash-grid' }, [
           card('Applications per day', {
             icon: 'trending',
@@ -553,10 +656,10 @@ export function mount(root, ctx) {
             aside: [el('span', { text: `Per ${grain} · ${range}` }), legend([...keys.map((key) => ({ label: key.label, color: key.color })), { label: 'Recruiter actions', color: LINE_COLOUR }])],
             body: chartHost,
           }),
-          card('Funnel', { icon: 'funnel', hue: 'cyan', aside: range, body: funnelHost }),
+          card('How far they got', { icon: 'funnel', hue: 'cyan', aside: range, body: howFarBody(overview) }),
         ]),
-        el('div', { class: 'dash-grid dash-grid--flip' }, [
-          card('Stages', { icon: 'pie', hue: 'green', aside: range, body: donutHost }),
+        el('div', { class: 'dash-grid dash-grid--even' }, [
+          card('What gets replies', { icon: 'reply', hue: 'cyan', aside: 'All time', body: repliesBody(overview.replies) }),
           card('Recent activity', { icon: 'clock', hue: 'blue', aside: `Latest ${overview.activity.length}`, flush: true, body: activityBody(overview.activity) }),
         ]),
       ]),
@@ -565,15 +668,7 @@ export function mount(root, ctx) {
 
     const chart = createStackedChart(chartHost, { height: CHART_HEIGHT });
     chart.update({ points, keys, lineName: 'Recruiter actions', lineColor: LINE_COLOUR, summary: `Applications per ${grain} by site, with recruiter actions, ${range}` });
-    const funnel = createFunnel(funnelHost, { steps: overview.funnel.length });
-    funnel.update({
-      steps: overview.funnel.map((step) => ({ label: stageLabel(step.stage), count: step.count, rate: step.rate, color: `var(--stage-${step.stage})` })),
-      summary: `Funnel, ${range}`,
-    });
-    const donut = createDonut(donutHost);
-    const slices = overview.stages.map((entry) => ({ key: entry.stage, label: stageLabel(entry.stage), value: entry.count, color: `var(--stage-${entry.stage})` }));
-    donut.update({ slices, centerLabel: 'applications', summary: `Applications by stage, ${range}` });
-    charts.push(chart, funnel, donut);
+    charts.push(chart);
     if (overview.calendar) {
       const calendar = createCalendar(top.calendarHost, { onDay: (day) => ctx.router.navigate('/applications', { query: { range: 'custom', from: day, to: day } }) });
       const days = overview.calendar.days;

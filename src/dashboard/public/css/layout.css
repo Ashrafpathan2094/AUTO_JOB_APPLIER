@@ -493,8 +493,8 @@
   gap: var(--space-4);
 }
 
-.dash-grid--flip {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+.dash-grid--even {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
 /* ---------------------------------------------------------------- Side panel */
@@ -593,9 +593,9 @@
 }
 
 /* ---------------------------------------------------------------- Responsive: desktop first, usable below */
-@media (max-width: 1200px) {
+@media (max-width: 1099px) {
   .dash-grid,
-  .dash-grid--flip {
+  .dash-grid--even {
     grid-template-columns: minmax(0, 1fr);
   }
 }

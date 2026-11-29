@@ -132,33 +132,6 @@
   line-height: var(--lh-xs);
 }
 
-/* Funnel */
-.funnel__label {
-  fill: var(--text);
-  font-size: var(--fs-sm);
-}
-
-.funnel__track {
-  fill: var(--surface-3);
-}
-
-.funnel__bar {
-  fill: var(--accent);
-}
-
-.funnel__count {
-  fill: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.funnel__rate {
-  fill: var(--text-2);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-}
-
 /* Donut */
 .donut {
   display: flex;
