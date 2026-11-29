@@ -76,3 +76,13 @@ No network fetch from the pages; no dependency; no build step; `prefers-reduced-
 - The accent (orchid purple). Any hue that is not a site's or a status's can take its place in `tokens.css` alone.
 - The sidebar's three groups and the order inside them.
 - The quota meters in place of the sentence.
+
+## 9. How the build differs from the design
+
+- A company's monogram in a table takes a hue of its own from its name (one of eight, none near a site's colour), the same on every page, so the rows of one company stand out. The design left monograms grey.
+- The Applied stage chip and select are in the accent, as Applied already was on the stage donut and the board.
+- The Health page's provider counts are green (successes), amber (rate limits), and red (failures) when above zero.
+- An empty state takes the hue of its icon's page when it names none, so no page had to name one.
+- Segmented controls sit on a track colour of their own: the second surface was almost the page colour in the light theme.
+- The caption grey (--text-3) is held to 4.5:1 like every other text colour, since it carries counts and times; the contrast check measures it on the track too.
+- The attention card on the Overview is flush, so its groups line up with its header instead of sitting in a second padding.
