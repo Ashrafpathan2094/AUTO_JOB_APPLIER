@@ -7,7 +7,7 @@
 import { api } from '../api.js';
 import { button } from '../components/controls.js';
 import { toast } from '../components/toast.js';
-import { el, fill } from '../dom.js';
+import { el, fill, icon } from '../dom.js';
 import { exactTime, number, plural, relativeTime } from '../format.js';
 import { mountTemplate } from './email-template.js';
 
@@ -89,7 +89,7 @@ export function mountOutreach(root, ctx, { onView } = {}) {
 
   root.replaceChildren(
     el('div', { class: 'outreach__card' }, [
-      el('h2', { class: 'outreach__title', text: 'Email these addresses' }),
+      el('h2', { class: 'outreach__title' }, [el('span', { class: 'card__icon', 'aria-hidden': 'true', dataset: { hue: 'rose' } }, icon('send')), el('span', { text: 'Email these addresses' })]),
       el('p', {
         class: 'page-note',
         text: 'The AI writes one email to each address found in a job description, about that job, from its description and your resume. Your template writes the email to each address you add by hand, with no AI, and to the found ones when the AI cannot be used or no AI provider answers. Every email goes from your Gmail with your resume PDF attached, and only when you press Send all. Each address is emailed once, ever.',

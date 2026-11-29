@@ -39,7 +39,12 @@ export function createSiteSwitch() {
               dataset: { site: entry.id },
               on: { click: () => state.set('site', entry.id) },
             },
-            [el('span', { text: entry.name }), entry.count === null ? null : el('span', { class: 'segmented__count', text: number(entry.count) })],
+            [
+              // The site's own colour before its name, the same the chips and the run indicators use; All has none.
+              entry.id === 'all' ? null : el('span', { class: `site-dot site-dot--${entry.id}`, 'aria-hidden': 'true' }),
+              el('span', { text: entry.name }),
+              entry.count === null ? null : el('span', { class: 'segmented__count', text: number(entry.count) }),
+            ],
           ),
         ),
       ),
