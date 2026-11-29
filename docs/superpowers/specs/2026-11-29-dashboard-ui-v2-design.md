@@ -67,3 +67,11 @@ No request leaves the computer (the font is a local file); the server change is 
 - The quick views and their names.
 - The sidebar's status block in place of the top bar.
 - The typeface.
+
+## 7. How the build differs from the design
+
+- The list beside the figures keeps its name, Needs attention, so it matches its figure, the sidebar's count, and the README; "Needs you" was only the design's working name.
+- The list's items show their name, and under it what they are about, since the list is a third of the width now.
+- An empty ring (no applications yet today, or a score of 0) draws no arc: a rounded line end would leave a dot.
+- Ctrl K opens the palette even while typing in a box; / does not, as before.
+- Applications' own search box is marked as the page's, so / goes to it there, as it went to the old top-bar search on that page.
