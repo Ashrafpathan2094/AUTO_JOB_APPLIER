@@ -127,7 +127,7 @@ export function scoreChip(match, minScore, { size = 'sm' } = {}) {
       transform: `rotate(-90 ${centre} ${centre})`,
     }),
   ]);
-  return el('span', { class: ['score-ring', `score-ring--${size}`, match.stale && 'score-ring--stale'], dataset: { tone }, title }, [
+  return el('span', { class: ['score-ring', `score-ring--${size}`, match.stale && 'score-ring--stale'], dataset: { tone, empty: score === 0 ? '' : undefined }, title }, [
     ring,
     el('span', { class: 'score-ring__value num', text: String(score) }),
     srOnly(match.stale ? ' of 100, from an earlier resume text' : ' of 100'),

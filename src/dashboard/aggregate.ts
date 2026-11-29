@@ -1248,8 +1248,11 @@ export interface Overview {
     followUpsDue: Kpi;
   };
   series: {
-    /** Per day: `applied` counts applications made and Naukri-only ones; skipped and failed are attempts. */
-    applicationsByDay: Array<{ day: string; applied: number; unknown: number; skipped: number; failed: number }>;
+    /**
+     * Per day: `applied` counts applications made and Naukri-only ones; skipped and failed are attempts. `bySite` splits the
+     * applied and unknown ones of the day by site, for the Overview's columns stacked by site; a site with none is left out.
+     */
+    applicationsByDay: Array<{ day: string; applied: number; unknown: number; skipped: number; failed: number; bySite: Partial<Record<PortalId, number>> }>;
     /** Per day: the applications whose first recruiter action fell on it. An application counts once, as in the KPI. */
     recruiterActionsByDay: Array<{ day: string; count: number }>;
   };
@@ -1685,16 +1688,19 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
   const undated = tracked.filter((row) => !row.appliedDateKnown);
   const dayOf = (row: Row) => dataset.dayKey(row.appliedAt);
 
-  const perDay = new Map<string, { applied: number; unknown: number; skipped: number; failed: number }>();
+  type DayCounts = { applied: number; unknown: number; skipped: number; failed: number; bySite: Partial<Record<PortalId, number>> };
+  const emptyDay = (): DayCounts => ({ applied: 0, unknown: 0, skipped: 0, failed: 0, bySite: {} });
+  const perDay = new Map<string, DayCounts>();
   for (const row of dataset.rows) {
     if (!row.appliedDateKnown) continue;
     const day = dayOf(row);
     if (day < range.from || day > range.to) continue;
-    const bucket = perDay.get(day) ?? { applied: 0, unknown: 0, skipped: 0, failed: 0 };
+    const bucket = perDay.get(day) ?? emptyDay();
     if (row.kind === 'unknown') bucket.unknown += 1;
     else if (row.kind === 'skipped') bucket.skipped += 1;
     else if (row.kind === 'failed') bucket.failed += 1;
     else bucket.applied += 1;
+    if (row.kind !== 'skipped' && row.kind !== 'failed') bucket.bySite[row.portal] = (bucket.bySite[row.portal] ?? 0) + 1;
     perDay.set(day, bucket);
   }
 
@@ -1756,7 +1762,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
       },
     },
     series: {
-      applicationsByDay: days.map((day) => ({ day, ...(perDay.get(day) ?? { applied: 0, unknown: 0, skipped: 0, failed: 0 }) })),
+      applicationsByDay: days.map((day) => ({ day, ...(perDay.get(day) ?? emptyDay()) })),
       recruiterActionsByDay: days.map((day) => ({ day, count: actionCounts.get(day) ?? 0 })),
     },
     funnel,

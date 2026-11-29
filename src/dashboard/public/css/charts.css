@@ -253,3 +253,14 @@
 .spark__dot {
   fill: var(--accent);
 }
+
+/* The line over stacked columns (recruiter actions over applications by site): thinner, with a dot at each point that has one */
+.chart__line--thin {
+  stroke-width: 2;
+}
+
+.chart__line-dot {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+  pointer-events: none;
+}

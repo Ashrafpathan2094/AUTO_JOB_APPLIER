@@ -1142,88 +1142,208 @@ input[type="radio"] {
   }
 }
 
-/* Today's quota: one meter per site, in the site's colour, against its daily limit */
-.quota {
+/* ---------------------------------------------------------------- The Overview's Today band */
+/* A greeting, the day in one sentence, the runs going, and a ring per site; a soft wash of the accent turning to rose behind it */
+.today {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-5);
-  margin-top: var(--space-3);
-  padding: 10px var(--space-4);
+  justify-content: space-between;
+  gap: var(--space-5) var(--space-6);
+  padding: var(--space-5) var(--space-6);
+  overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface);
+  border-radius: 16px;
+  background:
+    radial-gradient(520px 220px at 0% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 72%),
+    radial-gradient(420px 220px at 100% 100%, color-mix(in srgb, var(--c-rose) 9%, transparent), transparent 72%),
+    var(--surface);
   box-shadow: var(--shadow-card);
 }
 
-.quota__title {
+.today__main {
   display: flex;
+  flex: 1 1 380px;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.today__greeting {
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+}
+
+.today__summary {
+  max-width: 68ch;
+  color: var(--text-2);
+  font-size: var(--fs-lg);
+  line-height: 26px;
+}
+
+.today__summary strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.today__runs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.today__run {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  color: var(--text-2);
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--ok-line);
+  border-radius: var(--radius-pill);
+  background: var(--ok-fill);
   font-size: var(--fs-sm);
-  font-weight: 600;
-  white-space: nowrap;
 }
 
-.quota__items {
+.today__run--naukri {
+  border-color: var(--site-naukri-line);
+  background: var(--site-naukri-fill);
+}
+
+.today__run--indeed {
+  border-color: var(--site-indeed-line);
+  background: var(--site-indeed-fill);
+}
+
+.today__run--wellfound {
+  border-color: var(--site-wellfound-line);
+  background: var(--site-wellfound-fill);
+}
+
+/* Today's applications against each site's daily limit: a ring per site in the site's colour, the count in the middle */
+.quota-rings {
   display: flex;
-  flex: 1 1 auto;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  min-width: 0;
+  gap: var(--space-5);
 }
 
-.quota__item {
+.quota-ring {
   display: flex;
-  flex: 1 1 180px;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
+  gap: 6px;
 }
 
-.quota__name {
-  flex: none;
-  font-weight: 600;
+.quota-ring__figure {
+  position: relative;
+  display: grid;
+  place-items: center;
 }
 
-.quota__track {
+.quota-ring__svg {
+  grid-area: 1 / 1;
   display: block;
-  flex: 1 1 60px;
-  height: 6px;
-  min-width: 40px;
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: var(--surface-3);
 }
 
-.quota__fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--quota-colour, var(--accent));
-  transition: width var(--motion);
+.quota-ring__track {
+  fill: none;
+  stroke: var(--surface-3);
 }
 
-.quota__item[data-site="naukri"] {
+.quota-ring__arc {
+  fill: none;
+  stroke: var(--quota-colour, var(--accent));
+  stroke-linecap: round;
+  transition: stroke-dasharray 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.quota-ring[data-site="naukri"] {
   --quota-colour: var(--site-naukri);
 }
 
-.quota__item[data-site="indeed"] {
+.quota-ring[data-site="indeed"] {
   --quota-colour: var(--site-indeed);
 }
 
-.quota__item[data-site="wellfound"] {
+.quota-ring[data-site="wellfound"] {
   --quota-colour: var(--site-wellfound);
 }
 
-.quota__figure {
-  flex: none;
+.quota-ring__count {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: baseline;
+  font-size: var(--fs-lg);
+  line-height: 1;
+}
+
+.quota-ring__count strong {
+  font-weight: 750;
+}
+
+.quota-ring__count span {
   color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.quota-ring__name {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+}
+
+/* The six figures, three by two, beside what needs the owner; the list takes the figures' height and scrolls inside it */
+.overview-top {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  align-items: stretch;
+  gap: var(--space-4);
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.overview-top > .attention-card {
+  display: flex;
+  flex-direction: column;
+  height: 0;
+  min-height: 100%;
+}
+
+.overview-top > .attention-card > .card__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (max-width: 1200px) {
+  .overview-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .overview-top > .attention-card {
+    height: auto;
+    min-height: 0;
+    max-height: 440px;
+  }
+}
+
+@media (max-width: 800px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .today {
+    padding: var(--space-4);
+  }
 }
 
 /* ---------------------------------------------------------------- Lists on the overview */
@@ -1341,10 +1461,11 @@ input[type="radio"] {
   padding-bottom: var(--space-3);
 }
 
+/* An item's name, and under it what it is about */
 .attention__main {
   display: flex;
+  flex-direction: column;
   min-width: 0;
-  gap: var(--space-1);
 }
 
 .attention__link {
@@ -1356,10 +1477,11 @@ input[type="radio"] {
 }
 
 .attention__detail {
-  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2671,4 +2793,10 @@ select option,
     opacity: 0;
     transform: translate(-50%, -8px) scale(0.98);
   }
+}
+
+/* A ring at nothing draws no arc: a rounded line end would otherwise leave a dot where the arc starts */
+.score-ring[data-empty] .score-ring__arc,
+.quota-ring[data-empty] .quota-ring__arc {
+  visibility: hidden;
 }
