@@ -36,6 +36,28 @@ const AUTO = '__auto';
 // The quick picks of the Match score filter (Naukri's own figure): the choices its list had before the box.
 const MATCH_PICKS = [25, 50, 75].map((score) => ({ score, label: String(score) }));
 const YOUR_SCORE_TITLE = 'AI_MATCH_MIN_SCORE: a run applies to a job scored this or more';
+/** Strong AI match's score while the list has not said AI_MATCH_MIN_SCORE yet: the AI scale's "must-haves met". */
+const STRONG_FALLBACK = 70;
+
+/**
+ * The quick views above the toolbar: a name, its hue (a dot before the name), what it shows in its tooltip, and the filters it
+ * sets over the cleared ones (a function of AI_MATCH_MIN_SCORE for Strong AI match).
+ */
+const QUICK_VIEWS = [
+  { key: 'all', label: 'All', hue: 'slate', title: 'Every application, with no filter', patch: {} },
+  { key: 'waiting', label: 'Waiting to hear', hue: 'violet', title: 'Applied, and nothing from the site since', patch: { stages: ['applied'] } },
+  { key: 'heard', label: 'Heard back', hue: 'blue', title: 'Viewed or further, rejections included', patch: { stages: ['viewed', 'shortlisted', 'interview', 'offer', 'rejected'] } },
+  { key: 'shortlisted', label: 'Shortlisted or further', hue: 'green', title: 'Shortlisted, interview, or offer', patch: { stages: ['shortlisted', 'interview', 'offer'] } },
+  { key: 'followUp', label: 'Follow-up due', hue: 'rose', title: 'Follow-up dates that are today or earlier', patch: { followUp: 'due' } },
+  { key: 'starred', label: 'Starred', hue: 'amber', title: 'The applications you starred', patch: { starred: 'yes' } },
+  {
+    key: 'strong',
+    label: 'Strong AI match',
+    hue: 'teal',
+    title: 'An AI score of your score (AI_MATCH_MIN_SCORE) or more',
+    patch: (min) => ({ ai: String(Number.isInteger(min) ? min : STRONG_FALLBACK) }),
+  },
+];
 
 const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
 
@@ -506,6 +528,27 @@ export function mount(root, ctx) {
   const chips = chipSpecs.map((spec) => ({ spec, chip: spec.chip ?? filterChip({ label: spec.label, build: spec.build }) }));
   const filtersRow = el('div', { class: 'filters', role: 'group', 'aria-label': 'Filters' }, chips.map(({ chip: item }) => item.root));
 
+  // Quick views: the common sets of filters, one click each. A view sets every filter (the search, the date range, and the site
+  // stay), and it shows pressed while the filters are exactly its own, so a filter changed by hand leaves none pressed.
+  const quickButtons = QUICK_VIEWS.map((view) => {
+    const control = el('button', { type: 'button', class: 'segmented__btn', 'aria-pressed': 'false', title: view.title, dataset: { view: view.key } }, [
+      el('span', { class: 'quick-view__dot', dataset: { hue: view.hue }, 'aria-hidden': 'true' }),
+      el('span', { text: view.label }),
+    ]);
+    control.addEventListener('click', () => setFilters(viewFilters(view)));
+    return control;
+  });
+  const quickViews = el('div', { class: 'segmented segmented--wrap quick-views', role: 'group', 'aria-label': 'Quick views' }, quickButtons);
+  /** The filters a view sets: every filter as when nothing is applied, then the view's own. */
+  const viewFilters = (view) => ({ ...clearedFilters(), ...(typeof view.patch === 'function' ? view.patch(minScore) : view.patch) });
+  /** Filters as one text, the lists in order, so two sets that are the same read the same. */
+  const filterKey = (filters) =>
+    JSON.stringify(Object.keys(clearedFilters()).map((key) => (Array.isArray(filters[key]) ? [...filters[key]].sort() : filters[key])));
+  function renderQuickViews() {
+    const now = filterKey(state.get('applications'));
+    QUICK_VIEWS.forEach((view, index) => quickButtons[index].setAttribute('aria-pressed', String(filterKey(viewFilters(view)) === now)));
+  }
+
   // Density, columns, and export.
   const menuButton = (text, iconName, build, label) => {
     const control = button({ text, iconName });
@@ -610,6 +653,7 @@ export function mount(root, ctx) {
       if (spec.count) item.setCount(spec.count(filters));
       else item.render();
     }
+    renderQuickViews();
   }
 
   // The footer: the range shown, the page size, and previous and next.
@@ -816,6 +860,7 @@ export function mount(root, ctx) {
 
   root.replaceChildren(
     el('div', { class: 'apps' }, [
+      quickViews,
       el('div', { class: 'toolbar' }, [
         el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), searchInput]),
         el('div', { class: 'toolbar__actions' }, [densityButton, columnsButton, exportButton]),
