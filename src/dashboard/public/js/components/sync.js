@@ -32,7 +32,7 @@ export function createSyncControls() {
     'button',
     {
       type: 'button',
-      class: 'btn',
+      class: 'btn btn--sm',
       'aria-haspopup': 'dialog',
       'aria-expanded': 'false',
       title: 'Pull the latest statuses from one site or from every site. A browser window opens for a few seconds for each.',
@@ -242,7 +242,7 @@ export function createSyncControls() {
     ]);
   }
 
-  button.addEventListener('click', () => togglePopover(button, menuContent, { label: 'Sync', align: 'end' }));
+  button.addEventListener('click', () => togglePopover(button, menuContent, { label: 'Sync', align: 'start' }));
 
   // A sync started elsewhere (another tab) is picked up on load.
   for (const site of syncSites()) {

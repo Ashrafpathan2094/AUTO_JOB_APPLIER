@@ -383,7 +383,8 @@ export function mount(root, ctx) {
   });
 
   // Toolbar: search, and the filter chips. Each chip opens a popover and shows how many values it applies.
-  const searchInput = el('input', { type: 'search', class: 'input', placeholder: 'Search title, company, location, or question', 'aria-label': 'Search applications', autocomplete: 'off', spellcheck: 'false', value: state.get('search') });
+  // The page's own search box: / goes to it (palette.js).
+  const searchInput = el('input', { type: 'search', class: 'input', placeholder: 'Search title, company, location, or question', 'aria-label': 'Search applications', autocomplete: 'off', spellcheck: 'false', value: state.get('search'), dataset: { pageSearch: '' } });
   let searchTimer = 0;
   const commitSearch = () => {
     window.clearTimeout(searchTimer);

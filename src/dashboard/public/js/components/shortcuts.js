@@ -1,10 +1,13 @@
-// Keyboard shortcuts: g and then a letter goes to a page, / goes to the search, ? lists them, Escape closes the list. Nothing
-// here fires while a key is typed into a field, with Ctrl, Alt or Meta held, or while the detail panel is open.
+// Keyboard shortcuts: g and then a letter goes to a page, ? lists them, Escape closes the list. Nothing here fires while a key is
+// typed into a field, with Ctrl, Alt or Meta held, or while the detail panel is open. The palette's keys (Ctrl K, and / on a page
+// without a search box of its own) are palette.js's.
 
 import { el, isTypingTarget } from '../dom.js';
 import { closePopover, togglePopover } from './popover.js';
+import { PALETTE_KEY } from './shell.js';
 
-const GO = [
+/** g and then the letter: the page each goes to. The palette shows them beside its pages. */
+export const GO = [
   ['o', '/overview', 'Overview'],
   ['a', '/applications', 'Applications'],
   ['s', '/skipped', 'Skipped'],
@@ -17,7 +20,15 @@ const GO = [
 ];
 
 const OTHERS = [
-  { title: 'Anywhere', rows: [[['/'], 'Search'], [['?'], 'Show this list'], [['Esc'], 'Close the panel, a menu, or this list']] },
+  {
+    title: 'Anywhere',
+    rows: [
+      [[PALETTE_KEY], 'Search or jump to'],
+      [['/'], "The page's own search box, or search or jump to"],
+      [['?'], 'Show this list'],
+      [['Esc'], 'Close the panel, a menu, or this list'],
+    ],
+  },
   { title: 'In a table or on the board', rows: [[['j'], 'Next row or card'], [['k'], 'Previous row or card'], [['Enter'], 'Open the row or card']] },
 ];
 

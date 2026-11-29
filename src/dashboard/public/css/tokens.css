@@ -151,9 +151,8 @@
   --lh-kpi: 36px;
 
   /* Layout */
-  --sidebar-w: 236px;
+  --sidebar-w: 248px;
   --sidebar-w-collapsed: 60px;
-  --topbar-h: 56px;
   --content-max: 1440px;
   --page-pad: 24px;
   --panel-w: 580px;
