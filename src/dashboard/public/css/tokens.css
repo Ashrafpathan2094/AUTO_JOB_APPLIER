@@ -134,8 +134,8 @@
   --radius-pill: 999px;
 
   /* Type */
-  --font: "Segoe UI Variable Text", "Segoe UI", Inter, ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
-  --font-display: "Segoe UI Variable Display", "Segoe UI", Inter, ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
+  --font: "Plus Jakarta Sans Variable", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
+  --font-display: "Plus Jakarta Sans Variable", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --fs-xs: 12px;
   --lh-xs: 16px;

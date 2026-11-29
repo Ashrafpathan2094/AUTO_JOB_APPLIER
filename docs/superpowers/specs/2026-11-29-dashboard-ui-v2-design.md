@@ -55,7 +55,7 @@ Anti-goals: a feature the README describes that is no longer reachable; motion t
 - The detail panel's header gets the company's initials large in the company's colour, the ring for the AI score when there is one, and the stage as a chip.
 
 ### 4.6 Type
-- **Plus Jakarta Sans** (variable, 200 to 800), self-hosted from `src/dashboard/public/fonts` under its licence (SIL OFL 1.1, the licence file beside it), Latin and Latin Extended only, `font-display: swap`; the system's sans-serif behind it for anything else (the rupee sign among them).
+- **Plus Jakarta Sans** (variable, 200 to 800), self-hosted from `src/dashboard/public/fonts` under its licence (SIL OFL 1.1, the licence file beside it), Latin and Latin Extended only, `font-display: swap`; the system's sans-serif behind it for anything else.
 
 ## 5. Constraints
 
