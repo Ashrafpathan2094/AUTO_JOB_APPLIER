@@ -2624,7 +2624,14 @@ select option,
   font-size: var(--fs-xs);
 }
 
-.sidebar__status .run-indicator > span:last-child {
+/* The short label shows only in the collapsed sidebar (layout.css) */
+.run-indicator__short {
+  display: none;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.sidebar__status .run-indicator__text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

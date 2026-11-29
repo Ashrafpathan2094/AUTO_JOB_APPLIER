@@ -247,7 +247,7 @@
 :root[data-sidebar="collapsed"] .sidebar__search-label,
 :root[data-sidebar="collapsed"] .sidebar__search kbd,
 :root[data-sidebar="collapsed"] .sidebar__status .sync .btn > span,
-:root[data-sidebar="collapsed"] .run-indicator > span:not(.pulse-dot) {
+:root[data-sidebar="collapsed"] .run-indicator__text {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -297,8 +297,12 @@
 
 :root[data-sidebar="collapsed"] .sidebar__status .run-indicator[data-active="true"] {
   justify-content: center;
-  width: 28px;
-  padding: 0;
+  gap: 4px;
+  padding: 0 6px;
+}
+
+:root[data-sidebar="collapsed"] .run-indicator__short {
+  display: inline;
 }
 
 :root[data-sidebar="collapsed"] .sidebar__tools {
@@ -345,6 +349,8 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  /* A control focused by the keyboard stops below the sticky page header and a table's sticky header row, not under them */
+  scroll-padding-top: calc(var(--sticky-top, 0px) + 44px);
   background:
     radial-gradient(1100px 360px at 18% -140px, color-mix(in srgb, var(--page-hue, var(--accent)) 13%, transparent), transparent 70%) no-repeat,
     var(--bg);

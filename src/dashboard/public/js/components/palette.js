@@ -56,8 +56,9 @@ export function installPalette({ router, shell }) {
     closePopover();
     const opener = document.activeElement;
     const app = document.querySelector('.shell');
-    const wasInert = app?.inert === true;
     const loader = createLoader();
+    // Ends the palette's own listeners (Back or Forward closing it) when it closes.
+    const listening = new AbortController();
     const listId = uid('palette-list');
     let items = [];
     let active = 0;
@@ -78,7 +79,7 @@ export function installPalette({ router, shell }) {
     });
     const list = el('div', { class: 'palette__list', id: listId, role: 'listbox', 'aria-label': 'Results' });
     const scrim = el('div', { class: 'palette-scrim' });
-    const root = el('div', { class: 'palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Search or jump to' }, [
+    const root = el('div', { class: 'palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Search or jump to', tabindex: '-1' }, [
       el('div', { class: 'palette__field' }, [icon('search', { size: 18 }), input, el('kbd', { 'aria-hidden': 'true', text: 'Esc' })]),
       list,
       el('div', { class: 'palette__foot', 'aria-hidden': 'true' }, [
@@ -93,9 +94,11 @@ export function installPalette({ router, shell }) {
       current = null;
       window.clearTimeout(timer);
       loader.cancel();
+      listening.abort();
       scrim.remove();
       root.remove();
-      if (app) app.inert = wasInert;
+      // The page behind stays out of reach only while a detail panel is open now: the panel may have closed while the palette was up.
+      if (app) app.inert = document.querySelector('.panel.is-open') !== null;
       if (restore && opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     }
 
@@ -214,10 +217,15 @@ export function installPalette({ router, shell }) {
       if (query.length >= MIN_SEARCH) timer = window.setTimeout(() => void search(query), SEARCH_DELAY_MS);
     });
 
+    // Every key pressed in the palette is the palette's: none reaches the page's own listeners (the detail panel's Escape and focus
+    // trap, the g shortcuts) under it, so Ctrl K closing the palette is handled here too.
     root.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
+      event.stopPropagation();
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        event.stopPropagation();
+        close();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
         close();
       } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
@@ -237,6 +245,13 @@ export function installPalette({ router, shell }) {
       }
     });
     scrim.addEventListener('click', () => close());
+    // A press anywhere in the palette but the box (a heading, the foot, the gap between options) leaves the focus in the box, so the
+    // keys keep working; a press on an option still opens it, by its click.
+    root.addEventListener('mousedown', (event) => {
+      if (event.target !== input) event.preventDefault();
+    });
+    // Back or Forward while the palette is up: the page changes under it, so it closes, and leaves the focus where the page put it.
+    window.addEventListener('hashchange', () => close({ restore: false }), { signal: listening.signal });
 
     const handle = { input, close };
     current = handle;
