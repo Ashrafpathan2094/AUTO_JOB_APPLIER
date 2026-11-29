@@ -179,8 +179,8 @@
   --content-max: 1440px;
   --page-pad: 24px;
   --panel-w: 580px;
-  --row-h: 44px;
-  --row-h-compact: 36px;
+  --row-h: 52px;
+  --row-h-compact: 40px;
 
   /* Stacking */
   --z-sticky: 10;

@@ -13,7 +13,7 @@
   height: 32px;
   padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-raised);
   color: var(--text);
@@ -62,7 +62,7 @@
 .btn--sm {
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--radius);
 }
 
 .icon-btn {
@@ -74,7 +74,7 @@
   height: 32px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-2);
   transition: background-color var(--motion), color var(--motion);
@@ -89,7 +89,7 @@
 .icon-btn--sm {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 
 /* In a table the star button leaves room for its focus ring inside the 36px column */
@@ -125,7 +125,7 @@
   height: 32px;
   padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
   font-size: var(--fs-sm);
@@ -175,7 +175,7 @@ input[type="radio"] {
   height: 32px;
   padding: 0 28px 0 var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
   font-size: var(--fs-sm);
@@ -203,7 +203,7 @@ input[type="radio"] {
 
 .select--sm select {
   height: 28px;
-  border-radius: 7px;
+  border-radius: var(--radius);
 }
 
 .field {
@@ -225,7 +225,7 @@ input[type="radio"] {
   display: inline-flex;
   gap: 2px;
   padding: 3px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--track);
 }
 
@@ -236,7 +236,7 @@ input[type="radio"] {
   height: 26px;
   padding: 0 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: calc(var(--radius) - 3px);
   background: transparent;
   color: var(--text-2);
   font-size: var(--fs-sm);
@@ -546,7 +546,7 @@ input[type="radio"] {
 .panel__mono .monogram {
   width: 48px;
   height: 48px;
-  border-radius: 14px;
+  border-radius: var(--radius-inner);
   font-size: var(--fs-lg);
   font-weight: 750;
 }
@@ -588,7 +588,7 @@ input[type="radio"] {
   height: 28px;
   flex: none;
   border: 1px solid var(--hue-line, var(--border));
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--hue-fill, var(--surface-2));
   color: var(--hue-text, var(--text-2));
   font-size: var(--fs-xs);
@@ -600,17 +600,22 @@ input[type="radio"] {
 .monogram--lg {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   font-size: var(--fs-sm);
 }
 
 /* ---------------------------------------------------------------- Cards */
 .card {
   min-width: 0;
-  border: 1px solid var(--border);
+  /* No visible border in the dark theme (the surface step marks the card); the light theme has a hairline and a soft shadow */
+  border: 1px solid transparent;
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: var(--shadow-card);
+}
+
+:root[data-theme="light"] .card {
+  border-color: var(--border);
 }
 
 .card__header {
@@ -637,7 +642,7 @@ input[type="radio"] {
   height: 28px;
   flex: none;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--hue-fill, var(--surface-2));
   color: var(--hue-text, var(--text-2));
 }
@@ -676,7 +681,7 @@ input[type="radio"] {
   max-width: 360px;
   max-height: min(420px, calc(100vh - 32px));
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-inner);
   background: var(--surface);
   box-shadow: var(--shadow-popover);
   color: var(--text);
@@ -770,7 +775,7 @@ input[type="radio"] {
   min-width: 260px;
   padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-inner);
   background: var(--surface);
   box-shadow: var(--shadow-popover);
   color: var(--text);
@@ -787,7 +792,7 @@ input[type="radio"] {
   height: 26px;
   flex: none;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--surface-2);
   color: var(--text-2);
 }
@@ -885,7 +890,7 @@ input[type="radio"] {
   width: 48px;
   height: 48px;
   place-items: center;
-  border-radius: 14px;
+  border-radius: var(--radius-inner);
   background: var(--hue-fill, var(--surface-2));
   color: var(--hue-text, var(--text-2));
 }
@@ -2688,7 +2693,7 @@ select option,
   max-height: min(560px, 76vh);
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-inner);
   background: var(--surface);
   box-shadow: var(--shadow-panel);
   transform: translateX(-50%);
@@ -2746,7 +2751,7 @@ select option,
   gap: 10px;
   min-height: 44px;
   padding: 6px 10px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   cursor: pointer;
 }
 

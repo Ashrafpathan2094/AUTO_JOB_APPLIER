@@ -513,17 +513,19 @@
 
 .panel {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
   z-index: var(--z-panel);
   display: flex;
   flex-direction: column;
-  width: min(var(--panel-w), 100vw);
-  border-left: 1px solid var(--border);
+  width: min(var(--panel-w), calc(100vw - 32px));
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: var(--shadow-panel);
-  transform: translateX(100%);
+  transform: translateX(calc(100% + 32px));
   transition: transform var(--motion);
 }
 
@@ -559,10 +561,10 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   font-family: var(--font-display);
-  font-size: 18px;
-  line-height: 24px;
+  font-size: var(--fs-panel-title);
+  line-height: var(--lh-panel-title);
   font-weight: 750;
-  letter-spacing: -0.015em;
+  letter-spacing: var(--tracking-display);
   overflow-wrap: anywhere;
 }
 
