@@ -246,13 +246,13 @@
   gap: var(--space-2);
 }
 
-/* Mon, Wed, and Fri sit level with their rows: the month row and its gap, and the scroll box's 3px of room, come first */
+/* Mon, Wed, and Fri sit level with their rows: the month row and its gap, and the scroll box's 4px of room, come first */
 .hunt__rows {
   display: grid;
   flex: none;
   grid-template-rows: repeat(7, 12px);
   row-gap: 4px;
-  padding-top: calc(14px + 4px + 3px);
+  padding-top: calc(14px + 4px + 4px);
   color: var(--text-2);
   font-size: 10px;
   line-height: 12px;
@@ -260,7 +260,7 @@
 
 .hunt__scroll {
   min-width: 0;
-  padding: 3px;
+  padding: 4px;
   overflow-x: auto;
 }
 
@@ -357,17 +357,33 @@ button.hunt__cell:focus-visible {
 .hunt__legend {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+  justify-content: space-between;
+  gap: var(--space-3);
   margin-top: var(--space-2);
   color: var(--text-2);
   font-size: var(--fs-xs);
 }
 
-.hunt__legend > :first-child {
+/* The day under the focus or the pointer, at the left; it is empty (and keeps its line) when neither is on a cell */
+.hunt__day {
+  min-width: 0;
+  min-height: 1lh;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hunt__ramp {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.hunt__ramp > :first-child {
   margin-right: 4px;
 }
 
-.hunt__legend > :last-child {
+.hunt__ramp > :last-child {
   margin-left: 4px;
 }

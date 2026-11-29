@@ -159,11 +159,16 @@
 }
 
 /* The current page: a pill of the raised grey with its icon in the page's hue, and bold, so it is told by shape as well as
-   colour (the collapsed sidebar keeps the pill) */
+   colour (the collapsed sidebar keeps the pill). In the light theme the pill is a card on the backdrop: surface with the card shadow. */
 .nav-item[aria-current="page"] {
   background: var(--surface-2);
   color: var(--text);
   font-weight: 700;
+}
+
+:root[data-theme="light"] .nav-item[aria-current="page"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .nav-item[aria-current="page"] .icon {

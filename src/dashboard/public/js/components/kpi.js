@@ -10,7 +10,7 @@ import { togglePopover } from './popover.js';
  * `delta` is `{ text, direction, title, sr }` (see format.js `deltaOf`) or null. `caption` shows when there is no delta.
  * `help` is the sentence the "?" explains. `href` makes the tile a link, `onClick` makes it a button. `icon` names an icon of
  * icons.js and `hue` a hue of tokens.css (violet, blue, ...); a tile without a hue takes the accent. `grouped` drops the tile's
- * own border, shadow, and glow, for a cell inside a card that holds several (the Overview's figures).
+ * own border and shadow (and softens its glow), for a cell inside a card that holds several (the Overview's figures).
  */
 export function kpiCard({ label, value, icon: iconName, hue, delta = null, caption = null, spark = null, sparkLabel, help = null, href, onClick, title, grouped = false }) {
   const interactive = href !== undefined || onClick !== undefined;

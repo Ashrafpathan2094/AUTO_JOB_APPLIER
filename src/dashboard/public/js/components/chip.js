@@ -92,8 +92,8 @@ export function hueOf(name) {
  * The company's first letters on a tile tinted in the company's own hue (`hueOf`), so the rows of one company are told apart
  * from the others at a glance on every page. There are no remote logos.
  */
-export function monogram(name, { large = false } = {}) {
-  return el('span', { class: ['monogram', large && 'monogram--lg'], 'aria-hidden': 'true', dataset: { hue: name ? hueOf(name) : undefined }, text: initials(name) });
+export function monogram(name, { large = false, small = false } = {}) {
+  return el('span', { class: ['monogram', large && 'monogram--lg', small && 'monogram--sm'], 'aria-hidden': 'true', dataset: { hue: name ? hueOf(name) : undefined }, text: initials(name) });
 }
 
 const RING_SIZES = { sm: { box: 32, stroke: 3 }, lg: { box: 52, stroke: 4.5 } };

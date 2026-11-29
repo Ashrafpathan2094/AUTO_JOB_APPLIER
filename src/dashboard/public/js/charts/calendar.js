@@ -27,14 +27,16 @@ function percentileOf(sorted, share) {
 }
 
 /**
- * The level of each count, 0 to 4: 0 is no applications; 1 to 4 split at the quartiles of the non-zero counts, rounded up, so
- * that one busy day among quiet ones does not turn the rest the palest step.
+ * The level of each count, 0 to 4: 0 is no applications; 1 to 4 split at the quartiles of the distinct non-zero counts shown,
+ * rounded up, and the highest count is always level 4. Counting each value once keeps a run of days at the daily limit from
+ * pulling the edges down to the palest step, and one busy day among quiet ones does not turn the rest pale either.
  */
 export function levelsOf(counts) {
-  const sorted = counts.filter((count) => count > 0).sort((a, b) => a - b);
-  if (sorted.length === 0) return counts.map(() => 0);
-  const edges = [0.25, 0.5, 0.75].map((share) => Math.ceil(percentileOf(sorted, share)));
-  return counts.map((count) => (count <= 0 ? 0 : count <= edges[0] ? 1 : count <= edges[1] ? 2 : count <= edges[2] ? 3 : 4));
+  const distinct = [...new Set(counts.filter((count) => count > 0))].sort((a, b) => a - b);
+  if (distinct.length === 0) return counts.map(() => 0);
+  const top = distinct[distinct.length - 1];
+  const edges = [0.25, 0.5, 0.75].map((share) => Math.ceil(percentileOf(distinct, share)));
+  return counts.map((count) => (count <= 0 ? 0 : count >= top ? 4 : count <= edges[0] ? 1 : count <= edges[1] ? 2 : count <= edges[2] ? 3 : 4));
 }
 
 /**
@@ -84,7 +86,8 @@ function monthLabels(days) {
 /**
  * `createCalendar(container, { onDay })`; `update({ from, days, today, animate })` draws `days` (`[{ day, count }]`, from the
  * Monday `from` to today, oldest first: entry i sits in column floor(i / 7), row i % 7). `animate` sweeps the cells in once,
- * column by column. `onDay(day)` runs when a cell is pressed.
+ * column by column. `onDay(day)` runs when a cell is pressed. Under the grid, at the left of the legend, a line names the day under the
+ * keyboard focus or the pointer (the cell's name again, hidden from screen readers, who already have it).
  */
 export function createCalendar(container, { onDay } = {}) {
   let cells = [];
@@ -109,6 +112,13 @@ export function createCalendar(container, { onDay } = {}) {
   function update({ days, today, animate = false }) {
     const list = Array.isArray(days) ? days : [];
     const levels = levelsOf(list.map((entry) => entry.count));
+    const dayLine = el('span', { class: 'hunt__day' });
+    let hovered = null;
+    let focused = null;
+    const showDay = () => {
+      const at = hovered ?? focused;
+      dayLine.textContent = at === null ? '' : cellName(list[at]);
+    };
     const columns = Math.ceil(list.length / WEEK);
     cells = list.map((entry, index) => {
       const name = cellName(entry);
@@ -127,6 +137,20 @@ export function createCalendar(container, { onDay } = {}) {
             cells[current]?.setAttribute('tabindex', '-1');
             current = index;
             cell.setAttribute('tabindex', '0');
+            focused = index;
+            showDay();
+          },
+          blur: () => {
+            focused = null;
+            showDay();
+          },
+          pointerenter: () => {
+            hovered = index;
+            showDay();
+          },
+          pointerleave: () => {
+            hovered = null;
+            showDay();
           },
         },
       });
@@ -148,7 +172,10 @@ export function createCalendar(container, { onDay } = {}) {
           ),
         ]),
       ]),
-      el('div', { class: 'hunt__legend', 'aria-hidden': 'true' }, [el('span', { text: 'Less' }), [0, 1, 2, 3, 4].map(swatch), el('span', { text: 'More' })]),
+      el('div', { class: 'hunt__legend', 'aria-hidden': 'true' }, [
+        dayLine,
+        el('span', { class: 'hunt__ramp' }, [el('span', { text: 'Less' }), [0, 1, 2, 3, 4].map(swatch), el('span', { text: 'More' })]),
+      ]),
     );
   }
 

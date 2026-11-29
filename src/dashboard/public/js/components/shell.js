@@ -192,7 +192,7 @@ export function createShell({ routes }) {
     siteSwitch,
     shortcutsButton: sidebar.shortcuts,
     searchButton: sidebar.search,
-    /** Sets the title and icon in the page header and the tab, the page's colour, the route marked current in the sidebar, and which of the page's controls show. */
+    /** Sets the title in the page header and the tab, the page's colour, the route marked current in the sidebar, and which of the page's controls show. */
     setPage({ title, routeName, showRange, showSite }) {
       const route = routes.find((entry) => entry.name === routeName) ?? null;
       header.heading.textContent = title;

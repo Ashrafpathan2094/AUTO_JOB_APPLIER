@@ -210,6 +210,10 @@
   color: var(--accent-text);
 }
 
+.kanban__top .monogram {
+  margin: 1px 4px 0 0;
+}
+
 .kanban__menu {
   margin: -3px -4px 0 0;
 }
@@ -1149,13 +1153,11 @@
 }
 
 /* ---------------------------------------------------------------- Applications: the quick views */
-/* One row of pills on the track; a row wider than the page scrolls sideways instead of wrapping */
+/* The pills on the track; in a window too narrow for one row they wrap onto a second line */
 .apps > .quick-views {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   margin-bottom: var(--space-1);
-  overflow-x: auto;
   border-radius: var(--radius-pill);
-  scrollbar-width: none;
 }
 
 .quick-views .segmented__btn {

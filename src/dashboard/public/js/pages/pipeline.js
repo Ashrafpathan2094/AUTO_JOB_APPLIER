@@ -6,7 +6,7 @@
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, listOfQuery } from '../address.js';
 import { loadTrackedApplications } from '../applications-data.js';
-import { chip, matchBar, scoreChip, siteChip, stageLabel, STAGE_LABELS } from '../components/chip.js';
+import { chip, matchBar, monogram, scoreChip, siteChip, stageLabel, STAGE_LABELS } from '../components/chip.js';
 import { iconButton } from '../components/controls.js';
 import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
@@ -199,7 +199,7 @@ export function mount(root, ctx) {
         },
       },
       [
-        el('div', { class: 'kanban__top' }, [link, menu]),
+        el('div', { class: 'kanban__top' }, [monogram(row.company, { small: true }), link, menu]),
         el('div', { class: 'kanban__sub' }, [el('span', { class: 'kanban__company', title: row.company, text: row.company || NO_VALUE }), siteChip(row.portal), star]),
         el('div', { class: 'kanban__meta' }, [
           row.appliedDateKnown === false

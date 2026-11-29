@@ -14,7 +14,7 @@ import { button } from '../components/controls.js';
 import { errorCard, noApplicationsYet } from '../components/empty.js';
 import { kpiCard, kpiSkeleton } from '../components/kpi.js';
 import { skeleton, skeletonCard } from '../components/skeleton.js';
-import { el, icon, keepFocus } from '../dom.js';
+import { el, externalLink, icon, keepFocus } from '../dom.js';
 import { toast } from '../components/toast.js';
 import { addDays, dayKey, daysBetween, deltaOf, exactTime, formatDay, NO_VALUE, number, percent, plural, relativeTime } from '../format.js';
 import { detailHref, hrefFor } from '../router.js';
@@ -238,6 +238,8 @@ function countUp(node) {
 // ---------------------------------------------------------------------------------------------------------------- Since you were last here
 
 const SINCE_KEY = 'jobApplier.since';
+/** The moment the dashboard was last open or left, in localStorage on its own (not among the saved choices, so leaving a tab rewrites nothing else). */
+const SEEN_KEY = 'jobApplier.lastSeenAt';
 /** The session's moment when sessionStorage cannot hold it: undefined until the first call. */
 let sessionSince;
 let watching = false;
@@ -262,24 +264,44 @@ function writeSession(value) {
   }
 }
 
+/** The saved lastSeenAt read afresh (another tab may have moved it), or null when there is none or it is not an ISO time. */
+function readSeen() {
+  try {
+    const value = localStorage.getItem(SEEN_KEY);
+    return typeof value === 'string' && value.length <= 64 && !Number.isNaN(Date.parse(value)) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saves the present time as lastSeenAt at once (a closing tab has no time for a timer). */
+function writeSeen() {
+  try {
+    localStorage.setItem(SEEN_KEY, new Date().toISOString());
+  } catch {
+    // Storage that is blocked: nothing is remembered between visits.
+  }
+}
+
 /**
  * The moment this browser tab counts "since you were last here" from, as an ISO time, or null when the owner had not been here
  * before. A tab keeps the moment it started with (in sessionStorage, 'none' when there was no earlier visit); its first call
- * takes the saved lastSeenAt as that moment and saves the present time as lastSeenAt, and the tab's leaving (it turns hidden)
- * saves the time again.
+ * takes the saved lastSeenAt as that moment and saves the present time as lastSeenAt, and the tab's leaving (it turns hidden,
+ * or the page is hidden for good) saves the time again.
  */
 export function sinceMoment() {
   let held = readSession() ?? sessionSince ?? null;
   if (held === null) {
-    held = state.get('lastSeenAt') ?? 'none';
+    held = readSeen() ?? 'none';
     writeSession(held);
-    state.set('lastSeenAt', new Date().toISOString());
+    writeSeen();
   }
   if (!watching) {
     watching = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') state.set('lastSeenAt', new Date().toISOString());
+      if (document.visibilityState === 'hidden') writeSeen();
     });
+    window.addEventListener('pagehide', writeSeen);
   }
   return held === 'none' || Number.isNaN(Date.parse(held)) ? null : held;
 }
@@ -337,8 +359,9 @@ const ATTENTION_GROUPS = [
 /**
  * Runs one button's save: every button of the item is disabled while it goes, the pressed one shows a turning icon, and a toast
  * says what was done before the page reloads quietly; a failed save leaves the item as it was, with its buttons usable again.
+ * `saving` holds the ids of the applications whose save is running, so a reload that redraws the item meanwhile draws its buttons disabled.
  */
-async function press(event, { save, done, onChanged }) {
+async function press(event, { save, done, onChanged, saving, id }) {
   const pressed = event.currentTarget;
   const group = pressed.closest('.attention__actions');
   if (pressed.disabled) return;
@@ -347,9 +370,13 @@ async function press(event, { save, done, onChanged }) {
   for (const node of buttons) node.disabled = true;
   pressed.setAttribute('aria-busy', 'true');
   pressed.prepend(spinner);
+  if (id) saving.add(id);
+  // Where the item sat among the open ones, to place the keyboard when the reload takes it away.
+  const place = [...document.querySelectorAll('#attention .attention__item')].indexOf(pressed.closest('.attention__item'));
   try {
     await save();
   } catch (error) {
+    if (id) saving.delete(id);
     toast.error(error.message);
     spinner.remove();
     pressed.removeAttribute('aria-busy');
@@ -358,6 +385,7 @@ async function press(event, { save, done, onChanged }) {
     pressed.focus();
     return;
   }
+  if (id) saving.delete(id);
   toast.ok(done);
   try {
     await onChanged();
@@ -366,20 +394,35 @@ async function press(event, { save, done, onChanged }) {
     spinner.remove();
     pressed.removeAttribute('aria-busy');
     for (const node of buttons) node.disabled = false;
+    // The pressed button went with the item and focus fell to the page: it goes to the next item's first button, else to the card's title.
+    if (!pressed.isConnected && (document.activeElement === document.body || document.activeElement === null)) {
+      const next = place < 0 ? null : document.querySelectorAll('#attention .attention__item')[place]?.querySelector('button:not(:disabled)');
+      (next ?? document.querySelector('#attention-title'))?.focus({ preventScroll: true });
+    }
   }
 }
 
 /** The buttons an item needs (spec 4.5), each named for what it does to which job. */
-function attentionButtons(item, { onChanged, navigate }) {
+function attentionButtons(item, { onChanged, navigate, saving }) {
   const job = item.title;
-  const saves = (text, label, patch, done) =>
-    button({ text, small: true, label, onClick: (event) => press(event, { save: () => saveAnnotation(item.applicationId, patch), done, onChanged }) });
+  const busy = saving.has(item.applicationId);
+  const saves = (text, label, patch, done) => {
+    const node = button({
+      text,
+      small: true,
+      label,
+      disabled: busy,
+      onClick: (event) => press(event, { save: () => saveAnnotation(item.applicationId, patch), done, onChanged, saving, id: item.applicationId }),
+    });
+    if (busy) node.setAttribute('aria-busy', 'true');
+    return node;
+  };
   switch (item.kind) {
     case 'unknown_outcome': {
       const site = item.site ? siteName(item.site) : 'the site';
       return [
         item.applicationId ? saves('Mark applied', `Mark applied: ${job}`, { stage: 'applied' }, `Marked ${job} as applied.`) : null,
-        item.url ? el('a', { class: 'btn btn--sm', href: item.url, target: '_blank', rel: 'noopener', 'aria-label': `Check on ${site}: ${job}, opens in a new tab`, text: `Check on ${site}` }) : null,
+        item.url ? externalLink(item.url, `Check on ${site}`, { class: 'btn btn--sm', 'aria-label': `Check on ${site}: ${job}, opens in a new tab` }) : null,
       ];
     }
     case 'follow_up': {
@@ -400,7 +443,7 @@ function attentionButtons(item, { onChanged, navigate }) {
   }
 }
 
-function attentionLine(item, { onSync, onChanged, navigate }) {
+function attentionLine(item, { onSync, onChanged, navigate, saving }) {
   const name = item.company ? `${item.title} · ${item.company}` : item.title;
   let main;
   if (item.applicationId) main = el('a', { class: 'attention__link', href: detailHref(item.applicationId), title: name, text: name });
@@ -411,7 +454,7 @@ function attentionLine(item, { onSync, onChanged, navigate }) {
   const detail = cooling ? `Cooling down, ready ${relativeTime(item.at)}` : item.detail;
   const showTime = item.at && item.kind !== 'follow_up' && !cooling;
   const time = showTime ? el('span', { class: 'attention__time', title: exactTime(item.at), text: relativeTime(item.at) }) : null;
-  const buttons = item.kind === 'sync_overdue' ? [button({ text: 'Sync now', small: true, onClick: onSync })] : attentionButtons(item, { onChanged, navigate });
+  const buttons = item.kind === 'sync_overdue' ? [button({ text: 'Sync now', small: true, onClick: onSync })] : attentionButtons(item, { onChanged, navigate, saving });
   const shown = buttons.filter((node) => node !== null);
   // The title (and its time at the right), the detail under it, then the buttons in a row under the detail: all in the one column.
   return el('li', { class: 'attention__item' }, [
@@ -594,6 +637,8 @@ export function mount(root, ctx) {
   let loaded = false;
   // The figures count up, the meters fill, and the calendar's cells sweep in once, on the page's first load, and never with reduced motion.
   let animateNext = !calm();
+  /** The ids of the applications whose attention save is running (a reload that lands meanwhile draws their buttons disabled). */
+  const saving = new Set();
 
   function destroyCharts() {
     while (charts.length > 0) charts.pop().destroy();
@@ -629,7 +674,7 @@ export function mount(root, ctx) {
       hue: 'amber',
       className: 'attention-card',
       aside: overview.attention.length > 0 ? `${overview.attention.length} open` : null,
-      body: attentionBody(overview.attention, { onSync: () => ctx.shell.sync.start(), onChanged: () => load({ quiet: true }), navigate: (path) => ctx.router.navigate(path) }),
+      body: attentionBody(overview.attention, { onSync: () => ctx.shell.sync.start(), onChanged: () => load({ quiet: true }), navigate: (path) => ctx.router.navigate(path), saving }),
       flush: true,
     });
     const toAttention = () => {

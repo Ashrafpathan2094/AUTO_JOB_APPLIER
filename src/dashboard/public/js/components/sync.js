@@ -5,7 +5,7 @@
 // sites can sync at once. A sync that was started polls its status every 2 seconds until it ends.
 
 import { api } from '../api.js';
-import { el, icon } from '../dom.js';
+import { el, icon, srOnly } from '../dom.js';
 import { exactTime, plural, relativeTime } from '../format.js';
 import { siteName, siteShort, sites } from '../sites.js';
 import { emit, siteParams, state } from '../state.js';
@@ -82,7 +82,7 @@ export function createSyncControls() {
           // The site's short label, which the collapsed sidebar shows in place of the sentence, so the site is never told by colour alone.
           el('span', { class: 'run-indicator__short', 'aria-hidden': 'true', text: siteShort(run.site) }),
           el('span', { class: 'run-indicator__text' }, [
-            el('span', { class: 'run-indicator__name', text: siteName(run.site) }),
+            el('span', { class: 'run-indicator__name' }, [siteName(run.site), srOnly(' run going')]),
             el('span', { class: 'run-indicator__count', text: `${run.applied} sent` }),
           ]),
           bar,
