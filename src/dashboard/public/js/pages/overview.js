@@ -350,6 +350,8 @@ async function press(event, { save, done, onChanged }) {
     spinner.remove();
     pressed.removeAttribute('aria-busy');
     for (const node of buttons) node.disabled = false;
+    // A disabled button loses focus: it goes back to the one pressed.
+    pressed.focus();
     return;
   }
   toast.ok(done);
@@ -372,7 +374,7 @@ function attentionButtons(item, { onChanged, navigate }) {
     case 'unknown_outcome': {
       const site = item.site ? siteName(item.site) : 'the site';
       return [
-        item.applicationId ? saves('Mark applied', `Mark ${job} as applied`, { stage: 'applied' }, `Marked ${job} as applied.`) : null,
+        item.applicationId ? saves('Mark applied', `Mark applied: ${job}`, { stage: 'applied' }, `Marked ${job} as applied.`) : null,
         item.url ? el('a', { class: 'btn btn--sm', href: item.url, target: '_blank', rel: 'noopener', 'aria-label': `Check on ${site}: ${job}, opens in a new tab`, text: `Check on ${site}` }) : null,
       ];
     }
@@ -380,15 +382,15 @@ function attentionButtons(item, { onChanged, navigate }) {
       if (!item.applicationId) return [];
       const later = addDays(dayKey(), 3);
       return [
-        saves('Done', `Clear the follow-up for ${job}`, { followUpAt: null }, `Cleared the follow-up for ${job}.`),
-        saves('In 3 days', `Move the follow-up for ${job} to ${formatDay(later)}`, { followUpAt: later }, `Moved the follow-up for ${job} to ${formatDay(later)}.`),
+        saves('Done', `Done: ${job}, clears the follow-up`, { followUpAt: null }, `Cleared the follow-up for ${job}.`),
+        saves('In 3 days', `In 3 days: ${job}, moves the follow-up to ${formatDay(later)}`, { followUpAt: later }, `Moved the follow-up for ${job} to ${formatDay(later)}.`),
       ];
     }
     case 'question':
-      return [button({ text: 'Add a rule', small: true, label: `Add a rule for ${job}`, onClick: () => navigate('/answers') })];
+      return [button({ text: 'Add a rule', small: true, label: `Add a rule: ${job}`, onClick: () => navigate('/answers') })];
     case 'provider_cooling':
     case 'profile_refresh':
-      return [button({ text: 'Open Health', small: true, label: `Open Health for ${job}`, onClick: () => navigate('/health') })];
+      return [button({ text: 'Open Health', small: true, label: `Open Health: ${job}`, onClick: () => navigate('/health') })];
     default:
       return [];
   }
@@ -406,8 +408,15 @@ function attentionLine(item, { onSync, onChanged, navigate }) {
   const showTime = item.at && item.kind !== 'follow_up' && !cooling;
   const time = showTime ? el('span', { class: 'attention__time', title: exactTime(item.at), text: relativeTime(item.at) }) : null;
   const buttons = item.kind === 'sync_overdue' ? [button({ text: 'Sync now', small: true, onClick: onSync })] : attentionButtons(item, { onChanged, navigate });
-  const actions = time === null && buttons.every((node) => node === null) ? null : el('div', { class: 'attention__actions' }, [time, ...buttons]);
-  return el('li', { class: 'attention__item' }, [el('div', { class: 'attention__main' }, [main, el('span', { class: 'attention__detail', title: detail, text: detail })]), actions]);
+  const shown = buttons.filter((node) => node !== null);
+  // The title (and its time at the right), the detail under it, then the buttons in a row under the detail: all in the one column.
+  return el('li', { class: 'attention__item' }, [
+    el('div', { class: 'attention__main' }, [
+      el('div', { class: 'attention__head' }, [main, time]),
+      el('span', { class: 'attention__detail', title: detail, text: detail }),
+      shown.length > 0 ? el('div', { class: 'attention__actions' }, shown) : null,
+    ]),
+  ]);
 }
 
 function attentionBody(items, actions) {

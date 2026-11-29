@@ -1484,10 +1484,7 @@ input[type="radio"] {
 }
 
 .attention__item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
+  min-width: 0;
   padding: 6px var(--space-4) 6px 48px;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -1528,13 +1525,23 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
-/* An item's buttons, with its time before them; they wrap under each other in a narrow card */
+/* The title's line: the name takes what the time leaves */
+.attention__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* An item's buttons, in a row under its detail; they wrap when the card is narrow */
 .attention__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
   gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding-bottom: var(--space-1);
 }
 
 .attention__actions .btn .icon {
