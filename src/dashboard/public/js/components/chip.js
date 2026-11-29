@@ -1,7 +1,7 @@
 // Chips, badges, and the small marks that stand for a company or an answer's source. Colour means status: the tone of a chip
 // says how far the application got, never decoration.
 
-import { el, icon, srOnly } from '../dom.js';
+import { el, icon, srOnly, svg } from '../dom.js';
 import { initials, parseTime, shortDate } from '../format.js';
 import { siteName, siteShort } from '../sites.js';
 
@@ -96,21 +96,42 @@ export function monogram(name, { large = false } = {}) {
   return el('span', { class: ['monogram', large && 'monogram--lg'], 'aria-hidden': 'true', dataset: { hue: name ? hueOf(name) : undefined }, text: initials(name) });
 }
 
+const RING_SIZES = { sm: { box: 32, stroke: 3 }, lg: { box: 52, stroke: 4.5 } };
+
 /**
- * The AI's score of the resume against a job (a row's `match`), the one way the pages show it: the number out of 100, green
- * (`ok`) at or above `minScore` (AI_MATCH_MIN_SCORE) and plain below it or while `minScore` is not known, with when it was made
- * and the AI's one-line reason in its title. A score made from an earlier resume text has a dashed outline and says so in its
- * title and to a screen reader, so it is told apart by more than colour.
+ * The AI's score of the resume against a job (a row's `match`), the one way the pages show it: a ring whose arc is as long as
+ * the score, with the number out of 100 in the middle. The arc is green (`ok`) at or above `minScore` (AI_MATCH_MIN_SCORE),
+ * amber (`warn`) below it, and the accent while `minScore` is not known; its title says when the score was made and gives the
+ * AI's one-line reason. A score made from an earlier resume text has a dashed track and says so in its title and to a screen
+ * reader, so it is told apart by more than colour. `size` is sm (in a row or a card) or lg (the detail panel's header).
  */
-export function scoreChip(match, minScore) {
+export function scoreChip(match, minScore, { size = 'sm' } = {}) {
   const score = Math.round(Math.max(0, Math.min(100, match.score)));
-  const passes = Number.isInteger(minScore) && score >= minScore;
+  const tone = !Number.isInteger(minScore) ? 'accent' : score >= minScore ? 'ok' : 'warn';
   const made = parseTime(match.at);
   const when = Number.isNaN(made) ? '' : ', ' + shortDate(made);
   const title = `AI score ${score} of 100${when}: ${match.summary}${match.stale ? ' (made from an earlier resume text)' : ''}`;
-  const node = chip(String(score), { tone: passes ? 'ok' : 'neutral', title, className: match.stale ? 'score-chip chip--stale' : 'score-chip' });
-  node.append(srOnly(match.stale ? ' of 100, from an earlier resume text' : ' of 100'));
-  return node;
+  const { box, stroke } = RING_SIZES[size] ?? RING_SIZES.sm;
+  const radius = (box - stroke) / 2;
+  const length = 2 * Math.PI * radius;
+  const centre = box / 2;
+  const ring = svg('svg', { class: 'score-ring__svg', viewBox: `0 0 ${box} ${box}`, width: box, height: box, 'aria-hidden': 'true', focusable: 'false' }, [
+    svg('circle', { class: 'score-ring__track', cx: centre, cy: centre, r: radius, 'stroke-width': stroke }),
+    svg('circle', {
+      class: 'score-ring__arc',
+      cx: centre,
+      cy: centre,
+      r: radius,
+      'stroke-width': stroke,
+      'stroke-dasharray': `${((length * score) / 100).toFixed(2)} ${length.toFixed(2)}`,
+      transform: `rotate(-90 ${centre} ${centre})`,
+    }),
+  ]);
+  return el('span', { class: ['score-ring', `score-ring--${size}`, match.stale && 'score-ring--stale'], dataset: { tone }, title }, [
+    ring,
+    el('span', { class: 'score-ring__value num', text: String(score) }),
+    srOnly(match.stale ? ' of 100, from an earlier resume text' : ' of 100'),
+  ]);
 }
 
 /** How a match score reads: low under 34, middling under 67, high from 67, the thirds Naukri's own ratings fall into. */

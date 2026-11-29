@@ -399,16 +399,18 @@
   height: 20px;
 }
 
+/* The title keeps its width and the open item after it gives way (an ellipsis), so opening an item never moves the controls */
 .page-header__text {
   display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
+  flex: 1 1 240px;
+  flex-wrap: nowrap;
   align-items: baseline;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
 }
 
 .page-header__title {
+  flex: none;
   font-family: var(--font-display);
   font-size: var(--fs-xl);
   line-height: var(--lh-xl);

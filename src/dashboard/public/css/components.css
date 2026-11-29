@@ -458,20 +458,59 @@ input[type="radio"] {
   background: transparent;
 }
 
-/* The AI's score: a number out of 100, its digits lined up in a column */
-.score-chip {
-  justify-content: center;
-  min-width: 34px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+/* The AI's score: a ring whose arc is as long as the score, the number out of 100 in the middle. The arc is green at or above
+   your score, amber below it, and the accent while your score is not known (data-tone); a score from an earlier resume text has a
+   dashed track, so it is not told apart by colour alone */
+.score-ring {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  vertical-align: middle;
 }
 
-/* A score made from an earlier resume text: a dashed outline in the chip's own text colour, so it shows in either theme and in
-   any tone, and is not told apart by colour alone */
-.chip--stale {
-  border-style: dashed;
-  border-color: currentColor;
+.score-ring__svg {
+  grid-area: 1 / 1;
+  display: block;
 }
+
+.score-ring__track {
+  fill: none;
+  stroke: var(--surface-3);
+}
+
+.score-ring--stale .score-ring__track {
+  stroke: var(--text-3);
+  stroke-dasharray: 2.5 2.5;
+}
+
+.score-ring__arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+}
+
+.score-ring[data-tone="ok"] .score-ring__arc {
+  stroke: var(--ok);
+}
+
+.score-ring[data-tone="warn"] .score-ring__arc {
+  stroke: var(--warn);
+}
+
+.score-ring__value {
+  grid-area: 1 / 1;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.score-ring--lg .score-ring__value {
+  font-size: 16px;
+}
+
 /* Site chips: the site's own colour, the same on every page */
 .site-chip--naukri {
   border-color: var(--site-naukri-line);
@@ -507,8 +546,26 @@ input[type="radio"] {
 .site-block__actions {
   margin-top: var(--space-3);
 }
+/* The marks above a detail panel's title (the site, the stage), the company's initials at its left, and the AI score's ring */
 .panel__site {
-  margin-bottom: var(--space-1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.panel__mono .monogram {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  font-size: var(--fs-lg);
+  font-weight: 750;
+}
+
+.panel__score {
+  flex: none;
+  padding-top: 2px;
 }
 
 .badge {
