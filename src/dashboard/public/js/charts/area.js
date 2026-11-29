@@ -1,23 +1,25 @@
 // Applications per day as an accent area, with recruiter actions per day as info bars behind it. Drawn with SVG at the
 // container's pixel width, with gridlines, a hover band, a tooltip, and a hidden table with the same numbers.
 
-import { svg } from '../dom.js';
+import { svg, uid } from '../dom.js';
 import { number } from '../format.js';
 import { addHoverLayer, bandScale, createFrame, createNavigator, drawGrid, drawXLabels, hiddenTable, niceScale } from './common.js';
 
 const MARGIN = { top: 12, right: 12, bottom: 28, left: 40 };
 
 /**
- * `update({ points, areaName, barsName, summary })` draws the chart. A point is `{ label, title, area, bars }`: `label` goes
+ * `update({ points, areaName, barsName, barsColor, summary })` draws the chart; `barsColor` (a CSS value, the info colour by
+ * default) fills the bars and their tooltip swatch. A point is `{ label, title, area, bars }`: `label` goes
  * under the axis, `title` heads the tooltip, `area` and `bars` are the two values.
  */
 export function createAreaChart(container, { height = 260 } = {}) {
   const frame = createFrame(container, { height });
   const navigator = createNavigator(container, 'Chart. Use the left and right arrow keys to read each value.');
-  let data = { points: [], areaName: 'Applications', barsName: 'Recruiter actions', summary: '' };
+  const fadeId = uid('area-fade');
+  let data = { points: [], areaName: 'Applications', barsName: 'Recruiter actions', barsColor: 'var(--info)', summary: '' };
 
   frame.setDraw(({ svg: canvas, width, height: drawHeight, tooltip }) => {
-    const { points, areaName, barsName } = data;
+    const { points, areaName, barsName, barsColor = 'var(--info)' } = data;
     const plot = { left: MARGIN.left, right: width - MARGIN.right, top: MARGIN.top, bottom: drawHeight - MARGIN.bottom };
     const peak = Math.max(0, ...points.map((point) => Math.max(point.area, point.bars)));
     const scale = niceScale(peak, 4);
@@ -32,13 +34,19 @@ export function createAreaChart(container, { height = 260 } = {}) {
     const barWidth = Math.max(2, Math.min(18, xs.band * 0.62));
     points.forEach((point, index) => {
       if (point.bars <= 0) return;
-      canvas.append(svg('rect', { class: 'chart__bar chart__bar--info', x: xs.center(index) - barWidth / 2, y: y(point.bars), width: barWidth, height: y(0) - y(point.bars), rx: 1.5 }));
+      canvas.append(svg('rect', { class: 'chart__bar chart__bar--info', x: xs.center(index) - barWidth / 2, y: y(point.bars), width: barWidth, height: y(0) - y(point.bars), rx: 2, style: { fill: barsColor } }));
     });
 
     const path = points.map((point, index) => `${index === 0 ? 'M' : 'L'}${xs.center(index).toFixed(1)} ${y(point.area).toFixed(1)}`).join(' ');
     if (points.length > 1) {
+      // The area fades from the accent at the line to nothing at the baseline.
+      const fade = svg('linearGradient', { id: fadeId, x1: '0', y1: '0', x2: '0', y2: '1' }, [
+        svg('stop', { offset: '0%', style: { stopColor: 'var(--accent)', stopOpacity: '0.34' } }),
+        svg('stop', { offset: '100%', style: { stopColor: 'var(--accent)', stopOpacity: '0.02' } }),
+      ]);
       canvas.append(
-        svg('path', { class: 'chart__area', d: `${path} L${xs.center(points.length - 1).toFixed(1)} ${y(0)} L${xs.center(0).toFixed(1)} ${y(0)} Z` }),
+        svg('defs', {}, fade),
+        svg('path', { class: 'chart__area', d: `${path} L${xs.center(points.length - 1).toFixed(1)} ${y(0)} L${xs.center(0).toFixed(1)} ${y(0)} Z`, style: { fill: `url(#${fadeId})`, fillOpacity: '1' } }),
         svg('path', { class: 'chart__line', d: path }),
       );
     } else if (points.length === 1) {
@@ -70,7 +78,7 @@ export function createAreaChart(container, { height = 260 } = {}) {
         title: point.title,
         rows: [
           { label: areaName, value: number(point.area), color: 'var(--accent)' },
-          { label: barsName, value: number(point.bars), color: 'var(--info)' },
+          { label: barsName, value: number(point.bars), color: barsColor },
         ],
       });
     };

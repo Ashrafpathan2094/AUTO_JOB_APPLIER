@@ -1,4 +1,5 @@
-// The overview: six KPI cards, the applications chart, the funnel, the stage donut, the recent activity, and what needs the owner.
+// The overview: six KPI tiles, each with its hue and icon, today's quota as a meter per site, the applications chart, the
+// funnel in its stage colours, the stage donut, the recent activity, and what needs the owner.
 
 import { api, createLoader } from '../api.js';
 import { bindAddress } from '../address.js';
@@ -6,6 +7,7 @@ import { createAreaChart } from '../charts/area.js';
 import { legend } from '../charts/common.js';
 import { createDonut } from '../charts/donut.js';
 import { createFunnel } from '../charts/funnel.js';
+import { card } from '../components/card.js';
 import { stageLabel } from '../components/chip.js';
 import { button } from '../components/controls.js';
 import { errorCard, noApplicationsYet } from '../components/empty.js';
@@ -20,6 +22,8 @@ import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 const AREA_HEIGHT = 260;
 const BUCKET_WEEK_FROM = 100;
 const BUCKET_MONTH_FROM = 400;
+/** The colour of the recruiter-action bars behind the applications area, the blue of the Recruiter actions tile. */
+const BARS_COLOUR = 'var(--c-blue)';
 
 /** One point per day, or per week or month when the range is long, so the chart stays readable. */
 export function chartPoints(series) {
@@ -33,7 +37,7 @@ export function chartPoints(series) {
     const last = group[group.length - 1].day;
     points.push({
       label: formatDay(first),
-      title: size === 1 ? formatDay(first, { weekday: true }) : `${formatDay(first)} \u2013 ${formatDay(last)}`,
+      title: size === 1 ? formatDay(first, { weekday: true }) : `${formatDay(first)} – ${formatDay(last)}`,
       area: group.reduce((sum, entry) => sum + entry.area, 0),
       bars: group.reduce((sum, entry) => sum + entry.bars, 0),
     });
@@ -59,17 +63,21 @@ function buildKpis(overview, { onAttention }) {
   const period = (kpi) => (deltaFor(kpi, days) === null ? { caption: { text: allTime ? 'all time' : 'no earlier period', title: 'There is no earlier period to compare with.' } } : { delta: deltaFor(kpi, days) });
   const rate = kpis.responseRate;
   return [
-    kpiCard({ label: 'Applications', value: number(kpis.applications.value), spark: kpis.applications.spark, sparkLabel: 'Applications per day', ...period(kpis.applications) }),
-    kpiCard({ label: 'Recruiter actions', value: number(kpis.recruiterActions.value), spark: kpis.recruiterActions.spark, sparkLabel: 'Applications with a recruiter action, per day', ...period(kpis.recruiterActions) }),
+    kpiCard({ label: 'Applications', icon: 'applications', hue: 'violet', value: number(kpis.applications.value), spark: kpis.applications.spark, sparkLabel: 'Applications per day', ...period(kpis.applications) }),
+    kpiCard({ label: 'Recruiter actions', icon: 'users', hue: 'blue', value: number(kpis.recruiterActions.value), spark: kpis.recruiterActions.spark, sparkLabel: 'Applications with a recruiter action, per day', ...period(kpis.recruiterActions) }),
     kpiCard({
       label: 'Response rate',
+      icon: 'reply',
+      hue: 'cyan',
       value: percent(rate.value),
       help: rate.definition,
       caption: { text: `${number(rate.numerator)} of ${number(rate.denominator)} applications`, title: rate.definition },
     }),
-    kpiCard({ label: 'Shortlisted or further', value: number(kpis.shortlisted.value), spark: kpis.shortlisted.spark, sparkLabel: 'Shortlisted or further, per day', ...period(kpis.shortlisted) }),
+    kpiCard({ label: 'Shortlisted or further', icon: 'star', hue: 'green', value: number(kpis.shortlisted.value), spark: kpis.shortlisted.spark, sparkLabel: 'Shortlisted or further, per day', ...period(kpis.shortlisted) }),
     kpiCard({
       label: 'Needs attention',
+      icon: 'bell',
+      hue: 'amber',
       value: number(kpis.attention.value),
       spark: kpis.attention.spark,
       sparkLabel: 'Items needing attention, by date',
@@ -79,6 +87,8 @@ function buildKpis(overview, { onAttention }) {
     }),
     kpiCard({
       label: 'Follow-ups due',
+      icon: 'calendar',
+      hue: 'rose',
       value: number(kpis.followUpsDue.value),
       spark: kpis.followUpsDue.spark,
       sparkLabel: 'Follow-ups, by date',
@@ -87,13 +97,6 @@ function buildKpis(overview, { onAttention }) {
       title: 'Open the applications that are due for a follow-up',
     }),
   ];
-}
-
-function card(title, { aside, flush = false, id, body }) {
-  return el('section', { class: ['card', flush && 'card--flush'], id, 'aria-labelledby': id ? `${id}-title` : undefined }, [
-    el('div', { class: 'card__header' }, [el('h2', { class: 'card__title', id: id ? `${id}-title` : undefined, tabindex: id ? '-1' : undefined, text: title }), aside ? el('div', { class: 'card__aside' }, aside) : null]),
-    el('div', { class: 'card__body' }, body),
-  ]);
 }
 
 /** The sites of a group's items in words, in the site list's order: "Naukri", "Naukri or Wellfound". An item from an older server names no site. */
@@ -105,18 +108,18 @@ function sitesOf(items) {
   return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
 }
 
-// A hint is the heading's tooltip: a sentence, or one made from the group's items.
+// A hint is the heading's tooltip: a sentence, or one made from the group's items. A hue marks the group's kind.
 const ATTENTION_GROUPS = [
-  { kind: 'unknown_outcome', title: 'Unknown outcome', icon: 'warning', hint: (items) => `Apply was clicked but no confirmation was seen. Check each on ${sitesOf(items)}.` },
-  { kind: 'question', title: 'Question needs you', icon: 'answers', hint: 'The tool stopped at a question it could not answer.' },
-  { kind: 'follow_up', title: 'Follow-up due', icon: 'calendar', hint: 'Follow-up dates that are today or earlier.' },
-  { kind: 'provider_cooling', title: 'Provider cooling down', icon: 'health', hint: 'An AI provider is waiting out a rate limit.' },
-  { kind: 'sync_overdue', title: 'Sync overdue', icon: 'sync', hint: 'Naukri has not been read for a while.' },
-  { kind: 'profile_refresh', title: 'Profile refresh', icon: 'visibility', hint: (items) => `The profile refresh on ${sitesOf(items)} needs you: a saved login has expired, a refresh failed, stopped at a check, or did not count, or a setting hides you from recruiters.` },
+  { kind: 'unknown_outcome', title: 'Unknown outcome', icon: 'warning', hue: 'amber', hint: (items) => `Apply was clicked but no confirmation was seen. Check each on ${sitesOf(items)}.` },
+  { kind: 'question', title: 'Question needs you', icon: 'answers', hue: 'violet', hint: 'The tool stopped at a question it could not answer.' },
+  { kind: 'follow_up', title: 'Follow-up due', icon: 'calendar', hue: 'rose', hint: 'Follow-up dates that are today or earlier.' },
+  { kind: 'provider_cooling', title: 'Provider cooling down', icon: 'bolt', hue: 'orange', hint: 'An AI provider is waiting out a rate limit.' },
+  { kind: 'sync_overdue', title: 'Sync overdue', icon: 'sync', hue: 'blue', hint: 'Naukri has not been read for a while.' },
+  { kind: 'profile_refresh', title: 'Profile refresh', icon: 'visibility', hue: 'pink', hint: (items) => `The profile refresh on ${sitesOf(items)} needs you: a saved login has expired, a refresh failed, stopped at a check, or did not count, or a setting hides you from recruiters.` },
 ];
 
 function attentionLine(item, { onSync }) {
-  const name = item.company ? `${item.title} \u00b7 ${item.company}` : item.title;
+  const name = item.company ? `${item.title} · ${item.company}` : item.title;
   let main;
   if (item.applicationId) main = el('a', { class: 'attention__link', href: detailHref(item.applicationId), title: name, text: name });
   else if (item.kind === 'provider_cooling' || item.kind === 'profile_refresh') main = el('a', { class: 'attention__link', href: hrefFor('/health'), text: name });
@@ -127,7 +130,7 @@ function attentionLine(item, { onSync }) {
   const showTime = item.at && item.kind !== 'follow_up' && !cooling;
   const time = showTime ? el('span', { class: 'attention__time', title: exactTime(item.at), text: relativeTime(item.at) }) : null;
   const action = item.kind === 'sync_overdue' ? button({ text: 'Sync now', small: true, onClick: onSync }) : time;
-  return el('li', { class: 'attention__item' }, [el('div', { class: 'attention__main' }, [main, el('span', { class: 'attention__detail', text: ` \u2013 ${detail}` })]), action]);
+  return el('li', { class: 'attention__item' }, [el('div', { class: 'attention__main' }, [main, el('span', { class: 'attention__detail', text: ` – ${detail}` })]), action]);
 }
 
 function attentionBody(items, actions) {
@@ -141,14 +144,19 @@ function attentionBody(items, actions) {
       const mine = items.filter((item) => item.kind === group.kind);
       if (mine.length === 0) return [];
       return el('div', { class: 'attention__group' }, [
-        el('h3', { class: 'attention__heading', title: typeof group.hint === 'function' ? group.hint(mine) : group.hint }, [icon(group.icon), el('span', { text: group.title }), el('span', { class: 'badge', text: String(mine.length) })]),
+        el('h3', { class: 'attention__heading', title: typeof group.hint === 'function' ? group.hint(mine) : group.hint }, [
+          el('span', { class: 'attention__icon', 'aria-hidden': 'true', dataset: { hue: group.hue } }, icon(group.icon)),
+          el('span', { text: group.title }),
+          el('span', { class: 'badge', text: String(mine.length) }),
+        ]),
         el('ul', {}, mine.map((item) => attentionLine(item, actions))),
       ]);
     }),
   );
 }
 
-const ACTIVITY_ICONS = { application: ['check', 'ok'], site_status: ['visibility', 'info'], run: ['runs', null] };
+// What happened, as an icon and its hue: an application went in (green), a site said something of one (blue), a run ended (violet).
+const ACTIVITY_ICONS = { application: ['check', 'green'], site_status: ['visibility', 'blue'], run: ['runs', 'violet'] };
 
 function activityBody(items) {
   if (items.length === 0) return el('div', { class: 'attention__none' }, el('span', { text: 'Nothing has happened yet.' }));
@@ -159,10 +167,10 @@ function activityBody(items) {
       'ul',
       {},
       items.map((item) => {
-        const [iconName, tone] = ACTIVITY_ICONS[item.kind] ?? ['info', null];
-        const name = item.company ? `${item.title} \u00b7 ${item.company}` : item.title;
+        const [iconName, hue] = ACTIVITY_ICONS[item.kind] ?? ['info', 'slate'];
+        const name = item.company ? `${item.title} · ${item.company}` : item.title;
         return el('li', { class: 'activity__item' }, [
-          el('span', { class: ['activity__icon', tone && `activity__icon--${tone}`] }, icon(iconName)),
+          el('span', { class: 'activity__icon', 'aria-hidden': 'true', dataset: { hue } }, icon(iconName)),
           el('div', { style: { minWidth: 0 } }, [
             el('div', { class: 'activity__title', title: name }, item.applicationId ? el('a', { href: detailHref(item.applicationId), text: name }) : el('span', { text: name })),
             el('div', { class: 'activity__detail', title: item.detail, text: item.detail || NO_VALUE }),
@@ -184,16 +192,29 @@ function skeletonView() {
 }
 
 /**
- * "Naukri 50 of 50 today, Indeed 3 of 25": today's count against each site's daily limit, as a run counts it, whatever the range
- * or site shown. A company-site job the site took as an application when the tool pressed its button counts too.
+ * Today's live applications against each site's daily limit, India time, as a run counts them, whatever the range or site
+ * shown: one meter per site in the site's colour, with "13 of 50" beside it. A company-site job the site took as an
+ * application when the tool pressed its button counts too. The figures and the tooltip are the ones the sentence before this
+ * meter gave ("Naukri 50 of 50 today, Indeed 3 of 25").
  */
-function todayLine(today) {
+function quotaStrip(today) {
   if (!Array.isArray(today) || today.length === 0) return null;
-  const text = today.map((entry) => `${siteName(entry.site)} ${number(entry.made)} of ${number(entry.cap)}`).join(', ') + ' today';
+  const words = today.map((entry) => `${siteName(entry.site)} ${number(entry.made)} of ${number(entry.cap)}`).join(', ') + ' today';
   const marked = today.filter((entry) => entry.marked > 0).map((entry) => `${siteName(entry.site)} ${number(entry.marked)}`);
   const pressed = marked.length > 0 ? ` Of these, company-site jobs the site took as applications when the tool pressed its button: ${marked.join(', ')}.` : '';
   const title = `Live applications made today against each site's daily limit, India time, counted as a run counts them: a company-site job the site lists as applied once the tool pressed its button counts too.${pressed} Not limited by the date range or the site switch.`;
-  return el('p', { class: 'page-note today-line', title, text });
+  const items = today.map((entry) => {
+    const share = entry.cap > 0 ? Math.max(0, Math.min(1, entry.made / entry.cap)) : 0;
+    return el('li', { class: 'quota__item', dataset: { site: entry.site } }, [
+      el('span', { class: 'quota__name', text: siteName(entry.site) }),
+      el('span', { class: 'quota__track', 'aria-hidden': 'true' }, el('span', { class: 'quota__fill', style: { width: `${share * 100}%` } })),
+      el('span', { class: 'quota__figure', text: `${number(entry.made)} of ${number(entry.cap)}` }),
+    ]);
+  });
+  return el('div', { class: 'quota', title, role: 'group', 'aria-label': `Today's applications against each site's daily limit: ${words}` }, [
+    el('span', { class: 'quota__title' }, [icon('clock'), el('span', { text: 'Today' })]),
+    el('ul', { class: 'quota__items' }, items),
+  ]);
 }
 
 export function mount(root, ctx) {
@@ -221,8 +242,11 @@ export function mount(root, ctx) {
     const donutHost = el('div');
     const attention = card('Needs attention', {
       id: 'attention',
+      icon: 'bell',
+      hue: 'amber',
       aside: overview.attention.length > 0 ? `${overview.attention.length} open` : null,
       body: attentionBody(overview.attention, { onSync: () => ctx.shell.sync.start() }),
+      flush: true,
     });
     const toAttention = () => {
       const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -231,31 +255,36 @@ export function mount(root, ctx) {
     };
     const legendItems = [
       { label: 'Applications', color: 'var(--accent)' },
-      { label: 'Recruiter actions', color: 'var(--info)' },
+      { label: 'Recruiter actions', color: BARS_COLOUR },
     ];
 
     root.replaceChildren(
       el('div', { class: 'stack' }, [
-        el('section', {}, [el('h2', { class: 'sr-only', text: 'Key figures' }), el('div', { class: 'kpi-strip' }, buildKpis(overview, { onAttention: toAttention })), todayLine(overview.today)]),
+        el('section', {}, [el('h2', { class: 'sr-only', text: 'Key figures' }), el('div', { class: 'kpi-strip' }, buildKpis(overview, { onAttention: toAttention })), quotaStrip(overview.today)]),
         el('div', { class: 'dash-grid' }, [
           card('Applications and recruiter actions', {
-            aside: [el('span', { text: `Per ${grain} \u00b7 ${range}` }), legend(legendItems)],
+            icon: 'trending',
+            hue: 'violet',
+            aside: [el('span', { text: `Per ${grain} · ${range}` }), legend(legendItems)],
             body: areaHost,
           }),
-          card('Funnel', { aside: range, body: funnelHost }),
+          card('Funnel', { icon: 'funnel', hue: 'cyan', aside: range, body: funnelHost }),
         ]),
         el('div', { class: 'dash-grid dash-grid--flip' }, [
-          card('Stages', { aside: range, body: donutHost }),
-          card('Recent activity', { aside: `Latest ${overview.activity.length}`, flush: true, body: activityBody(overview.activity) }),
+          card('Stages', { icon: 'pie', hue: 'green', aside: range, body: donutHost }),
+          card('Recent activity', { icon: 'clock', hue: 'blue', aside: `Latest ${overview.activity.length}`, flush: true, body: activityBody(overview.activity) }),
         ]),
         attention,
       ]),
     );
 
     const area = createAreaChart(areaHost, { height: AREA_HEIGHT });
-    area.update({ points, areaName: 'Applications', barsName: 'Recruiter actions', summary: `Applications and recruiter actions per ${grain}, ${range}` });
+    area.update({ points, areaName: 'Applications', barsName: 'Recruiter actions', barsColor: BARS_COLOUR, summary: `Applications and recruiter actions per ${grain}, ${range}` });
     const funnel = createFunnel(funnelHost, { steps: overview.funnel.length });
-    funnel.update({ steps: overview.funnel.map((step) => ({ label: stageLabel(step.stage), count: step.count, rate: step.rate })), summary: `Funnel, ${range}` });
+    funnel.update({
+      steps: overview.funnel.map((step) => ({ label: stageLabel(step.stage), count: step.count, rate: step.rate, color: `var(--stage-${step.stage})` })),
+      summary: `Funnel, ${range}`,
+    });
     const donut = createDonut(donutHost);
     const slices = overview.stages.map((entry) => ({ key: entry.stage, label: stageLabel(entry.stage), value: entry.count, color: `var(--stage-${entry.stage})` }));
     donut.update({ slices, centerLabel: 'applications', summary: `Applications by stage, ${range}` });

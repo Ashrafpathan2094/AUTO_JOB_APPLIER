@@ -11,7 +11,10 @@ const LABEL_WIDTH = 88;
 const COUNT_WIDTH = 44;
 const BAR = 16;
 
-/** `update({ steps, summary })` draws the funnel. A step is `{ label, count, rate }`: `rate` is the share (0 to 1) of the step before it. */
+/**
+ * `update({ steps, summary })` draws the funnel. A step is `{ label, count, rate, color }`: `rate` is the share (0 to 1) of the
+ * step before it, and `color` (a CSS value such as "var(--stage-viewed)") fills its bar; without one the bar is the accent.
+ */
 export function createFunnel(container, { steps = 5 } = {}) {
   const height = steps * ROW + (steps - 1) * GAP;
   const frame = createFrame(container, { height });
@@ -31,7 +34,7 @@ export function createFunnel(container, { steps = 5 } = {}) {
         svg('rect', { class: 'funnel__track', x: trackLeft, y: barTop, width: trackWidth, height: BAR, rx: 4 }),
       );
       if (step.count > 0) {
-        canvas.append(svg('rect', { class: 'funnel__bar', x: trackLeft, y: barTop, width: Math.max(4, (step.count / most) * trackWidth), height: BAR, rx: 4 }));
+        canvas.append(svg('rect', { class: 'funnel__bar', x: trackLeft, y: barTop, width: Math.max(4, (step.count / most) * trackWidth), height: BAR, rx: 4, style: step.color ? { fill: step.color } : {} }));
       }
       canvas.append(svg('text', { class: 'funnel__count', x: width, y: middle, 'text-anchor': 'end', 'dominant-baseline': 'middle' }, number(step.count)));
       if (index > 0) {
@@ -42,7 +45,7 @@ export function createFunnel(container, { steps = 5 } = {}) {
       const hit = svg('rect', { x: 0, y: top - (index > 0 ? GAP : 0), width, height: ROW + (index > 0 ? GAP : 0), fill: 'transparent' });
       hit.addEventListener('pointermove', (event) => {
         const box = container.getBoundingClientRect();
-        const rows = [{ label: 'Applications', value: number(step.count), color: 'var(--accent)' }];
+        const rows = [{ label: 'Applications', value: number(step.count), color: step.color ?? 'var(--accent)' }];
         if (index > 0) rows.push({ label: `Of ${list[index - 1].label.toLowerCase()}`, value: step.rate === null ? NO_VALUE : percent(step.rate) });
         if (index > 1 && list[0].count > 0) rows.push({ label: `Of ${list[0].label.toLowerCase()}`, value: percent(step.count / list[0].count) });
         tooltip.show(event.clientX - box.left, event.clientY - box.top, { title: step.label, rows });
