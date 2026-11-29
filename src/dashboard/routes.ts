@@ -178,6 +178,7 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
       // A site's profile refresh is about that site, so only the sites shown are listed.
       refreshes: buildRefreshes(refreshes, now).filter((refresh) => portals === undefined || portals.has(refresh.site)),
       since: query.value.since,
+      portals,
       aiMinScore: deps.settings.aiMatch.minScore,
     }),
   );

@@ -1693,6 +1693,8 @@ export interface OverviewInput {
   refreshes?: readonly SiteRefresh[];
   /** A moment (ISO time): the answer then carries `since`, what changed after it. */
   since?: string;
+  /** The sites shown (the dataset's own narrowing): `since.runs` counts only their runs. Every site when left out. */
+  portals?: ReadonlySet<PortalId>;
   /** AI_MATCH_MIN_SCORE, for `replies.aiMinScore`; null or left out when not known. */
   aiMinScore?: number | null;
 }
@@ -1741,13 +1743,19 @@ function repliesOf(dataset: Dataset, aiMinScore: number | null): Overview['repli
   };
 }
 
-/** What changed after `sinceMs` (see Overview.since): live applications, applications with a recruiter action, runs finished. */
-function sinceOf(dataset: Dataset, runs: readonly RunEvent[], at: string, sinceMs: number): NonNullable<Overview['since']> {
+/** What changed after `sinceMs` (see Overview.since): live applications, applications with a recruiter action, live runs finished on the sites shown. */
+function sinceOf(
+  dataset: Dataset,
+  runs: readonly RunEvent[],
+  at: string,
+  sinceMs: number,
+  portals: ReadonlySet<PortalId> | undefined,
+): NonNullable<Overview['since']> {
   const after = (iso: string) => timeOf(iso) > sinceMs;
   const applications = dataset.rows.filter((row) => (row.kind === 'application' || row.kind === 'unknown') && row.dryRun !== true && after(row.appliedAt)).length;
   const acted = new Set<Row>();
   for (const action of recruiterActionDays(dataset)) if (after(action.at)) acted.add(action.row);
-  return { at, applications, recruiterActions: acted.size, runs: runs.filter((line) => line.event === 'finished' && after(line.at)).length };
+  return { at, applications, recruiterActions: acted.size, runs: runs.filter((line) => line.event === 'finished' && !line.dryRun && (portals === undefined || portals.has(line.portal)) && after(line.at)).length };
 }
 
 /** Naukri's run in progress, without its site: what `Overview.runInProgress` has always held. */
@@ -1860,7 +1868,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     skippedPending: skippedJobs(dataset).filter((job) => job.applied === null).length,
     calendar: calendarOf(dataset),
     replies: repliesOf(dataset, input.aiMinScore ?? null),
-    ...(sinceMs === undefined || input.since === undefined ? {} : { since: sinceOf(dataset, input.runs, input.since, sinceMs) }),
+    ...(sinceMs === undefined || input.since === undefined ? {} : { since: sinceOf(dataset, input.runs, input.since, sinceMs, input.portals) }),
   };
 }
 
