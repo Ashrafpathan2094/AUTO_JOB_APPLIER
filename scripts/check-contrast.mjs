@@ -73,18 +73,18 @@ for (const [theme, tokens] of [['dark', dark], ['light', light]]) {
   const surface = rgb(tokens.get('surface'));
   const accent = rgb(tokens.get('accent'));
   // A chip or a monogram in a table row sits on the row's own tint when the row is open or hovered.
-  const rows = ROWS.map(([label, part]) => [label, mix(accent, surface, part)]);
+  const tints = ROWS.map(([label, part]) => [label, mix(accent, surface, part)]);
   for (const [name, colour] of tokens) {
     const isText = name.endsWith('-text') || name === 'text' || name === 'text-2' || name === 'text-3';
     if (!isText) continue;
     const floor = 4.5;
     for (const key of [...SURFACES, 'track']) check(theme, name, colour, key, rgb(tokens.get(key)), floor);
-    for (const [label, row] of rows) check(theme, name, colour, label, row, floor);
+    for (const [label, row] of tints) check(theme, name, colour, label, row, floor);
     const base = name.endsWith('-text') ? tokens.get(name.slice(0, -5)) : null;
     if (base) {
       check(theme, name, colour, `${name.slice(0, -5)} 14% fill`, mix(rgb(base), surface, 0.14), floor);
       check(theme, name, colour, `${name.slice(0, -5)} 16% fill`, mix(rgb(base), surface, 0.16), floor);
-      for (const [label, row] of rows) {
+      for (const [label, row] of tints) {
         check(theme, name, colour, `14% fill, ${label}`, mix(rgb(base), row, 0.14), floor);
         check(theme, name, colour, `16% fill, ${label}`, mix(rgb(base), row, 0.16), floor);
       }
