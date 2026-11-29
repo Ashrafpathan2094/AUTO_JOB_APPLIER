@@ -2,57 +2,89 @@
  * Design tokens. Dark is the default. The light theme is data-theme="light" on <html>; js/boot.js sets the attribute before
  * the first paint (the saved choice, else the system preference), so there is no flash of the wrong theme.
  *
- * Every text and background pair below was measured at 4.5:1 or more. The status colours themselves do not reach that as text
- * on the light surfaces, so text on a status fill, and status-coloured text, uses the matching --*-text value: lighter in dark
- * mode, darker in light mode.
+ * Colour means something here. The accent (an orchid purple, the one hue no site and no status uses) is for what is
+ * interactive: primary buttons, links, focus, selection, the active filter. The status colours are for status, the site colours
+ * for sites, the stage colours for stages, and the named hues (--c-*) for what a page, a figure, or a card is about: any element
+ * with data-hue="<name>" gets --hue and --hue-text, and the shared parts (the KPI tile, the menu item, the card icon, the empty
+ * state) style themselves from those two. scripts/check-contrast.mjs measures every text colour below against the surfaces it
+ * sits on, in both themes, at 4.5:1 or more (the caption grey, --text-3, at 3:1).
  */
 :root {
   color-scheme: dark;
 
-  /* Colour */
-  --bg: #0b0f17;
-  --surface: #111827;
-  --surface-2: #1a2234;
-  --border: #263040;
-  --text: #e6e9ef;
-  --text-2: #9aa4b2;
-  --accent: #7c8cff;
-  --accent-hover: #95a3ff;
-  --on-accent: #0b0f17;
-  --ok: #3fb67e;
-  --warn: #e0a533;
-  --danger: #ef6b6b;
-  --info: #5aa9e6;
+  /* Neutrals */
+  --bg: #0c0f16;
+  --surface: #141821;
+  --surface-2: #1b2030;
+  --surface-3: #242b3d;
+  --border: #262d3d;
+  --border-strong: #364058;
+  --text: #e9ebf1;
+  --text-2: #9ba4b6;
+  --text-3: #7a8498;
 
-  /* Text on a status fill, and status-coloured text */
-  --accent-text: #8a99ff;
-  --ok-text: #3fb67e;
-  --warn-text: #e0a533;
-  --danger-text: #f17a7a;
-  --info-text: #5aa9e6;
-
-  /* Status fills: the colour at 16% over what is behind it, with a border at 40% */
+  /* The accent: what is interactive. In the dark theme it is light, with dark text on it. */
+  --accent: #b794ff;
+  --accent-hover: #c9afff;
+  --on-accent: #180b33;
+  --accent-text: #c4a8ff;
   --accent-fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 40%, transparent);
+
+  /* Status */
+  --ok: #3fc07e;
+  --warn: #e8ab36;
+  --danger: #f06d6d;
+  --info: #4fa8ea;
+  --ok-text: #5fd196;
+  --warn-text: #f0bd58;
+  --danger-text: #f58a8a;
+  --info-text: #79bdf0;
   --ok-fill: color-mix(in srgb, var(--ok) 16%, transparent);
   --warn-fill: color-mix(in srgb, var(--warn) 16%, transparent);
   --danger-fill: color-mix(in srgb, var(--danger) 16%, transparent);
   --info-fill: color-mix(in srgb, var(--info) 16%, transparent);
-  --accent-line: color-mix(in srgb, var(--accent) 40%, transparent);
   --ok-line: color-mix(in srgb, var(--ok) 40%, transparent);
   --warn-line: color-mix(in srgb, var(--warn) 40%, transparent);
   --danger-line: color-mix(in srgb, var(--danger) 40%, transparent);
   --info-line: color-mix(in srgb, var(--info) 40%, transparent);
 
+  /* The named hues: a base for fills, bars, and icons, and a -text that reads on every surface */
+  --c-violet: #b794ff;
+  --c-violet-text: #c9afff;
+  --c-indigo: #8f94ff;
+  --c-indigo-text: #a9adff;
+  --c-blue: #5fa3ff;
+  --c-blue-text: #85b9ff;
+  --c-cyan: #38c6e6;
+  --c-cyan-text: #66d5ec;
+  --c-teal: #35cdb0;
+  --c-teal-text: #62dcc4;
+  --c-green: #4bd07f;
+  --c-green-text: #74db9b;
+  --c-lime: #b5d847;
+  --c-lime-text: #c9e36f;
+  --c-amber: #f5b63f;
+  --c-amber-text: #f8c86a;
+  --c-orange: #ff8e52;
+  --c-orange-text: #ffa97a;
+  --c-rose: #ff6d90;
+  --c-rose-text: #ff93ad;
+  --c-pink: #f277dc;
+  --c-pink-text: #f79ce7;
+  --c-slate: #9aa3b5;
+  --c-slate-text: #b0b8c8;
+
   /* Overlays that work on any surface */
   --hover: color-mix(in srgb, var(--text) 6%, transparent);
   --selected: color-mix(in srgb, var(--accent) 12%, transparent);
-  --scrim: rgba(5, 8, 14, 0.55);
+  --scrim: rgba(5, 8, 14, 0.6);
 
   /* Site colours: one per job site, used the same way on chips, rows, cards, and run indicators, so two sites are told apart at
      a glance. The -text values are measured at 4.5:1 or more on their own fill over each surface, in a hovered or selected
      table row too. */
   --site-naukri: #2bb3a3;
-  --site-naukri-text: #3fc1b0;
+  --site-naukri-text: #4cc9ba;
   --site-naukri-fill: color-mix(in srgb, var(--site-naukri) 16%, transparent);
   --site-naukri-line: color-mix(in srgb, var(--site-naukri) 40%, transparent);
   --site-indeed: #e8903a;
@@ -62,7 +94,7 @@
   /* Wellfound's own red (#ec2e3a, the colon of its logo) has the hue of --danger, so it would read as a failure; its colour
      is that red turned to raspberry, which keeps the brand's warmth and is no colour this dashboard gives a failure or warning. */
   --site-wellfound: #e652a3;
-  --site-wellfound-text: #ff78be;
+  --site-wellfound-text: #ff85c4;
   --site-wellfound-fill: color-mix(in srgb, var(--site-wellfound) 16%, transparent);
   --site-wellfound-line: color-mix(in srgb, var(--site-wellfound) 40%, transparent);
   /* LinkedIn's own blue, which no status uses */
@@ -71,7 +103,7 @@
   --site-linkedin-fill: color-mix(in srgb, var(--site-linkedin) 16%, transparent);
   --site-linkedin-line: color-mix(in srgb, var(--site-linkedin) 40%, transparent);
 
-  /* Stage colours (donut, dots): the status colours, and two mixes of them */
+  /* Stage colours (donut, dots, the board, the funnel): the accent and the status colours, and two mixes of them */
   --stage-applied: var(--accent);
   --stage-viewed: var(--info);
   --stage-shortlisted: var(--ok);
@@ -91,12 +123,13 @@
   --space-6: 32px;
 
   /* Radius */
-  --radius: 4px;
-  --radius-card: 6px;
+  --radius: 6px;
+  --radius-card: 10px;
   --radius-pill: 999px;
 
   /* Type */
-  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
+  --font: "Segoe UI Variable Text", "Segoe UI", Inter, ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", Inter, ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --fs-xs: 12px;
   --lh-xs: 16px;
@@ -106,19 +139,19 @@
   --lh-base: 20px;
   --fs-lg: 16px;
   --lh-lg: 24px;
-  --fs-xl: 20px;
+  --fs-xl: 22px;
   --lh-xl: 28px;
-  --fs-kpi: 28px;
-  --lh-kpi: 32px;
+  --fs-kpi: 30px;
+  --lh-kpi: 36px;
 
   /* Layout */
-  --sidebar-w: 232px;
-  --sidebar-w-collapsed: 56px;
-  --topbar-h: 52px;
+  --sidebar-w: 236px;
+  --sidebar-w-collapsed: 60px;
+  --topbar-h: 56px;
   --content-max: 1440px;
   --page-pad: 24px;
-  --panel-w: 560px;
-  --row-h: 44px;
+  --panel-w: 580px;
+  --row-h: 46px;
   --row-h-compact: 36px;
 
   /* Stacking */
@@ -136,9 +169,11 @@
   --ease: ease;
   --motion: var(--duration) var(--ease);
 
-  /* The only shadows: the side panel and popovers */
-  --shadow-panel: 0 8px 32px rgba(0, 0, 0, 0.35);
-  --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.3);
+  /* Shadows: cards in the light theme only (the dark theme keeps its borders), the side panel, and popovers */
+  --shadow-card: none;
+  --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-panel: 0 8px 40px rgba(0, 0, 0, 0.5);
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
 
   /* Focus */
   --focus-width: 2px;
@@ -148,25 +183,54 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --bg: #f6f7f9;
+  --bg: #f4f5f9;
   --surface: #ffffff;
-  --surface-2: #f0f2f5;
-  --border: #dfe3ea;
-  --text: #141a24;
-  --text-2: #5b6676;
-  --accent: #4f5fe6;
-  --accent-hover: #4352d6;
-  --on-accent: #ffffff;
-  --ok: #1f8a5b;
-  --warn: #a86d08;
-  --danger: #c53c3c;
-  --info: #2171b5;
+  --surface-2: #f3f4f8;
+  --surface-3: #e9ebf2;
+  --border: #e4e7ee;
+  --border-strong: #ccd2de;
+  --text: #161b28;
+  --text-2: #5a6476;
+  --text-3: #76808f;
 
-  --accent-text: #4351c4;
-  --ok-text: #186c47;
-  --warn-text: #835506;
-  --danger-text: #a73333;
-  --info-text: #1c609a;
+  --accent: #7c3aed;
+  --accent-hover: #6d28d9;
+  --on-accent: #ffffff;
+  --accent-text: #6b2fd6;
+
+  --ok: #1f9d57;
+  --warn: #d4910a;
+  --danger: #d84a4a;
+  --info: #2f8ad7;
+  --ok-text: #176f3f;
+  --warn-text: #8f5f00;
+  --danger-text: #b72d2d;
+  --info-text: #1f69ad;
+
+  --c-violet: #8b5cf6;
+  --c-violet-text: #6b2fd6;
+  --c-indigo: #5b5fe8;
+  --c-indigo-text: #4245c9;
+  --c-blue: #2f7ff0;
+  --c-blue-text: #1e5fc2;
+  --c-cyan: #0ea5c9;
+  --c-cyan-text: #086981;
+  --c-teal: #14a88e;
+  --c-teal-text: #0c6d5c;
+  --c-green: #22a55a;
+  --c-green-text: #1a7a44;
+  --c-lime: #84a80f;
+  --c-lime-text: #58700a;
+  --c-amber: #e39a0b;
+  --c-amber-text: #8f5f00;
+  --c-orange: #f0702b;
+  --c-orange-text: #ab4310;
+  --c-rose: #e63f6d;
+  --c-rose-text: #bf1f4c;
+  --c-pink: #d93fc0;
+  --c-pink-text: #a81b93;
+  --c-slate: #6b7588;
+  --c-slate-text: #525c6e;
 
   --site-naukri: #1a8a7c;
   --site-naukri-text: #0b6459;
@@ -178,4 +242,35 @@
   --site-linkedin-text: #0a5aa8;
 
   --scrim: rgba(20, 26, 36, 0.4);
+
+  --shadow-card: 0 1px 2px rgba(22, 27, 40, 0.04), 0 2px 6px rgba(22, 27, 40, 0.05);
+  --shadow-raised: 0 1px 2px rgba(22, 27, 40, 0.08), 0 1px 1px rgba(22, 27, 40, 0.04);
+  --shadow-panel: 0 8px 40px rgba(22, 27, 40, 0.18);
+  --shadow-popover: 0 8px 24px rgba(22, 27, 40, 0.14);
+}
+
+/* A hue for an element and what is in it: the KPI tile, the menu item, the card icon, the empty state, the attention group */
+[data-hue="violet"] { --hue: var(--c-violet); --hue-text: var(--c-violet-text); }
+[data-hue="indigo"] { --hue: var(--c-indigo); --hue-text: var(--c-indigo-text); }
+[data-hue="blue"] { --hue: var(--c-blue); --hue-text: var(--c-blue-text); }
+[data-hue="cyan"] { --hue: var(--c-cyan); --hue-text: var(--c-cyan-text); }
+[data-hue="teal"] { --hue: var(--c-teal); --hue-text: var(--c-teal-text); }
+[data-hue="green"] { --hue: var(--c-green); --hue-text: var(--c-green-text); }
+[data-hue="lime"] { --hue: var(--c-lime); --hue-text: var(--c-lime-text); }
+[data-hue="amber"] { --hue: var(--c-amber); --hue-text: var(--c-amber-text); }
+[data-hue="orange"] { --hue: var(--c-orange); --hue-text: var(--c-orange-text); }
+[data-hue="rose"] { --hue: var(--c-rose); --hue-text: var(--c-rose-text); }
+[data-hue="pink"] { --hue: var(--c-pink); --hue-text: var(--c-pink-text); }
+[data-hue="slate"] { --hue: var(--c-slate); --hue-text: var(--c-slate-text); }
+/* The status tones as hues too, so one part can take either */
+[data-hue="ok"] { --hue: var(--ok); --hue-text: var(--ok-text); }
+[data-hue="warn"] { --hue: var(--warn); --hue-text: var(--warn-text); }
+[data-hue="danger"] { --hue: var(--danger); --hue-text: var(--danger-text); }
+[data-hue="info"] { --hue: var(--info); --hue-text: var(--info-text); }
+[data-hue="accent"] { --hue: var(--accent); --hue-text: var(--accent-text); }
+[data-hue="neutral"] { --hue: var(--text-2); --hue-text: var(--text-2); }
+/* The fill and the line any hued part draws with */
+[data-hue] {
+  --hue-fill: color-mix(in srgb, var(--hue) 14%, transparent);
+  --hue-line: color-mix(in srgb, var(--hue) 32%, transparent);
 }
