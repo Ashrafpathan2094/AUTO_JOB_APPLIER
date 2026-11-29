@@ -562,9 +562,6 @@ input[type="radio"] {
 .panel__site {
   margin-bottom: var(--space-1);
 }
-.today-line {
-  margin-top: var(--space-3);
-}
 
 .badge {
   display: inline-flex;
@@ -583,8 +580,10 @@ input[type="radio"] {
   font-variant-numeric: tabular-nums;
 }
 
+/* The fill is laid over the surface, so the number reads the same on a tinted row (the current page in the sidebar) */
 .badge--warn {
-  background: var(--warn-fill);
+  border-color: var(--warn-line);
+  background: linear-gradient(var(--warn-fill), var(--warn-fill)), var(--surface);
   color: var(--warn-text);
 }
 
@@ -1252,16 +1251,6 @@ input[type="radio"] {
   color: var(--hue-text, var(--text-2));
 }
 
-.activity__icon--ok {
-  background: var(--ok-fill);
-  color: var(--ok-text);
-}
-
-.activity__icon--info {
-  background: var(--info-fill);
-  color: var(--info-text);
-}
-
 .activity__title {
   min-width: 0;
   font-size: var(--fs-sm);
@@ -1506,7 +1495,7 @@ input[type="radio"] {
 }
 
 .table tbody tr[data-key]:hover td {
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  background: var(--row-hover);
 }
 
 /* The open row: tinted, and marked by a bar at its left, so it is told by shape as well as colour */

@@ -326,16 +326,6 @@
   max-width: 100%;
 }
 
-.segmented__count {
-  margin-left: 6px;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-}
-
-.segmented__btn[aria-pressed="true"] .segmented__count {
-  color: var(--text);
-}
-
 .answers {
   display: flex;
   flex-direction: column;

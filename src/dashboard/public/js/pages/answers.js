@@ -219,7 +219,8 @@ function groupCard(group, deps) {
     chip(TYPE_LABELS[group.type] ?? humanize(group.type), { className: 'chip--plain', title: 'Question type' }),
     needs ? chip('Needs a rule', { tone: 'warn', iconName: 'warning', title: whyItNeedsARule(group) }) : null,
   ];
-  return el('article', { class: ['card', 'answer', needs && 'answer--needs'], 'aria-label': group.text, dataset: { key: group.key } }, [
+  // The Answers page's own hue, so the bars of the answers given are in it.
+  return el('article', { class: ['card', 'answer', needs && 'answer--needs'], 'aria-label': group.text, dataset: { key: group.key, hue: 'lime' } }, [
     el('header', { class: 'card__header' }, [heading(group), el('div', { class: 'card__aside' }, aside)]),
     el('div', { class: 'card__body answer__body' }, [
       el('section', { class: 'answer__col' }, [el('h4', { class: 'section__title', text: 'Answers given' }), distribution(group, deps)]),

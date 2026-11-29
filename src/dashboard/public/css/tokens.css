@@ -80,7 +80,10 @@
 
   /* Overlays that work on any surface */
   --hover: color-mix(in srgb, var(--text) 6%, transparent);
-  --selected: color-mix(in srgb, var(--accent) 12%, transparent);
+  /* The open row and the chosen menu item: a light tint, since a bar or a weight marks them by shape too. scripts/check-contrast.mjs
+     reads this share and measures every chip on a row tinted with it. */
+  --selected: color-mix(in srgb, var(--accent) 7%, transparent);
+  --row-hover: color-mix(in srgb, var(--accent) 4%, transparent);
   --scrim: rgba(5, 8, 14, 0.6);
 
   /* Site colours: one per job site, used the same way on chips, rows, cards, and run indicators, so two sites are told apart at
@@ -154,7 +157,7 @@
   --content-max: 1440px;
   --page-pad: 24px;
   --panel-w: 580px;
-  --row-h: 46px;
+  --row-h: 44px;
   --row-h-compact: 36px;
 
   /* Stacking */
@@ -208,9 +211,9 @@
   --danger: #d84a4a;
   --info: #2f8ad7;
   --ok-text: #176f3f;
-  --warn-text: #8f5f00;
+  --warn-text: #835600;
   --danger-text: #b72d2d;
-  --info-text: #1f69ad;
+  --info-text: #1b609f;
 
   --c-violet: #8b5cf6;
   --c-violet-text: #6b2fd6;
@@ -225,13 +228,13 @@
   --c-green: #22a55a;
   --c-green-text: #18713f;
   --c-lime: #84a80f;
-  --c-lime-text: #58700a;
+  --c-lime-text: #516708;
   --c-amber: #e39a0b;
-  --c-amber-text: #8f5f00;
+  --c-amber-text: #835600;
   --c-orange: #f0702b;
   --c-orange-text: #ab4310;
   --c-rose: #e63f6d;
-  --c-rose-text: #bf1f4c;
+  --c-rose-text: #b11b46;
   --c-pink: #d93fc0;
   --c-pink-text: #a81b93;
   --c-slate: #6b7588;

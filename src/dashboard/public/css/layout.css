@@ -131,6 +131,18 @@
   font-weight: 600;
 }
 
+/* ...and a bar at the sidebar's edge in its hue, so it is told by shape too, with the labels hidden as well */
+.nav-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: calc(-1 * var(--space-3));
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--hue-text);
+}
+
 .nav-item__label {
   flex: 1 1 auto;
   min-width: 0;
@@ -197,9 +209,18 @@
   font-size: 0;
 }
 
-/* Only the attention badge survives as a dot when the sidebar is icon-only */
+/* Only the attention badge survives as a dot when the sidebar is icon-only, in the solid warning colour with a ring of the
+   sidebar round it, so it shows on the tinted current row too */
 :root[data-sidebar="collapsed"] .nav-item .badge:not(.badge--warn) {
   display: none;
+}
+
+:root[data-sidebar="collapsed"] .nav-item .badge--warn {
+  border: 2px solid var(--surface);
+  background: var(--warn);
+  width: 10px;
+  min-width: 10px;
+  height: 10px;
 }
 
 /* ---------------------------------------------------------------- Top bar */
