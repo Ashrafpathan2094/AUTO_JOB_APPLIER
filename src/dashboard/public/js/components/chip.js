@@ -25,8 +25,9 @@ export const STAGE_LABELS = {
   none: 'No stage',
 };
 
+// Applied is in the accent, as it is in the stage donut and on the board's first column.
 const STAGE_TONES = {
-  applied: 'neutral',
+  applied: 'accent',
   viewed: 'info',
   shortlisted: 'ok',
   interview: 'ok',
@@ -76,9 +77,23 @@ export function sourceDot(source) {
   return el('span', { class: ['dot', `dot--${source}`], 'aria-hidden': 'true' });
 }
 
-/** The company's first letters on a muted circle. There are no remote logos. */
+// The hues a company's monogram may take: none of the site colours' neighbours (teal, orange, pink), so a monogram is never
+// read as a site's chip beside it.
+const MONOGRAM_HUES = ['violet', 'indigo', 'blue', 'cyan', 'green', 'lime', 'amber', 'slate'];
+
+/** A hue for a name that is the same every time and on every page: a small hash of its letters, lower case. */
+export function hueOf(name) {
+  let hash = 0;
+  for (const char of String(name ?? '').trim().toLowerCase()) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  return MONOGRAM_HUES[hash % MONOGRAM_HUES.length];
+}
+
+/**
+ * The company's first letters on a tile tinted in the company's own hue (`hueOf`), so the rows of one company are told apart
+ * from the others at a glance on every page. There are no remote logos.
+ */
 export function monogram(name, { large = false } = {}) {
-  return el('span', { class: ['monogram', large && 'monogram--lg'], 'aria-hidden': 'true', text: initials(name) });
+  return el('span', { class: ['monogram', large && 'monogram--lg'], 'aria-hidden': 'true', dataset: { hue: name ? hueOf(name) : undefined }, text: initials(name) });
 }
 
 /**
@@ -98,10 +113,16 @@ export function scoreChip(match, minScore) {
   return node;
 }
 
-/** A 0 to 100 match as a short bar and the number: Naukri's own, unless `title` names another scorer. */
+/** How a match score reads: low under 34, middling under 67, high from 67, the thirds Naukri's own ratings fall into. */
+export const matchLevel = (score) => (score < 34 ? 'low' : score < 67 ? 'mid' : 'high');
+
+/**
+ * A 0 to 100 match as a short bar and the number: Naukri's own, unless `title` names another scorer. The bar's colour says
+ * its level (danger, warn, ok), and the number says it too, so a low match reads as low at a glance.
+ */
 export function matchBar(score, title = 'Naukri match score') {
   const value = Math.max(0, Math.min(100, score));
-  return el('span', { class: 'match', title: `${title}: ${Math.round(value)} of 100` }, [
+  return el('span', { class: 'match', dataset: { level: matchLevel(value) }, title: `${title}: ${Math.round(value)} of 100` }, [
     el('span', { class: 'match__track' }, el('span', { class: 'match__fill', style: { width: `${value}%` } })),
     el('span', { class: 'num', text: String(Math.round(value)) }),
   ]);

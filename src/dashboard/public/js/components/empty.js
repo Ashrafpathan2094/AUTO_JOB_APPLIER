@@ -6,11 +6,11 @@ import { state } from '../state.js';
 
 /**
  * A centred message. `text` may be a string or a list of nodes and strings (so it can hold a <code> element); `actions` is a
- * list of buttons or links.
+ * list of buttons or links. `hue` tints the icon's roundel (a hue of tokens.css); without it the roundel is neutral.
  */
-export function emptyState({ icon: iconName = 'info', title, text, actions = [], className } = {}) {
+export function emptyState({ icon: iconName = 'info', hue, title, text, actions = [], className } = {}) {
   return el('div', { class: ['empty', className] }, [
-    el('span', { class: 'empty__icon' }, icon(iconName, { size: 20 })),
+    el('span', { class: 'empty__icon', 'aria-hidden': 'true', dataset: { hue } }, icon(iconName, { size: 22 })),
     title ? el('h2', { class: 'empty__title', text: title }) : null,
     text ? el('p', { class: 'empty__text' }, text) : null,
     actions.length > 0 ? el('div', { class: 'empty__actions' }, actions) : null,

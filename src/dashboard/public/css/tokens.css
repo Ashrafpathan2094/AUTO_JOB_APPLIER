@@ -17,6 +17,8 @@
   --surface: #141821;
   --surface-2: #1b2030;
   --surface-3: #242b3d;
+  /* The chosen pill of a segmented control, raised above its group */
+  --raised: #2a3247;
   --border: #262d3d;
   --border-strong: #364058;
   --text: #e9ebf1;
@@ -187,6 +189,7 @@
   --surface: #ffffff;
   --surface-2: #f3f4f8;
   --surface-3: #e9ebf2;
+  --raised: #ffffff;
   --border: #e4e7ee;
   --border-strong: #ccd2de;
   --text: #161b28;
