@@ -344,7 +344,7 @@ input[type="radio"] {
   background: var(--ok-fill);
   opacity: 1;
 }
-/* One indicator per running site, in the site's colour */
+/* One run card per running site; sync.js sets --run-site to the site's colour, which its progress bar and edge take */
 .run-indicators {
   display: inline-flex;
   align-items: center;
@@ -352,18 +352,6 @@ input[type="radio"] {
 }
 .run-indicators:empty {
   display: none;
-}
-.run-indicator--naukri[data-active="true"] {
-  border-color: var(--site-naukri-line);
-  background: var(--site-naukri-fill);
-}
-.run-indicator--indeed[data-active="true"] {
-  border-color: var(--site-indeed-line);
-  background: var(--site-indeed-fill);
-}
-.run-indicator--wellfound[data-active="true"] {
-  border-color: var(--site-wellfound-line);
-  background: var(--site-wellfound-fill);
 }
 
 .pulse-dot {
@@ -2617,11 +2605,22 @@ select option,
 }
 
 /* ---------------------------------------------------------------- The run indicators in the sidebar */
-/* sync.js draws one only for a run that is going, so in the sidebar it needs none of the top bar's slide-in */
+/* A run going is a small card: the live dot, the site, and the applications so far, with a thin bar against the day's limit when
+   it is known. sync.js draws one only for a run that is going, so in the sidebar it needs none of the slide-in. */
 .sidebar__status .run-indicator[data-active="true"] {
+  flex-wrap: wrap;
+  align-content: center;
+  height: auto;
+  min-height: 40px;
   max-width: none;
   margin-left: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--run-site, var(--ok)) 40%, var(--border));
+  border-radius: var(--radius-inner);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
   font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
 }
 
 /* The short label shows only in the collapsed sidebar (layout.css) */
@@ -2632,9 +2631,41 @@ select option,
 }
 
 .sidebar__status .run-indicator__text {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.run-indicator__name {
   min-width: 0;
   overflow: hidden;
+  font-weight: 650;
   text-overflow: ellipsis;
+}
+
+.run-indicator__count {
+  flex: none;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The bar against the day's limit, on its own line under the dot and the words */
+.run-indicator__bar {
+  flex: 0 0 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+}
+
+.run-indicator__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--run-site, var(--ok));
 }
 
 /* ---------------------------------------------------------------- The command palette (palette.js) */

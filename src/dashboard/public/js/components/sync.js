@@ -72,14 +72,24 @@ export function createSyncControls() {
   function renderIndicator() {
     const runs = summary?.runsInProgress ?? [];
     indicator.replaceChildren(
-      ...runs.map((run) =>
-        el('span', { class: `run-indicator run-indicator--${run.site}`, 'data-active': 'true', title: `Run ${run.runId}, last seen ${relativeTime(run.lastHeartbeat)}` }, [
+      ...runs.map((run) => {
+        // The day's limit for the site, when it is known: the bar is today's live applications against it.
+        const today = (summary?.today ?? []).find((entry) => entry.site === run.site);
+        const bar = today && today.cap > 0 ? el('span', { class: 'run-indicator__bar', 'aria-hidden': 'true' }, el('span')) : null;
+        if (bar) bar.firstChild.style.width = `${Math.min(100, (today.made / today.cap) * 100)}%`;
+        const card = el('span', { class: `run-indicator run-indicator--${run.site}`, 'data-active': 'true', title: `Run ${run.runId}, last seen ${relativeTime(run.lastHeartbeat)}` }, [
           el('span', { class: 'pulse-dot' }),
           // The site's short label, which the collapsed sidebar shows in place of the sentence, so the site is never told by colour alone.
           el('span', { class: 'run-indicator__short', 'aria-hidden': 'true', text: siteShort(run.site) }),
-          el('span', { class: 'run-indicator__text', text: `${siteName(run.site)} running, ${run.applied} applied` }),
-        ]),
-      ),
+          el('span', { class: 'run-indicator__text' }, [
+            el('span', { class: 'run-indicator__name', text: siteName(run.site) }),
+            el('span', { class: 'run-indicator__count', text: `${run.applied} sent` }),
+          ]),
+          bar,
+        ]);
+        card.style.setProperty('--run-site', `var(--site-${run.site})`);
+        return card;
+      }),
     );
   }
 
@@ -115,6 +125,7 @@ export function createSyncControls() {
         runInProgress: overview.runInProgress,
         runsInProgress: runsOf(overview),
         lastSync: overview.lastSync,
+        today: overview.today ?? [],
       };
       const changed =
         summary !== null && (sharedFacts(summary) !== sharedFacts(next) || (summary.site === next.site && siteFacts(summary) !== siteFacts(next)));

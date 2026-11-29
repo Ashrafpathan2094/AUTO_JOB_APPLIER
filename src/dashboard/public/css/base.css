@@ -55,7 +55,7 @@ html {
 body {
   height: 100%;
   margin: 0;
-  background: var(--bg);
+  background: var(--backdrop);
   color: var(--text);
   font-family: var(--font);
   font-size: var(--fs-base);
