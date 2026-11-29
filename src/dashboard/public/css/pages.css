@@ -320,6 +320,12 @@
   flex-wrap: wrap;
 }
 
+/* A row of pill tabs on its own line (Skipped's reasons, the Posts views) is as wide as its pills, not the page */
+.apps > .segmented {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
 .segmented__count {
   margin-left: 6px;
   color: var(--text-2);
