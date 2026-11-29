@@ -142,7 +142,7 @@ Where the build differs from sections 1 to 7, one line each:
 - Applications' quick views are one row of pills without counts (4.7): the list's answer has no count for Follow-up due, Starred, or Strong AI match, and adding them would be new server work; the counts the Figma file shows are missing.
 - What gets replies has a "Not scored" row under By AI score, from `replies.unscored` (4.6), shown when it holds applications: on the owner's data most applications are unscored, so leaving it out would mislead.
 - Light-theme cards keep a 1 px hairline border beside the shadow (4.1): white cards on the near-white sheet need an edge. Dark-theme cards have none, as designed.
-- The run card in the sidebar reads the site's name over "{n} sent" with a bar against the day's limit (4.2), not "applications so far"; with the limit unknown the bar is left out, and the collapsed sidebar shows the site's short label.
+- The run card in the sidebar shows the site's name and "{n} sent" side by side on one line, with a bar against the day's limit under them (a screen reader hears "{site} run going" with the name) (4.2), not "applications so far"; with the limit unknown the bar is left out, and the collapsed sidebar shows the site's short label.
 - The page header's day on the Overview refreshes on navigation or a range change, not at midnight (4.9): a page left open past midnight shows the old date until the next navigation.
 - `since.runs` counts only the runs of the site shown and leaves out dry runs (4.4), like `since.applications`.
 - The drop slot (4.8) is the first item at the top of an open lane's list and sticks there while the lane scrolls; in a collapsed lane it follows the header. At the end of the list it was never seen on a long lane.
@@ -154,3 +154,11 @@ Where the build differs from sections 1 to 7, one line each:
 - Needs attention items keep their title, time, and detail in one column with the buttons on a row under the detail (4.5); button names begin with their visible words, and focus returns to the pressed button when a save fails.
 - The density heights are 52 px and 40 px (the `--row-h` and `--row-h-compact` tokens), as the Density menu says; they were 44 px and 36 px.
 - The Stages donut card is gone from the Overview (its stages are the bar under "Where they stand now" in How far they got); the donut itself stays on Visibility.
+- lastSeenAt: the time the dashboard was last open or left (4.4) is its own localStorage key, `jobApplier.lastSeenAt`, handled in `js/pages/overview.js` next to `sinceMoment()`, not a saved choice in `state.js`: a tab reads it afresh at its first call and writes it at once (no timer) at that call, when it turns hidden, and on `pagehide`, so leaving a tab rewrites none of the other saved choices and a closing tab still records its time.
+- After an attention save succeeds and the quiet reload removes the item, focus goes to the next item's first button, else the card's title; while a save runs, a reload draws that item's buttons disabled with aria-busy (4.5).
+- The hunt calendar's levels (4.3) split the distinct non-zero counts shown into quartiles, rounded up, and the highest count is always level 4, not quartiles of all the non-zero counts: with a daily limit many days share the top count, and quartiles of every count put them on a pale step. A line at the left of the legend names the day under the focus or the pointer, hidden from screen readers.
+- The Applications table keeps the site as its N, In, W chip, not "a dot and name" (4.7).
+- The detail panel's score ring stays 52 px, not 44 px (4.7).
+- Pipeline cards carry the company's initials, small (22 px), at the start of the title line (4.8), the same monogram and colour as the table's.
+- The Applications quick views wrap onto a second line in a narrow window (4.7) instead of scrolling sideways.
+- In the light theme the sidebar's current page is a pill on `--surface` with `--shadow-card`; the dark theme keeps `--surface-2`.
