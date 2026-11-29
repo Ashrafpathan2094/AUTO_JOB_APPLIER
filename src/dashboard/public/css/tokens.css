@@ -2,6 +2,9 @@
  * Design tokens. Dark is the default. The light theme is data-theme="light" on <html>; js/boot.js sets the attribute before
  * the first paint (the saved choice, else the system preference), so there is no flash of the wrong theme.
  *
+ * The window has two layers: --backdrop is the window's own colour, behind the sidebar, and --bg is the page's raised sheet
+ * that sits on it; cards (--surface) sit on the sheet. The greys carry a faint violet cast from the accent.
+ *
  * Colour means something here. The accent (an orchid purple, the one hue no site and no status uses) is for what is
  * interactive: primary buttons, links, focus, selection, the active filter. The status colours are for status, the site colours
  * for sites, the stage colours for stages, and the named hues (--c-*) for what a page, a figure, or a card is about: any element
@@ -13,18 +16,26 @@
   color-scheme: dark;
 
   /* Neutrals */
-  --bg: #0c0f16;
-  --surface: #141821;
-  --surface-2: #1b2030;
-  --surface-3: #242b3d;
+  --backdrop: #0c0b11;
+  --bg: #121019;
+  --surface: #1a1722;
+  --surface-2: #221e2c;
+  --surface-3: #2c2738;
   /* A segmented control: its track, and the chosen pill raised above it */
-  --track: #1b2030;
-  --raised: #2e374e;
-  --border: #262d3d;
-  --border-strong: #364058;
-  --text: #e9ebf1;
-  --text-2: #9ba4b6;
-  --text-3: #8d96a9;
+  --track: #221e2c;
+  --raised: #2c2738;
+  --border: #29253a;
+  --border-strong: #3a3450;
+  --text: #f3f1f8;
+  --text-2: #ada8bd;
+  --text-3: #948fa6;
+
+  /* The hunt calendar's ramp, none to most */
+  --heat-0: #221e2c;
+  --heat-1: #3a2f63;
+  --heat-2: #5a44a6;
+  --heat-3: #8466e6;
+  --heat-4: #b794ff;
 
   /* The accent: what is interactive. In the dark theme it is light, with dark text on it. */
   --accent: #b794ff;
@@ -129,13 +140,16 @@
   --space-6: 32px;
 
   /* Radius */
-  --radius: 6px;
-  --radius-card: 10px;
+  --radius: 8px;
+  --radius-inner: 12px;
+  --radius-card: 16px;
+  --radius-hero: 20px;
+  --radius-sheet: 16px;
   --radius-pill: 999px;
 
   /* Type */
   --font: "Plus Jakarta Sans Variable", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
-  --font-display: "Plus Jakarta Sans Variable", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Plus Jakarta Sans Variable", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --fs-xs: 12px;
   --lh-xs: 16px;
@@ -147,11 +161,20 @@
   --lh-lg: 24px;
   --fs-xl: 22px;
   --lh-xl: 28px;
-  --fs-kpi: 30px;
+  --fs-kpi: 32px;
   --lh-kpi: 36px;
+  --fs-hero: 40px;
+  --lh-hero: 44px;
+  --fs-title: 28px;
+  --lh-title: 34px;
+  --fs-figure-sm: 22px;
+  --lh-figure-sm: 26px;
+  --fs-panel-title: 22px;
+  --lh-panel-title: 28px;
+  --tracking-display: -0.02em;
 
   /* Layout */
-  --sidebar-w: 248px;
+  --sidebar-w: 240px;
   --sidebar-w-collapsed: 60px;
   --content-max: 1440px;
   --page-pad: 24px;
@@ -177,7 +200,7 @@
   /* Shadows: cards in the light theme only (the dark theme keeps its borders), the side panel, and popovers */
   --shadow-card: none;
   --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-panel: 0 8px 40px rgba(0, 0, 0, 0.5);
+  --shadow-panel: 0 24px 64px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.3);
   --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
 
   /* Focus */
@@ -188,17 +211,24 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --bg: #f4f5f9;
+  --backdrop: #e8e5f0;
+  --bg: #f7f6fb;
   --surface: #ffffff;
-  --surface-2: #f3f4f8;
-  --surface-3: #e9ebf2;
-  --track: #e8eaf1;
+  --surface-2: #f1eff7;
+  --surface-3: #e7e4ef;
+  --track: #f1eff7;
   --raised: #ffffff;
-  --border: #e4e7ee;
-  --border-strong: #ccd2de;
-  --text: #161b28;
-  --text-2: #5a6476;
-  --text-3: #5f6879;
+  --border: #e4e0ed;
+  --border-strong: #cfc9de;
+  --text: #16131f;
+  --text-2: #575269;
+  --text-3: #5f5a70;
+
+  --heat-0: #ece9f3;
+  --heat-1: #dcd0fb;
+  --heat-2: #bba1f8;
+  --heat-3: #9468f0;
+  --heat-4: #6d28d9;
 
   --accent: #7c3aed;
   --accent-hover: #6d28d9;
@@ -250,9 +280,9 @@
 
   --scrim: rgba(20, 26, 36, 0.4);
 
-  --shadow-card: 0 1px 2px rgba(22, 27, 40, 0.04), 0 2px 6px rgba(22, 27, 40, 0.05);
+  --shadow-card: 0 1px 2px rgba(22, 19, 31, 0.04), 0 4px 14px rgba(22, 19, 31, 0.06);
   --shadow-raised: 0 1px 2px rgba(22, 27, 40, 0.08), 0 1px 1px rgba(22, 27, 40, 0.04);
-  --shadow-panel: 0 8px 40px rgba(22, 27, 40, 0.18);
+  --shadow-panel: 0 24px 64px rgba(23, 18, 31, 0.16), 0 2px 6px rgba(23, 18, 31, 0.06);
   --shadow-popover: 0 8px 24px rgba(22, 27, 40, 0.14);
 }
 
