@@ -14,10 +14,11 @@
 }
 
 .page-note {
+  max-width: 92ch;
   margin: 0;
   color: var(--text-2);
   font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
+  line-height: 20px;
 }
 
 .toolbar__note {
@@ -33,12 +34,10 @@
 
 .menu__label {
   padding: 6px var(--space-2) 2px;
-  color: var(--text-2);
+  color: var(--text-3);
   font-size: var(--fs-xs);
   line-height: var(--lh-xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .menu__rule {
@@ -55,7 +54,7 @@
   min-height: 32px;
   padding: 0 var(--space-2);
   border: 0;
-  border-radius: var(--radius);
+  border-radius: 7px;
   background: none;
   color: var(--text);
   font-size: var(--fs-sm);
@@ -273,14 +272,14 @@
   height: 8px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--surface-2);
+  background: var(--surface-3);
 }
 
 .bar-list__fill {
   display: block;
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--accent);
+  background: var(--hue, var(--accent));
 }
 
 
@@ -301,12 +300,19 @@
 
 /* Status colour for a word or a number (the *-text colours are the ones that hold 4.5:1 as text) */
 
+.text-ok {
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
 .text-warn {
   color: var(--warn-text);
+  font-weight: 600;
 }
 
 .text-danger {
   color: var(--danger-text);
+  font-weight: 600;
 }
 
 /* ---------------------------------------------------------------- Answers */
@@ -335,6 +341,7 @@
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-3) 0 0;
+  font-size: var(--fs-base);
 }
 
 .answers > .section-heading:first-child {
@@ -420,7 +427,7 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--surface-2);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
@@ -522,18 +529,6 @@
 /* ---------------------------------------------------------------- Visibility */
 .kpi-strip--4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-/* A long label may take two lines here, and every card keeps room for two, so the figures line up */
-.kpi-strip--4 .kpi__top {
-  align-items: flex-start;
-  min-height: calc(2 * var(--lh-xs));
-}
-
-.kpi-strip--4 .kpi__label {
-  overflow: visible;
-  text-overflow: clip;
-  white-space: normal;
 }
 
 .card-grid {
@@ -651,8 +646,6 @@
   font-size: var(--fs-xs);
   line-height: var(--lh-xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .shortcuts__row {
@@ -689,7 +682,7 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--surface-2);
+  background: var(--surface);
   box-shadow: var(--shadow-popover);
   color: var(--text);
   font-size: var(--fs-sm);
@@ -706,13 +699,17 @@
   display: grid;
   gap: var(--space-3);
   margin-bottom: var(--space-5);
-  padding: var(--space-4);
+  padding: var(--space-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .outreach__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
   font-size: var(--fs-lg);
   line-height: var(--lh-lg);
@@ -736,12 +733,13 @@
 
 .outreach__mark {
   display: inline-grid;
+  flex: none;
   place-items: center;
-  width: 1.25em;
-  height: 1.25em;
-  border-radius: var(--radius-pill);
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .outreach__ok .outreach__mark {
@@ -775,9 +773,9 @@
 }
 
 .outreach__draft {
-  padding: var(--space-2) var(--space-3);
+  padding: 10px var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-card);
   background: var(--surface-2);
 }
 
@@ -877,9 +875,9 @@
 .template {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-card);
   background: var(--surface-2);
 }
 
@@ -996,6 +994,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .add-email__title {
@@ -1069,8 +1068,8 @@
   overflow: auto;
   padding: var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
@@ -1081,7 +1080,7 @@
   gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-card);
 }
 
 .post-opening + .post-opening {

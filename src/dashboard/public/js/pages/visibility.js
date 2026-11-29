@@ -9,6 +9,7 @@ import { bindAddress } from '../address.js';
 import { createBarChart } from '../charts/bars.js';
 import { createDonut } from '../charts/donut.js';
 import { barList } from '../components/bar-list.js';
+import { card as baseCard } from '../components/card.js';
 import { chip } from '../components/chip.js';
 import { emptyState, errorCard } from '../components/empty.js';
 import { kpiCard, kpiSkeleton } from '../components/kpi.js';
@@ -70,10 +71,12 @@ function kpis(latest, previous) {
   const counts = score ? matchCounts(score) : null;
   const none = { text: 'not in this sync', title: 'This figure arrives with the next sync.' };
   return [
-    kpiCard({ label: 'Search appearances, 7 days', value: number(week.total), delta: weekDelta, caption: weekDelta ? null : { text: 'no earlier figure' }, spark: week.byDay.map((entry) => entry.count), sparkLabel: 'Search appearances per day, last 7 days' }),
-    kpiCard({ label: 'Search appearances, 90 days', value: number(quarter.total), delta: quarterDelta, caption: quarterDelta ? null : { text: 'no earlier figure' } }),
+    kpiCard({ label: 'Search appearances, 7 days', icon: 'search', hue: 'pink', value: number(week.total), delta: weekDelta, caption: weekDelta ? null : { text: 'no earlier figure' }, spark: week.byDay.map((entry) => entry.count), sparkLabel: 'Search appearances per day, last 7 days' }),
+    kpiCard({ label: 'Search appearances, 90 days', icon: 'calendar', hue: 'violet', value: number(quarter.total), delta: quarterDelta, caption: quarterDelta ? null : { text: 'no earlier figure' } }),
     kpiCard({
       label: 'Recruiter actions on your profile, 90 days',
+      icon: 'users',
+      hue: 'blue',
       value: typeof actions === 'number' ? number(actions) : NO_VALUE,
       delta: actionsDelta,
       caption: actionsDelta ? null : typeof actions === 'number' ? { text: 'no earlier figure' } : none,
@@ -81,6 +84,8 @@ function kpis(latest, previous) {
     }),
     kpiCard({
       label: 'Match of your applications',
+      icon: 'target',
+      hue: 'green',
       value: score ? number(score.high) + '%' : NO_VALUE,
       caption: score ? { text: number(counts.high) + ' of ' + plural(score.total, 'application') } : none,
       help: 'The share of your applications in the last 90 days that Naukri rates a high or complete match for the job.',
@@ -90,21 +95,31 @@ function kpis(latest, previous) {
 
 // ---------------------------------------------------------------------------------------------------------------- cards
 
+// Each card's icon and hue, by its id.
+const MARKS = {
+  'vis-header': ['visibility', 'pink'],
+  'vis-days': ['trending', 'pink'],
+  'vis-months': ['calendar', 'violet'],
+  'vis-match': ['pie', 'green'],
+  'vis-fields': ['target', 'teal'],
+  'vis-keywords': ['search', 'blue'],
+  'vis-refresh': ['sync', 'cyan'],
+  'vis-before-after': ['layers', 'indigo'],
+  'vis-refreshes': ['clock', 'slate'],
+  'vis-job-skills': ['briefcase', 'amber'],
+};
+
 function card(title, { aside, caption, body, id, flush = false }) {
-  return el('section', { class: ['card', flush && 'card--flush'], 'aria-labelledby': id }, [
-    el('div', { class: 'card__header' }, [el('h2', { class: 'card__title', id, text: title }), aside ? el('div', { class: 'card__aside' }, aside) : null]),
-    el('div', { class: 'card__body' }, [body, caption ? el('p', { class: 'hint chart-note', text: caption }) : null]),
-  ]);
+  const [iconName, hue] = MARKS[id] ?? [];
+  return baseCard(title, { id, icon: iconName, hue, aside, flush, body: [body, caption ? el('p', { class: 'hint chart-note', text: caption }) : null] });
 }
 
 function headerCard(latest, ctx) {
-  return el('section', { class: 'card', 'aria-labelledby': 'vis-header' }, [
-    el('div', { class: 'card__header' }, [
-      el('h2', { class: 'card__title', id: 'vis-header', text: 'Naukri profile performance' }),
-      el('div', { class: 'card__aside' }, [el('span', { title: 'Synced ' + exactTime(latest.syncedAt), text: 'Synced ' + relativeTime(latest.syncedAt) }), syncButton(ctx, { site: 'naukri' })]),
-    ]),
-    el('div', { class: 'card__body' }, el('p', { class: 'page-note', text: "Naukri's own figures from the last sync, over its own 7 and 90 day windows. The date range does not apply here. Indeed and Wellfound have no profile performance data." })),
-  ]);
+  return card('Naukri profile performance', {
+    id: 'vis-header',
+    aside: [el('span', { title: 'Synced ' + exactTime(latest.syncedAt), text: 'Synced ' + relativeTime(latest.syncedAt) }), syncButton(ctx, { site: 'naukri' })],
+    body: el('p', { class: 'page-note', text: "Naukri's own figures from the last sync, over its own 7 and 90 day windows. The date range does not apply here. Indeed and Wellfound have no profile performance data." }),
+  });
 }
 
 /** A bar chart in its own card, or a plain sentence when Naukri sent no figures for it. */
@@ -117,7 +132,9 @@ function barsCard({ title, id, points, name, summary, caption, charts }) {
     draw: () => {
       if (points.length === 0) return;
       const chart = createBarChart(host, { height: CHART_HEIGHT });
-      chart.update({ points: points.map((point) => ({ label: point.label, title: point.label, value: point.count })), name, summary });
+      // The bars are in the card's own hue.
+      const hue = MARKS[id]?.[1];
+      chart.update({ points: points.map((point) => ({ label: point.label, title: point.label, value: point.count })), name, summary, color: hue ? `var(--c-${hue})` : undefined });
       charts.push(chart);
     },
   };

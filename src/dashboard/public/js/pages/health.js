@@ -4,6 +4,7 @@
 // only what it is sent.
 
 import { api, createLoader } from '../api.js';
+import { card as baseCard } from '../components/card.js';
 import { chip, siteChip } from '../components/chip.js';
 import { emptyState, errorCard } from '../components/empty.js';
 import { refreshResultChip, sentence, weekText, whenNode } from '../components/refresh.js';
@@ -50,16 +51,18 @@ function cooldownCell(provider) {
   ]);
 }
 
-const count = (key) => (provider) => (provider[key] > 0 ? el('span', { class: 'num', text: number(provider[key]) }) : muted('0'));
+/** A provider's count, in `tone` (ok, warn, danger) when it is above zero, so a provider that is struggling stands out. */
+const count = (key, tone) => (provider) =>
+  provider[key] > 0 ? el('span', { class: ['num', tone && `text-${tone}`], text: number(provider[key]) }) : muted('0');
 
 function providersTable(providers) {
   const columns = [
     { label: 'Provider', width: 168, render: providerCell },
     { label: 'Model', render: (p) => (p.model ? el('span', { class: 'cell__text mono', title: p.model, text: p.model }) : muted('not set', { title: 'No model is set for this provider.' })) },
     { label: 'Calls', width: 72, render: count('calls') },
-    { label: 'Successes', width: 92, render: count('successes') },
-    { label: 'Rate limits', width: 96, render: count('rateLimits') },
-    { label: 'Failures', width: 80, render: count('failures') },
+    { label: 'Successes', width: 92, render: count('successes', 'ok') },
+    { label: 'Rate limits', width: 96, render: count('rateLimits', 'warn') },
+    { label: 'Failures', width: 80, render: count('failures', 'danger') },
     { label: 'Cooldown until', width: 188, render: cooldownCell },
     { label: 'Disabled', width: 92, render: (p) => (p.configured ? muted('No') : chip('Yes', { className: 'chip--plain', title: 'Not in AI_PROVIDERS, so the tool does not use it.' })) },
   ];
@@ -73,11 +76,22 @@ const words = (list, none) => (list.length === 0 ? muted(none) : el('div', { cla
 const orAny = (value, unit) => (value === null || value === undefined ? muted('any') : value + (unit ? ' ' + unit : ''));
 const yesNo = (value) => (value ? 'Yes' : 'No');
 
+// Each card's icon and hue, by its id: what the card is about, the same mark wherever that thing shows.
+const MARKS = {
+  'health-providers': ['bolt', 'amber'],
+  'health-ai-match': ['sparkles', 'violet'],
+  'health-posts': ['posts', 'cyan'],
+  'health-sites': ['briefcase', 'teal'],
+  'health-refresh': ['sync', 'pink'],
+  'health-sync': ['sync', 'green'],
+  'health-about': ['info', 'slate'],
+  'health-files': ['folder', 'orange'],
+  'health-settings': ['sliders', 'indigo'],
+};
+
 function card(title, { id, aside, body, flush = false }) {
-  return el('section', { class: ['card', flush && 'card--flush'], 'aria-labelledby': id }, [
-    el('div', { class: 'card__header' }, [el('h2', { class: 'card__title', id, text: title }), aside ? el('div', { class: 'card__aside' }, aside) : null]),
-    el('div', { class: 'card__body' }, body),
-  ]);
+  const [iconName, hue] = MARKS[id] ?? [];
+  return baseCard(title, { id, icon: iconName, hue, aside, body, flush });
 }
 
 function lastSyncCard(lastSync, ctx) {
