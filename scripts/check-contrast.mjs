@@ -2,9 +2,8 @@
 // Reads src/dashboard/public/css/tokens.css, takes every hex value of the dark block (:root) and the light block
 // (:root[data-theme="light"]), and for every *-text colour (and --text, --text-2, --text-3, --on-accent) prints the ratio
 // against --bg, --surface, --surface-2, --surface-3, and against its own base colour mixed at 14% and 16% over --surface,
-// which is what color-mix(in srgb, base 14%, transparent) comes to on a card. Exits 1 when a pair is under 4.5, except
-// --text-3, the caption grey, which only has to reach 3.0 (it is never used for text under 14px bold or for anything
-// that must be read to use the page).
+// which is what color-mix(in srgb, base 14%, transparent) comes to on a card. Exits 1 when any pair is under 4.5, the
+// caption grey (--text-3) included: it carries small text that is read, such as counts and times.
 //
 //   node scripts/check-contrast.mjs
 
@@ -67,8 +66,8 @@ for (const [theme, tokens] of [['dark', dark], ['light', light]]) {
   for (const [name, colour] of tokens) {
     const isText = name.endsWith('-text') || name === 'text' || name === 'text-2' || name === 'text-3';
     if (!isText) continue;
-    const floor = name === 'text-3' ? 3.0 : 4.5;
-    for (const key of SURFACES) check(theme, name, colour, key, rgb(tokens.get(key)), floor);
+    const floor = 4.5;
+    for (const key of [...SURFACES, 'track']) check(theme, name, colour, key, rgb(tokens.get(key)), floor);
     const base = name.endsWith('-text') ? tokens.get(name.slice(0, -5)) : null;
     if (base) {
       check(theme, name, colour, `${name.slice(0, -5)} 14% fill`, mix(rgb(base), surface, 0.14), floor);

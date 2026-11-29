@@ -17,13 +17,14 @@
   --surface: #141821;
   --surface-2: #1b2030;
   --surface-3: #242b3d;
-  /* The chosen pill of a segmented control, raised above its group */
-  --raised: #2a3247;
+  /* A segmented control: its track, and the chosen pill raised above it */
+  --track: #1b2030;
+  --raised: #2e374e;
   --border: #262d3d;
   --border-strong: #364058;
   --text: #e9ebf1;
   --text-2: #9ba4b6;
-  --text-3: #7a8498;
+  --text-3: #8d96a9;
 
   /* The accent: what is interactive. In the dark theme it is light, with dark text on it. */
   --accent: #b794ff;
@@ -189,12 +190,13 @@
   --surface: #ffffff;
   --surface-2: #f3f4f8;
   --surface-3: #e9ebf2;
+  --track: #e8eaf1;
   --raised: #ffffff;
   --border: #e4e7ee;
   --border-strong: #ccd2de;
   --text: #161b28;
   --text-2: #5a6476;
-  --text-3: #76808f;
+  --text-3: #5f6879;
 
   --accent: #7c3aed;
   --accent-hover: #6d28d9;
@@ -221,7 +223,7 @@
   --c-teal: #14a88e;
   --c-teal-text: #0c6d5c;
   --c-green: #22a55a;
-  --c-green-text: #1a7a44;
+  --c-green-text: #18713f;
   --c-lime: #84a80f;
   --c-lime-text: #58700a;
   --c-amber: #e39a0b;

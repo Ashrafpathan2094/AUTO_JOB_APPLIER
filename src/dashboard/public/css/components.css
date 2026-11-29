@@ -262,7 +262,7 @@ input[type="radio"] {
   gap: 2px;
   padding: 3px;
   border-radius: 9px;
-  background: var(--surface-2);
+  background: var(--track);
 }
 
 .segmented__btn {
