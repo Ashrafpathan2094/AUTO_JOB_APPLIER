@@ -1,14 +1,13 @@
 /*
- * The shell: a sidebar, a top bar of global controls, and one scrolling content region that starts with the page header. The
- * page never scrolls; the content region does, so the sidebar and the top bar stay where they are. The sidebar width is set
- * from <html data-sidebar="collapsed"> (js/boot.js sets it before the first paint, so the width does not jump on load).
+ * The shell: a sidebar that holds what is global, and one scrolling content region that starts with a sticky page header. The
+ * page never scrolls; the content region does, so the sidebar stays where it is. The sidebar width is set from
+ * <html data-sidebar="collapsed"> (js/boot.js sets it before the first paint, so the width does not jump on load).
  */
 
 .shell {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
-  /* The top bar grows when its controls wrap onto a second line (a narrow window, or a run pill per site); the content keeps the rest */
-  grid-template-rows: minmax(var(--topbar-h), auto) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   transition: grid-template-columns var(--motion);
@@ -21,7 +20,7 @@
 /* ---------------------------------------------------------------- Sidebar */
 .sidebar {
   grid-column: 1;
-  grid-row: 1 / span 2;
+  grid-row: 1;
   z-index: var(--z-sidebar);
   display: flex;
   flex-direction: column;
@@ -35,7 +34,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: var(--topbar-h);
+  height: 60px;
+  flex: none;
   padding: 0 var(--space-4);
   white-space: nowrap;
 }
@@ -61,15 +61,50 @@
 
 .sidebar__brand-name {
   font-family: var(--font-display);
-  font-size: var(--fs-lg);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+/* Search or jump to: looks like a box, opens the command palette */
+.sidebar__search-row {
+  flex: none;
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.sidebar__search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 34px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  text-align: left;
+  white-space: nowrap;
+  transition: border-color var(--motion), color var(--motion);
+}
+
+.sidebar__search:hover {
+  border-color: color-mix(in srgb, var(--text) 30%, var(--border-strong));
+  color: var(--text-2);
+}
+
+.sidebar__search-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sidebar__nav {
   flex: 1 1 auto;
   min-height: 0;
-  padding: var(--space-2) var(--space-3) var(--space-3);
+  padding: var(--space-1) var(--space-3) var(--space-3);
   overflow-y: auto;
 }
 
@@ -83,7 +118,7 @@
   color: var(--text-3);
   font-size: var(--fs-xs);
   line-height: var(--lh-xs);
-  font-weight: 600;
+  font-weight: 650;
   white-space: nowrap;
 }
 
@@ -107,7 +142,7 @@
   color: var(--text-2);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
-  font-weight: 500;
+  font-weight: 550;
   text-align: left;
   white-space: nowrap;
   transition: background-color var(--motion), color var(--motion);
@@ -128,7 +163,7 @@
 .nav-item[aria-current="page"] {
   background: var(--hue-fill);
   color: var(--text);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 /* ...and a bar at the sidebar's edge in its hue, so it is told by shape too, with the labels hidden as well */
@@ -150,25 +185,69 @@
   text-overflow: ellipsis;
 }
 
-.sidebar__footer {
-  padding: var(--space-2) var(--space-3) var(--space-3);
+/* The status block at the sidebar's foot: each site's running run, the last sync with the Sync menu, and the display buttons */
+.sidebar__status {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
   border-top: 1px solid var(--border);
 }
 
-.sidebar__collapse-icon {
+.sidebar__status .run-indicators {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.sidebar__status .run-indicators:empty {
+  display: none;
+}
+
+.sidebar__status .sync {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.sidebar__status .sync__caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sidebar__collapse {
+  margin-left: auto;
+}
+
+.sidebar__collapse .icon {
+  transform: rotate(180deg);
   transition: transform var(--motion);
 }
 
-:root[data-sidebar="collapsed"] .sidebar__collapse-icon {
-  transform: rotate(180deg);
+:root[data-sidebar="collapsed"] .sidebar__collapse .icon {
+  transform: none;
 }
 
+/* ---------------------------------------------------------------- The collapsed sidebar: icons only */
 :root[data-sidebar="collapsed"] .sidebar__brand {
   padding-left: 14px;
 }
 
 :root[data-sidebar="collapsed"] .sidebar__brand-name,
-:root[data-sidebar="collapsed"] .nav-item__label {
+:root[data-sidebar="collapsed"] .nav-item__label,
+:root[data-sidebar="collapsed"] .sidebar__search-label,
+:root[data-sidebar="collapsed"] .sidebar__search kbd,
+:root[data-sidebar="collapsed"] .sidebar__status .sync .btn > span,
+:root[data-sidebar="collapsed"] .run-indicator__text {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -179,7 +258,14 @@
   white-space: nowrap;
 }
 
-:root[data-sidebar="collapsed"] .nav-group__label {
+:root[data-sidebar="collapsed"] .sidebar__search {
+  justify-content: center;
+  padding: 0;
+}
+
+:root[data-sidebar="collapsed"] .nav-group__label,
+:root[data-sidebar="collapsed"] .sidebar__status .sync__caption,
+:root[data-sidebar="collapsed"] .sidebar__status .sync__chevron {
   display: none;
 }
 
@@ -193,6 +279,38 @@
 :root[data-sidebar="collapsed"] .nav-item {
   justify-content: center;
   padding: 0;
+}
+
+:root[data-sidebar="collapsed"] .sidebar__status {
+  align-items: center;
+  padding: var(--space-2) var(--space-2) var(--space-3);
+}
+
+:root[data-sidebar="collapsed"] .sidebar__status .sync {
+  justify-content: center;
+}
+
+:root[data-sidebar="collapsed"] .sidebar__status .sync .btn {
+  width: 36px;
+  padding: 0;
+}
+
+:root[data-sidebar="collapsed"] .sidebar__status .run-indicator[data-active="true"] {
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
+}
+
+:root[data-sidebar="collapsed"] .run-indicator__short {
+  display: inline;
+}
+
+:root[data-sidebar="collapsed"] .sidebar__tools {
+  flex-direction: column;
+}
+
+:root[data-sidebar="collapsed"] .sidebar__collapse {
+  margin-left: 0;
 }
 
 /* A count becomes a dot on the icon when the labels are gone */
@@ -223,39 +341,19 @@
   height: 10px;
 }
 
-/* ---------------------------------------------------------------- Top bar */
-.topbar {
-  grid-column: 2;
-  grid-row: 1;
-  z-index: var(--z-topbar);
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  min-height: var(--topbar-h);
-  padding: var(--space-2) var(--page-pad);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-
-/* Right-aligned, and wrapping onto a second line rather than pushing past the window when they do not fit */
-.topbar__controls {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  min-width: 0;
-}
-
-/* ---------------------------------------------------------------- Content and the page header */
+/* ---------------------------------------------------------------- Content, its glow, and the sticky page header */
+/* A soft glow of the page's own colour (--page-hue, set by the shell) at the top; it stays put while the page scrolls under it */
 .content {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 1;
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  background: var(--bg);
+  /* A control focused by the keyboard stops below the sticky page header and a table's sticky header row, not under them */
+  scroll-padding-top: calc(var(--sticky-top, 0px) + 44px);
+  background:
+    radial-gradient(1100px 360px at 18% -140px, color-mix(in srgb, var(--page-hue, var(--accent)) 13%, transparent), transparent 70%) no-repeat,
+    var(--bg);
 }
 
 .content:focus {
@@ -263,13 +361,31 @@
 }
 
 .page-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-topbar);
+  border-bottom: 1px solid transparent;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  transition: border-color var(--motion), background-color var(--motion);
+}
+
+.content[data-scrolled] .page-header {
+  border-bottom-color: var(--border);
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+}
+
+.page-header__inner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-3) var(--space-4);
   width: 100%;
   max-width: var(--content-max);
+  min-height: 72px;
   margin: 0 auto;
-  padding: var(--space-5) var(--page-pad) 0;
+  padding: var(--space-3) var(--page-pad);
 }
 
 .page-header__icon {
@@ -281,6 +397,7 @@
   border-radius: 12px;
   background: var(--hue-fill);
   color: var(--hue-text);
+  box-shadow: inset 0 0 0 1px var(--hue-line);
 }
 
 .page-header__icon .icon {
@@ -288,20 +405,23 @@
   height: 20px;
 }
 
+/* The title keeps its width and the open item after it gives way (an ellipsis), so opening an item never moves the controls */
 .page-header__text {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1 1 240px;
+  flex-wrap: nowrap;
   align-items: baseline;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
 }
 
 .page-header__title {
+  flex: none;
   font-family: var(--font-display);
   font-size: var(--fs-xl);
   line-height: var(--lh-xl);
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-weight: 750;
+  letter-spacing: -0.025em;
 }
 
 .page-header__crumb {
@@ -320,11 +440,25 @@
   white-space: nowrap;
 }
 
+/* The page's own controls at the header's right: the site switch and the date range, each only on a page that uses it */
+.page-header__controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.page-header__controls:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
 .page {
   width: 100%;
   max-width: var(--content-max);
   margin: 0 auto;
-  padding: var(--space-4) var(--page-pad) var(--page-pad);
+  padding: var(--space-2) var(--page-pad) var(--space-6);
 }
 
 .stack {
@@ -408,8 +542,8 @@
   font-family: var(--font-display);
   font-size: 18px;
   line-height: 24px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-weight: 750;
+  letter-spacing: -0.015em;
   overflow-wrap: anywhere;
 }
 
@@ -446,13 +580,14 @@
 }
 
 @media (max-width: 1000px) {
-  .topbar {
-    padding: var(--space-2) var(--space-4);
-  }
-
-  .page-header,
+  .page-header__inner,
   .page {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
+  }
+
+  .page-header__controls {
+    justify-content: flex-start;
+    width: 100%;
   }
 }

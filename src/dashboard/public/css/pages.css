@@ -1132,3 +1132,22 @@
 .post-address {
   overflow-wrap: break-word;
 }
+
+/* ---------------------------------------------------------------- Applications: the quick views */
+.apps > .quick-views {
+  margin-bottom: var(--space-1);
+}
+
+.quick-views .segmented__btn {
+  height: 30px;
+  padding: 0 12px;
+}
+
+/* A view's colour before its name; the pressed view is raised and bold, so it is not told by the dot's colour */
+.quick-view__dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--hue);
+}

@@ -7,7 +7,7 @@
 import { api } from '../api.js';
 import { el, icon } from '../dom.js';
 import { exactTime, plural, relativeTime } from '../format.js';
-import { siteName, sites } from '../sites.js';
+import { siteName, siteShort, sites } from '../sites.js';
 import { emit, siteParams, state } from '../state.js';
 import { closePopover, togglePopover } from './popover.js';
 import { toast } from './toast.js';
@@ -32,7 +32,7 @@ export function createSyncControls() {
     'button',
     {
       type: 'button',
-      class: 'btn',
+      class: 'btn btn--sm',
       'aria-haspopup': 'dialog',
       'aria-expanded': 'false',
       title: 'Pull the latest statuses from one site or from every site. A browser window opens for a few seconds for each.',
@@ -75,7 +75,9 @@ export function createSyncControls() {
       ...runs.map((run) =>
         el('span', { class: `run-indicator run-indicator--${run.site}`, 'data-active': 'true', title: `Run ${run.runId}, last seen ${relativeTime(run.lastHeartbeat)}` }, [
           el('span', { class: 'pulse-dot' }),
-          el('span', { text: `${siteName(run.site)} running, ${run.applied} applied` }),
+          // The site's short label, which the collapsed sidebar shows in place of the sentence, so the site is never told by colour alone.
+          el('span', { class: 'run-indicator__short', 'aria-hidden': 'true', text: siteShort(run.site) }),
+          el('span', { class: 'run-indicator__text', text: `${siteName(run.site)} running, ${run.applied} applied` }),
         ]),
       ),
     );
@@ -242,7 +244,7 @@ export function createSyncControls() {
     ]);
   }
 
-  button.addEventListener('click', () => togglePopover(button, menuContent, { label: 'Sync', align: 'end' }));
+  button.addEventListener('click', () => togglePopover(button, menuContent, { label: 'Sync', align: 'start' }));
 
   // A sync started elsewhere (another tab) is picked up on load.
   for (const site of syncSites()) {

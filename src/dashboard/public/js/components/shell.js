@@ -1,8 +1,9 @@
-// The app shell: the sidebar (the pages in three groups, each with its hue), the top bar (search, site switch, date range,
-// sync, run indicators, theme), the page header (the page's icon and title, and the open item after it), and the content
-// region that pages render into. The shell stays put while pages come and go.
+// The app shell: the sidebar, which holds what is global (the brand, Search or jump to, the pages in three groups, and at its
+// foot each site's running run, the last sync with the Sync menu, and the theme, shortcuts, and collapse buttons), and the
+// content region, which starts with a sticky page header (the page's icon, title, and open item, and the page's own controls:
+// the site switch and the date range, each only on a page that uses it). The shell stays put while pages come and go.
 
-import { clear, el, icon, isTypingTarget } from '../dom.js';
+import { clear, el, icon } from '../dom.js';
 import { number } from '../format.js';
 import { hrefFor, NAV_GROUPS } from '../router.js';
 import { loadSites } from '../sites.js';
@@ -13,16 +14,18 @@ import { createSiteSwitch } from './site-switch.js';
 import { createSyncControls } from './sync.js';
 import { currentTheme, toggleTheme } from './theme.js';
 
-const SITE_NOTE = 'All sites: this page does not split by site.';
-
-const SEARCH_DEBOUNCE_MS = 250;
 const NARROW = window.matchMedia('(max-width: 1100px)');
+/** How far the page must scroll before the page header shows its rule. */
+const SCROLLED_PX = 4;
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+/** The palette's key, as this computer's keyboard says it. */
+export const PALETTE_KEY = IS_MAC ? '⌘K' : 'Ctrl K';
 
 function navPath(route) {
   return route.path.replace(/\/:.*$/, '');
 }
 
-function buildSidebar(routes) {
+function buildSidebar(routes, sync) {
   const items = new Map();
   const groups = NAV_GROUPS.map((group) => {
     const list = el('ul', { class: 'nav-list' });
@@ -35,63 +38,13 @@ function buildSidebar(routes) {
     }
     return el('div', { class: 'nav-group' }, [el('div', { class: 'nav-group__label', 'aria-hidden': 'true', text: group.label }), list]);
   });
-  const collapseIcon = icon('chevron', { className: 'sidebar__collapse-icon' });
-  const collapseLabel = el('span', { class: 'nav-item__label', text: 'Collapse' });
-  const collapse = el('button', { type: 'button', class: 'nav-item nav-item--plain' }, [collapseIcon, collapseLabel]);
-  const shortcuts = el('button', { type: 'button', class: 'nav-item nav-item--plain', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': 'Keyboard shortcuts' }, [
-    icon('help'),
-    el('span', { class: 'nav-item__label', text: 'Shortcuts' }),
-    el('kbd', { 'aria-hidden': 'true', text: '?' }),
-  ]);
-  const brand = el('div', { class: 'sidebar__brand' }, [
-    el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, icon('send')),
-    el('span', { class: 'sidebar__brand-name', text: 'Job Applier' }),
-  ]);
-  const root = el('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, [
-    brand,
-    el('nav', { class: 'sidebar__nav', 'aria-label': 'Main' }, groups),
-    el('div', { class: 'sidebar__footer' }, [shortcuts, collapse]),
-  ]);
-  return { root, items, collapse, shortcuts };
-}
 
-function buildSearch(onSubmit) {
-  const input = el('input', {
-    type: 'search',
-    class: 'input',
-    placeholder: 'Search applications',
-    'aria-label': 'Search applications',
-    autocomplete: 'off',
-    spellcheck: 'false',
-  });
-  let timer = 0;
-  const submit = () => {
-    window.clearTimeout(timer);
-    onSubmit(input.value.trim());
-  };
-  input.addEventListener('input', () => {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(submit, SEARCH_DEBOUNCE_MS);
-  });
-  input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') submit();
-    if (event.key === 'Escape' && input.value !== '') {
-      input.value = '';
-      submit();
-    }
-  });
-  const root = el('div', { class: 'search', role: 'search' }, [icon('search'), input, el('kbd', { 'aria-hidden': 'true', text: '/' })]);
-  return { root, input };
-}
-
-function buildTopbar({ router, range, sync, siteSwitch, siteNote }) {
-  const search = buildSearch((value) => {
-    if (router.current?.name === 'applications') state.set('search', value);
-    else if (value !== '') router.navigate('/applications', { query: { search: value } });
-  });
-  state.subscribe('search', (value) => {
-    if (document.activeElement !== search.input) search.input.value = value;
-  });
+  // Search or jump to: it looks like a box and opens the command palette (palette.js wires it).
+  const search = el('button', { type: 'button', class: 'sidebar__search', 'aria-haspopup': 'dialog', 'aria-label': `Search or jump to (${PALETTE_KEY})` }, [
+    icon('search'),
+    el('span', { class: 'sidebar__search-label', text: 'Search or jump to' }),
+    el('kbd', { 'aria-hidden': 'true', text: PALETTE_KEY }),
+  ]);
 
   const themeButton = iconButton({ iconName: 'sun', label: 'Switch to light theme', onClick: () => toggleTheme() });
   const renderThemeButton = () => {
@@ -105,37 +58,58 @@ function buildTopbar({ router, range, sync, siteSwitch, siteNote }) {
   state.subscribe('theme', renderThemeButton);
   window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', renderThemeButton);
 
-  const root = el('header', { class: 'topbar' }, [
-    el('div', { class: 'topbar__controls' }, [search.root, siteSwitch.root, siteNote, range.root, sync.root, sync.indicator, themeButton]),
+  const shortcuts = iconButton({ iconName: 'help', label: 'Keyboard shortcuts', title: 'Keyboard shortcuts (?)' });
+  shortcuts.setAttribute('aria-haspopup', 'dialog');
+  shortcuts.setAttribute('aria-expanded', 'false');
+  const collapse = iconButton({ iconName: 'chevron', label: 'Collapse sidebar', className: 'sidebar__collapse' });
+
+  const brand = el('div', { class: 'sidebar__brand' }, [
+    el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, icon('send')),
+    el('span', { class: 'sidebar__brand-name', text: 'Job Applier' }),
   ]);
-  return { root, search };
+  const root = el('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, [
+    brand,
+    el('div', { class: 'sidebar__search-row' }, search),
+    el('nav', { class: 'sidebar__nav', 'aria-label': 'Main' }, groups),
+    el('div', { class: 'sidebar__status' }, [
+      sync.indicator,
+      sync.root,
+      el('div', { class: 'sidebar__tools', role: 'group', 'aria-label': 'Display' }, [themeButton, shortcuts, collapse]),
+    ]),
+  ]);
+  return { root, items, collapse, shortcuts, search };
 }
 
-/** The page header: the page's icon in its hue, its title, and the open item after it ("Senior Engineer · Acme"). */
-function buildPageHeader() {
+/**
+ * The page header: the page's icon in its colour, its title, the open item after it ("Senior Engineer · Acme"), and at its
+ * right the page's own controls. It sticks to the top of the content, and gains a rule once the page scrolls under it.
+ */
+function buildPageHeader({ siteSwitch, range }) {
   const iconHost = el('span', { class: 'page-header__icon', 'aria-hidden': 'true' });
   const heading = el('h1', { class: 'page-header__title', text: 'Job Applier' });
   const crumbText = el('span');
   const crumb = el('span', { class: 'page-header__crumb', hidden: true }, [icon('chevron'), crumbText]);
-  const root = el('header', { class: 'page-header' }, [iconHost, el('div', { class: 'page-header__text' }, [heading, crumb])]);
+  const controls = el('div', { class: 'page-header__controls' }, [siteSwitch.root, range.root]);
+  const root = el('header', { class: 'page-header' }, el('div', { class: 'page-header__inner' }, [iconHost, el('div', { class: 'page-header__text' }, [heading, crumb]), controls]));
   return { root, iconHost, heading, crumb, crumbText };
 }
 
-export function createShell({ routes, router }) {
-  const sidebar = buildSidebar(routes);
+export function createShell({ routes }) {
   const range = createRangeControl();
   const sync = createSyncControls();
   const siteSwitch = createSiteSwitch();
-  // On a page that does not split by site, the switch's place says so.
-  const siteNote = el('span', { class: 'site-note', title: SITE_NOTE, text: SITE_NOTE, hidden: true });
-  const topbar = buildTopbar({ router, range, sync, siteSwitch, siteNote });
-  const header = buildPageHeader();
+  const sidebar = buildSidebar(routes, sync);
+  const header = buildPageHeader({ siteSwitch, range });
   // The counts on the switch follow the data: a sync or a run that added applications reads the site list again.
   on('data-changed', () => void loadSites());
   const page = el('div', { class: 'page' });
   const main = el('main', { class: 'content', id: 'main', tabindex: '-1' }, [header.root, page]);
   const skip = el('button', { type: 'button', class: 'skip-link', on: { click: () => main.focus() } }, 'Skip to content');
-  const root = el('div', { class: 'shell' }, [skip, sidebar.root, topbar.root, main]);
+  const root = el('div', { class: 'shell' }, [skip, sidebar.root, main]);
+
+  // The header's rule once the page scrolls; and its height, for what sticks under it (a table's own header row).
+  main.addEventListener('scroll', () => main.toggleAttribute('data-scrolled', main.scrollTop > SCROLLED_PX), { passive: true });
+  new ResizeObserver(() => main.style.setProperty('--sticky-top', `${header.root.offsetHeight}px`)).observe(header.root);
 
   // The saved choice, and always collapsed in a narrow window.
   function applySidebar() {
@@ -149,11 +123,8 @@ export function createShell({ routes, router }) {
     }
     const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
     sidebar.collapse.setAttribute('aria-label', label);
-    if (collapsed) sidebar.collapse.title = label;
-    else sidebar.collapse.removeAttribute('title');
+    sidebar.collapse.title = label;
     sidebar.collapse.hidden = NARROW.matches;
-    if (collapsed) sidebar.shortcuts.title = 'Keyboard shortcuts (?)';
-    else sidebar.shortcuts.removeAttribute('title');
   }
   sidebar.collapse.addEventListener('click', () => state.set('sidebarCollapsed', !state.get('sidebarCollapsed')));
   state.subscribe('sidebarCollapsed', applySidebar);
@@ -183,16 +154,6 @@ export function createShell({ routes, router }) {
   on('summary', setBadges);
   if (sync.summary()) setBadges(sync.summary());
 
-  document.addEventListener('keydown', (event) => {
-    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isTypingTarget(event.target)) {
-      event.preventDefault();
-      // A page with a search box of its own (the companies page) takes the key; otherwise it is the search in the top bar.
-      const target = main.querySelector('[data-page-search]') ?? topbar.search.input;
-      target.focus();
-      target.select();
-    }
-  });
-
   return {
     root,
     main,
@@ -201,16 +162,18 @@ export function createShell({ routes, router }) {
     range,
     siteSwitch,
     shortcutsButton: sidebar.shortcuts,
-    /** Sets the title and icon in the page header and the tab, the route marked current in the sidebar, and whether the date range and the site switch show. */
+    searchButton: sidebar.search,
+    /** Sets the title and icon in the page header and the tab, the page's colour, the route marked current in the sidebar, and which of the page's controls show. */
     setPage({ title, routeName, showRange, showSite }) {
       const route = routes.find((entry) => entry.name === routeName) ?? null;
+      const hue = route?.hue ?? 'slate';
       header.heading.textContent = title;
       header.iconHost.replaceChildren(icon(route?.icon ?? 'search'));
-      header.root.dataset.hue = route?.hue ?? 'slate';
+      header.root.dataset.hue = hue;
+      main.style.setProperty('--page-hue', `var(--c-${hue})`);
       document.title = `${title} · Job Applier`;
       range.setVisible(showRange === true);
       siteSwitch.setVisible(showSite === true);
-      siteNote.hidden = showSite === true;
       for (const [name, { link }] of sidebar.items) {
         if (name === routeName) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');
@@ -223,7 +186,6 @@ export function createShell({ routes, router }) {
       header.crumbText.title = text ?? '';
     },
     setBadges,
-    focusSearch: () => topbar.search.input.focus(),
     clearPage: () => clear(page),
   };
 }

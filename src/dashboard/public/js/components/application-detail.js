@@ -8,7 +8,7 @@ import { el, externalLink, fill, icon, isHttps } from '../dom.js';
 import { siteName } from '../sites.js';
 import { notesSection } from './application-notes.js';
 import { descriptionSection, overviewSection, qaSection, timelineSection } from './application-sections.js';
-import { siteChip } from './chip.js';
+import { monogram, scoreChip, siteChip, stageChip } from './chip.js';
 import { iconButton } from './controls.js';
 import { emptyState, errorCard } from './empty.js';
 import { createTabs, openPanel } from './panel.js';
@@ -119,10 +119,16 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
       : null;
     const title = el('h2', { class: 'panel__title' });
     const subtitle = el('p', { class: 'panel__subtitle' });
-    headerParts = { star, title, subtitle };
+    // The marks above the title: the site, and the stage, which a save in the panel can change (updateHeader draws it again).
+    const marks = el('div', { class: 'panel__site' });
+    // The AI's score as the large ring, beside the title, for a job a run scored.
+    const score = el('div', { class: 'panel__score' });
+    headerParts = { star, title, subtitle, marks, score };
     panel.header.replaceChildren(
       el('div', { class: 'panel__heading' }, [
-        el('div', { class: 'panel__titles' }, [el('div', { class: 'panel__site' }, siteChip(row.portal)), title, subtitle]),
+        el('span', { class: 'panel__mono' }, monogram(row.company, { large: true })),
+        el('div', { class: 'panel__titles' }, [marks, title, subtitle]),
+        score,
         el('div', { class: 'panel__actions' }, [star, link, closeButton()]),
       ]),
       tabs.list,
@@ -143,6 +149,10 @@ export function openApplicationPanel({ id, onChanged, onLoaded, onClose }) {
     headerParts.title.title = text;
     headerParts.subtitle.textContent = place;
     headerParts.subtitle.title = place;
+    headerParts.marks.replaceChildren(siteChip(row.portal), stageChip(row.stage, { manual: row.annotation?.stage != null }));
+    const minScore = Number.isInteger(detail.aiMinScore) ? detail.aiMinScore : null;
+    headerParts.score.replaceChildren(...(detail.match ? [scoreChip(detail.match, minScore, { size: 'lg' })] : []));
+    headerParts.score.hidden = !detail.match;
     panel.setLabel(`${text} at ${row.company || 'an unknown company'}`);
   }
 

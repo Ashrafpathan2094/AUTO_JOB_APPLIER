@@ -1,48 +1,72 @@
-// The overview: six KPI tiles, each with its hue and icon, today's quota as a meter per site, the applications chart, the
-// funnel in its stage colours, the stage donut, the recent activity, and what needs the owner.
+// The overview, in the order the owner reads it: Today (a greeting, the day in one sentence, each site's run going now, and a
+// ring per site for today's applications against its daily limit); the six figures beside what needs the owner; the applications
+// per day stacked by site with the recruiter actions over them, beside the funnel; then the stages and the recent activity.
 
 import { api, createLoader } from '../api.js';
 import { bindAddress } from '../address.js';
-import { createAreaChart } from '../charts/area.js';
 import { legend } from '../charts/common.js';
 import { createDonut } from '../charts/donut.js';
 import { createFunnel } from '../charts/funnel.js';
+import { createStackedChart } from '../charts/stacked.js';
 import { card } from '../components/card.js';
 import { stageLabel } from '../components/chip.js';
 import { button } from '../components/controls.js';
 import { errorCard, noApplicationsYet } from '../components/empty.js';
 import { kpiCard, kpiSkeleton } from '../components/kpi.js';
-import { skeletonCard } from '../components/skeleton.js';
-import { el, icon, keepFocus } from '../dom.js';
+import { skeleton, skeletonCard } from '../components/skeleton.js';
+import { el, icon, keepFocus, svg } from '../dom.js';
 import { daysBetween, deltaOf, exactTime, formatDay, NO_VALUE, number, percent, plural, relativeTime } from '../format.js';
 import { detailHref, hrefFor } from '../router.js';
 import { siteName, sites } from '../sites.js';
 import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 
-const AREA_HEIGHT = 260;
+const CHART_HEIGHT = 260;
 const BUCKET_WEEK_FROM = 100;
 const BUCKET_MONTH_FROM = 400;
-/** The colour of the recruiter-action bars behind the applications area, the blue of the Recruiter actions tile. */
-const BARS_COLOUR = 'var(--c-blue)';
+/** The colour of the recruiter-action line over the columns, the blue of the Recruiter actions tile. */
+const LINE_COLOUR = 'var(--c-blue)';
+/** How long the figures count up and the rings fill, on the page's first load. */
+const COUNT_MS = 700;
+const RING = { box: 68, stroke: 6 };
 
-/** One point per day, or per week or month when the range is long, so the chart stays readable. */
+const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * One point per day, or per week or month when the range is long, so the chart stays readable: each with the day's
+ * applications by site (applied and unknown) and its recruiter actions.
+ */
 export function chartPoints(series) {
   const actions = new Map(series.recruiterActionsByDay.map((entry) => [entry.day, entry.count]));
-  const daily = series.applicationsByDay.map((entry) => ({ day: entry.day, area: entry.applied + entry.unknown, bars: actions.get(entry.day) ?? 0 }));
+  const daily = series.applicationsByDay.map((entry) => ({
+    day: entry.day,
+    // A server from before the split by site gives the day's total, under no site.
+    parts: entry.bySite ?? { all: entry.applied + entry.unknown },
+    line: actions.get(entry.day) ?? 0,
+  }));
   const size = daily.length <= BUCKET_WEEK_FROM ? 1 : daily.length <= BUCKET_MONTH_FROM ? 7 : 30;
   const points = [];
   for (let start = 0; start < daily.length; start += size) {
     const group = daily.slice(start, start + size);
     const first = group[0].day;
     const last = group[group.length - 1].day;
+    const parts = {};
+    for (const entry of group) for (const [key, value] of Object.entries(entry.parts)) parts[key] = (parts[key] ?? 0) + value;
     points.push({
       label: formatDay(first),
       title: size === 1 ? formatDay(first, { weekday: true }) : `${formatDay(first)} – ${formatDay(last)}`,
-      area: group.reduce((sum, entry) => sum + entry.area, 0),
-      bars: group.reduce((sum, entry) => sum + entry.bars, 0),
+      parts,
+      line: group.reduce((sum, entry) => sum + entry.line, 0),
     });
   }
   return { points, grain: size === 1 ? 'day' : size === 7 ? 'week' : 'month' };
+}
+
+/** The parts the columns stack, bottom first: each site that has an application in the range, in the site list's order, in its colour. */
+function stackKeys(points) {
+  const present = new Set(points.flatMap((point) => Object.entries(point.parts).filter(([, value]) => value > 0).map(([key]) => key)));
+  const keys = sites().filter((site) => present.has(site.id)).map((site) => ({ key: site.id, label: site.name, color: `var(--site-${site.id})` }));
+  if (present.has('all')) keys.push({ key: 'all', label: 'Applications', color: 'var(--accent)' });
+  return keys;
 }
 
 function deltaFor(kpi, days) {
@@ -99,6 +123,112 @@ function buildKpis(overview, { onAttention }) {
   ];
 }
 
+// ---------------------------------------------------------------------------------------------------------------- Today
+
+/** "Good morning", "Good afternoon", or "Good evening", by the hour on this computer. */
+function greeting(now = new Date()) {
+  const hour = now.getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+/** The day in one sentence, its figures in bold: today's applications, what needs the owner, and the recruiter actions in the range. */
+function daySentence(overview) {
+  const made = (overview.today ?? []).reduce((sum, entry) => sum + entry.made, 0);
+  const attention = overview.attention.length;
+  const actions = overview.kpis.recruiterActions.value;
+  const range = state.get('range');
+  const when = range.preset === 'all' ? 'so far' : range.preset === 'custom' ? `from ${rangeLabel(range)}` : `in the ${rangeLabel(range).toLowerCase()}`;
+  const strong = (text) => el('strong', { text });
+  return [
+    made === 0 ? 'No applications sent yet today. ' : ['You sent ', strong(plural(made, 'application')), ' today. '],
+    attention === 0 ? 'Nothing needs you right now. ' : [strong(attention === 1 ? '1 thing' : `${number(attention)} things`), attention === 1 ? ' needs you. ' : ' need you. '],
+    [strong(plural(actions, 'recruiter action')), ` ${when}.`],
+  ];
+}
+
+/** A ring for one site: today's applications against its daily limit, in the site's colour, the count in the middle. */
+function quotaRing(entry, { animate }) {
+  const { box, stroke } = RING;
+  const radius = (box - stroke) / 2;
+  const length = 2 * Math.PI * radius;
+  const centre = box / 2;
+  const share = entry.cap > 0 ? Math.max(0, Math.min(1, entry.made / entry.cap)) : 0;
+  const final = `${(length * share).toFixed(2)} ${length.toFixed(2)}`;
+  const arc = svg('circle', {
+    class: 'quota-ring__arc',
+    cx: centre,
+    cy: centre,
+    r: radius,
+    'stroke-width': stroke,
+    'stroke-dasharray': animate ? `0 ${length.toFixed(2)}` : final,
+    transform: `rotate(-90 ${centre} ${centre})`,
+  });
+  if (animate) requestAnimationFrame(() => requestAnimationFrame(() => arc.setAttribute('stroke-dasharray', final)));
+  return el('li', { class: 'quota-ring', dataset: { site: entry.site, empty: share === 0 ? '' : undefined } }, [
+    el('span', { class: 'quota-ring__figure' }, [
+      svg('svg', { class: 'quota-ring__svg', viewBox: `0 0 ${box} ${box}`, width: box, height: box, 'aria-hidden': 'true', focusable: 'false' }, [
+        svg('circle', { class: 'quota-ring__track', cx: centre, cy: centre, r: radius, 'stroke-width': stroke }),
+        arc,
+      ]),
+      el('span', { class: 'quota-ring__count num' }, [el('strong', { text: number(entry.made) }), el('span', { text: `/${number(entry.cap)}` })]),
+    ]),
+    el('span', { class: 'quota-ring__name', text: siteName(entry.site) }),
+  ]);
+}
+
+/**
+ * The Today band: a greeting, the day in one sentence, a line for each site's run going now, and a ring per site for today's
+ * live applications against its daily limit, India time, counted as a run counts them, whatever the range or site shown (a
+ * company-site job the site took as an application when the tool pressed its button counts too). The rings' tooltip and words
+ * are the ones the meter and the sentence before them gave.
+ */
+function todayBand(overview, { animate }) {
+  const today = Array.isArray(overview.today) ? overview.today : [];
+  const words = today.map((entry) => `${siteName(entry.site)} ${number(entry.made)} of ${number(entry.cap)}`).join(', ');
+  const marked = today.filter((entry) => entry.marked > 0).map((entry) => `${siteName(entry.site)} ${number(entry.marked)}`);
+  const pressed = marked.length > 0 ? ` Of these, company-site jobs the site took as applications when the tool pressed its button: ${marked.join(', ')}.` : '';
+  const title = `Live applications made today against each site's daily limit, India time, counted as a run counts them: a company-site job the site lists as applied once the tool pressed its button counts too.${pressed} Not limited by the date range or the site switch.`;
+  const runs = (overview.runsInProgress ?? []).map((run) =>
+    el('li', { class: `today__run today__run--${run.site}`, title: `Run ${run.runId}, last seen ${relativeTime(run.lastHeartbeat)}` }, [
+      el('span', { class: 'pulse-dot' }),
+      el('span', {}, [el('strong', { text: siteName(run.site) }), ` run going: ${plural(run.applied, 'application')} so far`]),
+    ]),
+  );
+  return el('section', { class: 'today', 'aria-labelledby': 'today-title' }, [
+    el('div', { class: 'today__main' }, [
+      el('h2', { class: 'today__greeting', id: 'today-title', text: greeting() }),
+      el('p', { class: 'today__summary' }, daySentence(overview)),
+      runs.length > 0 ? el('ul', { class: 'today__runs' }, runs) : null,
+    ]),
+    today.length > 0
+      ? el('ul', { class: 'quota-rings', title, 'aria-label': `Today's applications against each site's daily limit: ${words}` }, today.map((entry) => quotaRing(entry, { animate })))
+      : null,
+  ]);
+}
+
+/** Counts a figure up from 0 to what it says ("204", "2,288", "6.7%"), once, in COUNT_MS; a figure that is no number stays. */
+function countUp(node) {
+  const target = node.textContent ?? '';
+  const match = /^([\d,]*\.?\d+)(.*)$/.exec(target);
+  if (match === null) return;
+  const value = Number(match[1].replace(/,/g, ''));
+  const decimals = (match[1].split('.')[1] ?? '').length;
+  const format = new Intl.NumberFormat(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  const start = performance.now();
+  const step = (time) => {
+    if (!node.isConnected) return;
+    const progress = Math.min(1, (time - start) / COUNT_MS);
+    const eased = 1 - (1 - progress) ** 3;
+    node.textContent = progress >= 1 ? target : format.format(value * eased) + match[2];
+    if (progress < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Needs attention
+
 /** The sites of a group's items in words, in the site list's order: "Naukri", "Naukri or Wellfound". An item from an older server names no site. */
 function sitesOf(items) {
   const order = sites().map((site) => site.id);
@@ -130,16 +260,16 @@ function attentionLine(item, { onSync }) {
   const showTime = item.at && item.kind !== 'follow_up' && !cooling;
   const time = showTime ? el('span', { class: 'attention__time', title: exactTime(item.at), text: relativeTime(item.at) }) : null;
   const action = item.kind === 'sync_overdue' ? button({ text: 'Sync now', small: true, onClick: onSync }) : time;
-  return el('li', { class: 'attention__item' }, [el('div', { class: 'attention__main' }, [main, el('span', { class: 'attention__detail', text: ` – ${detail}` })]), action]);
+  return el('li', { class: 'attention__item' }, [el('div', { class: 'attention__main' }, [main, el('span', { class: 'attention__detail', title: detail, text: detail })]), action]);
 }
 
 function attentionBody(items, actions) {
   if (items.length === 0) {
-    return el('div', { class: 'attention__none' }, [icon('check', { size: 20 }), el('span', { text: 'Nothing needs your attention right now.' })]);
+    return el('div', { class: 'attention__none' }, [el('span', { class: 'attention__icon', dataset: { hue: 'green' } }, icon('check')), el('span', { text: 'Nothing needs your attention right now.' })]);
   }
   return el(
     'div',
-    {},
+    { class: 'attention' },
     ATTENTION_GROUPS.flatMap((group) => {
       const mine = items.filter((item) => item.kind === group.kind);
       if (mine.length === 0) return [];
@@ -184,36 +314,12 @@ function activityBody(items) {
 
 function skeletonView() {
   return el('div', { class: 'stack', 'aria-busy': 'true' }, [
-    el('div', { class: 'kpi-strip' }, Array.from({ length: 6 }, () => kpiSkeleton())),
-    el('div', { class: 'dash-grid' }, [skeletonCard({ height: AREA_HEIGHT }), skeletonCard({ height: 248 })]),
-    el('div', { class: 'dash-grid dash-grid--flip' }, [skeletonCard({ height: 300 }), skeletonCard({ height: 440, flush: true })]),
-    skeletonCard({ height: 120 }),
-  ]);
-}
-
-/**
- * Today's live applications against each site's daily limit, India time, as a run counts them, whatever the range or site
- * shown: one meter per site in the site's colour, with "13 of 50" beside it. A company-site job the site took as an
- * application when the tool pressed its button counts too. The figures and the tooltip are the ones the sentence before this
- * meter gave ("Naukri 50 of 50 today, Indeed 3 of 25").
- */
-function quotaStrip(today) {
-  if (!Array.isArray(today) || today.length === 0) return null;
-  const words = today.map((entry) => `${siteName(entry.site)} ${number(entry.made)} of ${number(entry.cap)}`).join(', ') + ' today';
-  const marked = today.filter((entry) => entry.marked > 0).map((entry) => `${siteName(entry.site)} ${number(entry.marked)}`);
-  const pressed = marked.length > 0 ? ` Of these, company-site jobs the site took as applications when the tool pressed its button: ${marked.join(', ')}.` : '';
-  const title = `Live applications made today against each site's daily limit, India time, counted as a run counts them: a company-site job the site lists as applied once the tool pressed its button counts too.${pressed} Not limited by the date range or the site switch.`;
-  const items = today.map((entry) => {
-    const share = entry.cap > 0 ? Math.max(0, Math.min(1, entry.made / entry.cap)) : 0;
-    return el('li', { class: 'quota__item', dataset: { site: entry.site } }, [
-      el('span', { class: 'quota__name', text: siteName(entry.site) }),
-      el('span', { class: 'quota__track', 'aria-hidden': 'true' }, el('span', { class: 'quota__fill', style: { width: `${share * 100}%` } })),
-      el('span', { class: 'quota__figure', text: `${number(entry.made)} of ${number(entry.cap)}` }),
-    ]);
-  });
-  return el('div', { class: 'quota', title, role: 'group', 'aria-label': `Today's applications against each site's daily limit: ${words}` }, [
-    el('span', { class: 'quota__title' }, [icon('clock'), el('span', { text: 'Today' })]),
-    el('ul', { class: 'quota__items' }, items),
+    el('div', { class: 'today today--skeleton', 'aria-hidden': 'true' }, [
+      el('div', { class: 'today__main' }, [skeleton({ width: 220, height: 26 }), el('div', { style: { height: '12px' } }), skeleton({ width: '70%', height: 14 })]),
+      el('div', { class: 'quota-rings' }, Array.from({ length: 3 }, () => skeleton({ width: 68, height: 68, shape: 'circle' }))),
+    ]),
+    el('div', { class: 'overview-top' }, [el('div', { class: 'kpi-grid' }, Array.from({ length: 6 }, () => kpiSkeleton())), skeletonCard({ height: 240, flush: true })]),
+    el('div', { class: 'dash-grid' }, [skeletonCard({ height: CHART_HEIGHT }), skeletonCard({ height: 248 })]),
   ]);
 }
 
@@ -223,6 +329,8 @@ export function mount(root, ctx) {
   const loader = createLoader(ctx.signal);
   const charts = [];
   let loaded = false;
+  // The figures count up and the rings fill once, on the page's first load, and never with reduced motion.
+  let animateNext = !calm();
 
   function destroyCharts() {
     while (charts.length > 0) charts.pop().destroy();
@@ -231,42 +339,43 @@ export function mount(root, ctx) {
   function render({ overview, total }) {
     destroyCharts();
     loaded = true;
+    const animate = animateNext;
+    animateNext = false;
     if (total === 0) {
       root.replaceChildren(el('div', { class: 'card' }, noApplicationsYet()));
       return;
     }
     const { points, grain } = chartPoints(overview.series);
+    const keys = stackKeys(points);
     const range = rangeLabel(state.get('range'));
-    const areaHost = el('div');
+    const chartHost = el('div');
     const funnelHost = el('div');
     const donutHost = el('div');
     const attention = card('Needs attention', {
       id: 'attention',
       icon: 'bell',
       hue: 'amber',
+      className: 'attention-card',
       aside: overview.attention.length > 0 ? `${overview.attention.length} open` : null,
       body: attentionBody(overview.attention, { onSync: () => ctx.shell.sync.start() }),
       flush: true,
     });
     const toAttention = () => {
-      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      attention.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+      attention.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'start' });
       attention.querySelector('#attention-title')?.focus({ preventScroll: true });
     };
-    const legendItems = [
-      { label: 'Applications', color: 'var(--accent)' },
-      { label: 'Recruiter actions', color: BARS_COLOUR },
-    ];
+    const kpis = buildKpis(overview, { onAttention: toAttention });
 
     root.replaceChildren(
       el('div', { class: 'stack' }, [
-        el('section', {}, [el('h2', { class: 'sr-only', text: 'Key figures' }), el('div', { class: 'kpi-strip' }, buildKpis(overview, { onAttention: toAttention })), quotaStrip(overview.today)]),
+        todayBand(overview, { animate }),
+        el('section', { class: 'overview-top', 'aria-label': 'Key figures and what needs you' }, [el('div', { class: 'kpi-grid' }, kpis), attention]),
         el('div', { class: 'dash-grid' }, [
-          card('Applications and recruiter actions', {
+          card('Applications per day', {
             icon: 'trending',
             hue: 'violet',
-            aside: [el('span', { text: `Per ${grain} · ${range}` }), legend(legendItems)],
-            body: areaHost,
+            aside: [el('span', { text: `Per ${grain} · ${range}` }), legend([...keys.map((key) => ({ label: key.label, color: key.color })), { label: 'Recruiter actions', color: LINE_COLOUR }])],
+            body: chartHost,
           }),
           card('Funnel', { icon: 'funnel', hue: 'cyan', aside: range, body: funnelHost }),
         ]),
@@ -274,12 +383,12 @@ export function mount(root, ctx) {
           card('Stages', { icon: 'pie', hue: 'green', aside: range, body: donutHost }),
           card('Recent activity', { icon: 'clock', hue: 'blue', aside: `Latest ${overview.activity.length}`, flush: true, body: activityBody(overview.activity) }),
         ]),
-        attention,
       ]),
     );
+    if (animate) for (const node of root.querySelectorAll('.kpi__value')) countUp(node);
 
-    const area = createAreaChart(areaHost, { height: AREA_HEIGHT });
-    area.update({ points, areaName: 'Applications', barsName: 'Recruiter actions', barsColor: BARS_COLOUR, summary: `Applications and recruiter actions per ${grain}, ${range}` });
+    const chart = createStackedChart(chartHost, { height: CHART_HEIGHT });
+    chart.update({ points, keys, lineName: 'Recruiter actions', lineColor: LINE_COLOUR, summary: `Applications per ${grain} by site, with recruiter actions, ${range}` });
     const funnel = createFunnel(funnelHost, { steps: overview.funnel.length });
     funnel.update({
       steps: overview.funnel.map((step) => ({ label: stageLabel(step.stage), count: step.count, rate: step.rate, color: `var(--stage-${step.stage})` })),
@@ -288,7 +397,7 @@ export function mount(root, ctx) {
     const donut = createDonut(donutHost);
     const slices = overview.stages.map((entry) => ({ key: entry.stage, label: stageLabel(entry.stage), value: entry.count, color: `var(--stage-${entry.stage})` }));
     donut.update({ slices, centerLabel: 'applications', summary: `Applications by stage, ${range}` });
-    charts.push(area, funnel, donut);
+    charts.push(chart, funnel, donut);
   }
 
   // Everything counts as "no applications at all" only when there is none in all time (on the site shown), not just none in this range.
