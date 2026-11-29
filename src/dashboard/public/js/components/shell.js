@@ -1,13 +1,13 @@
 // The app shell: the sidebar, which holds what is global (the brand, Search or jump to, the pages in three groups, and at its
 // foot each site's running run, the last sync with the Sync menu, and the theme, shortcuts, and collapse buttons), and the
-// content region, which starts with a sticky page header (the page's icon, title, and open item, and the page's own controls:
-// the site switch and the date range, each only on a page that uses it). The shell stays put while pages come and go.
+// content region (the raised sheet), which starts with a sticky page header (the page's title and open item, the day or range
+// under them, and the page's own controls: the site switch and the date range, each only on a page that uses it). The shell stays put while pages come and go.
 
 import { clear, el, icon } from '../dom.js';
 import { number } from '../format.js';
-import { hrefFor, NAV_GROUPS } from '../router.js';
+import { hrefFor, NAV_GROUPS, ROUTES } from '../router.js';
 import { loadSites } from '../sites.js';
-import { on, state } from '../state.js';
+import { on, rangeLabel, state } from '../state.js';
 import { iconButton } from './controls.js';
 import { createRangeControl } from './range.js';
 import { createSiteSwitch } from './site-switch.js';
@@ -80,18 +80,38 @@ function buildSidebar(routes, sync) {
   return { root, items, collapse, shortcuts, search };
 }
 
+const DAY_FORMAT = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+
 /**
- * The page header: the page's icon in its colour, its title, the open item after it ("Senior Engineer · Acme"), and at its
- * right the page's own controls. It sticks to the top of the content, and gains a rule once the page scrolls under it.
+ * The line under the page title: on the Overview the day and the range ("Sunday 29 November, the last 30 days"); on another page
+ * that takes a range, the range ("Last 30 days"); on a page that takes none, an empty string (the line is then hidden).
+ */
+export function pageSubtitle(routeName, range, now) {
+  const route = ROUTES.find((entry) => entry.name === routeName);
+  if (!route?.range) return '';
+  const label = rangeLabel(range);
+  if (routeName !== 'overview') return label;
+  const rangeText = range.preset === 'all' ? 'all time' : range.preset === 'custom' ? label : `the ${label.toLowerCase()}`;
+  return `${DAY_FORMAT.format(now)}, ${rangeText}`;
+}
+
+/**
+ * The page header: the title in the display face with the open item after it ("Senior Engineer, Acme"), the line under them (the
+ * day or the range), and at its right the page's own controls. It sticks to the top of the content, and gains a rule once the
+ * page scrolls under it.
  */
 function buildPageHeader({ siteSwitch, range }) {
-  const iconHost = el('span', { class: 'page-header__icon', 'aria-hidden': 'true' });
   const heading = el('h1', { class: 'page-header__title', text: 'Job Applier' });
   const crumbText = el('span');
   const crumb = el('span', { class: 'page-header__crumb', hidden: true }, [icon('chevron'), crumbText]);
+  const subtitle = el('p', { class: 'page-header__subtitle', hidden: true });
   const controls = el('div', { class: 'page-header__controls' }, [siteSwitch.root, range.root]);
-  const root = el('header', { class: 'page-header' }, el('div', { class: 'page-header__inner' }, [iconHost, el('div', { class: 'page-header__text' }, [heading, crumb]), controls]));
-  return { root, iconHost, heading, crumb, crumbText };
+  const root = el(
+    'header',
+    { class: 'page-header' },
+    el('div', { class: 'page-header__inner' }, [el('div', { class: 'page-header__text' }, [el('div', { class: 'page-header__line' }, [heading, crumb]), subtitle]), controls]),
+  );
+  return { root, heading, crumb, crumbText, subtitle };
 }
 
 export function createShell({ routes }) {
@@ -110,6 +130,15 @@ export function createShell({ routes }) {
   // The header's rule once the page scrolls; and its height, for what sticks under it (a table's own header row).
   main.addEventListener('scroll', () => main.toggleAttribute('data-scrolled', main.scrollTop > SCROLLED_PX), { passive: true });
   new ResizeObserver(() => main.style.setProperty('--sticky-top', `${header.root.offsetHeight}px`)).observe(header.root);
+
+  // The line under the title follows the page and the range.
+  let currentRoute = null;
+  function renderSubtitle() {
+    const text = currentRoute ? pageSubtitle(currentRoute, state.get('range'), new Date()) : '';
+    header.subtitle.textContent = text;
+    header.subtitle.hidden = text === '';
+  }
+  state.subscribe('range', renderSubtitle);
 
   // The saved choice, and always collapsed in a narrow window.
   function applySidebar() {
@@ -163,14 +192,13 @@ export function createShell({ routes }) {
     siteSwitch,
     shortcutsButton: sidebar.shortcuts,
     searchButton: sidebar.search,
-    /** Sets the title and icon in the page header and the tab, the page's colour, the route marked current in the sidebar, and which of the page's controls show. */
+    /** Sets the title in the page header and the tab, the page's colour, the route marked current in the sidebar, and which of the page's controls show. */
     setPage({ title, routeName, showRange, showSite }) {
       const route = routes.find((entry) => entry.name === routeName) ?? null;
-      const hue = route?.hue ?? 'slate';
       header.heading.textContent = title;
-      header.iconHost.replaceChildren(icon(route?.icon ?? 'search'));
-      header.root.dataset.hue = hue;
-      main.style.setProperty('--page-hue', `var(--c-${hue})`);
+      header.root.dataset.hue = route?.hue ?? 'slate';
+      currentRoute = routeName;
+      renderSubtitle();
       document.title = `${title} · Job Applier`;
       range.setVisible(showRange === true);
       siteSwitch.setVisible(showSite === true);

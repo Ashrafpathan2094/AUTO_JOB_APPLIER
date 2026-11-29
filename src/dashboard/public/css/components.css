@@ -13,7 +13,7 @@
   height: 32px;
   padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-raised);
   color: var(--text);
@@ -62,7 +62,7 @@
 .btn--sm {
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--radius);
 }
 
 .icon-btn {
@@ -74,7 +74,7 @@
   height: 32px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-2);
   transition: background-color var(--motion), color var(--motion);
@@ -89,7 +89,7 @@
 .icon-btn--sm {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 
 /* In a table the star button leaves room for its focus ring inside the 36px column */
@@ -125,7 +125,7 @@
   height: 32px;
   padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
   font-size: var(--fs-sm);
@@ -175,7 +175,7 @@ input[type="radio"] {
   height: 32px;
   padding: 0 28px 0 var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
   font-size: var(--fs-sm);
@@ -203,7 +203,7 @@ input[type="radio"] {
 
 .select--sm select {
   height: 28px;
-  border-radius: 7px;
+  border-radius: var(--radius);
 }
 
 .field {
@@ -225,7 +225,7 @@ input[type="radio"] {
   display: inline-flex;
   gap: 2px;
   padding: 3px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--track);
 }
 
@@ -236,7 +236,7 @@ input[type="radio"] {
   height: 26px;
   padding: 0 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: calc(var(--radius) - 3px);
   background: transparent;
   color: var(--text-2);
   font-size: var(--fs-sm);
@@ -344,7 +344,7 @@ input[type="radio"] {
   background: var(--ok-fill);
   opacity: 1;
 }
-/* One indicator per running site, in the site's colour */
+/* One run card per running site; sync.js sets --run-site to the site's colour, which its progress bar and edge take */
 .run-indicators {
   display: inline-flex;
   align-items: center;
@@ -352,18 +352,6 @@ input[type="radio"] {
 }
 .run-indicators:empty {
   display: none;
-}
-.run-indicator--naukri[data-active="true"] {
-  border-color: var(--site-naukri-line);
-  background: var(--site-naukri-fill);
-}
-.run-indicator--indeed[data-active="true"] {
-  border-color: var(--site-indeed-line);
-  background: var(--site-indeed-fill);
-}
-.run-indicator--wellfound[data-active="true"] {
-  border-color: var(--site-wellfound-line);
-  background: var(--site-wellfound-fill);
 }
 
 .pulse-dot {
@@ -558,7 +546,7 @@ input[type="radio"] {
 .panel__mono .monogram {
   width: 48px;
   height: 48px;
-  border-radius: 14px;
+  border-radius: var(--radius-inner);
   font-size: var(--fs-lg);
   font-weight: 750;
 }
@@ -600,7 +588,7 @@ input[type="radio"] {
   height: 28px;
   flex: none;
   border: 1px solid var(--hue-line, var(--border));
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--hue-fill, var(--surface-2));
   color: var(--hue-text, var(--text-2));
   font-size: var(--fs-xs);
@@ -609,20 +597,32 @@ input[type="radio"] {
   text-transform: uppercase;
 }
 
+.monogram--sm {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 10px;
+}
+
 .monogram--lg {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   font-size: var(--fs-sm);
 }
 
 /* ---------------------------------------------------------------- Cards */
 .card {
   min-width: 0;
-  border: 1px solid var(--border);
+  /* No visible border in the dark theme (the surface step marks the card); the light theme has a hairline and a soft shadow */
+  border: 1px solid transparent;
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: var(--shadow-card);
+}
+
+:root[data-theme="light"] .card {
+  border-color: var(--border);
 }
 
 .card__header {
@@ -649,7 +649,7 @@ input[type="radio"] {
   height: 28px;
   flex: none;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--hue-fill, var(--surface-2));
   color: var(--hue-text, var(--text-2));
 }
@@ -688,7 +688,7 @@ input[type="radio"] {
   max-width: 360px;
   max-height: min(420px, calc(100vh - 32px));
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-inner);
   background: var(--surface);
   box-shadow: var(--shadow-popover);
   color: var(--text);
@@ -782,7 +782,7 @@ input[type="radio"] {
   min-width: 260px;
   padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-inner);
   background: var(--surface);
   box-shadow: var(--shadow-popover);
   color: var(--text);
@@ -799,7 +799,7 @@ input[type="radio"] {
   height: 26px;
   flex: none;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--surface-2);
   color: var(--text-2);
 }
@@ -897,7 +897,7 @@ input[type="radio"] {
   width: 48px;
   height: 48px;
   place-items: center;
-  border-radius: 14px;
+  border-radius: var(--radius-inner);
   background: var(--hue-fill, var(--surface-2));
   color: var(--hue-text, var(--text-2));
 }
@@ -1135,6 +1135,27 @@ input[type="radio"] {
   fill: var(--hue-text, var(--accent));
 }
 
+/* A grouped cell sits inside a card with others: no border, shadow, or radius of its own, and a softer glow; the card's hairlines split them */
+.kpi--grouped {
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.kpi--grouped::before {
+  background: radial-gradient(150px 90px at 0% 0%, color-mix(in srgb, var(--hue, var(--accent)) 10%, transparent), transparent 70%);
+}
+
+.kpi--grouped.kpi--link:hover {
+  background: var(--surface-2);
+}
+
+/* The figures card clips what spills out of it, so the ring of a linked cell sits inside the cell */
+.kpi--grouped:focus-visible {
+  outline-offset: -2px;
+}
+
 /* Under 1200px the six tiles wrap to three and three */
 @media (max-width: 1199px) {
   .kpi-strip {
@@ -1142,62 +1163,57 @@ input[type="radio"] {
   }
 }
 
-/* ---------------------------------------------------------------- The Overview's Today band */
-/* A greeting, the day in one sentence, the runs going, and a ring per site; a soft wash of the accent turning to rose behind it */
-.today {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+/* ---------------------------------------------------------------- The Overview's hero */
+/* At the left the greeting, the day in one sentence, the runs going, and today's meters; at the right the hunt calendar and the streaks */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   gap: var(--space-5) var(--space-6);
-  padding: var(--space-5) var(--space-6);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background:
-    radial-gradient(520px 220px at 0% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 72%),
-    radial-gradient(420px 220px at 100% 100%, color-mix(in srgb, var(--c-rose) 9%, transparent), transparent 72%),
-    var(--surface);
+  padding: var(--space-6);
+  border-radius: var(--radius-hero);
+  background: var(--surface);
   box-shadow: var(--shadow-card);
 }
 
-.today__main {
+.hero--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.hero__main {
   display: flex;
-  flex: 1 1 380px;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-width: 0;
 }
 
-.today__greeting {
+.hero__greeting {
   font-family: var(--font-display);
-  font-size: 26px;
-  line-height: 32px;
-  font-weight: 750;
-  letter-spacing: -0.03em;
+  font-size: var(--fs-hero);
+  line-height: var(--lh-hero);
+  font-weight: 700;
+  letter-spacing: var(--tracking-display);
 }
 
-.today__summary {
-  max-width: 68ch;
+.hero__summary {
+  max-width: 60ch;
   color: var(--text-2);
   font-size: var(--fs-lg);
   line-height: 26px;
 }
 
-.today__summary strong {
+.hero__summary strong {
   color: var(--text);
   font-weight: 700;
 }
 
-.today__runs {
+.hero__runs {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-top: var(--space-1);
 }
 
-.today__run {
+.hero__run {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -1209,92 +1225,140 @@ input[type="radio"] {
   font-size: var(--fs-sm);
 }
 
-.today__run--naukri {
+.hero__run--naukri {
   border-color: var(--site-naukri-line);
   background: var(--site-naukri-fill);
 }
 
-.today__run--indeed {
+.hero__run--indeed {
   border-color: var(--site-indeed-line);
   background: var(--site-indeed-fill);
 }
 
-.today__run--wellfound {
+.hero__run--wellfound {
   border-color: var(--site-wellfound-line);
   background: var(--site-wellfound-fill);
 }
 
-/* Today's applications against each site's daily limit: a ring per site in the site's colour, the count in the middle */
-.quota-rings {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-5);
+/* Today's applications against each site's daily limit: a tile per site, a bar in the site's colour */
+.meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-2);
 }
 
-.quota-ring {
+.meter {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
 }
 
-.quota-ring__figure {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-
-.quota-ring__svg {
-  grid-area: 1 / 1;
-  display: block;
-}
-
-.quota-ring__track {
-  fill: none;
-  stroke: var(--surface-3);
-}
-
-.quota-ring__arc {
-  fill: none;
-  stroke: var(--quota-colour, var(--accent));
-  stroke-linecap: round;
-  transition: stroke-dasharray 700ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.quota-ring[data-site="naukri"] {
-  --quota-colour: var(--site-naukri);
-}
-
-.quota-ring[data-site="indeed"] {
-  --quota-colour: var(--site-indeed);
-}
-
-.quota-ring[data-site="wellfound"] {
-  --quota-colour: var(--site-wellfound);
-}
-
-.quota-ring__count {
-  grid-area: 1 / 1;
+.meter__head {
   display: flex;
   align-items: baseline;
-  font-size: var(--fs-lg);
-  line-height: 1;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
-.quota-ring__count strong {
+.meter__name {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+
+.meter__count {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.meter__count strong {
+  color: var(--text);
+  font-size: var(--fs-lg);
   font-weight: 750;
 }
 
-.quota-ring__count span {
-  color: var(--text-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+.meter__track {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
 }
 
-.quota-ring__name {
+.meter__fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hero__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* The three streak tiles under the calendar */
+.streaks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.streak {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
+}
+
+.streak__label,
+.streak__note {
   color: var(--text-2);
   font-size: var(--fs-xs);
-  font-weight: 650;
+}
+
+.streak__value {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.streak__value strong {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: var(--fs-figure-sm);
+  line-height: var(--lh-figure-sm);
+  font-weight: 700;
+  letter-spacing: var(--tracking-display);
+}
+
+.hero--skeleton .skeleton {
+  border-radius: var(--radius-inner);
+}
+
+.hero--skeleton .hero__side {
+  width: 440px;
+}
+
+/* Under 1100px the calendar goes under the words, still in its own 12px cells */
+@media (max-width: 1099px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero--skeleton .hero__side {
+    width: auto;
+  }
 }
 
 /* The six figures, three by two, beside what needs the owner; the list takes the figures' height and scrolls inside it */
@@ -1305,10 +1369,16 @@ input[type="radio"] {
   gap: var(--space-4);
 }
 
+/* The card's own colour shows through the 1px gaps as the hairlines between cells */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: 1px;
+  background: var(--border);
+}
+
+.figures-card {
+  overflow: hidden;
 }
 
 .overview-top > .attention-card {
@@ -1324,7 +1394,7 @@ input[type="radio"] {
   overflow-y: auto;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1099px) {
   .overview-top {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1341,7 +1411,7 @@ input[type="radio"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .today {
+  .hero {
     padding: var(--space-4);
   }
 }
@@ -1354,8 +1424,8 @@ input[type="radio"] {
 
 .activity__item {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  align-items: start;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
   gap: var(--space-3);
   padding: 10px var(--space-4);
   border-bottom: 1px solid var(--border);
@@ -1365,13 +1435,13 @@ input[type="radio"] {
   border-bottom: 0;
 }
 
-/* The entry's mark: a roundel in the hue of what happened */
+/* The entry's mark: a round tile in the hue of what happened */
 .activity__icon {
   display: grid;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 50%;
   background: var(--hue-fill, var(--surface-2));
   color: var(--hue-text, var(--text-2));
 }
@@ -1416,6 +1486,146 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
+/* Labelled bars: the funnel's steps and the reply rates. Each row has its name at the left, its words at the right, and a track under them. */
+.bar-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bar-row__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.bar-row__name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: 500;
+}
+
+.bar-row__dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.bar-row__value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bar-row__value strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.bar-row__note {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+}
+
+.bar-row__track {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+
+.bar-row__fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+}
+
+.bar-empty {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+/* How far they got: the funnel, then under a rule where they stand now as one stacked bar */
+.howfar__rule {
+  margin: var(--space-5) 0 var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: 600;
+}
+
+.stand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.stand__bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+}
+
+.stand__part {
+  min-width: 4px;
+  flex-basis: 0;
+}
+
+.stand .legend__item .num {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* What gets replies: the sentence, then the two lists of bars */
+.replies {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.replies__sentence {
+  margin: 0;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  font-weight: 500;
+}
+
+.replies__heading {
+  margin: 0 0 var(--space-3);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: 600;
+}
+
 .attention__group + .attention__group {
   border-top: 1px solid var(--border);
 }
@@ -1448,10 +1658,7 @@ input[type="radio"] {
 }
 
 .attention__item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
+  min-width: 0;
   padding: 6px var(--space-4) 6px 48px;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -1492,6 +1699,39 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
+/* The title's line: the name takes what the time leaves */
+.attention__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* An item's buttons, in a row under its detail; they wrap when the card is narrow */
+.attention__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding-bottom: var(--space-1);
+}
+
+.attention__actions .btn .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.attention__actions .btn[aria-busy="true"] {
+  cursor: progress;
+}
+
+.attention__actions a.btn:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+
 .attention__none {
   display: flex;
   align-items: center;
@@ -1502,6 +1742,56 @@ input[type="radio"] {
 
 .attention__none .icon {
   color: var(--ok-text);
+}
+
+/* ---------------------------------------------------------------- Since you were last here */
+.since {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-radius: var(--radius-inner);
+  background: var(--accent-fill);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.since__when {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.since__list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.since__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text);
+  border-radius: var(--radius);
+}
+
+.since__link .icon {
+  color: var(--accent-text);
+}
+
+.since__link:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.since__seen {
+  margin-left: auto;
 }
 
 /* ---------------------------------------------------------------- Data table */
@@ -2477,9 +2767,13 @@ select option,
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--border);
-  border-top: 3px solid var(--stage, var(--text-2));
   border-radius: var(--radius-card);
-  background: var(--surface-2);
+  background: var(--surface);
+}
+
+/* A lane another card is dragged over: the slot below shows where it would go */
+.kanban__column.is-drop-target {
+  border-color: var(--accent);
 }
 
 .kanban__column[data-stage="applied"] {
@@ -2542,14 +2836,55 @@ select option,
   min-width: 0;
   padding: 10px var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface);
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
   box-shadow: var(--shadow-card);
-  transition: border-color var(--motion);
+  transition: border-color var(--motion), opacity var(--motion);
 }
 
 .kanban__card:hover {
   border-color: var(--border-strong);
+}
+
+/* The card being dragged fades where it is */
+.kanban__card.is-dragging {
+  opacity: 0.4;
+}
+
+/* The slot a dragged card would take: dashed, in the accent */
+.kanban__drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: var(--space-2) var(--space-3);
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-inner);
+  /* A tint over the lane's own surface, so the cards that scroll under it do not show through */
+  background:
+    linear-gradient(color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent) 10%, transparent)),
+    var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* In an open lane the slot sticks to the top of the lane's scrolling list, above the cards */
+.kanban__body > .kanban__drop {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: none;
+}
+
+/* In a collapsed lane the slot fills the lane's narrow strip */
+.kanban__column.is-collapsed > .kanban__drop {
+  margin: 0 var(--space-1) var(--space-2);
+  padding: var(--space-3) var(--space-1);
+  writing-mode: vertical-rl;
 }
 
 .kanban__title {
@@ -2617,11 +2952,22 @@ select option,
 }
 
 /* ---------------------------------------------------------------- The run indicators in the sidebar */
-/* sync.js draws one only for a run that is going, so in the sidebar it needs none of the top bar's slide-in */
+/* A run going is a small card: the live dot, the site, and the applications so far, with a thin bar against the day's limit when
+   it is known. sync.js draws one only for a run that is going, so in the sidebar it needs none of the slide-in. */
 .sidebar__status .run-indicator[data-active="true"] {
+  flex-wrap: wrap;
+  align-content: center;
+  height: auto;
+  min-height: 40px;
   max-width: none;
   margin-left: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--run-site, var(--ok)) 40%, var(--border));
+  border-radius: var(--radius-inner);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
   font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
 }
 
 /* The short label shows only in the collapsed sidebar (layout.css) */
@@ -2632,9 +2978,41 @@ select option,
 }
 
 .sidebar__status .run-indicator__text {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.run-indicator__name {
   min-width: 0;
   overflow: hidden;
+  font-weight: 650;
   text-overflow: ellipsis;
+}
+
+.run-indicator__count {
+  flex: none;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The bar against the day's limit, on its own line under the dot and the words */
+.run-indicator__bar {
+  flex: 0 0 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+}
+
+.run-indicator__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--run-site, var(--ok));
 }
 
 /* ---------------------------------------------------------------- The command palette (palette.js) */
@@ -2657,7 +3035,7 @@ select option,
   max-height: min(560px, 76vh);
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-inner);
   background: var(--surface);
   box-shadow: var(--shadow-panel);
   transform: translateX(-50%);
@@ -2715,7 +3093,7 @@ select option,
   gap: 10px;
   min-height: 44px;
   padding: 6px 10px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   cursor: pointer;
 }
 
@@ -2803,7 +3181,6 @@ select option,
 }
 
 /* A ring at nothing draws no arc: a rounded line end would otherwise leave a dot where the arc starts */
-.score-ring[data-empty] .score-ring__arc,
-.quota-ring[data-empty] .quota-ring__arc {
+.score-ring[data-empty] .score-ring__arc {
   visibility: hidden;
 }

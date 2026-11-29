@@ -6,7 +6,7 @@
 import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress, listOfQuery } from '../address.js';
 import { loadTrackedApplications } from '../applications-data.js';
-import { chip, matchBar, scoreChip, siteChip, stageLabel, STAGE_LABELS } from '../components/chip.js';
+import { chip, matchBar, monogram, scoreChip, siteChip, stageLabel, STAGE_LABELS } from '../components/chip.js';
 import { iconButton } from '../components/controls.js';
 import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
@@ -43,6 +43,8 @@ export function mount(root, ctx) {
   let loaded = false;
   let currentId = null;
   let renderedExpand = null;
+  // The card being dragged ({ id, from }), or null; it never outlives a redraw of the board.
+  let drag = null;
 
   const address = bindAddress(ctx, {
     site: true,
@@ -100,8 +102,10 @@ export function mount(root, ctx) {
       replaceRow(detail.row, 'card');
       const now = stageLabel(detail.row.stage);
       toast.ok(stage === null ? `${title}: the stage is automatic again (${now}).` : `Moved ${title} to ${now}.`);
+      return true;
     } catch (error) {
       toast.error(error.message);
+      return false;
     }
   }
 
@@ -162,6 +166,9 @@ export function mount(root, ctx) {
     menu.setAttribute('aria-haspopup', 'dialog');
     menu.setAttribute('aria-expanded', 'false');
     menu.addEventListener('click', () => togglePopover(menu, () => menuContent(row), { label: `Move ${title}`, align: 'end' }));
+    // The card is what is dragged; its link and buttons are not, so a press on them still opens or acts.
+    link.draggable = false;
+    menu.draggable = false;
     const star = iconButton({
       iconName: 'star',
       label: starred ? `Remove the star from ${title}` : `Star ${title}`,
@@ -170,6 +177,7 @@ export function mount(root, ctx) {
       className: 'icon-btn--star',
       onClick: () => toggleStar(row),
     });
+    star.draggable = false;
 
     const naukri = row.naukri;
     const site = row.status;
@@ -181,6 +189,7 @@ export function mount(root, ctx) {
       {
         class: 'kanban__card',
         tabindex: '-1',
+        draggable: 'true',
         'aria-label': title + where + ', ' + stageLabel(stage),
         dataset: { id: row.id },
         on: {
@@ -190,7 +199,7 @@ export function mount(root, ctx) {
         },
       },
       [
-        el('div', { class: 'kanban__top' }, [link, menu]),
+        el('div', { class: 'kanban__top' }, [monogram(row.company, { small: true }), link, menu]),
         el('div', { class: 'kanban__sub' }, [el('span', { class: 'kanban__company', title: row.company, text: row.company || NO_VALUE }), siteChip(row.portal), star]),
         el('div', { class: 'kanban__meta' }, [
           row.appliedDateKnown === false
@@ -285,6 +294,8 @@ export function mount(root, ctx) {
   /** Draws the board again. `focus` names a card and a control to focus afterwards; without it, where the person was. */
   function renderBoard({ focus } = {}) {
     renderedExpand = address.view.expand.join();
+    // The nodes a drag was on are replaced below, so the drag's state goes with them.
+    drag = null;
     const held = heldFocus();
     const groups = new Map(STAGES.map((stage) => [stage, []]));
     for (const row of rows) groups.get(columnOf(row)).push(row);
@@ -345,6 +356,85 @@ export function mount(root, ctx) {
       const cards = ordered().find((list) => list.includes(item));
       focusCard((event.key === 'Home' ? cards[0] : cards[cards.length - 1]).dataset.id);
     }
+  });
+
+  // ------------------------------------------------------------------------------------------------ drag and drop
+  // The browser's own drag and drop, by delegation on the board's host, so a redraw leaves nothing to re-attach. A card dragged over
+  // another lane (a collapsed one too) shows a drop slot there; dropping saves the stage as the card's menu does.
+
+  const clearSlots = () => {
+    for (const mark of host.querySelectorAll('.kanban__drop')) mark.remove();
+    for (const mark of host.querySelectorAll('.is-drop-target')) mark.classList.remove('is-drop-target');
+  };
+  const clearDrag = () => {
+    clearSlots();
+    for (const mark of host.querySelectorAll('.kanban__card.is-dragging')) mark.classList.remove('is-dragging');
+  };
+
+  function showSlot(lane) {
+    if (lane.classList.contains('is-drop-target')) return;
+    clearSlots();
+    lane.classList.add('is-drop-target');
+    const body = lane.querySelector('.kanban__body');
+    const slot = el(body ? 'li' : 'div', { class: 'kanban__drop', 'aria-hidden': 'true', text: 'Drop to mark as ' + STAGE_LABELS[lane.dataset.stage].toLowerCase() });
+    // At the top of an open lane's list, where it stays in view while the list is scrolled; in a collapsed lane, after its header.
+    if (body) body.prepend(slot);
+    else lane.append(slot);
+  }
+
+  host.addEventListener('dragstart', (event) => {
+    const item = event.target instanceof Element ? event.target.closest('.kanban__card[data-id]') : null;
+    const row = item ? rows.find((entry) => entry.id === item.dataset.id) : null;
+    if (!item || !row || !event.dataTransfer) return;
+    event.dataTransfer.setData('text/plain', row.id);
+    event.dataTransfer.effectAllowed = 'move';
+    drag = { id: row.id, from: columnOf(row) };
+    item.classList.add('is-dragging');
+  });
+
+  host.addEventListener('dragover', (event) => {
+    if (drag === null) return;
+    const lane = event.target instanceof Element ? event.target.closest('.kanban__column[data-stage]') : null;
+    // Over its own lane, or over nothing, a card cannot be dropped.
+    if (!lane || lane.dataset.stage === drag.from) {
+      clearSlots();
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    showSlot(lane);
+  });
+
+  host.addEventListener('dragleave', (event) => {
+    const lane = event.target instanceof Element ? event.target.closest('.kanban__column') : null;
+    if (lane && !(event.relatedTarget instanceof Node && lane.contains(event.relatedTarget))) {
+      lane.classList.remove('is-drop-target');
+      lane.querySelector('.kanban__drop')?.remove();
+    }
+  });
+
+  host.addEventListener('drop', (event) => {
+    if (drag === null) return;
+    const lane = event.target instanceof Element ? event.target.closest('.kanban__column[data-stage]') : null;
+    const { id, from } = drag;
+    drag = null;
+    clearDrag();
+    if (!lane || lane.dataset.stage === from) return;
+    event.preventDefault();
+    const stage = lane.dataset.stage;
+    const row = rows.find((entry) => entry.id === id);
+    if (!row) return;
+    void move(row, stage).then((saved) => {
+      // A collapsed Rejected or Withdrawn lane opens after the save, so the card can be seen where it went.
+      if (saved && MUTED.includes(stage) && !address.view.expand.includes(stage)) {
+        address.set({ expand: MUTED.filter((entry) => entry === stage || address.view.expand.includes(entry)) }, { replace: true });
+      }
+    });
+  });
+
+  host.addEventListener('dragend', () => {
+    drag = null;
+    clearDrag();
   });
 
   // j and k from anywhere that is not a field move into the board.
@@ -421,7 +511,7 @@ export function mount(root, ctx) {
   let refreshTimer = 0;
   function refreshWhenFree() {
     window.clearTimeout(refreshTimer);
-    if (document.querySelector('.popover, .panel')) {
+    if (drag !== null || document.querySelector('.popover, .panel')) {
       refreshTimer = window.setTimeout(refreshWhenFree, REFRESH_RETRY_MS);
       return;
     }

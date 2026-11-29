@@ -381,14 +381,16 @@ export function parseSkippedQuery(params: URLSearchParams): Parsed<SkippedQuery>
   };
 }
 
-export function parseOverviewQuery(params: URLSearchParams): Parsed<{ from?: string; to?: string; portals?: ReadonlySet<PortalId> }> {
+export function parseOverviewQuery(params: URLSearchParams): Parsed<{ from?: string; to?: string; since?: string; portals?: ReadonlySet<PortalId> }> {
   const from = dayOf(params, 'from');
   if ('error' in from) return from;
   const to = dayOf(params, 'to');
   if ('error' in to) return to;
   const site = siteOf(params);
   if ('error' in site) return site;
-  return { value: { from: from.value, to: to.value, portals: site.value === undefined ? undefined : new Set([site.value]) } };
+  const since = params.get('since');
+  if (since !== null && Number.isNaN(Date.parse(since))) return { error: 'invalid since' };
+  return { value: { from: from.value, to: to.value, since: since ?? undefined, portals: site.value === undefined ? undefined : new Set([site.value]) } };
 }
 
 const LOOPBACK_NAMES = ['127.0.0.1', 'localhost', '[::1]'];

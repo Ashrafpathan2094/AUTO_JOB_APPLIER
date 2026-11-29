@@ -77,7 +77,7 @@
   max-width: 260px;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-inner);
   background: var(--surface);
   box-shadow: var(--shadow-popover);
   color: var(--text);
@@ -130,33 +130,6 @@
   color: var(--text-2);
   font-size: var(--fs-xs);
   line-height: var(--lh-xs);
-}
-
-/* Funnel */
-.funnel__label {
-  fill: var(--text);
-  font-size: var(--fs-sm);
-}
-
-.funnel__track {
-  fill: var(--surface-3);
-}
-
-.funnel__bar {
-  fill: var(--accent);
-}
-
-.funnel__count {
-  fill: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.funnel__rate {
-  fill: var(--text-2);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
 }
 
 /* Donut */
@@ -263,4 +236,154 @@
   stroke: var(--surface);
   stroke-width: 1.5;
   pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- The hunt calendar */
+/* 26 weeks of 12px cells with 4px gaps, a week to a column, Monday on top; it scrolls sideways inside its box only when it must */
+.hunt {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+/* Mon, Wed, and Fri sit level with their rows: the month row and its gap, and the scroll box's 4px of room, come first */
+.hunt__rows {
+  display: grid;
+  flex: none;
+  grid-template-rows: repeat(7, 12px);
+  row-gap: 4px;
+  padding-top: calc(14px + 4px + 4px);
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 12px;
+}
+
+.hunt__scroll {
+  min-width: 0;
+  padding: 4px;
+  overflow-x: auto;
+}
+
+.hunt__months {
+  display: grid;
+  grid-template-columns: repeat(var(--hunt-columns), 12px);
+  column-gap: 4px;
+  height: 14px;
+  margin-bottom: 4px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 14px;
+}
+
+.hunt__month {
+  white-space: nowrap;
+}
+
+.hunt__grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 12px);
+  grid-auto-columns: 12px;
+  gap: 4px;
+  width: max-content;
+}
+
+.hunt__none {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.hunt__cell {
+  display: block;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--heat-0);
+}
+
+.hunt__cell[data-level="1"] {
+  background: var(--heat-1);
+}
+
+.hunt__cell[data-level="2"] {
+  background: var(--heat-2);
+}
+
+.hunt__cell[data-level="3"] {
+  background: var(--heat-3);
+}
+
+.hunt__cell[data-level="4"] {
+  background: var(--heat-4);
+}
+
+button.hunt__cell {
+  cursor: pointer;
+}
+
+button.hunt__cell:hover {
+  box-shadow: 0 0 0 1.5px var(--text-3);
+}
+
+.hunt__cell--today,
+button.hunt__cell--today:hover {
+  box-shadow: 0 0 0 1.5px var(--text);
+}
+
+button.hunt__cell:focus-visible {
+  position: relative;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hunt__cell--in {
+  animation: hunt-in 160ms ease both;
+}
+
+@keyframes hunt-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hunt__cell--in {
+    animation: none;
+  }
+}
+
+.hunt__legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+/* The day under the focus or the pointer, at the left; it is empty (and keeps its line) when neither is on a cell */
+.hunt__day {
+  min-width: 0;
+  min-height: 1lh;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hunt__ramp {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.hunt__ramp > :first-child {
+  margin-right: 4px;
+}
+
+.hunt__ramp > :last-child {
+  margin-left: 4px;
 }

@@ -564,7 +564,7 @@ export function mount(root, ctx) {
       singleSelectContent({
         label: 'Row density',
         selected: state.get('density'),
-        options: [{ value: 'comfortable', label: 'Comfortable (44px rows)' }, { value: 'compact', label: 'Compact (36px rows)' }],
+        options: [{ value: 'comfortable', label: 'Comfortable (52px rows)' }, { value: 'compact', label: 'Compact (40px rows)' }],
         onChange: (value) => state.set('density', value),
       }),
     'Row density',

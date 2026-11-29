@@ -177,6 +177,9 @@ async function overview({ deps, url, json }: RouteContext): Promise<void> {
       today: todayBySite(dataset.records, data.companySiteOpens, dailyCaps(deps), now),
       // A site's profile refresh is about that site, so only the sites shown are listed.
       refreshes: buildRefreshes(refreshes, now).filter((refresh) => portals === undefined || portals.has(refresh.site)),
+      since: query.value.since,
+      portals,
+      aiMinScore: deps.settings.aiMatch.minScore,
     }),
   );
 }
@@ -863,7 +866,12 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  * - `GET /api/sites`: the sites with their application counts for all time.
  * - `site=<id>` (naukri or indeed) on the overview, applications, export, skipped, companies, and runs routes keeps one site's
  *   rows; any other value is 400 `invalid site`. Left out, every site is listed together.
- * - `GET /api/overview?from&to`: days as YYYY-MM-DD; `to` is today and `from` the first day with data unless given.
+ * - `GET /api/overview?from&to&since`: days as YYYY-MM-DD; `to` is today and `from` the first day with data unless given.
+ *   `since` is an ISO time (anything else is a 400, `invalid since`): the answer then carries `since` (`at`, and what came after
+ *   it: `applications` live ones, `recruiterActions` applications with a recruiter action dated after it, `runs` finished).
+ *   The answer also carries `calendar` (`from` and a count per `day` from it to today: 26 weeks, whatever the range),
+ *   `replies` (all time: `bySite`, `byScore` in the bands 85-100, 70-84, 50-69, 0-49, `unscored`, `aiMinScore`), and a `url` on
+ *   each attention item about an application.
  * - `GET /api/applications` and `GET /api/export.csv`: `search`, `kind` (application, unknown, site_only, failed, skipped;
  *   `naukri_only` still reads as site_only;
  *   several with commas; the real applications when left out), `stage`, `status` (the site's newest status text), `company`,

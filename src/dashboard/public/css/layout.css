@@ -10,6 +10,7 @@
   grid-template-rows: minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
+  background: var(--backdrop);
   transition: grid-template-columns var(--motion);
 }
 
@@ -26,8 +27,6 @@
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
 }
 
 .sidebar__brand {
@@ -81,7 +80,7 @@
   padding: 0 6px 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: 9px;
-  background: var(--bg);
+  background: var(--surface);
   color: var(--text-3);
   font-size: var(--fs-sm);
   text-align: left;
@@ -148,9 +147,9 @@
   transition: background-color var(--motion), color var(--motion);
 }
 
-/* Every page's icon in its own hue, so the list reads by colour as well as by name */
+/* The icon in the quiet grey; the current page's takes its hue (below) */
 .nav-item .icon {
-  color: var(--hue-text, currentColor);
+  color: var(--text-2);
 }
 
 .nav-item:hover {
@@ -159,23 +158,37 @@
   text-decoration: none;
 }
 
-/* The current page: its row tinted in its hue, and bold, so it is told by shape as well as colour */
+/* The current page: a pill of the raised grey with its icon in the page's hue, and bold, so it is told by shape as well as
+   colour (the collapsed sidebar keeps the pill). In the light theme the pill is a card on the backdrop: surface with the card shadow. */
 .nav-item[aria-current="page"] {
-  background: var(--hue-fill);
+  background: var(--surface-2);
   color: var(--text);
   font-weight: 700;
 }
 
-/* ...and a bar at the sidebar's edge in its hue, so it is told by shape too, with the labels hidden as well */
-.nav-item[aria-current="page"]::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: calc(-1 * var(--space-3));
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--hue-text);
+:root[data-theme="light"] .nav-item[aria-current="page"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.nav-item[aria-current="page"] .icon {
+  color: var(--hue-text, var(--text));
+}
+
+/* A count in the sidebar: a pill of surface-2 in text-2; on the current page's pill (also surface-2) it steps up one grey so it shows */
+.nav-item .badge {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.nav-item[aria-current="page"] .badge:not(.badge--warn) {
+  background: var(--surface-3);
+}
+
+.nav-item .badge--warn {
+  border-color: var(--warn-line);
+  background: linear-gradient(var(--warn-fill), var(--warn-fill)), var(--surface);
+  color: var(--warn-text);
 }
 
 .nav-item__label {
@@ -192,7 +205,6 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border-top: 1px solid var(--border);
 }
 
 .sidebar__status .run-indicators {
@@ -296,9 +308,15 @@
 }
 
 :root[data-sidebar="collapsed"] .sidebar__status .run-indicator[data-active="true"] {
+  flex-wrap: nowrap;
   justify-content: center;
   gap: 4px;
+  min-height: 28px;
   padding: 0 6px;
+}
+
+:root[data-sidebar="collapsed"] .run-indicator__bar {
+  display: none;
 }
 
 :root[data-sidebar="collapsed"] .run-indicator__short {
@@ -334,26 +352,32 @@
 }
 
 :root[data-sidebar="collapsed"] .nav-item .badge--warn {
-  border: 2px solid var(--surface);
+  border: 2px solid var(--backdrop);
   background: var(--warn);
   width: 10px;
   min-width: 10px;
   height: 10px;
 }
 
-/* ---------------------------------------------------------------- Content, its glow, and the sticky page header */
-/* A soft glow of the page's own colour (--page-hue, set by the shell) at the top; it stays put while the page scrolls under it */
+/* ---------------------------------------------------------------- Content (the sheet) and the sticky page header */
+/* The page sits on a raised sheet inset 8px from the window's top, right, and bottom; it is the scroll container, so the sticky
+   header and a table's sticky header row keep working inside it */
 .content {
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
   min-height: 0;
+  margin: 8px 8px 8px 0;
   overflow: auto;
   /* A control focused by the keyboard stops below the sticky page header and a table's sticky header row, not under them */
   scroll-padding-top: calc(var(--sticky-top, 0px) + 44px);
-  background:
-    radial-gradient(1100px 360px at 18% -140px, color-mix(in srgb, var(--page-hue, var(--accent)) 13%, transparent), transparent 70%) no-repeat,
-    var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sheet);
+  background: var(--bg);
+}
+
+:root[data-theme="light"] .content {
+  box-shadow: var(--shadow-card);
 }
 
 .content:focus {
@@ -388,27 +412,17 @@
   padding: var(--space-3) var(--page-pad);
 }
 
-.page-header__icon {
-  display: grid;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  place-items: center;
-  border-radius: 12px;
-  background: var(--hue-fill);
-  color: var(--hue-text);
-  box-shadow: inset 0 0 0 1px var(--hue-line);
-}
-
-.page-header__icon .icon {
-  width: 20px;
-  height: 20px;
-}
-
-/* The title keeps its width and the open item after it gives way (an ellipsis), so opening an item never moves the controls */
+/* The title and the open item sit on one line with the subtitle under them; the title keeps its width and the open item after it
+   gives way (an ellipsis), so opening an item never moves the controls */
 .page-header__text {
   display: flex;
   flex: 1 1 240px;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.page-header__line {
+  display: flex;
   flex-wrap: nowrap;
   align-items: baseline;
   gap: var(--space-1) var(--space-3);
@@ -418,10 +432,20 @@
 .page-header__title {
   flex: none;
   font-family: var(--font-display);
-  font-size: var(--fs-xl);
-  line-height: var(--lh-xl);
-  font-weight: 750;
-  letter-spacing: -0.025em;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: 650;
+  letter-spacing: var(--tracking-display);
+}
+
+.page-header__subtitle {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .page-header__crumb {
@@ -474,8 +498,8 @@
   gap: var(--space-4);
 }
 
-.dash-grid--flip {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+.dash-grid--even {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
 /* ---------------------------------------------------------------- Side panel */
@@ -494,17 +518,19 @@
 
 .panel {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
   z-index: var(--z-panel);
   display: flex;
   flex-direction: column;
-  width: min(var(--panel-w), 100vw);
-  border-left: 1px solid var(--border);
+  width: min(var(--panel-w), calc(100vw - 32px));
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: var(--shadow-panel);
-  transform: translateX(100%);
+  transform: translateX(calc(100% + 32px));
   transition: transform var(--motion);
 }
 
@@ -540,10 +566,10 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   font-family: var(--font-display);
-  font-size: 18px;
-  line-height: 24px;
+  font-size: var(--fs-panel-title);
+  line-height: var(--lh-panel-title);
   font-weight: 750;
-  letter-spacing: -0.015em;
+  letter-spacing: var(--tracking-display);
   overflow-wrap: anywhere;
 }
 
@@ -572,9 +598,9 @@
 }
 
 /* ---------------------------------------------------------------- Responsive: desktop first, usable below */
-@media (max-width: 1200px) {
+@media (max-width: 1099px) {
   .dash-grid,
-  .dash-grid--flip {
+  .dash-grid--even {
     grid-template-columns: minmax(0, 1fr);
   }
 }

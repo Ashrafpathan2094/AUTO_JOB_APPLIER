@@ -1,7 +1,7 @@
 // Checks the dashboard's text colours against the surfaces they sit on, in both themes, as WCAG 2 contrast ratios.
 // Reads src/dashboard/public/css/tokens.css, takes every hex value of the dark block (:root) and the light block
 // (:root[data-theme="light"]), and for every *-text colour (and --text, --text-2, --text-3, --on-accent) prints the ratio
-// against --bg, --surface, --surface-2, --surface-3, and against its own base colour mixed at 14% and 16% over --surface,
+// against --backdrop (the sidebar's text sits on it), --bg (the page's sheet), --surface, --surface-2, --surface-3, and against its own base colour mixed at 14% and 16% over --surface,
 // which is what color-mix(in srgb, base 14%, transparent) comes to on a card. Exits 1 when any pair is under 4.5, the
 // caption grey (--text-3) included: it carries small text that is read, such as counts and times.
 //
@@ -50,7 +50,7 @@ const contrast = (a, b) => {
 };
 const mix = (top, bottom, share) => top.map((v, i) => Math.round(v * share + bottom[i] * (1 - share)));
 
-const SURFACES = ['bg', 'surface', 'surface-2', 'surface-3'];
+const SURFACES = ['backdrop', 'bg', 'surface', 'surface-2', 'surface-3'];
 let failures = 0;
 const rows = [];
 

@@ -1209,6 +1209,8 @@ export interface AttentionItem {
   company: string | null;
   detail: string;
   at: string | null;
+  /** The job's page on its site, for an item about an application whose row has one; null otherwise. */
+  url: string | null;
 }
 
 export interface ActivityItem {
@@ -1276,7 +1278,28 @@ export interface Overview {
    * number beside Skipped in the sidebar.
    */
   skippedPending: number;
+  /**
+   * The hunt calendar: every day from `from` (the Monday 25 weeks before the Monday of today's week) to today, oldest first,
+   * with the applications of the day counted as `applicationsByDay`'s `bySite` counts them, over all the dataset's rows
+   * whatever the range.
+   */
+  calendar: { from: string; days: Array<{ day: string; count: number }> };
+  /**
+   * What gets replies, all time, over the rows the response rate counts (made by the tool or listed by a site): by site and by
+   * AI score band (`row.match.score`, each band including its lower edge), and the ones with no AI score. `replied` is the
+   * response rate's: viewed or further. `aiMinScore` is AI_MATCH_MIN_SCORE as the route passes it, or null.
+   */
+  replies: {
+    bySite: Array<{ site: PortalId; applications: number; replied: number }>;
+    byScore: Array<{ band: ReplyBand; applications: number; replied: number }>;
+    unscored: { applications: number; replied: number };
+    aiMinScore: number | null;
+  };
+  /** What changed after the moment the request gave as `since`; absent when it gave none. */
+  since?: { at: string; applications: number; recruiterActions: number; runs: number };
 }
+
+export type ReplyBand = '85-100' | '70-84' | '50-69' | '0-49';
 
 export interface Range {
   from: string;
@@ -1520,7 +1543,7 @@ function refreshAttention(refreshes: readonly SiteRefresh[]): AttentionItem[] {
   const items: AttentionItem[] = [];
   for (const { site, judged, visibility, warnings } of refreshes) {
     const name = siteNameOf(site);
-    const item = (title: string, detail: string, at: string | null): AttentionItem => ({ kind: 'profile_refresh', applicationId: null, site, title, company: null, detail, at });
+    const item = (title: string, detail: string, at: string | null): AttentionItem => ({ kind: 'profile_refresh', applicationId: null, site, title, company: null, detail, at, url: null });
     if (warnings.includes('login_needed') && judged !== null) {
       items.push(item(`${name} login`, `The profile refresh found the saved login expired. Run ${checkLoginCommand(site)}, then run npm run refresh:${site}.`, judged.at));
     }
@@ -1568,9 +1591,10 @@ export function attentionItems(
             ? shorten(row.blockedBy ? `Stopped at: ${text}` : `${siteNameOf(row.portal)} did not accept the answer to: ${text}`)
             : 'A question could not be answered.',
           at: record.finishedAt,
+          url: row.url ?? null,
         });
       } else if (row.kind === 'unknown') {
-        unknown.push({ kind: 'unknown_outcome', applicationId: row.id, site: row.portal, title: row.title, company: row.company, detail: unknownOutcomeDetail(row.portal), at: record.finishedAt });
+        unknown.push({ kind: 'unknown_outcome', applicationId: row.id, site: row.portal, title: row.title, company: row.company, detail: unknownOutcomeDetail(row.portal), at: record.finishedAt, url: row.url ?? null });
       }
     }
     const due = row.annotation?.followUpAt;
@@ -1584,6 +1608,7 @@ export function attentionItems(
         company: row.company,
         detail: late === 0 ? 'Follow-up due today' : `Follow-up overdue by ${late} day${late === 1 ? '' : 's'}`,
         at: due,
+        url: row.url ?? null,
       });
     }
   }
@@ -1596,18 +1621,18 @@ export function attentionItems(
   for (const [name, entry] of Object.entries(context.providers.providers)) {
     const until = typeof entry?.cooldownUntil === 'string' ? entry.cooldownUntil : null;
     if (until !== null && timeOf(until) > dataset.now.getTime()) {
-      cooling.push({ kind: 'provider_cooling', applicationId: null, site: null, title: name, company: null, detail: `Cooling down until ${until}`, at: until });
+      cooling.push({ kind: 'provider_cooling', applicationId: null, site: null, title: name, company: null, detail: `Cooling down until ${until}`, at: until, url: null });
     }
   }
 
   const overdue: AttentionItem[] = [];
   const sync = context.lastSync;
   if (sync === null) {
-    overdue.push({ kind: 'sync_overdue', applicationId: null, site: null, title: 'Naukri sync', company: null, detail: 'Never synced. Run npm run sync or use the Sync button.', at: null });
+    overdue.push({ kind: 'sync_overdue', applicationId: null, site: null, title: 'Naukri sync', company: null, detail: 'Never synced. Run npm run sync or use the Sync button.', at: null, url: null });
   } else {
     const hours = Math.floor((dataset.now.getTime() - timeOf(sync.at)) / HOUR_MS);
     if (hours >= SYNC_OVERDUE_HOURS) {
-      overdue.push({ kind: 'sync_overdue', applicationId: null, site: null, title: 'Naukri sync', company: null, detail: `Last synced ${hours} hours ago`, at: sync.at });
+      overdue.push({ kind: 'sync_overdue', applicationId: null, site: null, title: 'Naukri sync', company: null, detail: `Last synced ${hours} hours ago`, at: sync.at, url: null });
     }
   }
   return [...questions, ...unknown, ...followUps, ...cooling, ...overdue, ...refreshAttention(context.refreshes ?? [])];
@@ -1666,6 +1691,71 @@ export interface OverviewInput {
   today: Array<{ site: PortalId; made: number; marked: number; cap: number }>;
   /** The profile refresh of each site shown (see buildRefreshes), for the Needs attention list. */
   refreshes?: readonly SiteRefresh[];
+  /** A moment (ISO time): the answer then carries `since`, what changed after it. */
+  since?: string;
+  /** The sites shown (the dataset's own narrowing): `since.runs` counts only their runs. Every site when left out. */
+  portals?: ReadonlySet<PortalId>;
+  /** AI_MATCH_MIN_SCORE, for `replies.aiMinScore`; null or left out when not known. */
+  aiMinScore?: number | null;
+}
+
+/** Weeks the hunt calendar reaches back before the week of today. */
+const CALENDAR_WEEKS_BEFORE = 25;
+
+/** The hunt calendar (see Overview.calendar): the day counts are those of the chart's `bySite`, over all the dataset's rows. */
+function calendarOf(dataset: Dataset): Overview['calendar'] {
+  const [year, month, date] = dataset.today.split('-').map(Number);
+  const sinceMonday = (new Date(Date.UTC(year, month - 1, date)).getUTCDay() + 6) % 7;
+  const from = addDays(dataset.today, -sinceMonday - CALENDAR_WEEKS_BEFORE * 7);
+  const counts = new Map<string, number>();
+  for (const row of dataset.rows) {
+    if (!row.appliedDateKnown || row.kind === 'skipped' || row.kind === 'failed') continue;
+    const day = dataset.dayKey(row.appliedAt);
+    counts.set(day, (counts.get(day) ?? 0) + 1);
+  }
+  return { from, days: listDays(from, dataset.today).map((day) => ({ day, count: counts.get(day) ?? 0 })) };
+}
+
+/** The AI score bands of `replies.byScore`, the highest first; each includes its lower edge. */
+const REPLY_BANDS: ReadonlyArray<{ band: ReplyBand; min: number }> = [
+  { band: '85-100', min: 85 },
+  { band: '70-84', min: 70 },
+  { band: '50-69', min: 50 },
+  { band: '0-49', min: 0 },
+];
+
+/** What gets replies (see Overview.replies), over the rows the response rate counts, all time. */
+function repliesOf(dataset: Dataset, aiMinScore: number | null): Overview['replies'] {
+  const made = dataset.rows.filter((row) => row.kind === 'application' || row.kind === 'site_only');
+  const replied = (row: Row) => RANK[row.reached] >= RANK.viewed;
+  const countOf = (rows: readonly Row[]) => ({ applications: rows.length, replied: rows.filter(replied).length });
+  return {
+    bySite: SITES.filter((site) => made.some((row) => row.portal === site.id)).map((site) => ({
+      site: site.id,
+      ...countOf(made.filter((row) => row.portal === site.id)),
+    })),
+    byScore: REPLY_BANDS.map(({ band, min }, index) => {
+      const max = index === 0 ? Infinity : REPLY_BANDS[index - 1].min;
+      return { band, ...countOf(made.filter((row) => row.match !== null && row.match.score >= min && row.match.score < max)) };
+    }),
+    unscored: countOf(made.filter((row) => row.match === null)),
+    aiMinScore,
+  };
+}
+
+/** What changed after `sinceMs` (see Overview.since): live applications, applications with a recruiter action, live runs finished on the sites shown. */
+function sinceOf(
+  dataset: Dataset,
+  runs: readonly RunEvent[],
+  at: string,
+  sinceMs: number,
+  portals: ReadonlySet<PortalId> | undefined,
+): NonNullable<Overview['since']> {
+  const after = (iso: string) => timeOf(iso) > sinceMs;
+  const applications = dataset.rows.filter((row) => (row.kind === 'application' || row.kind === 'unknown') && row.dryRun !== true && after(row.appliedAt)).length;
+  const acted = new Set<Row>();
+  for (const action of recruiterActionDays(dataset)) if (after(action.at)) acted.add(action.row);
+  return { at, applications, recruiterActions: acted.size, runs: runs.filter((line) => line.event === 'finished' && !line.dryRun && (portals === undefined || portals.has(line.portal)) && after(line.at)).length };
 }
 
 /** Naukri's run in progress, without its site: what `Overview.runInProgress` has always held. */
@@ -1676,6 +1766,8 @@ function naukriRunOf(runs: ReadonlyArray<RunInProgress & { site: PortalId }>): R
 
 export function buildOverview(dataset: Dataset, input: OverviewInput): Overview {
   const { range } = input;
+  const sinceMs = input.since === undefined ? undefined : Date.parse(input.since);
+  if (sinceMs !== undefined && Number.isNaN(sinceMs)) throw new Error('since is not a time');
   const days = listDays(range.from, range.to);
   // A row with no date of its own (Row.appliedDateKnown) is in All time only, and on no day of a chart.
   const inRange = (row: Row) => {
@@ -1774,6 +1866,9 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     runsInProgress: input.runsInProgress,
     today: input.today,
     skippedPending: skippedJobs(dataset).filter((job) => job.applied === null).length,
+    calendar: calendarOf(dataset),
+    replies: repliesOf(dataset, input.aiMinScore ?? null),
+    ...(sinceMs === undefined || input.since === undefined ? {} : { since: sinceOf(dataset, input.runs, input.since, sinceMs, input.portals) }),
   };
 }
 
