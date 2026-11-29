@@ -119,6 +119,21 @@
   text-align: left;
 }
 
+/* The stage's colour as a dot before its name */
+.kanban__name::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 8px;
+  border-radius: 50%;
+  background: var(--stage, var(--text-2));
+}
+
+.kanban__column.is-collapsed .kanban__name::before {
+  margin-inline-end: 6px;
+}
+
 .kanban__column--muted .kanban__header,
 .kanban__column--muted .kanban__title {
   color: var(--text-2);
@@ -1134,13 +1149,25 @@
 }
 
 /* ---------------------------------------------------------------- Applications: the quick views */
+/* One row of pills on the track; a row wider than the page scrolls sideways instead of wrapping */
 .apps > .quick-views {
+  flex-wrap: nowrap;
   margin-bottom: var(--space-1);
+  overflow-x: auto;
+  border-radius: var(--radius-pill);
+  scrollbar-width: none;
 }
 
 .quick-views .segmented__btn {
+  flex: none;
   height: 30px;
-  padding: 0 12px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+}
+
+/* The row scrolls, so the focus ring sits inside the pill rather than being cut off at the row's edge */
+.quick-views .segmented__btn:focus-visible {
+  outline-offset: -2px;
 }
 
 /* A view's colour before its name; the pressed view is raised and bold, so it is not told by the dot's colour */

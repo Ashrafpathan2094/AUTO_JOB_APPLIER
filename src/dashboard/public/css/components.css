@@ -2756,9 +2756,13 @@ select option,
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--border);
-  border-top: 3px solid var(--stage, var(--text-2));
   border-radius: var(--radius-card);
-  background: var(--surface-2);
+  background: var(--surface);
+}
+
+/* A lane another card is dragged over: the slot below shows where it would go */
+.kanban__column.is-drop-target {
+  border-color: var(--accent);
 }
 
 .kanban__column[data-stage="applied"] {
@@ -2821,14 +2825,44 @@ select option,
   min-width: 0;
   padding: 10px var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface);
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
   box-shadow: var(--shadow-card);
-  transition: border-color var(--motion);
+  transition: border-color var(--motion), opacity var(--motion);
 }
 
 .kanban__card:hover {
   border-color: var(--border-strong);
+}
+
+/* The card being dragged fades where it is */
+.kanban__card.is-dragging {
+  opacity: 0.4;
+}
+
+/* The slot a dragged card would take: dashed, in the accent */
+.kanban__drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: var(--space-2) var(--space-3);
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-inner);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* In a collapsed lane the slot fills the lane's narrow strip */
+.kanban__column.is-collapsed > .kanban__drop {
+  margin: 0 var(--space-1) var(--space-2);
+  padding: var(--space-3) var(--space-1);
+  writing-mode: vertical-rl;
 }
 
 .kanban__title {
