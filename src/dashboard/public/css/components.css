@@ -1528,6 +1528,29 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
+/* An item's buttons, with its time before them; they wrap under each other in a narrow card */
+.attention__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.attention__actions .btn .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.attention__actions .btn[aria-busy="true"] {
+  cursor: progress;
+}
+
+.attention__actions a.btn:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+
 .attention__none {
   display: flex;
   align-items: center;
@@ -1538,6 +1561,56 @@ input[type="radio"] {
 
 .attention__none .icon {
   color: var(--ok-text);
+}
+
+/* ---------------------------------------------------------------- Since you were last here */
+.since {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-radius: var(--radius-inner);
+  background: var(--accent-fill);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+
+.since__when {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.since__list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.since__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text);
+  border-radius: var(--radius);
+}
+
+.since__link .icon {
+  color: var(--accent-text);
+}
+
+.since__link:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.since__seen {
+  margin-left: auto;
 }
 
 /* ---------------------------------------------------------------- Data table */

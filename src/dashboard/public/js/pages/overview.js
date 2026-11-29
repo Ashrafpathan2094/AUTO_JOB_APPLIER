@@ -2,7 +2,7 @@
 // meter per site for today's applications against its daily limit, and the hunt calendar with its streaks); the six figures beside what needs the owner; the applications
 // per day stacked by site with the recruiter actions over them, beside the funnel; then the stages and the recent activity.
 
-import { api, createLoader } from '../api.js';
+import { api, createLoader, saveAnnotation } from '../api.js';
 import { bindAddress } from '../address.js';
 import { legend } from '../charts/common.js';
 import { createCalendar, streaks } from '../charts/calendar.js';
@@ -16,7 +16,8 @@ import { errorCard, noApplicationsYet } from '../components/empty.js';
 import { kpiCard, kpiSkeleton } from '../components/kpi.js';
 import { skeleton, skeletonCard } from '../components/skeleton.js';
 import { el, icon, keepFocus } from '../dom.js';
-import { daysBetween, deltaOf, exactTime, formatDay, NO_VALUE, number, percent, plural, relativeTime } from '../format.js';
+import { toast } from '../components/toast.js';
+import { addDays, dayKey, daysBetween, deltaOf, exactTime, formatDay, NO_VALUE, number, percent, plural, relativeTime } from '../format.js';
 import { detailHref, hrefFor } from '../router.js';
 import { siteName, sites } from '../sites.js';
 import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
@@ -230,6 +231,84 @@ function countUp(node) {
   requestAnimationFrame(step);
 }
 
+// ---------------------------------------------------------------------------------------------------------------- Since you were last here
+
+const SINCE_KEY = 'jobApplier.since';
+/** The session's moment when sessionStorage cannot hold it: undefined until the first call. */
+let sessionSince;
+let watching = false;
+
+/** The "Heard back" quick view's stages (the Applications page's QUICK_VIEWS), the keys its address reads. */
+const HEARD_STAGES = ['viewed', 'shortlisted', 'interview', 'offer', 'rejected'];
+
+function readSession() {
+  try {
+    return sessionStorage.getItem(SINCE_KEY);
+  } catch {
+    return sessionSince ?? null;
+  }
+}
+
+function writeSession(value) {
+  sessionSince = value;
+  try {
+    sessionStorage.setItem(SINCE_KEY, value);
+  } catch {
+    // Storage that is blocked: the module keeps the moment until the page is closed.
+  }
+}
+
+/**
+ * The moment this browser tab counts "since you were last here" from, as an ISO time, or null when the owner had not been here
+ * before. A tab keeps the moment it started with (in sessionStorage, 'none' when there was no earlier visit); its first call
+ * takes the saved lastSeenAt as that moment and saves the present time as lastSeenAt, and the tab's leaving (it turns hidden)
+ * saves the time again.
+ */
+export function sinceMoment() {
+  let held = readSession() ?? sessionSince ?? null;
+  if (held === null) {
+    held = state.get('lastSeenAt') ?? 'none';
+    writeSession(held);
+    state.set('lastSeenAt', new Date().toISOString());
+  }
+  if (!watching) {
+    watching = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') state.set('lastSeenAt', new Date().toISOString());
+    });
+  }
+  return held === 'none' || Number.isNaN(Date.parse(held)) ? null : held;
+}
+
+const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
+const CLOCK = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** "Since Saturday 22:10", or "Since 22 Nov 22:10" when it is more than six days back. */
+function sinceLabel(at) {
+  const date = new Date(at);
+  const far = daysBetween(dayKey(date), dayKey()) > 6;
+  return `Since ${far ? formatDay(dayKey(date)) : WEEKDAY.format(date)} ${CLOCK.format(date)}`;
+}
+
+/** The strip: when, what changed (each count above zero, linking where it can), and Mark as seen. Null when nothing changed. */
+function sinceStrip(since, { onSeen }) {
+  const counts = [
+    { count: since.recruiterActions, iconName: 'users', text: `${plural(since.recruiterActions, 'recruiter action')}`, href: hrefFor('/applications', { stage: HEARD_STAGES, range: 'all' }), title: 'Open the applications a site has said something about' },
+    { count: since.applications, iconName: 'applications', text: `${plural(since.applications, 'application')} sent`, href: hrefFor('/applications', { range: 'custom', from: dayKey(new Date(since.at)), to: dayKey() }), title: 'Open the applications made since then' },
+    { count: since.runs, iconName: 'runs', text: `${plural(since.runs, 'run')} finished`, href: hrefFor('/runs'), title: 'Open the runs' },
+  ].filter((entry) => entry.count > 0);
+  if (counts.length === 0) return null;
+  return el('section', { class: 'since', 'aria-label': 'Since you were last here' }, [
+    el('span', { class: 'since__when', text: sinceLabel(since.at) }),
+    el(
+      'ul',
+      { class: 'since__list' },
+      counts.map((entry) => el('li', {}, el('a', { class: 'since__link', href: entry.href, title: entry.title }, [icon(entry.iconName), el('span', { text: entry.text })]))),
+    ),
+    button({ text: 'Mark as seen', small: true, variant: 'ghost', className: 'since__seen', onClick: onSeen }),
+  ]);
+}
+
 // ---------------------------------------------------------------------------------------------------------------- Needs attention
 
 /** The sites of a group's items in words, in the site list's order: "Naukri", "Naukri or Wellfound". An item from an older server names no site. */
@@ -251,7 +330,71 @@ const ATTENTION_GROUPS = [
   { kind: 'profile_refresh', title: 'Profile refresh', icon: 'visibility', hue: 'pink', hint: (items) => `The profile refresh on ${sitesOf(items)} needs you: a saved login has expired, a refresh failed, stopped at a check, or did not count, or a setting hides you from recruiters.` },
 ];
 
-function attentionLine(item, { onSync }) {
+/**
+ * Runs one button's save: every button of the item is disabled while it goes, the pressed one shows a turning icon, and a toast
+ * says what was done before the page reloads quietly; a failed save leaves the item as it was, with its buttons usable again.
+ */
+async function press(event, { save, done, onChanged }) {
+  const pressed = event.currentTarget;
+  const group = pressed.closest('.attention__actions');
+  if (pressed.disabled) return;
+  const buttons = [...(group?.querySelectorAll('button') ?? [pressed])];
+  const spinner = icon('sync', { className: 'icon--spin' });
+  for (const node of buttons) node.disabled = true;
+  pressed.setAttribute('aria-busy', 'true');
+  pressed.prepend(spinner);
+  try {
+    await save();
+  } catch (error) {
+    toast.error(error.message);
+    spinner.remove();
+    pressed.removeAttribute('aria-busy');
+    for (const node of buttons) node.disabled = false;
+    return;
+  }
+  toast.ok(done);
+  try {
+    await onChanged();
+  } finally {
+    // The reload normally replaces the item; if it did not (it failed quietly), the buttons are usable again.
+    spinner.remove();
+    pressed.removeAttribute('aria-busy');
+    for (const node of buttons) node.disabled = false;
+  }
+}
+
+/** The buttons an item needs (spec 4.5), each named for what it does to which job. */
+function attentionButtons(item, { onChanged, navigate }) {
+  const job = item.title;
+  const saves = (text, label, patch, done) =>
+    button({ text, small: true, label, onClick: (event) => press(event, { save: () => saveAnnotation(item.applicationId, patch), done, onChanged }) });
+  switch (item.kind) {
+    case 'unknown_outcome': {
+      const site = item.site ? siteName(item.site) : 'the site';
+      return [
+        item.applicationId ? saves('Mark applied', `Mark ${job} as applied`, { stage: 'applied' }, `Marked ${job} as applied.`) : null,
+        item.url ? el('a', { class: 'btn btn--sm', href: item.url, target: '_blank', rel: 'noopener', 'aria-label': `Check on ${site}: ${job}, opens in a new tab`, text: `Check on ${site}` }) : null,
+      ];
+    }
+    case 'follow_up': {
+      if (!item.applicationId) return [];
+      const later = addDays(dayKey(), 3);
+      return [
+        saves('Done', `Clear the follow-up for ${job}`, { followUpAt: null }, `Cleared the follow-up for ${job}.`),
+        saves('In 3 days', `Move the follow-up for ${job} to ${formatDay(later)}`, { followUpAt: later }, `Moved the follow-up for ${job} to ${formatDay(later)}.`),
+      ];
+    }
+    case 'question':
+      return [button({ text: 'Add a rule', small: true, label: `Add a rule for ${job}`, onClick: () => navigate('/answers') })];
+    case 'provider_cooling':
+    case 'profile_refresh':
+      return [button({ text: 'Open Health', small: true, label: `Open Health for ${job}`, onClick: () => navigate('/health') })];
+    default:
+      return [];
+  }
+}
+
+function attentionLine(item, { onSync, onChanged, navigate }) {
   const name = item.company ? `${item.title} · ${item.company}` : item.title;
   let main;
   if (item.applicationId) main = el('a', { class: 'attention__link', href: detailHref(item.applicationId), title: name, text: name });
@@ -262,8 +405,9 @@ function attentionLine(item, { onSync }) {
   const detail = cooling ? `Cooling down, ready ${relativeTime(item.at)}` : item.detail;
   const showTime = item.at && item.kind !== 'follow_up' && !cooling;
   const time = showTime ? el('span', { class: 'attention__time', title: exactTime(item.at), text: relativeTime(item.at) }) : null;
-  const action = item.kind === 'sync_overdue' ? button({ text: 'Sync now', small: true, onClick: onSync }) : time;
-  return el('li', { class: 'attention__item' }, [el('div', { class: 'attention__main' }, [main, el('span', { class: 'attention__detail', title: detail, text: detail })]), action]);
+  const buttons = item.kind === 'sync_overdue' ? [button({ text: 'Sync now', small: true, onClick: onSync })] : attentionButtons(item, { onChanged, navigate });
+  const actions = time === null && buttons.every((node) => node === null) ? null : el('div', { class: 'attention__actions' }, [time, ...buttons]);
+  return el('li', { class: 'attention__item' }, [el('div', { class: 'attention__main' }, [main, el('span', { class: 'attention__detail', title: detail, text: detail })]), actions]);
 }
 
 function attentionBody(items, actions) {
@@ -344,6 +488,17 @@ export function mount(root, ctx) {
     while (charts.length > 0) charts.pop().destroy();
   }
 
+  /** Mark as seen: the tab's moment becomes now, and the strip goes (the keyboard's place moves to the greeting, which the strip leaves behind it). */
+  function markSeen(strip) {
+    writeSession(new Date().toISOString());
+    const greeting = root.querySelector('#today-title');
+    if (greeting) {
+      greeting.setAttribute('tabindex', '-1');
+      greeting.focus({ preventScroll: true });
+    }
+    strip.remove();
+  }
+
   function render({ overview, total }) {
     destroyCharts();
     loaded = true;
@@ -365,7 +520,7 @@ export function mount(root, ctx) {
       hue: 'amber',
       className: 'attention-card',
       aside: overview.attention.length > 0 ? `${overview.attention.length} open` : null,
-      body: attentionBody(overview.attention, { onSync: () => ctx.shell.sync.start() }),
+      body: attentionBody(overview.attention, { onSync: () => ctx.shell.sync.start(), onChanged: () => load({ quiet: true }), navigate: (path) => ctx.router.navigate(path) }),
       flush: true,
     });
     const toAttention = () => {
@@ -374,10 +529,13 @@ export function mount(root, ctx) {
     };
     const kpis = buildKpis(overview, { onAttention: toAttention });
     const top = hero(overview, { animate });
+    // An answer fetched before Mark as seen carries the old moment: it shows no strip.
+    const strip = overview.since && Date.parse(overview.since.at) === Date.parse(sinceMoment() ?? '') ? sinceStrip(overview.since, { onSeen: () => markSeen(strip) }) : null;
 
     root.replaceChildren(
       el('div', { class: 'stack' }, [
         top.section,
+        strip,
         el('section', { class: 'overview-top', 'aria-label': 'Key figures and what needs you' }, [el('div', { class: 'kpi-grid' }, kpis), attention]),
         el('div', { class: 'dash-grid' }, [
           card('Applications per day', {
@@ -427,7 +585,8 @@ export function mount(root, ctx) {
     if (!quiet || !loaded) root.replaceChildren(skeletonView());
     try {
       const result = await loader.run(async (signal) => {
-        const overview = await api.get('/api/overview', { ...rangeParams(), ...siteParams() }, { signal });
+        const since = sinceMoment();
+        const overview = await api.get('/api/overview', { ...rangeParams(), ...siteParams(), ...(since === null ? {} : { since }) }, { signal });
         return { overview, total: await totalEver(overview, signal) };
       });
       if (result !== null) keepFocus(root, () => render(result.value));

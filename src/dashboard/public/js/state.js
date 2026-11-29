@@ -57,6 +57,8 @@ const DEFAULTS = {
   density: 'comfortable',
   range: { preset: '30d', from: null, to: null },
   site: 'all',
+  // When the dashboard was last open or left, as an ISO time (the Overview's "since you were last here" reads it)
+  lastSeenAt: null,
   applications: defaultApplications(),
   // Not saved
   search: '',
@@ -120,6 +122,7 @@ const CLEANERS = {
   density: (value) => oneOf(value, ['comfortable', 'compact'], 'comfortable'),
   range: cleanRange,
   site: (value) => (value === 'all' || isKnownSite(value) ? value : 'all'),
+  lastSeenAt: (value) => (typeof value === 'string' && value.length <= MAX_TEXT && !Number.isNaN(Date.parse(value)) ? value : null),
   applications: cleanApplications,
   search: (value) => (typeof value === 'string' ? value.slice(0, MAX_TEXT) : ''),
   page: (value) => (Number.isInteger(value) && value >= 1 ? value : 1),
