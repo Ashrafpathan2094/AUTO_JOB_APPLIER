@@ -134,3 +134,23 @@ Drawn with the Figma connector on the owner's Starter team, which allows about 2
 - The buttons on Needs attention, and "In 3 days" as the follow-up snooze.
 - What gets replies: all time rather than the range, the score bands, and the ten-application floor for the sentence.
 - Drag and drop on the Pipeline.
+
+## 8. As built
+
+Where the build differs from sections 1 to 7, one line each:
+
+- Applications' quick views are one row of pills without counts (4.7): the list's answer has no count for Follow-up due, Starred, or Strong AI match, and adding them would be new server work; the counts the Figma file shows are missing.
+- What gets replies has a "Not scored" row under By AI score, from `replies.unscored` (4.6), shown when it holds applications: on the owner's data most applications are unscored, so leaving it out would mislead.
+- Light-theme cards keep a 1 px hairline border beside the shadow (4.1): white cards on the near-white sheet need an edge. Dark-theme cards have none, as designed.
+- The run card in the sidebar reads the site's name over "{n} sent" with a bar against the day's limit (4.2), not "applications so far"; with the limit unknown the bar is left out, and the collapsed sidebar shows the site's short label.
+- The page header's day on the Overview refreshes on navigation or a range change, not at midnight (4.9): a page left open past midnight shows the old date until the next navigation.
+- `since.runs` counts only the runs of the site shown and leaves out dry runs (4.4), like `since.applications`.
+- The drop slot (4.8) is the first item at the top of an open lane's list and sticks there while the lane scrolls; in a collapsed lane it follows the header. At the end of the list it was never seen on a long lane.
+- `charts/funnel.js` is removed: How far they got draws the funnel as labelled bars on the page (4.3), and nothing else imported it. `js/replies.js` holds the What gets replies sentence apart from the page so it holds no DOM.
+- The Overview's hero is two columns (greeting and meters, calendar and streaks) only from 1100px up; below that the calendar goes under the words in its own cells (4.3), and its Less to More key then sits at the box's right edge, not the grid's.
+- The best day takes the latest of days with an equal count (4.3).
+- The meters carry no site dot (4.3): the site's name, and its colour on the bar, tell the site.
+- Pressing a calendar cell goes through the router to Applications with a custom range from and to that day, the same address a link makes (4.3).
+- Needs attention items keep their title, time, and detail in one column with the buttons on a row under the detail (4.5); button names begin with their visible words, and focus returns to the pressed button when a save fails.
+- The density heights are 52 px and 40 px (the `--row-h` and `--row-h-compact` tokens), as the Density menu says; they were 44 px and 36 px.
+- The Stages donut card is gone from the Overview (its stages are the bar under "Where they stand now" in How far they got); the donut itself stays on Visibility.
