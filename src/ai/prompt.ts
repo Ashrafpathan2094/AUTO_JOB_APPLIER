@@ -19,6 +19,32 @@ export const SYSTEM_PROMPT = [
   'Reply with a single JSON object and nothing else.',
 ].join(' ');
 
+/**
+ * How a typed answer is to be written: short, exact, and in the candidate's own voice, the way a person fills in a form. It
+ * goes with each question whose answer is typed as free text, after the question, so the system prompt and the profile stay
+ * the same from one question to the next and a provider that caches the start of a prompt keeps doing so. The one length it
+ * names is the length an open answer should have. It names no limit, because a model writes up to the limit it is given: told
+ * "at most 500 characters", the models wrote answers of 477. The limit is parseAnswer's to keep (MAX_TEXT_LENGTH).
+ */
+export const TYPED_ANSWER_RULES = [
+  "How to write the text. It goes into the form as the candidate's own answer, so write what a person filling in the form by hand would type:",
+  '- First person, plain everyday words, and no more of them than the answer needs. None of the words a brochure uses, such as leverage, passionate, cutting-edge, robust, seamless, or innovative.',
+  '- A yes or no question: Yes or No, alone, or followed by the one fact the question is about. "Yes, 4 years", not "Yes, I have 4 years of experience in building".',
+  '- A question asking for a fact (a figure, a date, a place, a name, a link, skills): the exact fact alone. "4 years", "Pune", "React, Node.js".',
+  '- An open question (why, describe, detail, what would you bring): one plain sentence of about 15 words that starts with the fact and names at most two things, the ones that matter most for this job. A second sentence only when the question asks for two things.',
+  '- Do not repeat the question, list every skill, give reasons nobody asked for, or open or close with a courtesy.',
+  '- Do not mention the resume, the profile, or the candidate, and do not say that something is not stated. When the profile does not say: for a preference or a yes or no question type the likeliest answer, for a fact only the candidate knows type NA, and give a confidence of 0.4 or lower.',
+  'The quoted examples show the form only. Take every fact from the profile.',
+].join('\n');
+
+/**
+ * The version of TYPED_ANSWER_RULES. Each typed answer the AI writes is saved with it (Answer.style), and when the question
+ * of a saved answer written under another version comes up, the answer cache asks the AI for it again
+ * (CacheAnswerer.rewriteWith says which saved answers, how often, and when the saved one is kept). Raise it with every
+ * change to the rules that the saved answers should follow.
+ */
+export const TYPED_ANSWER_STYLE = 1;
+
 /** What the AI is told about the candidate: a heading line, and the text under it. */
 export interface CandidateProfile {
   label: string;
@@ -58,9 +84,10 @@ export function buildMessages({ candidate, job, question }: PromptInput): ChatMe
     const shape = question.type === 'multi' ? '[<one or more indexes>]' : '[<exactly one index>]';
     lines.push('', `Reply as {"optionIndexes": ${shape}, "confidence": <number from 0 to 1>}`);
   } else {
-    let hint = 'text must be short, at most 500 characters';
+    let hint = 'text is the answer, written as said above';
     if (question.type === 'number') hint = 'text must be a whole number written in digits only';
-    if (question.type === 'date' && question.dateFormat) hint = `text must be a date in the format ${question.dateFormat}`;
+    if (question.type === 'date') hint = question.dateFormat ? `text must be a date in the format ${question.dateFormat}` : 'text must be the date alone';
+    if (question.type === 'text') lines.push('', TYPED_ANSWER_RULES);
     lines.push('', `Reply as {"text": "<answer>", "confidence": <number from 0 to 1>} where ${hint}`);
   }
 

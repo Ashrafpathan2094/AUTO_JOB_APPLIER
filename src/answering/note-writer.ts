@@ -4,6 +4,7 @@ import { hasContactDetails, redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
 import type { JobRef } from '../core/types';
+import { plainTyped } from '../core/typed-text';
 import type { ChainLike } from './ai-answerer';
 
 /** What a note is written for: the box's question, the job, and its description. */
@@ -51,7 +52,8 @@ const MAX_WORDS = 200;
 /** In a box with its own limit, the word floor comes down to one word for every ten characters it takes, never below one word. */
 const CHARS_PER_WORD = 10;
 
-const normalizeNote = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
+/** A note for comparing: a note saved with a look-alike hyphen is the same note as one typed with the plain one. */
+const normalizeNote = (text: string): string => plainTyped(text).toLowerCase().replace(/\s+/g, ' ').trim();
 
 /**
  * Why a note cannot be used, or undefined when it can (spec section 7): empty, too short or too long, over the box's limit,
@@ -111,10 +113,11 @@ function noteMessages(candidate: CandidateProfile, request: NoteRequest): ChatMe
 
 /**
  * A reply without what providers wrap a text in (code fences, a "Note:" label, surrounding quotes), as one paragraph: the box
- * is filled with it as one (the filler turns line breaks into spaces), so the note recorded is the note typed.
+ * is filled with it as one (the filler turns line breaks into spaces), so the note recorded is the note typed. Its characters
+ * are the ones a keyboard types (see plainTyped), as a note a person wrote would have.
  */
 function cleanNote(reply: string): string {
-  let text = reply.trim().replace(/^```[a-z]*\s*|\s*```$/gi, '').trim();
+  let text = plainTyped(reply).trim().replace(/^```[a-z]*\s*|\s*```$/gi, '').trim();
   text = text.replace(/^(note|answer)\s*:\s*/i, '').trim();
   const quoted = /^["\u201c'](.*)["\u201d']$/s.exec(text);
   if (quoted) text = quoted[1].trim();
