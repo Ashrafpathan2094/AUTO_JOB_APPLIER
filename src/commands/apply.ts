@@ -60,8 +60,8 @@ export function buildAnswerer(service: QuestionAnswerer, cache: Pick<CacheAnswer
  * The answer tiers in the order they are tried: the profile rules, the answer cache, the AI providers, then a guess
  * (GUESS_UNKNOWN_ANSWERS, the default) or the person at the terminal. With no AI providers the AI tier is left out
  * altogether, so no question waits on a chain that cannot answer. With a filled resume text the AI reads it, and the guesses
- * take its total years; without one, both use the profile. With an AI provider, the cache is also given the AI to write
- * again the typed answers saved under older rules (CacheAnswerer.rewriteWith).
+ * take its total years; without one, both use the profile. With an AI provider, the cache is also given the AI to ask
+ * again for the typed answers saved under older rules (CacheAnswerer.rewriteWith).
  */
 export function buildAnswerTiers(deps: {
   config: Config;
@@ -80,8 +80,8 @@ export function buildAnswerTiers(deps: {
   const tiers: Answerer[] = [new RuleAnswerer(profile.defaultAnswers), cache];
   if (config.ai.providers.length > 0) {
     const ai = new AiAnswerer(chain, candidate, config.ai.minConfidence, log, { guessWhenUnsure: config.ai.guessWhenUnsure });
-    // A typed answer saved before today's rules for typed answers is written again the first time its question comes up. Only
-    // an answer the AI is sure of takes its place: a guess, or no answer, leaves the saved one in use.
+    // A typed answer saved before today's rules for typed answers is asked for again when its question comes up, once a run.
+    // Only an answer the AI is sure of takes its place: a guess, or no answer, leaves the saved one in use.
     cache.rewriteWith((question, context) => {
       log.info(`the answer saved for "${shortText(question.text)}" was written under older rules for typed answers, so the AI is asked for it again`);
       return ai.sure(question, context);

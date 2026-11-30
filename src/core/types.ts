@@ -81,7 +81,7 @@ export interface Answer {
   confidence?: number;
   /**
    * On a typed answer the AI wrote: the version of the rules for typed answers it was written under (TYPED_ANSWER_STYLE at
-   * the time, in src/ai/prompt.ts). An answer saved before those rules has none, and the answer cache has the AI write it again.
+   * the time, in src/ai/prompt.ts). An answer saved before those rules has none, and the answer cache asks the AI for it again.
    */
   style?: number;
 }

@@ -38,10 +38,10 @@ export const TYPED_ANSWER_RULES = [
 ].join('\n');
 
 /**
- * The version of TYPED_ANSWER_RULES. Each typed answer the AI writes is saved with it (Answer.style), and the answer cache
- * has a saved answer of the AI that was written under another version written again, the first time its question comes up
- * (CacheAnswerer.rewriteWith says which saved answers, and when the saved one is kept). Raise it with every change to the
- * rules that the saved answers should follow.
+ * The version of TYPED_ANSWER_RULES. Each typed answer the AI writes is saved with it (Answer.style), and when the question
+ * of a saved answer written under another version comes up, the answer cache asks the AI for it again
+ * (CacheAnswerer.rewriteWith says which saved answers, how often, and when the saved one is kept). Raise it with every
+ * change to the rules that the saved answers should follow.
  */
 export const TYPED_ANSWER_STYLE = 1;
 

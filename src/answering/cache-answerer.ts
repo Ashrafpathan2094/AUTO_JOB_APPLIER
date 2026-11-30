@@ -1,4 +1,4 @@
-import { typedAnswerProblem } from '../ai/parse-answer';
+import { speaksAboutTheCandidate } from '../ai/parse-answer';
 import { TYPED_ANSWER_STYLE } from '../ai/prompt';
 import { answerFingerprint, normalizeText, siblingKey } from '../core/question-key';
 import { CHOICE_TYPES, type Answer, type AnswerContext, type AnswerResult, type QaRecord, type Question } from '../core/types';
@@ -15,7 +15,8 @@ const typedByAi = (record: QaRecord): boolean => record.answer.source === 'ai' &
 
 /**
  * A typed answer the AI wrote under older rules than today's (TYPED_ANSWER_RULES in src/ai/prompt.ts), and long enough that
- * today's would have it shorter. The cache has the AI write it again before handing it back (see `rewriteWith`).
+ * today's would have it shorter; an answer longer than today's replies may be is always one. The cache asks the AI for it
+ * again before handing it back (see `rewriteWith`).
  */
 function writtenUnderOlderRules(record: QaRecord): boolean {
   if (!typedByAi(record) || record.answer.style === TYPED_ANSWER_STYLE) return false;
@@ -28,6 +29,8 @@ export type RewriteAnswer = (question: Question, context: AnswerContext) => Prom
 export class CacheAnswerer implements Answerer {
   readonly name = 'cache';
   private rewrite?: RewriteAnswer;
+  /** The questions whose saved answer the AI was asked for again in this run: once a run is enough. */
+  private readonly askedAgain = new Set<string>();
 
   /**
    * `flagged` holds, by question key, what the answers the owner flagged as wrong said (see `flaggedContents`). An answer
@@ -40,9 +43,10 @@ export class CacheAnswerer implements Answerer {
   ) {}
 
   /**
-   * Has each saved typed answer that was written under older rules written again, the first time its question comes up:
+   * Has each saved typed answer that was written under older rules asked for again when its question comes up, once a run:
    * `rewrite` is asked, and the answer it gives takes the saved answer's place from then on. When it gives none (no provider
-   * answers, or the AI is not sure), the saved answer is handed back as before, so writing again never costs an answer.
+   * answers, or the AI is not sure), the saved answer is handed back as before, so asking again never costs an answer, and
+   * the next run asks once more. The saved answer to an optional question stays: the AI is never asked an optional question.
    * Without this, as with no AI provider, every saved answer is handed back as it is.
    */
   rewriteWith(rewrite: RewriteAnswer): void {
@@ -107,13 +111,15 @@ export class CacheAnswerer implements Answerer {
 
     if (!previous.answer.text) return undefined;
     if (typedByAi(previous)) {
-      // An answer the AI could not give today, too long or about the candidate instead of by them, is not handed back either.
-      if (typedAnswerProblem(previous.answer.text) !== undefined) return undefined;
-      if (this.rewrite && writtenUnderOlderRules(previous)) {
+      // An answer about the candidate instead of by them ("The candidate's resume does not specify...") is never handed back.
+      if (speaksAboutTheCandidate(previous.answer.text)) return undefined;
+      if (this.rewrite && question.required && writtenUnderOlderRules(previous) && !this.askedAgain.has(question.key)) {
+        this.askedAgain.add(question.key);
         const fresh = await this.rewrite(question, context);
         if (fresh?.kind === 'answer') return fresh;
       }
     }
+    // Handed back as it was saved, character for character: an answer a site refuses is matched to its saved one by its text.
     return { kind: 'answer', answer: { text: previous.answer.text, source: 'cache' } };
   }
 }
