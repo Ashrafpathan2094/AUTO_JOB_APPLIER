@@ -8,23 +8,34 @@ export type ParsedAnswer =
 /** The most a typed answer may hold: room for two plain sentences, none for a paragraph. */
 const MAX_TEXT_LENGTH = 300;
 
+/** What a paper does when it is the one saying something: "specifies", "mentions", "shows". */
+const SAYS = String.raw`(?:specif(?:y|ies)|states?|mentions?|indicates?|contains?|includes?|lists?|says?|shows?|provides?|covers?)`;
+/** Whose paper: "the resume", "my profile", "the provided resume", "the candidate's profile". */
+const WHOSE = String.raw`(?:the|my|this|provided|given|candidate|candidate's)`;
+
 /**
  * The marks of an answer written about the candidate, not by them: who or what its sentence is about. A person filling in a
  * form about themselves writes none of them, and an answer holding one was typed into an application as "The candidate's
  * resume and profile do not contain any information...". They are narrow on purpose, since a wrongly refused answer costs a
- * request and may come back worse: "profile" is a mark where it is what says something ("the profile does not mention"), not
- * where it is something the candidate built ("the profile page"), and a remark that something is not stated is one only
- * where the answer starts, not in the middle of "a bug where the timezone was not specified".
+ * request and may come back worse: the resume and the profile are marks where they are what says something ("the profile
+ * does not mention") or what the writer points to ("as per my resume, 4 years"), not where they are something the candidate
+ * built ("the profile page", "my resume parser"), and a remark that something is not stated is one only where the answer
+ * starts, not in the middle of "a bug where the timezone was not specified".
  */
 const ABOUT_THE_CANDIDATE: readonly RegExp[] = [
   // The candidate spoken of, where a clause starts: "The candidate has", "Candidate's resume", "Yes, the applicant is", "As the candidate has".
   /(?:^|[.!?,;:]\s+)(?:(?:as|since|because|while|although|though|however|but|and)\s+)?(?:the\s+|this\s+)?(?:candidate|applicant)(?:'s\b|\s+(?:has|have|had|is|was|does|did|holds|possesses|would|can|could|will|should|may|might|prefers|lives|works|worked)\b)/i,
-  // The resume as the paper the writer reads from: "the resume does not specify", "as per my resume", "based on the provided resume".
-  /\b(?:the|my|this|provided|given)\s+resume\b/i,
-  // The profile or the preferences as what says something: "the profile does not mention", "my profile shows", "as indicated in my preferences".
-  /\b(?:the|my|this|provided|given|candidate|candidate's)\s+profile\s+(?:(?:does|do|did)(?:n't|\s+not)\s+)?(?:specif(?:y|ies)|states?|mentions?|indicates?|contains?|includes?|lists?|says?|shows?)\b|\b(?:specified|stated|mentioned|indicated|listed|shown|noted|given|found)\s+in\s+(?:the|my|this)\s+(?:profile|preferences)\b(?!\s+\w)/i,
-  // No answer where the answer should start: "Not specified", "Not explicitly mentioned", "No information available", "Unable to determine".
-  /^(?:(?:it\s+is\s+|this\s+is\s+)?not\s+(?:\w+\s+)?(?:specified|stated|mentioned|indicated|provided)\b|no\s+(?:information|details?|mention)\s+(?:is\s+|are\s+)?(?:available|provided|given|found)\b|(?:i\s+am\s+|i'm\s+)?(?:unable|not\s+able)\s+to\s+(?:determine|confirm|say|answer)\b)/i,
+  // The resume as the paper the writer reads from, where it says something or ends its clause: "the resume does not specify",
+  // "my resume shows", "as per the resume, 4 years", "not mentioned in the provided resume." Not "my resume parser".
+  new RegExp(String.raw`\b${WHOSE}\s+resume\b(?=\s*(?:[.,;:!?)]|$)|\s+\d|\s+(?:and|or|is|isn't|was|has|have|lacks|meets?|does|doesn't|did|didn't|do|don't)\b|\s+${SAYS}\b)`, 'i'),
+  // The profile as what says something: "the profile does not mention", "my profile shows". Not "the profile page shows".
+  new RegExp(String.raw`\b${WHOSE}\s+profile\s+(?:(?:does|do|did)(?:n't|\s+not)\s+)?${SAYS}\b`, 'i'),
+  // Something said to be in the profile or the preferences, where the clause ends: "not stated in the candidate profile.",
+  // "as indicated in my preferences". Not "listed in the profile page".
+  /\b(?:specified|stated|mentioned|indicated|listed|shown|noted|given|found)\s+in\s+(?:the|my|this)\s+(?:(?:candidate's|candidate|provided|given)\s+)?(?:profile|preferences)\b(?!\s+\w)/i,
+  // No answer where the answer should start: "Not specified", "Not explicitly mentioned", "No information available",
+  // "Unable to determine." Not "Unable to determine the cause, so I added logging".
+  /^(?:(?:it\s+is\s+|this\s+is\s+)?not\s+(?:\w+\s+)?(?:specified|stated|mentioned|indicated|provided)\b|no\s+(?:information|details?|mention)\s+(?:is\s+|are\s+)?(?:available|provided|given|found)\b|(?:i\s+am\s+|i'm\s+)?(?:unable|not\s+able)\s+to\s+(?:determine|confirm|say|answer)\b(?=\s*(?:[.,;:!?]|$)|\s+(?:from|based|this|that|it)\b))/i,
 ];
 
 /**
