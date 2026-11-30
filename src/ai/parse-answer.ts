@@ -1,10 +1,40 @@
 import { CHOICE_TYPES, type Question } from '../core/types';
+import { plainTyped } from '../core/typed-text';
 
 export type ParsedAnswer =
   | { ok: true; optionIndexes?: number[]; text?: string; confidence: number }
   | { ok: false; problem: string };
 
-const MAX_TEXT_LENGTH = 500;
+/** The most a typed answer may hold: room for two plain sentences, none for a paragraph. */
+export const MAX_TEXT_LENGTH = 300;
+
+/**
+ * The marks of an answer written about the candidate, not by them. A person filling in a form about themselves writes none
+ * of these, and an answer holding one was typed into an application as "The candidate's resume does not specify...".
+ */
+const ABOUT_THE_CANDIDATE: readonly RegExp[] = [
+  // The candidate in the third person: "the candidate has", "the applicant's".
+  /\bthe (?:candidate|applicant)(?:'s|\s+(?:has|have|had|is|was|does|did|do|would|can|could|will|should|may|might)\b)/i,
+  // The resume or the profile as what does not say something: "the resume does not specify", "resume and profile do not contain".
+  /\b(?:resume|cv|profile)\b[^.!?]{0,30}\b(?:does|do|did)(?:n't| not)\b/i,
+  // The resume, the profile, or the preferences as where the answer comes from: "based on the resume", "as indicated in my preferences".
+  /\b(?:based on|according to|as (?:indicated|stated|mentioned|listed|shown|noted|given) in)\s+(?:the|my|this)\s+(?:resume|cv|profile|preferences|information)\b/i,
+  // A remark that something is not stated: "not specified", "no information about", "information is not available".
+  /\bnot (?:specified|stated|mentioned|indicated)\b|\bno (?:information|details?) (?:about|on|regarding|is|are)\b|\binformation (?:is )?not (?:available|provided)\b/i,
+];
+
+/**
+ * Why a typed answer cannot go into a form as the candidate's own, or undefined when it can: it is longer than
+ * MAX_TEXT_LENGTH, or it speaks about the candidate instead of as them. Every reply of the AI is held to it, and so is a
+ * saved answer of the AI before the answer cache hands it back (see CacheAnswerer).
+ */
+export function typedAnswerProblem(text: string): string | undefined {
+  if (text.length > MAX_TEXT_LENGTH) return `text must be at most ${MAX_TEXT_LENGTH} characters`;
+  if (ABOUT_THE_CANDIDATE.some((pattern) => pattern.test(text))) {
+    return 'text must be the candidate\'s own answer, as they would type it: it must not mention the resume, the profile, or the candidate, or say that something is not stated (the text is "NA" when the answer is not known)';
+  }
+  return undefined;
+}
 
 export function extractJson(raw: string): unknown {
   const unfenced = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
@@ -53,9 +83,11 @@ export function parseAnswer(raw: string, question: Question): ParsedAnswer {
     return { ok: true, optionIndexes: indexes, confidence };
   }
 
-  const text = typeof obj.text === 'string' ? obj.text.trim() : '';
+  // The answer as a keyboard types it, so a number or a date written with a look-alike hyphen or minus still reads as one.
+  const text = typeof obj.text === 'string' ? plainTyped(obj.text).trim() : '';
   if (!text) return { ok: false, problem: 'text must be a non-empty string' };
-  if (text.length > MAX_TEXT_LENGTH) return { ok: false, problem: `text must be at most ${MAX_TEXT_LENGTH} characters` };
+  const problem = typedAnswerProblem(text);
+  if (problem !== undefined) return { ok: false, problem };
   if (question.type === 'number' && !/^-?\d+(\.\d+)?$/.test(text)) {
     return { ok: false, problem: 'text must be a number with digits only' };
   }

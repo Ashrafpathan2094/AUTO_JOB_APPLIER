@@ -1,5 +1,5 @@
 import { parseAnswer, type ParsedAnswer } from '../ai/parse-answer';
-import { buildCorrection, buildMessages, type CandidateProfile } from '../ai/prompt';
+import { buildCorrection, buildMessages, TYPED_ANSWER_STYLE, type CandidateProfile } from '../ai/prompt';
 import { AllProvidersExhausted, type ChatMessage, type ChatResult } from '../ai/types';
 import type { Logger } from '../core/logger';
 import type { AnswerContext, AnswerResult, Question } from '../core/types';
@@ -52,6 +52,16 @@ export class AiAnswerer implements Answerer {
   ) {}
 
   async answer(question: Question, context: AnswerContext): Promise<AnswerResult | undefined> {
+    return this.ask(question, context, this.options.guessWhenUnsure === true);
+  }
+
+  /**
+   * As `answer`, but never a guess: an answer the AI is sure of, or nothing. The answer cache asks this way when it has a
+   * saved answer written again (see CacheAnswerer), since a guess is no reason to drop an answer that was sure.
+   */
+  readonly sure = (question: Question, context: AnswerContext): Promise<AnswerResult | undefined> => this.ask(question, context, false);
+
+  private async ask(question: Question, context: AnswerContext, guessWhenUnsure: boolean): Promise<AnswerResult | undefined> {
     // An optional question is answered from the rules and the saved answers alone: no AI call is spent on it.
     if (!question.required) return undefined;
     const messages = buildMessages({ candidate: this.candidate, job: context.job, question });
@@ -79,21 +89,21 @@ export class AiAnswerer implements Answerer {
       }
 
       const parsed = parseAnswer(first.text, question);
-      if (parsed.ok) return this.toResult(parsed, first);
+      if (parsed.ok) return this.toResult(question, parsed, first, guessWhenUnsure);
       this.log?.debug(`ai: ${first.provider} gave an invalid reply (${parsed.problem}), asking it to correct`);
 
       try {
         const retry = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)]);
         this.log?.debug(`ai: ${retry.provider} (${retry.model}) replied to the correction: ${shortReply(retry.text)}`);
         const reparsed = parseAnswer(retry.text, question);
-        if (reparsed.ok) return this.toResult(reparsed, retry);
+        if (reparsed.ok) return this.toResult(question, reparsed, retry, guessWhenUnsure);
         this.log?.debug(`ai: ${first.provider} correction was still invalid (${reparsed.problem})`);
       } catch (err) {
         this.log?.debug(`ai: ${first.provider} correction failed: ${err instanceof Error ? err.message : String(err)}`);
       }
       exclude.push(first.provider);
     }
-    return this.options.guessWhenUnsure ? this.bestGuess(messages, question) : undefined;
+    return guessWhenUnsure ? this.bestGuess(messages, question) : undefined;
   }
 
   /** One more request, asking for a best guess outright; its answer, whatever its confidence, is used as a guess. */
@@ -110,9 +120,9 @@ export class AiAnswerer implements Answerer {
     return undefined;
   }
 
-  private toResult(parsed: Extract<ParsedAnswer, { ok: true }>, result: ChatResult): AnswerResult | undefined {
+  private toResult(question: Question, parsed: Extract<ParsedAnswer, { ok: true }>, result: ChatResult, guessWhenUnsure: boolean): AnswerResult | undefined {
     if (parsed.confidence < this.minConfidence) {
-      if (this.options.guessWhenUnsure) {
+      if (guessWhenUnsure) {
         this.log?.info(`ai: ${result.provider} answered with confidence ${parsed.confidence}, below ${this.minConfidence}: its answer is used as a guess`);
         return this.guessOf(parsed, result);
       }
@@ -128,6 +138,8 @@ export class AiAnswerer implements Answerer {
         provider: result.provider,
         model: result.model,
         confidence: parsed.confidence,
+        // A typed answer says which rules it was written under, so the answer cache can tell it from one saved before them.
+        ...(question.type === 'text' ? { style: TYPED_ANSWER_STYLE } : {}),
       },
     };
   }
