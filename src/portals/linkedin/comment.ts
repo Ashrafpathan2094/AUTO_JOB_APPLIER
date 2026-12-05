@@ -53,7 +53,6 @@ export interface CommentStepOptions {
   assertPage?: (page: Page) => Promise<void>;
 }
 
-
 async function until(check: () => Promise<boolean>, timeoutMs: number, page: Page): Promise<boolean> {
   for (const deadline = Date.now() + timeoutMs; ; ) {
     if (await check().catch(() => false)) return true;
@@ -97,6 +96,7 @@ export async function commentOnPost(
         return (copy.textContent || '').toLowerCase().split(words).length - 1;
       },
       { words: input.comment, editor: sel.commentEditor },
+      { timeout: 2_000 },
     );
   let typed = false;
   // Words left in the editor would be sent by a later press of the owner's, so a step that gives up empties it.
@@ -107,7 +107,9 @@ export async function commentOnPost(
       await box.press('Control+A', { timeout: 5_000 });
       await box.press('Backspace', { timeout: 5_000 });
     } catch (err) {
-      options.log.debug(`linkedin: the comment box could not be emptied (${describeFailure(err)})`);
+      options.log.warn(
+        `linkedin: the comment box could not be emptied, so the comment's words may still be in the box on the page (${describeFailure(err)})`,
+      );
     }
   };
 
