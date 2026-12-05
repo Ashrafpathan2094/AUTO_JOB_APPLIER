@@ -16,6 +16,7 @@ import type { Logger } from '../core/logger';
 import type { ContactSite } from '../core/types';
 import { indiaDay } from '../portals/sites';
 import type { AddedEmailsStore } from '../storage/added-emails-store';
+import { AI_USAGE_FILE, AiUsageStore } from '../storage/ai-usage-store';
 import type { ApplicationStore } from '../storage/application-store';
 import { OutboxStore, type OutboxEntry, type OutboxStatus } from '../storage/email-outbox-store';
 import type { JdContactLine, JdContactsStore } from '../storage/jd-contacts-store';
@@ -308,7 +309,7 @@ function outreachParts(options: OutreachServiceOptions) {
         return { error: problemsOf(err), cause: 'ai' };
       }
       if (withAi.ai.providers.length === 0) return { error: 'AI_PROVIDERS is none: set an AI provider in .env', cause: 'ai' };
-      const chain = new ProviderChain(withAi.ai.providers, new OpenAiCompatibleClient(), new ProviderStateStore(join(dataDir, 'ai-state.json')), chainOptionsFromConfig(withAi.ai, log));
+      const chain = new ProviderChain(withAi.ai.providers, new OpenAiCompatibleClient(), new ProviderStateStore(join(dataDir, 'ai-state.json')), chainOptionsFromConfig(withAi.ai, log, { store: new AiUsageStore(join(dataDir, AI_USAGE_FILE), log), command: 'dashboard' }));
       await chain.init();
       const resume = loadResumeText(withAi.resumePath, log);
       // The profile gives the owner's name, taken out of what the AI is given; it is the text itself when there is no resume.

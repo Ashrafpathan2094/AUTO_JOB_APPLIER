@@ -15,6 +15,7 @@ import {
 import { isSiteId, SITES } from '../portals/sites';
 import { runStatePath } from '../runner/heartbeat';
 import { ADDED_EMAILS_FILE } from '../storage/added-emails-store';
+import { AI_USAGE_FILE } from '../storage/ai-usage-store';
 import { LINKEDIN_POSTS_FILE } from '../storage/linkedin-posts-store';
 import type { AnnotationStore } from '../storage/annotation-store';
 import type { ApplicationStore } from '../storage/application-store';
@@ -350,6 +351,7 @@ export const DATA_FILES: readonly string[] = [
   POST_RUNS_FILE,
   'run-state-linkedin-posts.json',
   'ai-state.json',
+  AI_USAGE_FILE,
   // Named as the runner names them, one for every site, so a site added later is listed too.
   ...SITES.map((site) => basename(runStatePath('', site.id))),
 ];

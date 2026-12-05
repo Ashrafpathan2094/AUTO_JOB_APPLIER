@@ -21,6 +21,7 @@ import { isFresh, readHeartbeat, startHeartbeat } from '../runner/heartbeat';
 import { makeRunId } from '../runner/run';
 import { OFF_SITE_STOP, plainFailure, recordRunNotStarted, runPosts } from '../runner/post-run';
 import { ADDED_EMAILS_FILE, AddedEmailsStore } from '../storage/added-emails-store';
+import { AI_USAGE_FILE, AiUsageStore } from '../storage/ai-usage-store';
 import { ApplicationStore } from '../storage/application-store';
 import { OutboxStore } from '../storage/email-outbox-store';
 import { JdContactsStore } from '../storage/jd-contacts-store';
@@ -150,7 +151,7 @@ export async function run(_context: CommandContext): Promise<number> {
       config.ai.providers,
       new OpenAiCompatibleClient(),
       new ProviderStateStore(join(dataDir, 'ai-state.json')),
-      chainOptionsFromConfig(config.ai, log),
+      chainOptionsFromConfig(config.ai, log, { store: new AiUsageStore(join(dataDir, AI_USAGE_FILE), log), command: 'posts', runId: () => runId }),
     );
     await chain.init();
     const scanner = new PostScanner(chain, candidate, { log, shouldStop: () => interrupted });

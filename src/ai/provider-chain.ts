@@ -1,7 +1,17 @@
 import type { AiProviderConfig, Config } from '../config/env';
 import type { Logger } from '../core/logger';
+import type { AiUsageLine, AiUsageStore, UsagePurpose } from '../storage/ai-usage-store';
 import { emptyProviderState, type ProviderStateEntry, type ProviderStateFile, type ProviderStatePersistence } from './provider-state';
 import { AllProvidersExhausted, ProviderError, type ChatClient, type ChatMessage, type ChatReply, type ChatResult, type ProviderErrorKind } from './types';
+
+/** Where the chain records each provider attempt (data/ai-usage.jsonl), and what the line says about who asked. */
+export interface UsageContext {
+  store: Pick<AiUsageStore, 'append'>;
+  /** The command that made the call: `apply:naukri`, `posts`, `dashboard`, `test-ai`, `test-match`. */
+  command: string;
+  /** The id of the run the call is made in, when the command has one; read for each call, since the run starts after the chain is built. */
+  runId?: () => string | undefined;
+}
 
 export interface ProviderChainOptions {
   baseCooldownSeconds: number;
@@ -11,12 +21,15 @@ export interface ProviderChainOptions {
   maxTokens?: number;
   log?: Logger;
   now?: () => Date;
+  /** Left out, no call is recorded. */
+  usage?: UsageContext;
 }
 
 /** The chain settings that come from the AI settings in the configuration. */
 export function chainOptionsFromConfig(
   ai: Pick<Config['ai'], 'baseCooldownSeconds' | 'maxCooldownSeconds' | 'timeoutMs' | 'maxTokens'>,
   log?: Logger,
+  usage?: UsageContext,
 ): ProviderChainOptions {
   return {
     baseCooldownSeconds: ai.baseCooldownSeconds,
@@ -24,6 +37,7 @@ export function chainOptionsFromConfig(
     timeoutMs: ai.timeoutMs,
     maxTokens: ai.maxTokens,
     log,
+    usage,
   };
 }
 
@@ -31,6 +45,12 @@ export interface CompleteOptions {
   exclude?: string[];
   temperature?: number;
   maxTokens?: number;
+  /** What the call is for, for the usage log; left out, it is recorded as `other`. */
+  purpose?: UsagePurpose;
+  /** A reference to the job or post the call is about (`naukri:123456`, `post c1a2b3c4d5e6f7a8`), never an address, a name, or text. */
+  about?: string;
+  /** True when the call asks again after its first reply was refused. */
+  correction?: boolean;
 }
 
 export interface ProviderSnapshot {
@@ -72,6 +92,7 @@ export class ProviderChain {
   private state: ProviderStateFile = { providers: {} };
   private readonly disabled = new Map<string, string>();
   private readonly clientErrors = new Map<string, number>();
+  private usageWarned = false;
 
   constructor(
     private readonly providers: AiProviderConfig[],
@@ -142,6 +163,7 @@ export class ProviderChain {
     entry.totals.calls += 1;
     let reply: ChatReply = { text: '' };
     let failure: ProviderError | undefined;
+    const startedAt = Date.now();
     try {
       reply = await this.client.complete(provider, messages, {
         timeoutMs: this.opts.timeoutMs,
@@ -154,7 +176,9 @@ export class ProviderChain {
           ? err
           : new ProviderError(provider.name, 'transient', err instanceof Error ? err.message : String(err));
     }
+    const ms = Date.now() - startedAt;
     const settledAt = this.now();
+    await this.recordUsage(provider, messages, options, ms, failure === undefined ? { reply } : { failure });
     if (failure) {
       this.recordFailure(provider.name, entry, failure, settledAt);
       await this.persist();
@@ -172,6 +196,41 @@ export class ProviderChain {
     const counts = usage === undefined ? '' : ` (prompt tokens ${usage.promptTokens ?? 'not reported'}, cached ${usage.cachedTokens ?? 'not reported'})`;
     this.opts.log?.debug(`ai: ${provider.name} answered${counts}`);
     return { text, provider: provider.name, model: provider.model, ...(usage === undefined ? {} : { usage }) };
+  }
+
+  /** Appends the attempt to the usage log. A line that cannot be written is warned about once per chain and never changes the call's result. */
+  private async recordUsage(
+    provider: AiProviderConfig,
+    messages: ChatMessage[],
+    options: CompleteOptions,
+    ms: number,
+    outcome: { reply: ChatReply } | { failure: ProviderError },
+  ): Promise<void> {
+    const usage = this.opts.usage;
+    if (usage === undefined) return;
+    const runId = usage.runId?.();
+    const line: AiUsageLine = {
+      at: this.now().toISOString(),
+      command: usage.command,
+      ...(runId === undefined ? {} : { runId }),
+      purpose: options.purpose ?? 'other',
+      ...(options.correction === true ? { correction: true as const } : {}),
+      ...(options.about === undefined ? {} : { about: options.about }),
+      provider: provider.name,
+      model: provider.model,
+      ok: 'reply' in outcome,
+      ...('failure' in outcome ? { kind: outcome.failure.kind, ...(outcome.failure.status === undefined ? {} : { status: outcome.failure.status }) } : {}),
+      ms,
+      promptChars: messages.reduce((sum, message) => sum + message.content.length, 0),
+      ...('reply' in outcome ? { replyChars: outcome.reply.text.length, ...outcome.reply.usage } : {}),
+    };
+    try {
+      await usage.store.append(line);
+    } catch (err) {
+      if (this.usageWarned) return;
+      this.usageWarned = true;
+      this.opts.log?.warn(`ai: the usage log could not be written: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   private async persist(): Promise<void> {

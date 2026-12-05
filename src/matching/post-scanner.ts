@@ -1,6 +1,7 @@
 import { extractJson } from '../ai/parse-answer';
 import { buildCorrection, type CandidateProfile } from '../ai/prompt';
 import { AllProvidersExhausted, type ChatMessage, type ChatResult } from '../ai/types';
+import type { UsageLabel } from '../answering/ai-answerer';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
@@ -33,6 +34,8 @@ export interface PostScanRequest {
   text: string;
   emailCount: number;
   linkCount: number;
+  /** The post's id; the AI usage log names the call by it (`post <id>`). */
+  id?: string;
 }
 
 export type ParsedPost =
@@ -241,9 +244,10 @@ export class PostScanner {
     const messages = postMessages(this.candidate, request);
     const counts = { emailCount: request.emailCount, linkCount: request.linkCount };
     this.log?.debug(`posts: asking the AI about one post of ${request.text.length} characters`);
+    const usage: UsageLabel = { purpose: 'post', ...(request.id === undefined ? {} : { about: `post ${request.id}` }) };
     let first: ChatResult;
     try {
-      first = await this.firstReply(messages);
+      first = await this.firstReply(messages, usage);
     } catch (err) {
       if (err instanceof AllProvidersExhausted) {
         this.log?.debug(`posts: no AI provider could read the post (${err.message})`);
@@ -258,7 +262,7 @@ export class PostScanner {
     if (!parsed.ok) {
       this.log?.debug(`posts: ${first.provider} gave an invalid reply (${parsed.problem}), asking it to correct`);
       try {
-        reply = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)]);
+        reply = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)], { ...usage, correction: true });
       } catch (err) {
         this.log?.debug(`posts: ${first.provider} could not correct it (${describeFailure(err)})`);
         return { kind: 'invalid', provider: first.provider };
@@ -274,9 +278,9 @@ export class PostScanner {
   }
 
   /** The first reply, after the wait for the soonest cooldown when every provider is unavailable and it ends soon enough. */
-  private async firstReply(messages: ChatMessage[]): Promise<ChatResult> {
+  private async firstReply(messages: ChatMessage[], usage: UsageLabel): Promise<ChatResult> {
     try {
-      return await this.chain.complete(messages);
+      return await this.chain.complete(messages, usage);
     } catch (err) {
       if (!(err instanceof AllProvidersExhausted)) throw err;
       const left = soonestCooldownMs(this.chain.snapshot(), this.now());
@@ -288,7 +292,7 @@ export class PostScanner {
         `posts: the AI providers are cooling down or disabled, so the scan waits ${Math.ceil(waitMs / 1000)} s for the first to be back`,
       );
       if (!(await this.waitOut(waitMs))) throw err;
-      return await this.chain.complete(messages);
+      return await this.chain.complete(messages, usage);
     }
   }
 

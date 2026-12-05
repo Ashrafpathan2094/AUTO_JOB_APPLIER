@@ -1,5 +1,5 @@
 import type { AiProviderConfig } from '../config/env';
-import { ProviderError, type ChatClient, type ChatMessage, type ChatOptions, type ChatReply, type PromptUsage, type ProviderErrorKind } from './types';
+import { ProviderError, type ChatClient, type ChatMessage, type ChatOptions, type ChatReply, type TokenUsage, type ProviderErrorKind } from './types';
 
 export function classifyHttpError(status: number, body: string): ProviderErrorKind {
   if (status === 429) return 'rate_limited';
@@ -46,6 +46,7 @@ interface ChatCompletionResponse {
     prompt_tokens_details?: { cached_tokens?: unknown };
     completion_tokens?: unknown;
     completion_tokens_details?: { reasoning_tokens?: unknown };
+    total_tokens?: unknown;
   };
 }
 
@@ -67,12 +68,20 @@ function replyText(content: unknown): string | undefined {
 /** A count of tokens from a reply: a finite number of zero or more, else undefined, since any provider may send it or not. */
 const tokenCount = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
 
-/** The prompt's token counts a reply carries (see PromptUsage), or undefined when it carries neither. Never throws. */
-function promptUsage(usage: ChatCompletionResponse['usage']): PromptUsage | undefined {
+/** The token counts a reply carries (see TokenUsage), or undefined when it carries none. Never throws. */
+export function promptUsage(usage: ChatCompletionResponse['usage']): TokenUsage | undefined {
+  const counts: TokenUsage = {};
   const promptTokens = tokenCount(usage?.prompt_tokens);
   const cachedTokens = tokenCount(usage?.prompt_tokens_details?.cached_tokens);
-  if (promptTokens === undefined && cachedTokens === undefined) return undefined;
-  return { ...(promptTokens === undefined ? {} : { promptTokens }), ...(cachedTokens === undefined ? {} : { cachedTokens }) };
+  const completionTokens = tokenCount(usage?.completion_tokens);
+  const reasoningTokens = tokenCount(usage?.completion_tokens_details?.reasoning_tokens);
+  const totalTokens = tokenCount(usage?.total_tokens);
+  if (promptTokens !== undefined) counts.promptTokens = promptTokens;
+  if (cachedTokens !== undefined) counts.cachedTokens = cachedTokens;
+  if (completionTokens !== undefined) counts.completionTokens = completionTokens;
+  if (reasoningTokens !== undefined) counts.reasoningTokens = reasoningTokens;
+  if (totalTokens !== undefined) counts.totalTokens = totalTokens;
+  return Object.keys(counts).length === 0 ? undefined : counts;
 }
 
 /** Why a reply that stopped at its token limit has no answer in it, with the counts the provider reported. */

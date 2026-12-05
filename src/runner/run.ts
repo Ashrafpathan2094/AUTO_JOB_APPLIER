@@ -33,6 +33,8 @@ export interface RunDeps {
   config: Config;
   portal: Portal;
   answer: QuestionAnswerer;
+  /** Told the run's id as soon as it is made, so the AI usage log can name the run its calls belong to. */
+  onRunId?: (runId: string) => void;
   /**
    * The ledger. `readAll` finds the openings of the jobs the owner applied to by hand (none of whose postings is applied to or
    * opened), the company of each job whose company-site open the site took as an application, with the company-site scores
@@ -277,6 +279,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const now = deps.now ?? (() => new Date());
   const wait = deps.sleep ?? sleep;
   const runId = makeRunId(now());
+  deps.onRunId?.(runId);
   const summary: RunSummary = { runId, applied: 0, skipped: 0, failed: 0 };
   // The site's own search, exclusions, dry-run line, caps, and delays; the company limit and the failure limit are shared.
   const site = siteRunSettings(config, portal.id);

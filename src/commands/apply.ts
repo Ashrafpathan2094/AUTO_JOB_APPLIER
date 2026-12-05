@@ -28,6 +28,7 @@ import { isFresh, readHeartbeat, runStatePath } from '../runner/heartbeat';
 import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pause';
 import { runApply } from '../runner/run';
 import { AnnotationStore, appliedByHandIds, flaggedAnswerPairs } from '../storage/annotation-store';
+import { AI_USAGE_FILE, AiUsageStore } from '../storage/ai-usage-store';
 import { ApplicationStore } from '../storage/application-store';
 import { COMPANY_SITE_FILE, CompanySiteStore } from '../storage/company-site-store';
 import { QaStore } from '../storage/qa-store';
@@ -219,11 +220,17 @@ export async function run(context: CommandContext): Promise<number | void> {
   // Each company-site job opened on its own site after the run's jobs (OPEN_COMPANY_SITE_JOBS), and what came of it.
   const companySites = new CompanySiteStore(join(dataDir, COMPANY_SITE_FILE), log);
 
+  // The run's id is made inside runApply, after the chain is built, so each call reads it when it is made.
+  let currentRunId: string | undefined;
   const chain = new ProviderChain(
     config.ai.providers,
     new OpenAiCompatibleClient(),
     new ProviderStateStore(join(dataDir, 'ai-state.json')),
-    chainOptionsFromConfig(config.ai, log),
+    chainOptionsFromConfig(config.ai, log, {
+      store: new AiUsageStore(join(dataDir, AI_USAGE_FILE), log),
+      command: `apply:${context.portal}`,
+      runId: () => currentRunId,
+    }),
   );
   await chain.init();
   if (matching) matcher = new JobMatcher(chain, candidate, { log, shouldStop: () => interrupted });
@@ -261,6 +268,9 @@ export async function run(context: CommandContext): Promise<number | void> {
     config,
     portal,
     answer,
+    onRunId: (runId) => {
+      currentRunId = runId;
+    },
     applications,
     qaStore,
     runs,

@@ -234,7 +234,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
         } else if (scanOff !== undefined) {
           verdict = { unscored: scanOff === 'AI_PROVIDERS is none' ? scanOff : `no AI provider could score posts (${scanOff})` };
         } else {
-          const outcome = await deps.scan!({ text: placed.text, emailCount: placed.emails.length, linkCount: placed.links.length });
+          const outcome = await deps.scan!({ text: placed.text, emailCount: placed.emails.length, linkCount: placed.links.length, id: post.id });
           if (outcome.kind === 'unavailable') {
             scanOff = outcome.reason;
             scanLost = true;

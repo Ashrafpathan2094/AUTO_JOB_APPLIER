@@ -3,11 +3,19 @@ import { buildCorrection, buildMessages, TYPED_ANSWER_STYLE, type CandidateProfi
 import { AllProvidersExhausted, type ChatMessage, type ChatResult } from '../ai/types';
 import type { Logger } from '../core/logger';
 import type { AnswerContext, AnswerResult, Question } from '../core/types';
+import type { UsagePurpose } from '../storage/ai-usage-store';
 import type { Answerer } from './types';
 
+/** What a call tells the usage log: what it is for, which job or post it is about, and whether it asks again for a refused reply. */
+export interface UsageLabel {
+  purpose?: UsagePurpose;
+  about?: string;
+  correction?: boolean;
+}
+
 export interface ChainLike {
-  complete(messages: ChatMessage[], options?: { exclude?: string[] }): Promise<ChatResult>;
-  completeWith(providerName: string, messages: ChatMessage[]): Promise<ChatResult>;
+  complete(messages: ChatMessage[], options?: { exclude?: string[] } & UsageLabel): Promise<ChatResult>;
+  completeWith(providerName: string, messages: ChatMessage[], options?: UsageLabel): Promise<ChatResult>;
 }
 
 const MAX_PROVIDERS_PER_QUESTION = 2;
@@ -67,11 +75,12 @@ export class AiAnswerer implements Answerer {
     const messages = buildMessages({ candidate: this.candidate, job: context.job, question });
     this.log?.debug(`ai: prompt for the question (after the system prompt and the profile):\n${promptWithoutProfile(messages)}`);
     const exclude: string[] = [];
+    const about = `${context.job.portal}:${context.job.id}`;
 
     for (let attempt = 0; attempt < MAX_PROVIDERS_PER_QUESTION; attempt += 1) {
       let first: ChatResult;
       try {
-        first = await this.chain.complete(messages, { exclude: [...exclude] });
+        first = await this.chain.complete(messages, { exclude: [...exclude], purpose: 'answer', about });
         this.log?.debug(`ai: ${first.provider} (${first.model}) replied: ${shortReply(first.text)}`);
       } catch (err) {
         if (err instanceof AllProvidersExhausted) {
@@ -93,7 +102,11 @@ export class AiAnswerer implements Answerer {
       this.log?.debug(`ai: ${first.provider} gave an invalid reply (${parsed.problem}), asking it to correct`);
 
       try {
-        const retry = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)]);
+        const retry = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)], {
+          purpose: 'answer',
+          about,
+          correction: true,
+        });
         this.log?.debug(`ai: ${retry.provider} (${retry.model}) replied to the correction: ${shortReply(retry.text)}`);
         const reparsed = parseAnswer(retry.text, question);
         if (reparsed.ok) return this.toResult(question, reparsed, retry, guessWhenUnsure);
@@ -103,13 +116,13 @@ export class AiAnswerer implements Answerer {
       }
       exclude.push(first.provider);
     }
-    return guessWhenUnsure ? this.bestGuess(messages, question) : undefined;
+    return guessWhenUnsure ? this.bestGuess(messages, question, about) : undefined;
   }
 
   /** One more request, asking for a best guess outright; its answer, whatever its confidence, is used as a guess. */
-  private async bestGuess(messages: ChatMessage[], question: Question): Promise<AnswerResult | undefined> {
+  private async bestGuess(messages: ChatMessage[], question: Question, about: string): Promise<AnswerResult | undefined> {
     try {
-      const reply = await this.chain.complete([...messages, { role: 'user', content: BEST_GUESS }]);
+      const reply = await this.chain.complete([...messages, { role: 'user', content: BEST_GUESS }], { purpose: 'guess', about });
       this.log?.debug(`ai: ${reply.provider} (${reply.model}) gave its best guess: ${shortReply(reply.text)}`);
       const parsed = parseAnswer(reply.text, question);
       if (parsed.ok) return this.guessOf(parsed, reply);

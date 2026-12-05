@@ -11,7 +11,8 @@ import type { ChainLike } from './ai-answerer';
 export interface NoteRequest {
   /** The box's label: the startup's question. Contact details are taken out before it is sent anywhere. */
   question: string;
-  job: Pick<JobRef, 'title' | 'company'>;
+  /** The job; its site and id, when given, are what the AI usage log names it by. */
+  job: Pick<JobRef, 'title' | 'company'> & Partial<Pick<JobRef, 'portal' | 'id'>>;
   /** The job's description, as the site gave it. Contact details are taken out before it is sent anywhere. */
   description: string;
   /** The box's own character limit, when it has one. */
@@ -150,9 +151,10 @@ export class NoteWriter {
 
   readonly write: WriteNote = async (request) => {
     const messages = noteMessages(this.candidate, request);
+    const about = request.job.portal !== undefined && request.job.id !== undefined ? `${request.job.portal}:${request.job.id}` : undefined;
     let result: ChatResult;
     try {
-      result = await this.chain.complete(messages);
+      result = await this.chain.complete(messages, { purpose: 'note', ...(about === undefined ? {} : { about }) });
     } catch (err) {
       if (err instanceof AllProvidersExhausted) {
         // Said once, by the run that stops on it (runNotes); here only for the debug log.
@@ -172,7 +174,7 @@ export class NoteWriter {
           ...messages,
           { role: 'assistant', content: result.text },
           { role: 'user', content: `That note ${problem}. Write it again, following every rule, and reply with the note only.` },
-        ]);
+        ], { purpose: 'note', correction: true, ...(about === undefined ? {} : { about }) });
       } catch (err) {
         this.log?.debug(`note: ${result.provider} could not write it again (${describeFailure(err)})`);
         return undefined;
