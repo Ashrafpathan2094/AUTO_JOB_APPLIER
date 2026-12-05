@@ -2,7 +2,7 @@ import { extractJson } from '../ai/parse-answer';
 import { buildCorrection, type CandidateProfile } from '../ai/prompt';
 import type { ProviderSnapshot } from '../ai/provider-chain';
 import { AllProvidersExhausted, type ChatMessage, type ChatResult } from '../ai/types';
-import type { ChainLike } from '../answering/ai-answerer';
+import type { ChainLike, UsageLabel } from '../answering/ai-answerer';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
@@ -33,6 +33,8 @@ export interface MatchRequest {
   minYears?: number;
   /** The run the job is scored in, for the stored score. */
   runId: string;
+  /** True when the job is applied to on the company's own site and is scored only to be listed (the AI usage log tells these apart). */
+  companySite?: boolean;
 }
 
 /** What the gate makes of a job: apply (its score reaches the threshold), skip (it does not), or unscored, with why. */
@@ -199,12 +201,13 @@ export class JobMatcher {
     this.shouldStop = options?.shouldStop;
   }
 
-  async score(request: Pick<MatchRequest, 'job' | 'description' | 'minYears'>): Promise<ScoreOutcome> {
+  async score(request: Pick<MatchRequest, 'job' | 'description' | 'minYears' | 'companySite'>): Promise<ScoreOutcome> {
     const messages = matchMessages(this.candidate, request);
     this.log?.debug(`match: prompt for the job (after the system prompt and the resume):\n${jobPart(request).join('\n')}`);
+    const usage: UsageLabel = { purpose: request.companySite === true ? 'company_site_match' : 'match', about: `${request.job.portal}:${request.job.id}` };
     let first: ChatResult;
     try {
-      first = await this.firstReply(messages);
+      first = await this.firstReply(messages, usage);
     } catch (err) {
       if (err instanceof AllProvidersExhausted) {
         this.log?.debug(`match: no AI provider could score ${jobName(request.job)} (${err.message})`);
@@ -219,7 +222,7 @@ export class JobMatcher {
     if (!parsed.ok) {
       this.log?.debug(`match: ${first.provider} gave an invalid reply (${parsed.problem}), asking it to correct`);
       try {
-        reply = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)]);
+        reply = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)], { ...usage, correction: true });
       } catch (err) {
         this.log?.debug(`match: ${first.provider} could not correct it (${describeFailure(err)})`);
         return { kind: 'invalid', provider: first.provider };
@@ -240,9 +243,9 @@ export class JobMatcher {
    * is made and the request tried once more; otherwise, or when the wait is cut short, the chain's AllProvidersExhausted is
    * thrown on.
    */
-  private async firstReply(messages: ChatMessage[]): Promise<ChatResult> {
+  private async firstReply(messages: ChatMessage[], usage: UsageLabel): Promise<ChatResult> {
     try {
-      return await this.chain.complete(messages);
+      return await this.chain.complete(messages, usage);
     } catch (err) {
       if (!(err instanceof AllProvidersExhausted)) throw err;
       const left = soonestCooldownMs(this.chain.snapshot(), this.now());
@@ -254,7 +257,7 @@ export class JobMatcher {
         `match: the AI providers are cooling down or disabled, so the matcher waits ${Math.ceil(waitMs / 1000)} s for the first to be back`,
       );
       if (!(await this.waitOut(waitMs))) throw err;
-      return await this.chain.complete(messages);
+      return await this.chain.complete(messages, usage);
     }
   }
 

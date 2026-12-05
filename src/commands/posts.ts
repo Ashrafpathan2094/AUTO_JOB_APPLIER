@@ -16,15 +16,19 @@ import { PostScanner } from '../matching/post-scanner';
 import { recordResume, resumeHashOf } from '../matching/resume-state';
 import { LINKEDIN_PROFILE_DIR } from '../portals/linkedin/selectors';
 import { isCheckPage, launchLinkedIn, probeSession } from '../portals/linkedin/session';
+import { commentOnPost } from '../portals/linkedin/comment';
 import { readPosts } from '../portals/linkedin/posts';
+import { stepPace } from '../runner/delays';
 import { isFresh, readHeartbeat, startHeartbeat } from '../runner/heartbeat';
 import { makeRunId } from '../runner/run';
 import { OFF_SITE_STOP, plainFailure, recordRunNotStarted, runPosts } from '../runner/post-run';
 import { ADDED_EMAILS_FILE, AddedEmailsStore } from '../storage/added-emails-store';
+import { AI_USAGE_FILE, AiUsageStore } from '../storage/ai-usage-store';
 import { ApplicationStore } from '../storage/application-store';
 import { OutboxStore } from '../storage/email-outbox-store';
 import { JdContactsStore } from '../storage/jd-contacts-store';
 import { JdTextStore } from '../storage/jd-text-store';
+import { LINKEDIN_COMMENTS_FILE, LinkedInCommentsStore } from '../storage/linkedin-comments-store';
 import { LINKEDIN_POSTS_FILE, LinkedInPostsStore } from '../storage/linkedin-posts-store';
 import { POST_RUNS_FILE, PostRunsStore } from '../storage/post-runs-store';
 import { warnIfHeadless } from './headless-warning';
@@ -150,7 +154,7 @@ export async function run(_context: CommandContext): Promise<number> {
       config.ai.providers,
       new OpenAiCompatibleClient(),
       new ProviderStateStore(join(dataDir, 'ai-state.json')),
-      chainOptionsFromConfig(config.ai, log),
+      chainOptionsFromConfig(config.ai, log, { store: new AiUsageStore(join(dataDir, AI_USAGE_FILE), log), command: 'posts', runId: () => runId }),
     );
     await chain.init();
     const scanner = new PostScanner(chain, candidate, { log, shouldStop: () => interrupted });
@@ -205,6 +209,7 @@ export async function run(_context: CommandContext): Promise<number> {
       contacts: new JdContactsStore(join(dataDir, 'jd-contacts.jsonl'), log),
       texts: new JdTextStore(join(dataDir, 'jd-texts.jsonl'), log),
       outbox: new OutboxStore(join(dataDir, 'email-outbox.jsonl'), log),
+      comments: new LinkedInCommentsStore(join(dataDir, LINKEDIN_COMMENTS_FILE), log),
       read: (words, skip, max) =>
         readPosts(page, {
           words,
@@ -217,6 +222,9 @@ export async function run(_context: CommandContext): Promise<number> {
           log,
         }),
       scan,
+      comment: settings.comments
+        ? (post) => commentOnPost(page, { text: post.text, findUrl: post.url, comment: post.comment }, { pace: stepPace(settings), log, shouldStop: () => interrupted })
+        : undefined,
       send: async (queued) => {
         const jdContacts = new JdContactsStore(join(dataDir, 'jd-contacts.jsonl'), log);
         const deps = createOutreachDeps({
@@ -237,7 +245,7 @@ export async function run(_context: CommandContext): Promise<number> {
     const { counts } = summary;
     console.log('');
     console.log(`Run ${summary.runId}${config.run.dryRun ? ' (dry run)' : ''}: ${counts.read} posts read, ${counts.new} new, ${counts.jobs} job posts, ${counts.fit} fit`);
-    console.log(`${counts.withAddress} with an address, ${counts.queued} addresses handed to the Emails page, ${counts.short} too short, ${counts.unscored} not scored`);
+    console.log(`${counts.withAddress} with an address, ${counts.queued} addresses handed to the Emails page, ${counts.short} too short, ${counts.unscored} not scored, ${counts.commentAsked} asked for a comment, ${counts.commented} commented`);
     if (settings.sendEmails && !config.run.dryRun) console.log(`${counts.sent} emails sent`);
     if (summary.stoppedBecause) console.log(`Stopped: ${summary.stoppedBecause}`);
     if (summary.login === 'needed') console.log('Log in again with npm run check-login:linkedin, then run this again.');

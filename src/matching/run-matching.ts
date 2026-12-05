@@ -156,7 +156,7 @@ export function runMatching(deps: {
     const matcher = deps.matcher();
     if (matcher === undefined) return noProvider(companySite, () => 'AI_PROVIDERS is none');
     if (companySite) companySiteAsked += 1;
-    const outcome = await matcher.score(request);
+    const outcome = await matcher.score(companySite ? { ...request, companySite: true } : request);
     if (outcome.kind === 'invalid') return unscored(`no usable score from ${outcome.provider}`);
     if (outcome.kind === 'unavailable') {
       // The providers' own words, on one clean line: they are printed when the run ends.

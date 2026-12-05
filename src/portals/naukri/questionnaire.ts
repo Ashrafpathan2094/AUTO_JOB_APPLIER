@@ -6,6 +6,7 @@ import type { Logger } from '../../core/logger';
 import { normalizeText, questionKey } from '../../core/question-key';
 import { stripTerminalControls } from '../../core/terminal-text';
 import type { Answer, JobRef, Question, QuestionAnswerer, QuestionType } from '../../core/types';
+import { pause, SMALL_PAUSE, TYPING_PACE, typingDelayMs } from '../../runner/delays';
 import type { QaPair } from '../portal';
 import { anyVisible, firstVisible, isApplySuccessVisible, readApplyError } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
@@ -55,6 +56,8 @@ export interface QuestionnaireOptions {
   log?: Logger;
   /** Folder for copies of the drawer when it shows a widget kind no live application has proven yet; nothing is saved without it. */
   captureDir?: string;
+  /** Waits the site's step pace (NAUKRI_STEP_DELAY_*) right before each question's Save or Send is pressed. Optional. */
+  pace?: () => Promise<void>;
 }
 
 /** The most questions answered for one job. A drawer that keeps asking past this is not going to finish. */
@@ -64,6 +67,8 @@ const MAX_STEPS_PER_JOB = MAX_QUESTIONS_PER_JOB * 2;
 const POLL_INTERVAL_MS = 400;
 /** Longest a probe may wait for an element. Playwright's default is 30 seconds, far past a step. */
 const PROBE_TIMEOUT_MS = 2000;
+/** The typing timeout before the text's length is added: the per-character delays count against it, so it grows with the text. */
+const TYPING_BASE_TIMEOUT_MS = 5000;
 /** Pause after an option click, so the drawer can settle before the next one. */
 const OPTION_CLICK_PAUSE_MS = 150;
 /** Gap between two reads of the drawer. A question is answered only once two reads in a row give the same key. */
@@ -256,11 +261,14 @@ async function chooseOption(page: Page, label: Locator): Promise<void> {
     )
     .catch(() => null);
   if (checked) return;
+  await pause(SMALL_PAUSE);
   await label.click();
   await page.waitForTimeout(OPTION_CLICK_PAUSE_MS);
 }
 
 export async function fillAnswer(page: Page, read: DrawerRead, answer: Answer): Promise<void> {
+  // A person looks at a question before answering it, so every fill starts with a short pause.
+  await pause(SMALL_PAUSE);
   const root = drawer(page);
   switch (read.widget) {
     case 'radio':
@@ -287,7 +295,10 @@ export async function fillAnswer(page: Page, read: DrawerRead, answer: Answer): 
       await input.click();
       await input.fill('');
       // Enter would send the message and Tab would leave the box, so line breaks and tabs become spaces.
-      await input.pressSequentially(answer.text.replace(/[\r\n\t]+/g, ' '), { delay: 15 });
+      const typed = answer.text.replace(/[\r\n\t]+/g, ' ');
+      const delay = typingDelayMs();
+      // The timeout grows with the text, because the per-character delays count against it.
+      await input.pressSequentially(typed, { delay, timeout: TYPING_BASE_TIMEOUT_MS + typed.length * TYPING_PACE.maxMs });
       return;
     }
   }
@@ -580,6 +591,7 @@ export async function runQuestionnaire(page: Page, options: QuestionnaireOptions
     // Taken before the submit: once these elements go, the drawer has moved on from the question just answered.
     const answered = await widgetElements(page, read);
     try {
+      await options.pace?.();
       await submitAnswer(page);
       submitted = true;
       // Whatever the drawer did, the next step re-reads it: a new question, the same one again, a closed drawer, or success.

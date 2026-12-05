@@ -63,6 +63,9 @@ export interface Config {
      * limit is 50 a day, those made by hand included; past it, every Apply gets an error message until midnight.
      */
     maxApplicationsPerDay: number;
+    /** The random pause before each press on Naukri: Apply, the questionnaire's Save or Send, "Apply on company site", the refresh's Save (NAUKRI_STEP_DELAY_MIN_MS, _MAX_MS). */
+    stepDelayMinMs: number;
+    stepDelayMaxMs: number;
     email?: string;
     password?: string;
     /**
@@ -198,6 +201,14 @@ export interface Config {
       /** The random pause between two posts, not between scrolls (LINKEDIN_MIN_DELAY_MS, LINKEDIN_MAX_DELAY_MS). */
       minDelayMs: number;
       maxDelayMs: number;
+      /** The random pause before the two presses a comment on LinkedIn makes, the post's Comment button and the submit button (LINKEDIN_STEP_DELAY_MIN_MS, _MAX_MS); the editor click takes the short pause fixed in code. */
+      stepDelayMinMs: number;
+      stepDelayMaxMs: number;
+      /** Whether a run comments the words a post asks for on a post whose opening fits (LINKEDIN_POST_COMMENTS). */
+      comments: boolean;
+      /** The most comments one run makes (LINKEDIN_COMMENT_MAX_PER_RUN), and the most in one day, India's calendar (LINKEDIN_COMMENT_MAX_PER_DAY). */
+      commentMaxPerRun: number;
+      commentMaxPerDay: number;
     };
   };
   ai: {
@@ -445,6 +456,8 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     NAUKRI_REQUIRE_TITLE_KEYWORDS: csv,
     NAUKRI_EXCLUDE_COMPANIES: csv,
     NAUKRI_MAX_APPLICATIONS_PER_DAY: intOr(50),
+    NAUKRI_STEP_DELAY_MIN_MS: intOr(3000),
+    NAUKRI_STEP_DELAY_MAX_MS: intOr(8000),
     NAUKRI_EMAIL: optionalString(),
     NAUKRI_PASSWORD: optionalString(),
     NAUKRI_SOURCES: naukriSources,
@@ -467,6 +480,11 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     LINKEDIN_POST_SEND_EMAILS: boolOr(false),
     LINKEDIN_MIN_DELAY_MS: intOr(4000),
     LINKEDIN_MAX_DELAY_MS: intOr(9000),
+    LINKEDIN_STEP_DELAY_MIN_MS: intOr(3000),
+    LINKEDIN_STEP_DELAY_MAX_MS: intOr(10000),
+    LINKEDIN_POST_COMMENTS: boolOr(false),
+    LINKEDIN_COMMENT_MAX_PER_RUN: intOr(5),
+    LINKEDIN_COMMENT_MAX_PER_DAY: intOr(10),
     INDEED_DOMAIN: stringOr('in.indeed.com'),
     INDEED_KEYWORDS: csv,
     INDEED_LOCATIONS: csv,
@@ -645,6 +663,11 @@ function linkedinPostSettings(e: ParsedEnv): Config['linkedin']['posts'] {
     sendEmails: e.LINKEDIN_POST_SEND_EMAILS,
     minDelayMs: e.LINKEDIN_MIN_DELAY_MS,
     maxDelayMs: e.LINKEDIN_MAX_DELAY_MS,
+    stepDelayMinMs: e.LINKEDIN_STEP_DELAY_MIN_MS,
+    stepDelayMaxMs: e.LINKEDIN_STEP_DELAY_MAX_MS,
+    comments: e.LINKEDIN_POST_COMMENTS,
+    commentMaxPerRun: e.LINKEDIN_COMMENT_MAX_PER_RUN,
+    commentMaxPerDay: e.LINKEDIN_COMMENT_MAX_PER_DAY,
   };
 }
 
@@ -703,6 +726,12 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     if (parsed.data.LINKEDIN_MIN_DELAY_MS > parsed.data.LINKEDIN_MAX_DELAY_MS) {
       problems.push('LINKEDIN_MIN_DELAY_MS must not exceed LINKEDIN_MAX_DELAY_MS');
     }
+    if (parsed.data.LINKEDIN_STEP_DELAY_MIN_MS > parsed.data.LINKEDIN_STEP_DELAY_MAX_MS) {
+      problems.push('LINKEDIN_STEP_DELAY_MIN_MS must not exceed LINKEDIN_STEP_DELAY_MAX_MS');
+    }
+    if (parsed.data.NAUKRI_STEP_DELAY_MIN_MS > parsed.data.NAUKRI_STEP_DELAY_MAX_MS) {
+      problems.push('NAUKRI_STEP_DELAY_MIN_MS must not exceed NAUKRI_STEP_DELAY_MAX_MS');
+    }
   }
 
   if (!parsed.success || problems.length > 0) {
@@ -724,6 +753,8 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       requireTitleKeywords: e.NAUKRI_REQUIRE_TITLE_KEYWORDS,
       excludeCompanies: e.NAUKRI_EXCLUDE_COMPANIES,
       maxApplicationsPerDay: e.NAUKRI_MAX_APPLICATIONS_PER_DAY,
+      stepDelayMinMs: e.NAUKRI_STEP_DELAY_MIN_MS,
+      stepDelayMaxMs: e.NAUKRI_STEP_DELAY_MAX_MS,
       email: e.NAUKRI_EMAIL,
       password: e.NAUKRI_PASSWORD,
       sources: e.NAUKRI_SOURCES,

@@ -3,6 +3,7 @@ import { describeFailure } from '../../core/failure-text';
 import { isRecord } from '../../core/json-fields';
 import type { Logger } from '../../core/logger';
 import type { JobRef, SearchFilters } from '../../core/types';
+import { pause, SMALL_PAUSE } from '../../runner/delays';
 import { FatalPortalError } from '../portal';
 import { isCheckPage, isLoginPage, SessionLostError } from './page-state';
 import { BEHAVIOUR, indeedUrls, JOB_DATA } from './selectors';
@@ -223,6 +224,7 @@ export async function* searchJobs(page: Page, filters: SearchFilters, options: S
   for (const keyword of filters.keywords) {
     for (const place of places) {
       for (let pageNo = 1; pageNo <= filters.maxPages; pageNo += 1) {
+        if (pageNo > 1) await pause(SMALL_PAUSE);
         const url = buildSearchUrl(options.domain, keyword, place, { fromage, start: (pageNo - 1) * RESULTS_PER_PAGE });
         const where = `"${keyword}" in ${place.trim() === '' ? 'any place' : place.trim()}, page ${pageNo}`;
         options.log?.info(`indeed: searching ${where}`);

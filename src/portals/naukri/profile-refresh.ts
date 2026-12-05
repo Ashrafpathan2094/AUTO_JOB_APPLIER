@@ -5,6 +5,7 @@ import { redact, stripHtml } from '../../core/captures';
 import { redactContacts } from '../../core/contacts';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
+import { pause, SMALL_PAUSE } from '../../runner/delays';
 import type { NaukriRefreshFacts, RefreshResult } from '../../storage/profile-refresh-store';
 import { AccessDeniedError, isAccessDenied, isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
 import { NAUKRI_URLS, PROFILE_LAYOUT_ORDER, PROFILE_LAYOUTS, type HeadlineSelectors } from './selectors';
@@ -49,6 +50,8 @@ export interface NaukriRefreshOptions {
   now?: () => Date;
   /** Folder for a copy of the page each time a step fails; nothing is kept without it. */
   captureDir?: string;
+  /** Waits the site's step pace (NAUKRI_STEP_DELAY_*) before the headline's Save is pressed. Optional. */
+  pace?: () => Promise<void>;
 }
 
 export interface NaukriRefreshOutcome {
@@ -299,12 +302,19 @@ function readShownHeadline(page: Page, selectors: HeadlineSelectors): Promise<st
  * is saved then. Throws, with a line for the owner, when a check fails, and with the step's own line when a step does not show,
  * cannot be done, or the box stays open after Save.
  */
-async function saveToggledHeadline(page: Page, log: Logger, selectors: HeadlineSelectors, edit: HeadlineEdit): Promise<'added_full_stop' | 'removed_full_stop'> {
+async function saveToggledHeadline(
+  page: Page,
+  log: Logger,
+  selectors: HeadlineSelectors,
+  edit: HeadlineEdit,
+  pace?: () => Promise<void>,
+): Promise<'added_full_stop' | 'removed_full_stop'> {
   const editControl = page.locator(selectors.edit).first();
   await step("the headline's edit control did not show", EDIT_WAIT_MS, (timeout) => editControl.waitFor({ state: 'visible', timeout }));
   // Everything typed is checked against the headline the page shows, so without it the box is not even opened.
   const shownText = await readShownHeadline(page, selectors);
   if (shownText === null) throw new RefreshStepError(SHOWN_UNREADABLE);
+  await pause(SMALL_PAUSE);
   await step("the headline's edit control could not be pressed", STEP_WAIT_MS, (timeout) => editControl.click({ timeout }));
   const box = page.locator(selectors.box).first();
   // Leaves the box without saving: its close control where the layout has one, else Escape pressed in the box.
@@ -322,6 +332,8 @@ async function saveToggledHeadline(page: Page, log: Logger, selectors: HeadlineS
   }
   const limit = Number(await step('the headline box could not be read', STEP_WAIT_MS, (timeout) => box.getAttribute('maxlength', { timeout }))) || 250;
   await page.waitForTimeout(SETTLE_MS).catch(() => undefined);
+  // Before the read below, never between it and the typing, so the check still covers everything up to the fill.
+  await pause(SMALL_PAUSE);
   // Read again just before typing, with nothing awaited between this read and the typing: any change at all since the box
   // opened, a space or a line break included, was typed by someone, so nothing is typed or saved.
   const current = await readBox();
@@ -348,6 +360,8 @@ async function saveToggledHeadline(page: Page, log: Logger, selectors: HeadlineS
   await step('the headline box could not be filled', STEP_WAIT_MS, (timeout) => box.fill(planned.text, { timeout }));
   // On the new layout Save turns on only once the text has changed, and is busy while it saves.
   await step("the headline's Save did not turn on", STEP_WAIT_MS, (timeout) => page.locator(selectors.saveReady).first().waitFor({ state: 'visible', timeout }));
+  // The step pace comes before the last check below, never between it and the press, so the check still covers the wait.
+  await pace?.();
   // Checked again at the last moment, after every wait: nothing may have been typed into the box since it was filled. Nothing
   // is awaited between this check and the press of Save but the press itself.
   const save = page.locator(selectors.save).first();
@@ -431,7 +445,7 @@ export async function refreshNaukriProfile(page: Page, options: NaukriRefreshOpt
   try {
     const layout = await keepingCopy(() => findHeadlineLayout(page, log));
     facts.profileLayout = layout;
-    facts.headline = await keepingCopy(() => saveToggledHeadline(page, log, PROFILE_LAYOUTS[layout], edit));
+    facts.headline = await keepingCopy(() => saveToggledHeadline(page, log, PROFILE_LAYOUTS[layout], edit, options.pace));
   } catch (err) {
     if (err instanceof SessionLostError || err instanceof AccessDeniedError) throw err;
     // Once Save was pressed the change may have gone through, whatever failed after it, so the record keeps the change tried.

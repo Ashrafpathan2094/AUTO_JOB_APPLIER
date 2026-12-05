@@ -1,10 +1,12 @@
 import { extractJson } from '../ai/parse-answer';
 import { buildCorrection, type CandidateProfile } from '../ai/prompt';
 import { AllProvidersExhausted, type ChatMessage, type ChatResult } from '../ai/types';
+import type { UsageLabel } from '../answering/ai-answerer';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
-import type { PostOpening } from '../storage/linkedin-posts-store';
+import { plainTyped } from '../core/typed-text';
+import type { PostOpening, PostVerdict } from '../storage/linkedin-posts-store';
 import {
   MAX_COOLDOWN_WAIT_MS,
   MAX_DESCRIPTION_CHARS,
@@ -19,6 +21,8 @@ import {
 const MAX_OPENINGS = 10;
 /** The most of a role, company, location, or limit that is kept. */
 const MAX_FIELD_CHARS = 200;
+/** The most characters of the words a post asks people to write in a comment. */
+const MAX_COMMENT_CHARS = 60;
 /** The longest single sleep while a cooldown is waited out, so a stop asked for ends the wait within a second. */
 const WAIT_SLICE_MS = 1000;
 
@@ -33,6 +37,8 @@ export interface PostScanRequest {
   text: string;
   emailCount: number;
   linkCount: number;
+  /** The post's id; the AI usage log names the call by it (`post <id>`). */
+  id?: string;
 }
 
 export type ParsedPost =
@@ -60,6 +66,7 @@ const POST_SYSTEM_PROMPT = [
   '- limit: a limit on who may apply that the candidate does not meet, going by the candidate profile: citizenship, a work permit or visa, the country or region the person must live in, or a remote opening open only to people in a country or region the candidate is not in, such as "Remote (US)" or "remote within the EU"; give it in the post\'s own words. Notice period, joining date, years of experience, and skills are never a limit: put them in gaps. Leave limit out when the post states none or the candidate meets it; never write "none" or "n/a".',
   '- emailRef or linkRef: the number N of the [email N] or [link N] placeholder the opening says to apply through; leave it out when none.',
   '- applyHow: email, link, comment, message, or unknown, as the post asks to apply.',
+  '- commentText: when applyHow is comment, the exact word or short phrase the post asks people to write in a comment, such as "Interested"; leave it out otherwise.',
   "- score: how well the candidate's resume fits the opening, a whole number 0 to 100.",
   '- summary: one sentence.',
   '- met and gaps: up to 5 short requirements each that the resume meets and does not.',
@@ -76,7 +83,7 @@ const POST_SYSTEM_PROMPT = [
   'A stated minimum of years the candidate does not reach is a missing must-have, not a small gap.',
   'Reply with one JSON object and nothing else:',
   '{"job": false} when the post is not a job posting, otherwise',
-  '{"job": true, "openings": [{"role": "...", "company": "...", "location": "...", "workMode": "remote|hybrid|onsite|unknown", "limit": "...", "applyHow": "email|link|comment|message|unknown", "emailRef": <N>, "linkRef": <N>, "score": <whole number 0 to 100>, "summary": "<one sentence>", "met": [...], "gaps": [...]}]}',
+  '{"job": true, "openings": [{"role": "...", "company": "...", "location": "...", "workMode": "remote|hybrid|onsite|unknown", "limit": "...", "applyHow": "email|link|comment|message|unknown", "commentText": "...", "emailRef": <N>, "linkRef": <N>, "score": <whole number 0 to 100>, "summary": "<one sentence>", "met": [...], "gaps": [...]}]}',
 ].join('\n');
 
 /** A text on one line: every run of whitespace, line breaks included, made one space. */
@@ -168,6 +175,14 @@ function readOpening(
   if (email.problem) return { problem: email.problem };
   const link = readRef(obj.linkRef, counts.linkCount, `${at}.linkRef`);
   if (link.problem) return { problem: link.problem };
+  let commentText: string | undefined;
+  if (obj.commentText !== undefined && obj.commentText !== null) {
+    const typed = typeof obj.commentText === 'string' ? plainTyped(oneLine(obj.commentText)).trim() : undefined;
+    if (typed === undefined || typed.length > MAX_COMMENT_CHARS) {
+      return { problem: `${at}.commentText must be a string of at most ${MAX_COMMENT_CHARS} characters` };
+    }
+    if (typed !== '') commentText = typed;
+  }
   const met = readList(obj.met, `${at}.met`);
   if (met.problem) return { problem: met.problem };
   const gaps = readList(obj.gaps, `${at}.gaps`);
@@ -186,6 +201,7 @@ function readOpening(
   if (limit !== undefined) opening.limit = limit;
   if (email.ref !== undefined) opening.emailRef = email.ref;
   if (link.ref !== undefined) opening.linkRef = link.ref;
+  if (commentText !== undefined) opening.commentText = commentText;
   if (met.list !== undefined) opening.met = met.list;
   if (gaps.list !== undefined) opening.gaps = gaps.list;
   return { opening };
@@ -212,6 +228,60 @@ export function parsePostReply(raw: string, counts: { emailCount: number; linkCo
     openings.push(read.opening);
   }
   return { ok: true, job: true, openings };
+}
+
+/** A text's words, lower-cased: runs of letters and digits, so "I'm" gives "i" and "m" whichever apostrophe is used. */
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** How many words either side of the first word that starts with "comment" the asked words must sit within. */
+const COMMENT_WINDOW_WORDS = 12;
+
+/**
+ * The words to write in a comment on a post, or undefined when the post does not ask for one. A post asks only when its text
+ * mentions commenting. The AI's words (`claimed`) are kept only when they are whole words of the post, in the same order, at
+ * least two letters and digits in all, and all within twelve words before or after the first word that starts with "comment";
+ * case and punctuation do not matter. With no words claimed, a post is asked for
+ * `Interested` only when the word "interested" or "interest" sits within the same twelve words of that first "comment" word.
+ */
+export function askedComment(text: string, claimed: string | undefined): string | undefined {
+  if (!/\bcomment/i.test(text)) return undefined;
+  if (claimed !== undefined) {
+    const want = wordsOf(claimed);
+    if (want.join('').length < 2) return undefined;
+    const have = wordsOf(text);
+    const at = have.findIndex((word) => word.startsWith('comment'));
+    if (at < 0) return undefined;
+    const from = Math.max(0, at - COMMENT_WINDOW_WORDS);
+    const to = Math.min(have.length, at + COMMENT_WINDOW_WORDS + 1);
+    for (let start = from; start + want.length <= to; start += 1) {
+      if (want.every((word, offset) => have[start + offset] === word)) return claimed;
+    }
+    return undefined;
+  }
+  const have = wordsOf(text);
+  const at = have.findIndex((word) => word.startsWith('comment'));
+  if (at < 0) return undefined;
+  const from = Math.max(0, at - COMMENT_WINDOW_WORDS);
+  const to = Math.min(have.length, at + COMMENT_WINDOW_WORDS + 1);
+  return have.slice(from, to).some((word) => word === 'interested' || word === 'interest') ? 'Interested' : undefined;
+}
+
+/** The reply with each opening's `commentText` kept only where the opening says to comment and the post really asks for it. */
+function withAskedComments(parsed: Extract<ParsedPost, { ok: true }>, text: string): Extract<ParsedPost, { ok: true }> {
+  if (!parsed.job) return parsed;
+  const openings = parsed.openings.map((opening) => {
+    const { commentText: claimed, ...rest } = opening;
+    if (opening.applyHow !== 'comment') return rest;
+    const words = askedComment(text, claimed);
+    return words === undefined ? rest : { ...rest, commentText: words };
+  });
+  return { ok: true, job: true, openings };
+}
+
+/** The words the post asks to be written in a comment: those of the first fitting opening that says to comment, if any. */
+export function askedCommentOf(verdict: PostVerdict): string | undefined {
+  if ('unscored' in verdict) return undefined;
+  return verdict.openings.find((opening) => opening.fits && opening.applyHow === 'comment' && opening.commentText !== undefined)?.commentText;
 }
 
 /**
@@ -241,9 +311,10 @@ export class PostScanner {
     const messages = postMessages(this.candidate, request);
     const counts = { emailCount: request.emailCount, linkCount: request.linkCount };
     this.log?.debug(`posts: asking the AI about one post of ${request.text.length} characters`);
+    const usage: UsageLabel = { purpose: 'post', ...(request.id === undefined ? {} : { about: `post ${request.id}` }) };
     let first: ChatResult;
     try {
-      first = await this.firstReply(messages);
+      first = await this.firstReply(messages, usage);
     } catch (err) {
       if (err instanceof AllProvidersExhausted) {
         this.log?.debug(`posts: no AI provider could read the post (${err.message})`);
@@ -258,7 +329,7 @@ export class PostScanner {
     if (!parsed.ok) {
       this.log?.debug(`posts: ${first.provider} gave an invalid reply (${parsed.problem}), asking it to correct`);
       try {
-        reply = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)]);
+        reply = await this.chain.completeWith(first.provider, [...messages, ...buildCorrection(first.text, parsed.problem)], { ...usage, correction: true });
       } catch (err) {
         this.log?.debug(`posts: ${first.provider} could not correct it (${describeFailure(err)})`);
         return { kind: 'invalid', provider: first.provider };
@@ -270,13 +341,13 @@ export class PostScanner {
         return { kind: 'invalid', provider: first.provider };
       }
     }
-    return { kind: 'scanned', parsed, provider: reply.provider, model: reply.model };
+    return { kind: 'scanned', parsed: withAskedComments(parsed, request.text), provider: reply.provider, model: reply.model };
   }
 
   /** The first reply, after the wait for the soonest cooldown when every provider is unavailable and it ends soon enough. */
-  private async firstReply(messages: ChatMessage[]): Promise<ChatResult> {
+  private async firstReply(messages: ChatMessage[], usage: UsageLabel): Promise<ChatResult> {
     try {
-      return await this.chain.complete(messages);
+      return await this.chain.complete(messages, usage);
     } catch (err) {
       if (!(err instanceof AllProvidersExhausted)) throw err;
       const left = soonestCooldownMs(this.chain.snapshot(), this.now());
@@ -288,7 +359,7 @@ export class PostScanner {
         `posts: the AI providers are cooling down or disabled, so the scan waits ${Math.ceil(waitMs / 1000)} s for the first to be back`,
       );
       if (!(await this.waitOut(waitMs))) throw err;
-      return await this.chain.complete(messages);
+      return await this.chain.complete(messages, usage);
     }
   }
 

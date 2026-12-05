@@ -15,6 +15,8 @@ import {
   type SortKey,
   type Stage,
 } from './aggregate';
+import { USAGE_PURPOSES, type UsagePurpose } from '../storage/ai-usage-store';
+import type { AuditQuery } from './audit';
 import type { ContactsQuery } from './contacts';
 import { POST_SORT_KEYS, POST_VIEWS, type PostsQuery } from './posts';
 
@@ -330,6 +332,49 @@ export function parsePostsQuery(params: URLSearchParams): Parsed<PostsRequest> {
       ...(to.value === undefined ? {} : { to: to.value }),
       sort: sort as PostsQuery['sort'],
       dir,
+      page: page.value,
+      pageSize: pageSize.value,
+      format,
+    },
+  };
+}
+
+export interface AuditRequest extends AuditQuery {
+  /** `csv` answers every call the filters keep as a file; `json`, one page. */
+  format: 'json' | 'csv';
+}
+
+/**
+ * Reads the query of `/api/audit`: `from` and `to` (days the call was made), `provider`, `command`, `purpose` (one of the
+ * purposes a call names), `outcome` (ok or failed), `page`, `pageSize`, and `format` (csv for the export). A value that is not
+ * one of the known ones is an error.
+ */
+export function parseAuditQuery(params: URLSearchParams): Parsed<AuditRequest> {
+  const from = dayOf(params, 'from');
+  if ('error' in from) return from;
+  const to = dayOf(params, 'to');
+  if ('error' in to) return to;
+  if (from.value !== undefined && to.value !== undefined && from.value > to.value) return { error: 'from is after to' };
+  const purpose = (params.get('purpose') ?? '').trim();
+  if (purpose !== '' && !(USAGE_PURPOSES as readonly string[]).includes(purpose)) return { error: 'invalid purpose' };
+  const outcome = (params.get('outcome') ?? '').trim();
+  if (outcome !== '' && outcome !== 'ok' && outcome !== 'failed') return { error: 'invalid outcome' };
+  const page = integerOf(params, 'page', 1, 1, MAX_PAGE);
+  if ('error' in page) return page;
+  const pageSize = integerOf(params, 'pageSize', DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
+  if ('error' in pageSize) return pageSize;
+  const format = (params.get('format') ?? '').trim() || 'json';
+  if (format !== 'json' && format !== 'csv') return { error: 'invalid format' };
+  const provider = capped(params.get('provider') ?? '');
+  const command = capped(params.get('command') ?? '');
+  return {
+    value: {
+      ...(from.value === undefined ? {} : { from: from.value }),
+      ...(to.value === undefined ? {} : { to: to.value }),
+      ...(provider === '' ? {} : { provider }),
+      ...(purpose === '' ? {} : { purpose: purpose as UsagePurpose }),
+      ...(command === '' ? {} : { command }),
+      ...(outcome === '' ? {} : { outcome }),
       page: page.value,
       pageSize: pageSize.value,
       format,

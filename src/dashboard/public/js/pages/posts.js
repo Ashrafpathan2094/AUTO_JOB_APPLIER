@@ -23,7 +23,7 @@ import { hrefFor } from '../router.js';
 import { cleanScoreFilter, scoreBounds, scoreFilterWords } from '../score-filter.js';
 import { rangeLabel, rangeParams, state } from '../state.js';
 
-const VIEWS = ['jobs', 'all', 'fit', 'address', 'emailed', 'not_job'];
+const VIEWS = ['jobs', 'all', 'fit', 'address', 'comment', 'emailed', 'not_job'];
 const DEFAULT_VIEW = 'jobs';
 const SORT_KEYS = ['readAt', 'score'];
 const DEFAULT_SORT = 'readAt';
@@ -37,6 +37,8 @@ const SHOWN_STATES = 2;
 
 /** LINKEDIN_POST_MIN_SCORE as the last list said it, for the detail panel's score chips. */
 let postsMinScore = null;
+/** LINKEDIN_POST_COMMENTS as the last list said it, for the Not commented chip's title. */
+let postsCommentsOn = null;
 
 const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
 const plainClick = (event) => event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
@@ -122,11 +124,40 @@ function authorCell(row) {
   ]);
 }
 
+/** What a posts run did about a comment a post asks for: the result in words, the chip's tone, and what it means. */
+const COMMENT_RESULTS = {
+  commented: { label: 'Commented', tone: 'ok', words: 'Commented: the comment was seen under the post' },
+  unverified: { label: 'Not verified', tone: 'warn', words: 'Sent, but not seen under the post' },
+  not_found: { label: 'Not found', tone: 'danger', words: 'Not made: the post was not found on the page' },
+  no_box: { label: 'No box', tone: 'danger', words: 'Not made: no comment box or submit button showed' },
+  failed: { label: 'Failed', tone: 'danger', words: 'Failed: the comment did not go' },
+};
+
+/** The chip that says how the comment a post asks for stands; a post with no comment line reads Not commented. */
+function commentChip(row) {
+  const made = row.comment !== null && Object.hasOwn(COMMENT_RESULTS, row.comment.result) ? COMMENT_RESULTS[row.comment.result] : null;
+  if (made !== null) return chip(made.label, { tone: made.tone, title: row.comment.detail || made.words });
+  const why = row.dryRun
+    ? 'A dry run read this post, so nothing was commented.'
+    : postsCommentsOn === false
+      ? 'Comments are off (LINKEDIN_POST_COMMENTS), so nothing was commented.'
+      : 'No comment has been made on this post yet.';
+  return chip('Not commented', { title: why });
+}
+
+/** Under the Job post chip: the words the post asks people to write in a comment, and where that stands. */
+const asksLines = (row) =>
+  row.asks === null ? [] : [el('span', { class: 'job__company', title: 'The post asks for the comment: ' + row.asks, text: 'asks "' + row.asks + '"' }), el('span', {}, commentChip(row))];
+
 function jobChip(row) {
   if (row.job === 'job') {
     const several = row.openings > 1;
     const title = row.best?.summary || 'The AI called this a job post.';
-    return el('div', { class: 'job__text' }, [chip('Job post', { tone: 'accent', title }), several ? el('span', { class: 'job__company', text: row.openings + ' openings', title: 'The post lists ' + row.openings + ' openings; the score is the best one\'s.' }) : null]);
+    return el('div', { class: 'job__text' }, [
+      chip('Job post', { tone: 'accent', title }),
+      several ? el('span', { class: 'job__company', text: row.openings + ' openings', title: 'The post lists ' + row.openings + ' openings; the score is the best one\'s.' }) : null,
+      ...asksLines(row),
+    ]);
   }
   if (row.job === 'not_job') return chip('Not a job', { title: 'The AI read the post and it is not a job post.' });
   return chip('Unscored', { tone: unscoredTone(row.unscoredWhy), title: row.unscoredWhy ? 'Not scored: ' + row.unscoredWhy : 'The AI did not score this post.' });
@@ -208,6 +239,27 @@ function openingBlock(detail, opening, index) {
   ]);
 }
 
+/** The Comment section: what the post asks, what the run did about it and when, the words written, and why when it did not go. */
+function commentSection(detail) {
+  const made = detail.comment !== null && Object.hasOwn(COMMENT_RESULTS, detail.comment.result) ? COMMENT_RESULTS[detail.comment.result] : null;
+  const facts = [fact('The post asks', el('span', { class: 'mono', text: detail.asks }))];
+  if (detail.comment === null || made === null) {
+    facts.push(
+      fact(
+        'Result',
+        detail.commentsOn
+          ? 'Not commented yet: a later live run with LINKEDIN_POST_COMMENTS=true may comment on it, within the limits and while the post still shows in a search'
+          : 'No comment was made: comments are off (LINKEDIN_POST_COMMENTS)',
+      ),
+    );
+  } else {
+    facts.push(fact('Result', el('span', { class: 'cell' }, [chip(made.label, { tone: made.tone }), el('span', { title: exactTime(detail.comment.at), text: made.words + ', ' + relativeTime(detail.comment.at) })])));
+    facts.push(fact('Words written', el('span', { class: 'mono', text: detail.comment.text })));
+    if (detail.comment.detail) facts.push(fact('Reason', detail.comment.detail));
+  }
+  return section('Comment', el('dl', { class: 'facts' }, facts));
+}
+
 /** An address with its state in the emailing and a Copy button; the one the run handed to the Emails page is marked. */
 function addressLine(detail, address) {
   const entry = detail.emails.find((email) => email.address === address);
@@ -268,6 +320,7 @@ function renderDetail(panel, detail, closeButton) {
   if (detail.openings.length > 0) {
     sections.push(section('Openings (' + detail.openings.length + ')', ...detail.openings.map((opening, index) => openingBlock(detail, opening, index))));
   }
+  if (detail.asks !== null) sections.push(commentSection(detail));
   if (detail.emails.length > 0) {
     sections.push(
       section(
@@ -374,10 +427,11 @@ const viewWords = (minScore) => ({
   all: 'All',
   fit: Number.isInteger(minScore) ? 'Fit (score ≥ ' + minScore + ', place, no limit)' : 'Fit',
   address: 'Fit, with an address',
+  comment: 'Asks for a comment',
   emailed: 'Emailed',
   not_job: 'Not a job',
 });
-const COUNT_KEYS = { jobs: 'jobs', all: 'all', fit: 'fit', address: 'address', emailed: 'emailed', not_job: 'notJob' };
+const COUNT_KEYS = { jobs: 'jobs', all: 'all', fit: 'fit', address: 'address', comment: 'comment', emailed: 'emailed', not_job: 'notJob' };
 
 const read = (query) => {
   const sort = SORT_KEYS.includes(query.get('sort')) ? query.get('sort') : DEFAULT_SORT;
@@ -407,7 +461,7 @@ const write = (view) => ({
 export function mount(root, ctx) {
   const { signal, router } = ctx;
   const loader = createLoader(signal);
-  let data = { rows: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE, counts: { jobs: 0, all: 0, fit: 0, address: 0, emailed: 0, notJob: 0 } };
+  let data = { rows: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE, counts: { jobs: 0, all: 0, fit: 0, address: 0, emailed: 0, notJob: 0, comment: 0 } };
   let loaded = false;
   let searchTimer = 0;
   let queryKey = null;
@@ -437,7 +491,7 @@ export function mount(root, ctx) {
     { key: 'author', label: 'Author', min: 150, render: authorCell, skeleton: () => skeleton({ width: 110, height: 14 }) },
     { key: 'post', label: 'Post', min: 240, render: postCell, skeleton: () => skeleton({ width: '80%', height: 14 }) },
     { key: 'search', label: 'Search', width: 140, optional: true, priority: 10, render: (row) => (row.search ? el('span', { class: 'cell__text', title: row.search, text: row.search }) : muted(NO_VALUE)) },
-    { key: 'job', label: 'Job?', width: 132, render: jobChip, skeleton: () => skeleton({ width: 64, height: 20, shape: 'pill' }) },
+    { key: 'job', label: 'Job?', width: 190, render: jobChip, skeleton: () => skeleton({ width: 64, height: 20, shape: 'pill' }) },
     { key: 'where', label: 'Where', width: 150, optional: true, priority: 30, render: whereCell },
     { key: 'score', label: 'AI score', width: 84, sort: 'score', render: (row) => (row.best ? scoreChip({ score: row.best.score, summary: row.best.summary, at: row.readAt, stale: row.best.stale }, minScore) : muted(NO_VALUE, { title: 'Not scored by the AI' })), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
     { key: 'emails', label: 'Emails', width: 150, render: emailsCell },
@@ -736,6 +790,7 @@ export function mount(root, ctx) {
       if (result === null) return;
       data = result.value;
       loaded = true;
+      if (typeof data.commentsOn === 'boolean') postsCommentsOn = data.commentsOn;
       if (Number.isInteger(data.aiMinScore)) {
         minScore = data.aiMinScore;
         postsMinScore = data.aiMinScore;

@@ -7,6 +7,7 @@ import { ProviderStateStore } from '../ai/provider-state';
 import type { CommandContext } from '../cli';
 import { loadConfig } from '../config/env';
 import { createLogger } from '../core/logger';
+import { AI_USAGE_FILE, AiUsageStore } from '../storage/ai-usage-store';
 import { questionKey } from '../core/question-key';
 import { stripTerminalControls } from '../core/terminal-text';
 import type { Question } from '../core/types';
@@ -37,7 +38,7 @@ export async function runTestAi(deps: { chain: ProviderChain; out: (line: string
     job: { title: 'Test job', company: 'Test company' },
     question: SAMPLE_QUESTION,
   });
-  const result = await chain.complete(messages);
+  const result = await chain.complete(messages, { purpose: 'test' });
   const parsed = parseAnswer(result.text, SAMPLE_QUESTION);
 
   out(`Provider: ${result.provider} (${result.model})`);
@@ -52,7 +53,7 @@ export async function runTestAi(deps: { chain: ProviderChain; out: (line: string
   // The prompt's tokens and how many the provider took from its cache: run test-ai twice, and cached tokens on the second run
   // show the provider caching the prompt's fixed start.
   const shown = (count: number | undefined): string => (count === undefined ? 'not reported' : String(count));
-  out(`Prompt tokens: ${shown(result.usage?.promptTokens)}, cached: ${shown(result.usage?.cachedTokens)}`);
+  out(`Prompt tokens: ${shown(result.usage?.promptTokens)}, cached: ${shown(result.usage?.cachedTokens)}, completion: ${shown(result.usage?.completionTokens)}`);
   out('');
   out('Provider state:');
   for (const row of chain.snapshot()) {
@@ -73,7 +74,7 @@ export async function run(_context: CommandContext): Promise<number> {
     config.ai.providers,
     new OpenAiCompatibleClient(),
     new ProviderStateStore(join(config.run.dataDir, 'ai-state.json')),
-    chainOptionsFromConfig(config.ai, log),
+    chainOptionsFromConfig(config.ai, log, { store: new AiUsageStore(join(config.run.dataDir, AI_USAGE_FILE), log), command: 'test-ai' }),
   );
   await chain.init();
   return runTestAi({ chain, out: (line) => console.log(line) });

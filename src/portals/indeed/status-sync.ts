@@ -6,6 +6,7 @@ import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import { isEmployerAction } from '../../core/status-words';
 import type { NaukriStatusEntry, StatusSnapshot } from '../../core/types';
+import { pause, SMALL_PAUSE } from '../../runner/delays';
 import type { StatusStore } from '../../storage/naukri-status-store';
 import type { SyncSummary } from '../portal';
 import { readMyJobsPage, type MyJobsEntry } from './myjobs-parse';
@@ -54,7 +55,10 @@ async function readAllEntries(page: Page, settleMs: number, log: Logger): Promis
   for (let round = 1; round < BEHAVIOUR.myJobsMaxPages; round += 1) {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
     const more = page.getByRole('button', { name: SHOW_MORE }).filter({ visible: true }).first();
-    if (await more.isVisible().catch(() => false)) await more.click({ timeout: 5000 }).catch(() => {});
+    if (await more.isVisible().catch(() => false)) {
+      await pause(SMALL_PAUSE);
+      await more.click({ timeout: 5000 }).catch(() => {});
+    }
     await page.waitForTimeout(settleMs);
     if (add(await readMyJobsPage(page)) === 0) break;
     log.debug(`indeed: My jobs showed more applications after scroll ${round}`);

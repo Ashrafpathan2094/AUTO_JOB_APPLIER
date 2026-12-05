@@ -162,7 +162,7 @@ export class EmailWriter {
     const messages = emailMessages(this.candidate, request);
     let result: ChatResult;
     try {
-      result = await this.chain.complete(messages);
+      result = await this.chain.complete(messages, { purpose: 'email' });
     } catch (err) {
       if (err instanceof AllProvidersExhausted) {
         this.noProvider = err.message;
@@ -181,7 +181,7 @@ export class EmailWriter {
           ...messages,
           { role: 'assistant', content: result.text },
           { role: 'user', content: `That email ${problem}. Write it again, following every rule, in the same form.` },
-        ]);
+        ], { purpose: 'email', correction: true });
       } catch (err) {
         this.log?.debug(`email: ${result.provider} could not write it again (${describeFailure(err)})`);
         return undefined;

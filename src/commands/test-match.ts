@@ -11,6 +11,7 @@ import { loadResumeText } from '../config/resume';
 import { createLogger } from '../core/logger';
 import { stripTerminalControls } from '../core/terminal-text';
 import { JobMatcher } from '../matching/job-matcher';
+import { AI_USAGE_FILE, AiUsageStore } from '../storage/ai-usage-store';
 import { NO_PROVIDERS_LINE } from './test-ai';
 
 export const NO_FILE_LINE =
@@ -87,7 +88,7 @@ export async function run(context: CommandContext): Promise<number> {
     config.ai.providers,
     new OpenAiCompatibleClient(),
     new ProviderStateStore(join(config.run.dataDir, 'ai-state.json')),
-    chainOptionsFromConfig(config.ai, log),
+    chainOptionsFromConfig(config.ai, log, { store: new AiUsageStore(join(config.run.dataDir, AI_USAGE_FILE), log), command: 'test-match' }),
   );
   await chain.init();
   if (chain.snapshot().length === 0) {

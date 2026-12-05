@@ -19,6 +19,8 @@ export interface PostOpening {
   emailRef?: number;
   /** The number of the link (`[link N]`) the post gives for this opening. */
   linkRef?: number;
+  /** When applyHow is comment: the word or short phrase the post asks people to write in a comment, in a form the post really holds. */
+  commentText?: string;
   score: number;
   summary: string;
   met?: string[];
@@ -87,6 +89,7 @@ function isOpening(value: unknown): boolean {
     APPLY_HOWS.includes(value.applyHow) &&
     (value.emailRef === undefined || Number.isInteger(value.emailRef)) &&
     (value.linkRef === undefined || Number.isInteger(value.linkRef)) &&
+    isOptionalText(value.commentText) &&
     typeof value.score === 'number' &&
     isText(value.summary) &&
     (value.met === undefined || isTextList(value.met)) &&

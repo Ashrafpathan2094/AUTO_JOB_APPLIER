@@ -1,5 +1,7 @@
 import { redactContacts } from '../core/contacts';
+import { askedCommentOf } from '../matching/post-scanner';
 import type { OutboxStatus } from '../storage/email-outbox-store';
+import type { CommentLine, CommentResult } from '../storage/linkedin-comments-store';
 import type { PostLine, PostOpening } from '../storage/linkedin-posts-store';
 import type { CsvCell } from './csv';
 
@@ -23,6 +25,32 @@ export interface PostBest {
   limit: string | null;
   role: string | null;
   company: string | null;
+}
+
+/** What a posts run did about the comment a post asks for: the newest line of the post's id, else of its text. */
+export interface PostComment {
+  result: CommentResult;
+  at: string;
+  /** The words written. */
+  text: string;
+  detail: string | null;
+}
+
+/** The newest comment line of each post id and of each post text (a repost carries the text under another id). */
+export interface CommentIndex {
+  byPost: ReadonlyMap<string, CommentLine>;
+  byText: ReadonlyMap<string, CommentLine>;
+}
+
+/** Each post's and each text's newest line; the lines come oldest first, as the file holds them. */
+export function indexComments(lines: readonly CommentLine[]): CommentIndex {
+  const byPost = new Map<string, CommentLine>();
+  const byText = new Map<string, CommentLine>();
+  for (const line of lines) {
+    byPost.set(line.postId, line);
+    byText.set(line.textHash, line);
+  }
+  return { byPost, byText };
 }
 
 export interface PostEmail {
@@ -56,9 +84,13 @@ export interface PostRow {
   withAddress: boolean;
   /** True for a line a dry run wrote. */
   dryRun: boolean;
+  /** The words a fitting opening asks people to write in a comment, masked; null when none does. */
+  asks: string | null;
+  /** The comment line a run kept for the post (by its id, else its text); null when none. */
+  comment: PostComment | null;
 }
 
-export const POST_VIEWS = ['jobs', 'all', 'fit', 'address', 'emailed', 'not_job'] as const;
+export const POST_VIEWS = ['jobs', 'all', 'fit', 'address', 'emailed', 'not_job', 'comment'] as const;
 export type PostView = (typeof POST_VIEWS)[number];
 export const POST_SORT_KEYS = ['readAt', 'score'] as const;
 
@@ -86,6 +118,7 @@ export interface PostCounts {
   address: number;
   emailed: number;
   notJob: number;
+  comment: number;
 }
 
 /** A row with the line it was made from, which the export reads the links from. */
@@ -167,8 +200,15 @@ function emailsOf(line: PostLine, outbox: ReadonlyMap<string, string>, listing: 
 const hasFittingAddress = (line: PostLine): boolean =>
   !('unscored' in line.verdict) && line.verdict.openings.some((opening) => opening.fits && addressOf(line, opening) !== null);
 
-function rowOf(line: PostLine, outbox: ReadonlyMap<string, string>, resumeHash: string | null, listing: boolean): PostRow {
+function commentOf(line: PostLine, comments: CommentIndex): PostComment | null {
+  const found = comments.byPost.get(line.id) ?? comments.byText.get(line.textHash);
+  if (found === undefined) return null;
+  return { result: found.result, at: found.at, text: redactContacts(found.text), detail: maskedOrNull(found.detail) };
+}
+
+function rowOf(line: PostLine, outbox: ReadonlyMap<string, string>, resumeHash: string | null, listing: boolean, comments: CommentIndex): PostRow {
   const verdict = line.verdict;
+  const asked = askedCommentOf(verdict);
   const emails = emailsOf(line, outbox, listing);
   return {
     id: line.id,
@@ -188,6 +228,8 @@ function rowOf(line: PostLine, outbox: ReadonlyMap<string, string>, resumeHash: 
     emailed: emails.some((email) => email.state === 'sent'),
     withAddress: hasFittingAddress(line),
     dryRun: line.dryRun === true,
+    asks: asked === undefined ? null : redactContacts(asked),
+    comment: commentOf(line, comments),
   };
 }
 
@@ -215,6 +257,8 @@ const inView = (row: PostRow, view: PostView): boolean => {
       return row.emailed;
     case 'not_job':
       return row.job === 'not_job';
+    case 'comment':
+      return row.job === 'job' && row.asks !== null;
   }
 };
 
@@ -248,11 +292,12 @@ export function postRows(
   resumeHash: string | null,
   query: PostsQuery,
   dayKey: (iso: string) => string,
-  listing = true,
+  listing: boolean,
+  comments: CommentIndex,
 ): { entries: PostEntry[]; counts: PostCounts } {
   const states = lowerKeys(outbox);
   const matching = newestPerPost(lines)
-    .map((line): PostEntry => ({ row: rowOf(line, states, resumeHash, listing), line }))
+    .map((line): PostEntry => ({ row: rowOf(line, states, resumeHash, listing, comments), line }))
     .filter((entry) => matchesFilters(entry, query, dayKey));
   const counts: PostCounts = {
     jobs: matching.filter((entry) => inView(entry.row, 'jobs')).length,
@@ -261,6 +306,7 @@ export function postRows(
     address: matching.filter((entry) => inView(entry.row, 'address')).length,
     emailed: matching.filter((entry) => inView(entry.row, 'emailed')).length,
     notJob: matching.filter((entry) => inView(entry.row, 'not_job')).length,
+    comment: matching.filter((entry) => inView(entry.row, 'comment')).length,
   };
   const timeOf = (iso: string): number => {
     const time = Date.parse(iso);
@@ -307,6 +353,9 @@ export const POSTS_CSV_HEADER = [
   'links',
   'emailed',
   'excerpt',
+  'asks_comment',
+  'comment_result',
+  'comment_at',
 ] as const;
 
 /** One row of the page's export, under POSTS_CSV_HEADER's columns. */
@@ -336,6 +385,9 @@ export function postCsvRow({ row, line }: PostEntry): CsvCell[] {
     line.links.map((link) => link.value).join('; '),
     row.emailed,
     row.excerpt,
+    row.asks,
+    row.comment?.result ?? null,
+    row.comment?.at ?? null,
   ];
 }
 
@@ -368,9 +420,15 @@ export interface PostDetail extends Omit<PostRow, 'openings' | 'links'> {
 }
 
 /** The post as the detail panel shows it: its row, the masked text, every opening, and the links. */
-export function postDetail(line: PostLine, outbox: ReadonlyMap<string, string>, resumeHash: string | null, listing = true): PostDetail {
+export function postDetail(
+  line: PostLine,
+  outbox: ReadonlyMap<string, string>,
+  resumeHash: string | null,
+  listing: boolean,
+  comments: CommentIndex,
+): PostDetail {
   const scored = 'unscored' in line.verdict ? null : line.verdict;
-  const { openings: _openingCount, links: _linkCount, ...row } = rowOf(line, lowerKeys(outbox), resumeHash, listing);
+  const { openings: _openingCount, links: _linkCount, ...row } = rowOf(line, lowerKeys(outbox), resumeHash, listing, comments);
   return {
     ...row,
     text: redactContacts(line.text),

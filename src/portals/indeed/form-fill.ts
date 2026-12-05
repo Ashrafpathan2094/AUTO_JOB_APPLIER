@@ -2,6 +2,7 @@ import type { Locator, Page } from 'playwright';
 import type { Profile } from '../../config/profile';
 import type { ResumeText } from '../../config/resume';
 import type { Answer } from '../../core/types';
+import { pause, SMALL_PAUSE, TYPING_PACE, typingDelayMs } from '../../runner/delays';
 import type { FormField, FormOption, FormStep } from './form-read';
 import { firstVisible } from './page-state';
 import { SELECTORS, TEXT } from './selectors';
@@ -142,9 +143,18 @@ async function chooseListOption(page: Page, box: Locator, option: FormOption): P
   }
 }
 
+/** Empties the box, then types the text a character at a time at one speed, as a person types (a date keeps `fill`: its format is checked as a whole). */
+async function typeInto(box: Locator, text: string): Promise<void> {
+  await box.fill('', { timeout: ACTION_TIMEOUT_MS });
+  const delay = typingDelayMs();
+  // The timeout grows with the text, because the per-character delays count against it.
+  await box.pressSequentially(text, { delay, timeout: ACTION_TIMEOUT_MS + text.length * TYPING_PACE.maxMs });
+}
+
 /** Fills one field with an answer. Throws with a one-line reason when the answer does not fit the field. */
 export async function fillField(page: Page, field: FormField, answer: Answer): Promise<void> {
   const control = () => page.locator(field.selector).first();
+  await pause(SMALL_PAUSE);
   switch (field.kind) {
     case 'radio': {
       const [option] = chosenOptions(field, answer);
@@ -169,11 +179,11 @@ export async function fillField(page: Page, field: FormField, answer: Answer): P
     case 'tel':
     case 'email': {
       // Line breaks and tabs become spaces: Enter could submit the step and Tab would leave the box.
-      await control().fill(textAnswer(field, answer).replace(/[\r\n\t]+/g, ' '), { timeout: ACTION_TIMEOUT_MS });
+      await typeInto(control(), textAnswer(field, answer).replace(/[\r\n\t]+/g, ' '));
       return;
     }
     case 'number': {
-      await control().fill(numberText(textAnswer(field, answer)), { timeout: ACTION_TIMEOUT_MS });
+      await typeInto(control(), numberText(textAnswer(field, answer)));
       return;
     }
     case 'date': {

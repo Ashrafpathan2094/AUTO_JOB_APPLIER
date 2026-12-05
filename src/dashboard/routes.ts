@@ -3,7 +3,7 @@ import { resolve, sep } from 'node:path';
 import { redactContacts } from '../core/contacts';
 import type { PortalId } from '../core/types';
 import { readResumeState } from '../matching/resume-state';
-import { isSiteId, SITES } from '../portals/sites';
+import { indiaDay, isSiteId, SITES } from '../portals/sites';
 import { annotationKey, mergeAnnotations } from '../storage/annotation-store';
 import type { KeptDescription } from '../storage/job-description-store';
 import {
@@ -37,9 +37,10 @@ import {
   type Row,
   type RowFilter,
 } from './aggregate';
+import { AUDIT_CSV_HEADER, auditCsvRow, buildAudit, buildUsageHealth } from './audit';
 import { contactCsvRow, contactRows, contactsCsvHeader, withOutreachStates } from './contacts';
 import { toCsv, type CsvCell } from './csv';
-import { postCsvRow, postDetail, postOrigins, postRows, POSTS_CSV_HEADER } from './posts';
+import { indexComments, postCsvRow, postDetail, postOrigins, postRows, POSTS_CSV_HEADER } from './posts';
 import {
   readAnnotations,
   readApplications,
@@ -54,7 +55,7 @@ import {
   readRunState,
   readStatuses,
 } from './records';
-import { parseApplicationsQuery, parseContactsQuery, parseOverviewQuery, parsePostsQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
+import { parseApplicationsQuery, parseAuditQuery, parseContactsQuery, parseOverviewQuery, parsePostsQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
 import type { DashboardDeps, Route, RouteContext } from './server';
 import { computeStats, dayKeyOf } from './stats';
 import {
@@ -338,7 +339,7 @@ async function visibility({ deps, json }: RouteContext): Promise<void> {
 async function health({ deps, json }: RouteContext): Promise<void> {
   // The dataset is made as the pages' is, so the AI match block counts the scores of the jobs they show; its statuses are the
   // Naukri statuses the last sync is read from.
-  const [{ dataset, data }, performance, state, files, lines, states, refreshes, resumeState, postRun] = await Promise.all([
+  const [{ dataset, data }, performance, state, files, lines, states, refreshes, resumeState, postRun, usage, commentsToday] = await Promise.all([
     loadDataset(deps),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
@@ -348,7 +349,11 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     readProfileRefreshes(deps.dataDir, deps.logger),
     readResumeState(deps.dataDir),
     deps.postRuns.latestFinished().catch(orFallback(deps, 'linkedin-post-runs.jsonl', null)),
+    deps.aiUsage.readAll().catch(orFallback(deps, 'ai-usage.jsonl', [])),
+    deps.comments.countMadeOnDay(indiaDay(nowOf(deps).toISOString())).catch(orFallback(deps, 'linkedin-comments.jsonl', 0)),
   ]);
+  const usageHealth = buildUsageHealth(usage, { dayKey: dayKeyOf(deps.timeZone), now: nowOf(deps) });
+  const tokensByProvider = new Map(usageHealth.byProvider.map(({ provider, totalTokens }) => [provider, totalTokens]));
   const snapshots = data.snapshots;
   // The AI match and posts settings go in their own blocks below, with what the scores and the runs say, not in `config`.
   const { providers, aiMatch, posts, ...settings } = deps.settings;
@@ -357,7 +362,9 @@ async function health({ deps, json }: RouteContext): Promise<void> {
   for (const run of runsInProgressOf(lines, states, [], nowOf(deps))) running[run.site] = true;
   const extra = await lastSyncFiles(deps);
   json(200, {
-    providers: buildProviders(state, providers),
+    providers: buildProviders(state, providers, tokensByProvider),
+    // The tokens every AI call used (ai-usage.jsonl): today, the last 7 days, all time, and all time by provider.
+    aiUsage: usageHealth,
     lastSync: lastSyncOf(snapshots, performance, extra),
     lastSyncBySite: lastSyncBySite(snapshots, performance, extra),
     // Each site's newest profile refresh, what it read of the profile's visibility, and what needs the owner.
@@ -385,6 +392,8 @@ async function health({ deps, json }: RouteContext): Promise<void> {
       searches: posts.searches.map(redactContacts),
       sendEmails: posts.sendEmails,
       date: posts.date,
+      // LINKEDIN_POST_COMMENTS and its two caps, with the comments made (or sent) today, India's day.
+      comments: { on: posts.comments, maxPerRun: posts.commentMaxPerRun, maxPerDay: posts.commentMaxPerDay, madeToday: commentsToday },
     },
   });
 }
@@ -400,8 +409,12 @@ async function listPosts({ deps, url, json, send }: RouteContext): Promise<void>
     json(400, { error: query.error });
     return;
   }
-  const [lines, outbox] = await Promise.all([deps.posts.readAll(), deps.outreach !== undefined ? deps.outreach.states() : new Map<string, string>()]);
-  const { entries, counts } = postRows(lines, outbox, deps.resumeHash(), query.value, dayKeyOf(deps.timeZone), deps.outreach !== undefined);
+  const [lines, outbox, commentLines] = await Promise.all([
+    deps.posts.readAll(),
+    deps.outreach !== undefined ? deps.outreach.states() : new Map<string, string>(),
+    deps.comments.readAll().catch(orFallback(deps, 'linkedin-comments.jsonl', [])),
+  ]);
+  const { entries, counts } = postRows(lines, outbox, deps.resumeHash(), query.value, dayKeyOf(deps.timeZone), deps.outreach !== undefined, indexComments(commentLines));
   if (query.value.format === 'csv') {
     send(200, `${BYTE_ORDER_MARK}${toCsv(POSTS_CSV_HEADER, entries.map(postCsvRow))}`, {
       'content-type': 'text/csv; charset=utf-8',
@@ -418,19 +431,53 @@ async function listPosts({ deps, url, json, send }: RouteContext): Promise<void>
     counts,
     // LINKEDIN_POST_MIN_SCORE, which the page tones a post's score against.
     aiMinScore: deps.settings.posts.minScore,
+    // LINKEDIN_POST_COMMENTS: whether the next live run comments, which the page says of a post asking for a comment that has none.
+    commentsOn: deps.settings.posts.comments,
   });
+}
+
+/**
+ * Every AI call the tool made (ai-usage.jsonl), summed over the date range and listed a page at a time, newest first, kept by the
+ * provider, purpose, command, and outcome filters; with `format=csv`, every call the filters keep as a file. A file that cannot be
+ * read shows as no calls.
+ */
+async function audit({ deps, url, json, send }: RouteContext): Promise<void> {
+  const query = parseAuditQuery(url.searchParams);
+  if ('error' in query) {
+    json(400, { error: query.error });
+    return;
+  }
+  const lines = await deps.aiUsage.readAll().catch(orFallback(deps, 'ai-usage.jsonl', []));
+  const context = { dayKey: dayKeyOf(deps.timeZone), now: nowOf(deps) };
+  if (query.value.format === 'csv') {
+    const { rows } = buildAudit(lines, { ...query.value, page: 1, pageSize: Number.MAX_SAFE_INTEGER }, context);
+    send(200, `${BYTE_ORDER_MARK}${toCsv(AUDIT_CSV_HEADER, rows.map(auditCsvRow))}`, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': 'attachment; filename="ai-usage.csv"',
+    });
+    return;
+  }
+  json(200, buildAudit(lines, query.value, context));
 }
 
 /** One post in full: its masked text, its openings, its addresses with their state, and its links. */
 async function postDetailRoute({ deps, params, json }: RouteContext): Promise<void> {
   const id = params.id;
-  const [lines, outbox] = await Promise.all([deps.posts.readAll(), deps.outreach !== undefined ? deps.outreach.states() : new Map<string, string>()]);
+  const [lines, outbox, commentLines] = await Promise.all([
+    deps.posts.readAll(),
+    deps.outreach !== undefined ? deps.outreach.states() : new Map<string, string>(),
+    deps.comments.readAll().catch(orFallback(deps, 'linkedin-comments.jsonl', [])),
+  ]);
   const line = id.length > MAX_ID_LENGTH ? undefined : lines.reduce<(typeof lines)[number] | undefined>((found, candidate) => (candidate.id === id ? candidate : found), undefined);
   if (line === undefined) {
     json(404, { error: 'not found' });
     return;
   }
-  json(200, { ...postDetail(line, outbox, deps.resumeHash(), deps.outreach !== undefined), aiMinScore: deps.settings.posts.minScore });
+  json(200, {
+    ...postDetail(line, outbox, deps.resumeHash(), deps.outreach !== undefined, indexComments(commentLines)),
+    aiMinScore: deps.settings.posts.minScore,
+    commentsOn: deps.settings.posts.comments,
+  });
 }
 
 /** The mark at the front of a text file that tells a spreadsheet the text is UTF-8. Written as a code point, not as the character. */
@@ -937,12 +984,21 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  *   whatever `site` asks for, and `writesAsFound` whether the page writes to it as found there (not for a no-reply or support
  *   kind of address; see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for. A job of site
  *   `linkedin` (a LinkedIn post) carries `postUrl` and `author` when the post is in linkedin-posts.jsonl.
- * - `GET /api/posts`: `view` (jobs, the default, all, fit, address, emailed, or not_job), `search`, `from`, `to` (the days the
+ * - `GET /api/posts`: `view` (jobs, the default, all, fit, address, emailed, not_job, or comment), `search`, `from`, `to` (the days the
  *   post was read), `scoreMin`, `scoreMax`, `scored`, `sort` (readAt or score), `dir`, `page`, `pageSize`, `format=csv`. It answers
- *   `{ rows, total, page, pageSize, counts: { jobs, all, fit, address, emailed, notJob }, aiMinScore }`; the counts follow every
- *   filter but `view`. A post's text and the AI's words are masked; its addresses are listed in `emails` with their state in
+ *   `{ rows, total, page, pageSize, counts: { jobs, all, fit, address, emailed, notJob, comment }, aiMinScore,
+ *   commentsOn }`; the counts follow every filter but `view`. A row's `asks` is the words a fitting opening asks people to write in a
+ *   comment and `comment` the newest line of linkedin-comments.jsonl for the post's id, else its text (`result`, `at`, `text`,
+ *   `detail`), both null when none; `commentsOn` is LINKEDIN_POST_COMMENTS, and the detail carries it too. A post's text and the AI's words are masked; its addresses are listed in `emails` with their state in
  *   the emailing (see posts.ts). `GET /api/posts/:id` is one post in full (404 when unknown). Health's `posts` block holds the
- *   newest finished posts run and the posts settings.
+ *   newest finished posts run, the posts settings, and `comments` (`on`, `maxPerRun`, `maxPerDay`, and `madeToday`).
+ * - `GET /api/audit`: `from`, `to` (the days the call was made), `provider`, `command`, `purpose` (answer, guess, note, email,
+ *   match, company_site_match, post, test, or other), `outcome` (ok or failed), `page`, `pageSize`, `format=csv` (`ai-usage.csv`,
+ *   every call the filters keep). It answers the calls of ai-usage.jsonl summed over the range (`totals`, `byDay` with a split
+ *   by provider, `byProvider`, `byPurpose`, `byCommand`), `today` and `allTime` over every call, and `rows`, `total`, `page`,
+ *   `pageSize` for the calls the four filters keep, with `counts` by outcome and the `filters` the page can offer (see audit.ts).
+ *   Health's `aiUsage` block holds the tokens of today, the last 7 days, and all time, and each provider row has its all-time
+ *   `tokens`.
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
@@ -974,6 +1030,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/answers$/, handler: answers },
   { method: 'GET', pattern: /^\/api\/runs$/, handler: runs },
   { method: 'GET', pattern: /^\/api\/visibility$/, handler: visibility },
+  { method: 'GET', pattern: /^\/api\/audit$/, handler: audit },
   { method: 'GET', pattern: /^\/api\/health$/, handler: health },
   { method: 'GET', pattern: /^\/api\/export\.csv$/, handler: exportCsv },
   { method: 'GET', pattern: /^\/api\/stats$/, handler: stats },

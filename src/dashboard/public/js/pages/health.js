@@ -14,6 +14,7 @@ import { syncButton } from '../components/sync-button.js';
 import { syncSites } from '../components/sync.js';
 import { el, keepFocus } from '../dom.js';
 import { exactTime, formatDateTime, NO_VALUE, number, parseTime, plural, relativeTime } from '../format.js';
+import { hrefFor } from '../router.js';
 import { siteName } from '../sites.js';
 
 const muted = (text, attrs = {}) => el('span', { class: 'muted', ...attrs, text });
@@ -63,6 +64,7 @@ function providersTable(providers) {
     { label: 'Successes', width: 92, render: count('successes', 'ok') },
     { label: 'Rate limits', width: 96, render: count('rateLimits', 'warn') },
     { label: 'Failures', width: 80, render: count('failures', 'danger') },
+    { label: 'Tokens', width: 96, render: count('tokens') },
     { label: 'Cooldown until', width: 188, render: cooldownCell },
     { label: 'Disabled', width: 92, render: (p) => (p.configured ? muted('No') : chip('Yes', { className: 'chip--plain', title: 'Not in AI_PROVIDERS, so the tool does not use it.' })) },
   ];
@@ -79,6 +81,7 @@ const yesNo = (value) => (value ? 'Yes' : 'No');
 // Each card's icon and hue, by its id: what the card is about, the same mark wherever that thing shows.
 const MARKS = {
   'health-providers': ['bolt', 'amber'],
+  'health-ai-usage': ['audit', 'orange'],
   'health-ai-match': ['sparkles', 'violet'],
   'health-posts': ['posts', 'cyan'],
   'health-sites': ['briefcase', 'teal'],
@@ -112,6 +115,35 @@ function filesCard(files) {
     { label: 'Lines', width: 90, render: (file) => (file.lines === null ? muted(NO_VALUE) : el('span', { class: 'num', text: number(file.lines) })) },
   ];
   return card('Data files', { id: 'health-files', flush: true, body: simpleTable({ caption: 'Data files with their sizes and line counts', columns, rows: files }) });
+}
+
+/** A span of the log in words: "12,345 tokens in 9 calls". */
+const usageText = (sums) => number(sums.totalTokens) + ' tokens in ' + plural(sums.calls, 'call');
+
+/**
+ * The AI usage: the tokens the AI calls used today, in the last 7 days, and all time, and each provider's all-time tokens, from
+ * the call log (data/ai-usage.jsonl), with a link to the Audit page that lists every call.
+ */
+function aiUsageCard(aiUsage) {
+  if (!aiUsage) return null;
+  const { today, week, allTime, byProvider } = aiUsage;
+  const link = el('a', { href: hrefFor('/audit'), text: 'Open the Audit page' });
+  const body =
+    allTime.calls === 0
+      ? [
+          el('p', { class: 'page-note', text: 'No AI call has been recorded yet. Calls are recorded from this version on.' }),
+          el('p', { class: 'hint' }, link),
+        ]
+      : [
+          el('dl', { class: 'facts' }, [
+            fact('Today', usageText(today)),
+            fact('Last 7 days', usageText(week)),
+            fact('All time', usageText(allTime)),
+            fact('By provider', el('div', { class: 'chips' }, byProvider.map((entry) => chip(entry.provider + ' ' + number(entry.totalTokens), { title: plural(entry.calls, 'call') })))),
+          ]),
+          el('p', { class: 'hint' }, link),
+        ];
+  return card('AI usage', { id: 'health-ai-usage', body });
 }
 
 /**
@@ -176,7 +208,7 @@ const LOGIN_WORDS = {
  */
 function postsCard(posts) {
   if (!posts) return null;
-  const { lastRun, searches, sendEmails, date } = posts;
+  const { lastRun, searches, sendEmails, date, comments } = posts;
   const counts = lastRun?.counts;
   const login = lastRun ? (LOGIN_WORDS[lastRun.login] ?? { text: String(lastRun.login), tone: 'neutral' }) : null;
   const body = [
@@ -194,14 +226,18 @@ function postsCard(posts) {
       fact('With an address', counts ? number(counts.withAddress) : muted(NO_VALUE)),
       fact('Addresses queued', counts ? number(counts.queued) : muted(NO_VALUE)),
       fact('Emails the run sent', counts ? number(counts.sent) : muted(NO_VALUE)),
+      comments ? fact('Comments', comments.on ? 'Yes, up to ' + number(comments.maxPerRun) + ' a run and ' + number(comments.maxPerDay) + ' a day' : 'No (LINKEDIN_POST_COMMENTS=false)') : null,
+      comments ? fact('Comments today', number(comments.madeToday) + ' of ' + number(comments.maxPerDay)) : null,
+      fact('Posts asking for a comment', counts ? number(counts.commentAsked ?? 0) : muted(NO_VALUE)),
+      fact('Comments the run made', counts ? number(counts.commented ?? 0) : muted(NO_VALUE)),
       fact('Too short to score', counts ? number(counts.short ?? 0) : muted(NO_VALUE)),
       fact('AI could not score', counts ? number(counts.unscored) : muted(NO_VALUE)),
       fact('Stopped early because', lastRun?.stoppedBecause ? lastRun.stoppedBecause : muted(lastRun ? 'It did not stop early' : NO_VALUE)),
       fact('Search lines', words(searches, 'none set')),
       fact('Posts from', date),
       fact('The run sends the emails', sendEmails ? 'Yes' : 'No, the Emails page sends them'),
-    ]),
-    el('p', { class: 'hint' }, ['Set in ', code('.env'), ': ', code('LINKEDIN_POST_SEARCHES'), ', ', code('LINKEDIN_POST_DATE'), ' and ', code('LINKEDIN_POST_SEND_EMAILS'), '. The run is ', code('npm run posts'), '.']),
+    ].filter(Boolean)),
+    el('p', { class: 'hint' }, ['Set in ', code('.env'), ': ', code('LINKEDIN_POST_SEARCHES'), ', ', code('LINKEDIN_POST_DATE'), ', ', code('LINKEDIN_POST_SEND_EMAILS'), ', ', code('LINKEDIN_POST_COMMENTS'), ', ', code('LINKEDIN_COMMENT_MAX_PER_RUN'), ' and ', code('LINKEDIN_COMMENT_MAX_PER_DAY'), '. The run is ', code('npm run posts'), '.']),
   ];
   return card('LinkedIn posts', { id: 'health-posts', body });
 }
@@ -450,6 +486,7 @@ export function mount(root, ctx) {
     const nodes = [
       note,
       card('Providers', { id: 'health-providers', flush: true, aside: plural(health.providers.length, 'provider'), body: providers }),
+      aiUsageCard(health.aiUsage),
       aiMatchCard(health.aiMatch),
       postsCard(health.posts),
       sitesCard(health.config?.sites, health.running, health.lastSyncBySite, ctx),

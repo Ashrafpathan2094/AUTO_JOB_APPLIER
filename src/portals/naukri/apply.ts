@@ -57,6 +57,8 @@ export interface ApplyOptions {
    * (AI_MATCH_COMPANY_SITE_JOBS). Nothing is pressed for it, and the job is skipped as before. Left undefined, none is scored.
    */
   scoreCompanySite?: MatchJob;
+  /** Waits the site's step pace (NAUKRI_STEP_DELAY_*) right before the Apply click and each question's Save or Send. Optional. */
+  pace?: () => Promise<void>;
 }
 
 export function outcomeFromQuestionnaire(result: QuestionnaireResult): ApplyOutcome {
@@ -227,6 +229,8 @@ async function applyOnPage(
       return { status: 'skipped', reason: DRY_RUN_REASON, qa: [], job: detailed };
     }
 
+    // After the dry-run return above, so a dry run waits for nothing it will not press.
+    await options.pace?.();
     // The first visible button, as detectJobPageState found it: a hidden twin ahead of it would make the click wait in vain.
     await firstVisible(page.locator(SELECTORS.applyButton)).click({ timeout: options.stepTimeoutMs ?? APPLY_CLICK_TIMEOUT_MS });
     clicked = true;
@@ -237,6 +241,7 @@ async function applyOnPage(
       stepTimeoutMs: options.stepTimeoutMs,
       log: options.log,
       captureDir: options.captureDir,
+      pace: options.pace,
     });
     // Naukri refused the application, so unlike every other end it was not submitted: a later run may try the job again.
     const refused = result.end === 'refused';

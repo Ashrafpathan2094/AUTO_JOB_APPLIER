@@ -2,14 +2,17 @@ import type { Config } from '../config/env';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
-import { judgeOpenings, type PostScanner } from '../matching/post-scanner';
+import { askedCommentOf, judgeOpenings, type PostScanner } from '../matching/post-scanner';
 import { isAuthorName, isPersonProfile, maskAuthorName, withPlaceholders } from '../matching/post-placeholders';
 import { LinkedInStop, postedAtFrom, type readPosts } from '../portals/linkedin/posts';
 import type { OutboxStore } from '../storage/email-outbox-store';
 import type { JdContactsStore } from '../storage/jd-contacts-store';
+import { indiaDay } from '../portals/sites';
 import type { JdTextStore } from '../storage/jd-text-store';
+import { MADE_RESULTS, type CommentLine, type CommentOutcome, type LinkedInCommentsStore } from '../storage/linkedin-comments-store';
 import { textHashOf, type LinkedInPostsStore, type PostLine, type PostOpening, type PostVerdict } from '../storage/linkedin-posts-store';
 import type { PostRunLine, PostRunsStore } from '../storage/post-runs-store';
+import { randomDelayMs, sleep as realSleep } from './delays';
 import { makeRunId } from './run';
 
 export interface PostRunDeps {
@@ -18,6 +21,8 @@ export interface PostRunDeps {
   contacts: Pick<JdContactsStore, 'record'>;
   texts: Pick<JdTextStore, 'record'>;
   outbox: Pick<OutboxStore, 'latest'>;
+  /** Where the comments made are kept; with none, or with no `comment`, a run comments on nothing. */
+  comments?: Pick<LinkedInCommentsStore, 'latestByPost' | 'latestByTextHash' | 'countMadeOnDay' | 'append'>;
   /** Reads at most `max` new posts of one search line, leaving out the posts `skip` says are handled. */
   read: (words: string, skip: (id: string) => boolean, max: number) => ReturnType<typeof readPosts>;
   /** Undefined when AI_PROVIDERS is none: posts are then kept unscored. */
@@ -28,6 +33,12 @@ export interface PostRunDeps {
    * not after a stop; it handles its own failures.
    */
   send?: (queued: PostRunSummary['queued']) => Promise<number>;
+  /**
+   * Comments the words a post asks for on the post and answers what came of it, or that a stop was asked for. Called only in a
+   * live run with LINKEDIN_POST_COMMENTS on, for a post whose fitting opening asks for a comment, that has none yet, within the
+   * run's cap and the day's cap. It throws `LinkedInStop` for a login page, a check, or a page off the search, as `read` does.
+   */
+  comment?: (post: { id: string; text: string; url: string; search: string; comment: string }) => Promise<CommentOutcome>;
   settings: Config['linkedin']['posts'] & { dryRun: boolean; resumeHash: string };
   log: Logger;
   shouldStop?: () => boolean;
@@ -58,7 +69,7 @@ export const OFF_SITE_STOP = 'LinkedIn sent the browser away from the posts sear
 export async function recordRunNotStarted(input: {
   runs: Pick<PostRunsStore, 'append'>;
   runId: string;
-  settings: Pick<Config['linkedin']['posts'], 'searches' | 'date' | 'sendEmails'> & { dryRun: boolean };
+  settings: Pick<Config['linkedin']['posts'], 'searches' | 'date' | 'sendEmails' | 'comments'> & { dryRun: boolean };
   login: 'needed' | 'check';
   stoppedBecause: string;
   log: Logger;
@@ -76,12 +87,13 @@ export async function recordRunNotStarted(input: {
       date: settings.date,
       dryRun: settings.dryRun,
       sendEmails: settings.sendEmails,
+      comments: settings.comments && !settings.dryRun,
     });
     await input.runs.append({
       runId: input.runId,
       event: 'finished',
       at: now().toISOString(),
-      counts: { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0 },
+      counts: { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0, commentAsked: 0, commented: 0 },
       stoppedBecause: input.stoppedBecause,
       login: input.login,
     });
@@ -103,7 +115,12 @@ const shortReason = (minWords: number): string => `fewer than ${minWords} words`
 
 /** A failure as one line with no address in it: a navigation error names the page it was going to. */
 export function plainFailure(err: unknown): string {
-  return redactContacts(describeFailure(err)).replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
+  return plainText(describeFailure(err));
+}
+
+/** A text as one line with no address, link, or phone number in it. */
+function plainText(text: string): string {
+  return redactContacts(text).replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -129,7 +146,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   const { settings, log } = deps;
   const now = deps.now ?? (() => new Date());
   const runId = deps.runId ?? makeRunId(now());
-  const counts: FinishedCounts = { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0 };
+  const counts: FinishedCounts = { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0, commentAsked: 0, commented: 0 };
   const queued: PostRunSummary['queued'] = [];
   const queuedAddresses = new Set<string>();
   let stoppedBecause: string | undefined;
@@ -143,6 +160,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
     date: settings.date,
     dryRun: settings.dryRun,
     sendEmails: settings.sendEmails,
+    comments: settings.comments && !settings.dryRun,
   });
 
   // A line can stand in for a reading when it was scored against the current resume text (a post left unscored is read again).
@@ -156,7 +174,30 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   // still holds no address, whatever resume or run wrote the line.
   const stillShort = (line: PostLine | undefined): boolean =>
     line !== undefined && 'unscored' in line.verdict && line.emails.length === 0 && wordCount(line.text) < settings.minWords;
-  const handled = (line: PostLine | undefined): boolean => (scoredNow(line) && (line.dryRun !== true || line.runId === runId)) || stillShort(line);
+  // The comments already made, by post and by text, and today's count: read once, and kept up to date in memory as the run comments.
+  const commentsByPost = deps.comments ? await deps.comments.latestByPost() : new Map<string, CommentLine>();
+  const commentsByText = deps.comments ? await deps.comments.latestByTextHash() : new Map<string, CommentLine>();
+  let madeToday = deps.comments ? await deps.comments.countMadeOnDay(indiaDay(now().toISOString())) : 0;
+  const waitFor = deps.sleep ?? realSleep;
+  // Each of the two limits is said once in a run.
+  let saidRunLimit = false;
+  let saidDayLimit = false;
+
+  // A post that asked for a comment and was held back (by a cap or a stop) has no line in the comments store, of any result: a live run
+  // reads it again, so the comment step can run for it. A line of this run is left alone, so a search line later in the run does not read it twice.
+  const canComment = settings.comments && !settings.dryRun && deps.comment !== undefined && deps.comments !== undefined;
+  // Once the day's limit is spent a later read could not comment either, so such a post is passed over as any handled post is.
+  const awaitingComment = (line: PostLine | undefined): boolean =>
+    canComment &&
+    settings.commentMaxPerRun > 0 &&
+    madeToday < settings.commentMaxPerDay &&
+    line !== undefined &&
+    line.runId !== runId &&
+    askedCommentOf(line.verdict) !== undefined &&
+    commentsByPost.get(line.id) === undefined &&
+    commentsByText.get(line.textHash) === undefined;
+  const handled = (line: PostLine | undefined): boolean =>
+    ((scoredNow(line) && (line.dryRun !== true || line.runId === runId)) || stillShort(line)) && !awaitingComment(line);
 
   // The AI could not be used: the reason, kept for every later post.
   let scanOff: string | undefined = deps.scan === undefined ? 'AI_PROVIDERS is none' : undefined;
@@ -164,6 +205,13 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   let scanLost = false;
   let stopNow = false;
   const stopped = (): boolean => deps.shouldStop?.() === true;
+
+  // A login page, a check, or a page off the search ends the run, whether the reading or a comment met it.
+  const endsRun = (err: LinkedInStop): void => {
+    login = err.kind === 'login' ? 'needed' : err.kind === 'check' ? 'check' : 'ok';
+    stoppedBecause = err.kind === 'login' ? 'LinkedIn asked for a login' : err.kind === 'check' ? 'LinkedIn showed a check' : OFF_SITE_STOP;
+    log.warn(`linkedin: the run stopped (${stoppedBecause}); nothing is retried`);
+  };
 
   // The counts of the search in hand, added to the run's when the search ends, or when a failure ends the run in the middle of it.
   let search = { read: 0, new: 0, jobs: 0, fit: 0, withAddress: 0 };
@@ -197,9 +245,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
         result = await deps.read(words, skip, room);
       } catch (err) {
         if (err instanceof LinkedInStop) {
-          login = err.kind === 'login' ? 'needed' : err.kind === 'check' ? 'check' : 'ok';
-          stoppedBecause = err.kind === 'login' ? 'LinkedIn asked for a login' : err.kind === 'check' ? 'LinkedIn showed a check' : OFF_SITE_STOP;
-          log.warn(`linkedin: the run stopped (${stoppedBecause}); nothing is retried`);
+          endsRun(err);
           break;
         }
         throw err;
@@ -234,7 +280,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
         } else if (scanOff !== undefined) {
           verdict = { unscored: scanOff === 'AI_PROVIDERS is none' ? scanOff : `no AI provider could score posts (${scanOff})` };
         } else {
-          const outcome = await deps.scan!({ text: placed.text, emailCount: placed.emails.length, linkCount: placed.links.length });
+          const outcome = await deps.scan!({ text: placed.text, emailCount: placed.emails.length, linkCount: placed.links.length, id: post.id });
           if (outcome.kind === 'unavailable') {
             scanOff = outcome.reason;
             scanLost = true;
@@ -306,6 +352,77 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
         await deps.posts.append(line);
         byId.set(post.id, line);
         byText.set(textHash, line);
+
+        // A post asks for a comment when a fitting opening says to comment and the post holds the words. The post is counted as
+        // asking whether or not it is commented on; the skips below are taken in this order.
+        const asked = askedCommentOf(verdict);
+        if (asked !== undefined) {
+          counts.commentAsked += 1;
+          if (!settings.comments) {
+            log.debug('a post asks for a comment, but LINKEDIN_POST_COMMENTS is off');
+          } else if (settings.dryRun) {
+            log.info(`dry run: a live run would comment "${asked}" on a post`);
+          } else if (deps.comment === undefined || deps.comments === undefined) {
+            log.debug('a post asks for a comment, but this run has no way to comment');
+          } else if (commentsByPost.get(post.id) !== undefined || commentsByText.get(textHash) !== undefined) {
+            // One attempt per post, ever: a comment that failed is not tried again.
+            log.debug('a post asks for a comment, and one was already tried on it');
+          } else if (counts.commented >= settings.commentMaxPerRun) {
+            if (!saidRunLimit) {
+              saidRunLimit = true;
+              log.info(`the run's comment limit (${settings.commentMaxPerRun}) is reached: the other posts asking for a comment wait for a later run`);
+            }
+          } else if (madeToday >= settings.commentMaxPerDay) {
+            if (!saidDayLimit) {
+              saidDayLimit = true;
+              log.info(`the day's comment limit (${settings.commentMaxPerDay}) is reached: the other posts asking for a comment wait for tomorrow`);
+            }
+          } else if (!stopped()) {
+            await waitFor(randomDelayMs(settings.minDelayMs, settings.maxDelayMs));
+            if (!stopped()) {
+              let outcome: CommentOutcome;
+              try {
+                outcome = await deps.comment({ id: post.id, text: post.text, url: post.url, search: words, comment: asked });
+              } catch (err) {
+                if (err instanceof LinkedInStop) {
+                  endsRun(err);
+                  stopNow = true;
+                  break;
+                }
+                throw err;
+              }
+              if (outcome.result === 'stopped') {
+                stoppedBecause = INTERRUPTED;
+                stopNow = true;
+                break;
+              }
+              const made: CommentLine = {
+                postId: post.id,
+                textHash,
+                search: words,
+                text: asked,
+                result: outcome.result,
+                ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
+                runId,
+                at: now().toISOString(),
+              };
+              try {
+                await deps.comments.append(made);
+              } catch (err) {
+                log.warn(`the comment's line could not be written: ${plainFailure(err)}; a later run may comment on this post again`);
+              }
+              commentsByPost.set(post.id, made);
+              commentsByText.set(textHash, made);
+              if (MADE_RESULTS.has(outcome.result)) {
+                counts.commented += 1;
+                madeToday += 1;
+                log.info(`commented "${asked}" on a post (${counts.commented} of ${settings.commentMaxPerRun} this run, ${madeToday} of ${settings.commentMaxPerDay} today)`);
+              } else {
+                log.info(`could not comment on a post (${outcome.result}${outcome.detail === undefined ? '' : `: ${plainText(outcome.detail)}`})`);
+              }
+            }
+          }
+        }
 
         if (stopped()) {
           stoppedBecause = INTERRUPTED;

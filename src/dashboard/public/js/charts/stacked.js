@@ -13,7 +13,8 @@ const PART_GAP = 1.5;
 /**
  * `update({ points, keys, lineName, lineColor, summary })` draws the chart. `keys` is the parts in stacking order, bottom first:
  * `{ key, label, color }`. A point is `{ label, title, parts: { [key]: value }, line }`: `label` goes under the axis, `title` heads
- * the tooltip, `line` is the line's value at that point.
+ * the tooltip, `line` is the line's value at that point. With `lineName: null` the chart has no line: no tooltip row, table column,
+ * or total for it (a page that wants the figure puts it in each point's `title`).
  */
 export function createStackedChart(container, { height = 260 } = {}) {
   const frame = createFrame(container, { height });
@@ -81,7 +82,7 @@ export function createStackedChart(container, { height = 260 } = {}) {
       band.setAttribute('visibility', 'visible');
       const rows = [...keys].reverse().map((key) => ({ label: key.label, value: number(point.parts[key.key] ?? 0), color: key.color }));
       if (keys.length > 1) rows.push({ label: 'All', value: number(totalOf(point)) });
-      rows.push({ label: lineName, value: number(point.line), color: lineColor });
+      if (lineName !== null) rows.push({ label: lineName, value: number(point.line), color: lineColor });
       tooltip.show((pointer ?? { x }).x, (pointer ?? { y: plot.top + 28 }).y, { title: point.title, rows });
     };
     addHoverLayer(canvas, container, { plot, scale: xs, show, hide });
@@ -97,12 +98,12 @@ export function createStackedChart(container, { height = 260 } = {}) {
       const total = points.reduce((sum, point) => sum + totalOf(point), 0);
       const lineTotal = points.reduce((sum, point) => sum + point.line, 0);
       const bySite = keys.map((key) => `${key.label} ${number(points.reduce((sum, point) => sum + (point.parts[key.key] ?? 0), 0))}`).join(', ');
-      frame.setLabel(`${summary}: ${number(total)} in total (${bySite}); ${number(lineTotal)} ${lineName.toLowerCase()} in total.`);
+      frame.setLabel(`${summary}: ${number(total)} in total (${bySite})${lineName === null ? '.' : `; ${number(lineTotal)} ${lineName.toLowerCase()} in total.`}`);
       frame.setTable(
         hiddenTable({
           caption: summary,
-          headers: ['Period', ...keys.map((key) => key.label), lineName],
-          rows: points.map((point) => [point.title, ...keys.map((key) => point.parts[key.key] ?? 0), point.line]),
+          headers: ['Period', ...keys.map((key) => key.label), ...(lineName === null ? [] : [lineName])],
+          rows: points.map((point) => [point.title, ...keys.map((key) => point.parts[key.key] ?? 0), ...(lineName === null ? [] : [point.line])]),
         }),
       );
       frame.redraw();

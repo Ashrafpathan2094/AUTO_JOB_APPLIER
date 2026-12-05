@@ -6,6 +6,7 @@ import { redactContacts } from '../../core/contacts';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import type { JobRef } from '../../core/types';
+import { pause, SMALL_PAUSE } from '../../runner/delays';
 import { readFormStep, type FormField } from '../indeed/form-read';
 import { readApollo } from './apollo';
 import { LIVE_REGIONS, SELECTORS, TEXT, WELLFOUND_URLS } from './selectors';
@@ -222,10 +223,14 @@ export async function closePopup(page: Page, log?: Logger): Promise<boolean> {
         () => false,
       );
   await page.evaluate('document.activeElement && document.activeElement.blur && document.activeElement.blur()').catch(() => {});
+  await pause(SMALL_PAUSE);
   await page.keyboard.press('Escape').catch(() => {});
   if (await gone()) return true;
   const close = page.locator(SELECTORS.popupClose).filter({ visible: true }).first();
-  if ((await close.count().catch(() => 0)) > 0) await close.click({ timeout: CLICK_TIMEOUT_MS }).catch(() => {});
+  if ((await close.count().catch(() => 0)) > 0) {
+    await pause(SMALL_PAUSE);
+    await close.click({ timeout: CLICK_TIMEOUT_MS }).catch(() => {});
+  }
   if (await gone()) return true;
   log?.warn('wellfound: the popup would not close, so the jobs list is loaded again');
   await page.goto(WELLFOUND_URLS.jobs, { waitUntil: 'domcontentloaded' }).catch(() => {});
