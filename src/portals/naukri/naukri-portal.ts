@@ -4,6 +4,7 @@ import type { Config } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef, QuestionAnswerer, SearchFilters } from '../../core/types';
 import type { MatchJob } from '../../matching/job-matcher';
+import { stepPace } from '../../runner/delays';
 import { ApplicationStore } from '../../storage/application-store';
 import { NaukriStatusStore, statusFileName } from '../../storage/naukri-status-store';
 import { PerformanceStore } from '../../storage/performance-store';
@@ -141,6 +142,7 @@ export class NaukriPortal implements Portal {
       requireTrustedLanding: true,
       matchJob: this.deps.matchJob,
       scoreCompanySite: this.deps.scoreCompanySite,
+      pace: stepPace(this.deps.config.naukri),
     };
 
     let clickedEarlier = false;
@@ -179,7 +181,7 @@ export class NaukriPortal implements Portal {
    */
   async openCompanySite(job: JobRef, _run: ApplyRunContext): Promise<CompanySiteOutcome> {
     const page = this.requirePage();
-    const options = { log: this.deps.log };
+    const options = { log: this.deps.log, pace: stepPace(this.deps.config.naukri) };
     // On a lost session, `submitAttempted` says the company-site button had been pressed before it went.
     let pressedEarlier = false;
     const lost = (pressed: boolean): string => (pressed ? 'session_lost after the press' : 'session_lost');

@@ -6,6 +6,7 @@ import type { NaukriStatusSnapshot, PerformanceSnapshot } from '../../core/types
 import type { ApplicationStore } from '../../storage/application-store';
 import { sameStatuses, type NaukriStatusStore } from '../../storage/naukri-status-store';
 import type { PerformanceStore } from '../../storage/performance-store';
+import { randomDelayMs } from '../../runner/delays';
 import type { SyncSummary } from '../portal';
 import {
   hasRecruiterAction,
@@ -38,6 +39,8 @@ const HISTORY_DAYS = 1000;
 /** A stop for a reply that never runs out of pages: 50 pages of 200 is 10,000 applications. */
 const MAX_HISTORY_PAGES = 50;
 const DEFAULT_MIN_GAP_MS = 1000;
+/** Up to this much is added to the gap before each call, so the calls are not spaced the same every time. */
+const GAP_JITTER_MS = 2000;
 /** The longest one call may take in the page. */
 const CALL_TIMEOUT_MS = 20000;
 /** The longest reply text that is parsed. A real reply is a few hundred kilobytes at most. */
@@ -54,7 +57,8 @@ type ApiCall = (path: string, query: Record<string, string>, what: string) => Pr
 /**
  * The calls run as `fetch` in the page, so they carry the browser's own cookies and come from Naukri's own origin; the
  * headers are the ones the site's pages send (NAUKRI_API_HEADERS). The reply is read as text in the page and parsed here.
- * Calls are never closer together than `minGapMs`, counted from the end of one to the start of the next.
+ * Calls are never closer together than `minGapMs`, counted from the end of one to the start of the next, plus a random extra
+ * of up to GAP_JITTER_MS.
  */
 function createCaller(page: Page, log: Logger, minGapMs: number): ApiCall {
   let lastEndedAt = 0;
@@ -62,7 +66,7 @@ function createCaller(page: Page, log: Logger, minGapMs: number): ApiCall {
   // reply looks like when the readers miss it.
   const described = new Set<string>();
   return async (path, query, what) => {
-    const wait = lastEndedAt + minGapMs - Date.now();
+    const wait = lastEndedAt + minGapMs + randomDelayMs(0, GAP_JITTER_MS) - Date.now();
     if (wait > 0) await delay(wait);
     const url = `${NAUKRI_URLS.origin}${path}?${new URLSearchParams(query).toString()}`;
     let reply: { status: number; text: string };

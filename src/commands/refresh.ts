@@ -14,6 +14,7 @@ import { refreshNaukriProfile } from '../portals/naukri/profile-refresh';
 import { launchNaukri } from '../portals/naukri/session';
 import { browserProfileDir, indiaDay, siteInfo } from '../portals/sites';
 import { refreshWellfoundProfile } from '../portals/wellfound/profile-refresh';
+import { stepPace } from '../runner/delays';
 import { isFresh, readHeartbeat, runStatePath } from '../runner/heartbeat';
 import { PerformanceStore } from '../storage/performance-store';
 import { createProfileRefreshStore, type ProfileRefreshRecord } from '../storage/profile-refresh-store';
@@ -94,6 +95,7 @@ export async function refreshSite(site: PortalId, deps: RefreshDeps): Promise<Pr
           log,
           now,
           captureDir: join(dataDir, 'refresh-captures'),
+          pace: stepPace(config.naukri),
         });
         if (outcome.result !== 'failed') {
           try {

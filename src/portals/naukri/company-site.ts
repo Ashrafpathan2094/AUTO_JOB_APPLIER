@@ -150,6 +150,8 @@ export interface NaukriCompanySiteOptions {
   log?: Logger;
   /** How long the job page may take to load. Defaults to 30 seconds. */
   navigationTimeoutMs?: number;
+  /** Waits the site's step pace (NAUKRI_STEP_DELAY_*) right before "Apply on company site" is pressed. Optional. */
+  pace?: () => Promise<void>;
 }
 
 /**
@@ -213,6 +215,8 @@ export async function openNaukriCompanySite(page: Page, job: JobRef, options: Na
     const button = page.locator(SELECTORS.externalApplyButton);
     if (!(await anyVisible(button))) return { result: 'no_button', detail: 'the job page shows no company-site button' };
 
+    // Before the listeners below, so the pause does not use up the time they wait for the page to open.
+    await options.pace?.();
     // Both listened for before the press: Naukri takes the job's own tab to its apply confirmation as the company's page opens,
     // or shows its error message for a few seconds when it will not take the press.
     const confirmed = page

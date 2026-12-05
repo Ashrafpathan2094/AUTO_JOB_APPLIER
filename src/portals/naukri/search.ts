@@ -4,6 +4,7 @@ import { httpsUrlOf } from '../../core/json-fields';
 import type { NaukriSource } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef, SearchFilters } from '../../core/types';
+import { pause, SMALL_PAUSE } from '../../runner/delays';
 import { FatalPortalError } from '../portal';
 import { AccessDeniedError, isAccessDenied, isCaptchaVisible, isLoginRedirect, SessionLostError } from './page-state';
 import { enrichJobFromApi, listenForJobReply, readJobReply } from './job-details';
@@ -295,6 +296,8 @@ export async function* searchJobs(page: Page, filters: SearchFilters, options: S
   const seen = new Set<string>();
   for (const keyword of filters.keywords) {
     for (let pageNo = 1; pageNo <= filters.maxPages; pageNo += 1) {
+      // A person reads a page of results before opening the next one.
+      if (pageNo > 1) await pause(SMALL_PAUSE);
       const url = buildSearchUrl(keyword, filters, pageNo);
       options.log?.info(`naukri: searching "${keyword}" page ${pageNo}`);
       const jobs = await loadWithRecovery(page, () => loadSearchPage(page, url, options), options, `"${keyword}" page ${pageNo}`);
@@ -314,8 +317,6 @@ export async function* searchJobs(page: Page, filters: SearchFilters, options: S
 
 /** How long a recommended-jobs or inbox page gets to send its own list reply; reading its body gets as long again at most. */
 const SOURCE_REPLY_MS = 20000;
-/** The pause between two invited jobs' pages while their companies are read, as a person's browsing would have. */
-const INVITE_PAGE_GAP_MS = 1500;
 
 /** Resolves with what `promise` gives, or with undefined once `ms` have passed, whichever comes first. */
 function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
@@ -464,6 +465,8 @@ export function parseInviteReply(body: unknown): JobRef[] {
 async function nameInvitedJobs(page: Page, invites: JobRef[], options: SearchOptions): Promise<JobRef[]> {
   const named: JobRef[] = [];
   for (const invite of invites) {
+    // Before the listener starts, so the pause is not part of the wait for the page's reply.
+    await pause(SMALL_PAUSE);
     const capture = listenForJobReply(page);
     await page.goto(invite.url, { waitUntil: 'domcontentloaded' });
     if (isLoginRedirect(page.url())) throw new SessionLostError();
@@ -476,7 +479,6 @@ async function nameInvitedJobs(page: Page, invites: JobRef[], options: SearchOpt
     } else {
       named.push(job);
     }
-    await page.waitForTimeout(INVITE_PAGE_GAP_MS);
   }
   return named;
 }
