@@ -2,6 +2,7 @@ import type { Page } from 'playwright';
 import type { Config, WellfoundSort } from '../../config/env';
 import type { Logger } from '../../core/logger';
 import type { JobRef } from '../../core/types';
+import { pause, SMALL_PAUSE } from '../../runner/delays';
 import { entriesOf, readApollo, refId, type ApolloData } from './apollo';
 import { BEHAVIOUR, SELECTORS, SORT_NAMES, TEXT, WELLFOUND_URLS } from './selectors';
 
@@ -208,6 +209,7 @@ const cardCount = (page: Page): Promise<number> => page.locator(SELECTORS.startu
 /** Scrolls to the list's foot and waits for more startups. False when none came. */
 async function loadMore(page: Page, waitMs: number): Promise<boolean> {
   const before = await cardCount(page);
+  await pause(SMALL_PAUSE);
   await page.evaluate('window.scrollTo(0, document.body.scrollHeight)').catch(() => {});
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline && !page.isClosed()) {
@@ -258,6 +260,7 @@ export async function ensureSort(page: Page, sort: WellfoundSort, waitMs: number
   const current = firstLine(await toggle.innerText({ timeout: 2000 }).catch(() => '')).toLowerCase();
   if (current === wanted) return 'kept';
   const before = await firstJobLink(page);
+  await pause(SMALL_PAUSE);
   await toggle.click({ timeout: 10000 });
   const option = control
     .locator('li button')
@@ -268,6 +271,7 @@ export async function ensureSort(page: Page, sort: WellfoundSort, waitMs: number
     await page.keyboard.press('Escape').catch(() => {});
     return 'missing';
   }
+  await pause(SMALL_PAUSE);
   await option.click({ timeout: 10000 });
   // The list draws again in the new order: wait for the control to name it and the first job to change (it may not, if the
   // same job leads both orders, so the wait has an end), then for the cards.

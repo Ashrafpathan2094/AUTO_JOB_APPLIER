@@ -3,7 +3,7 @@ import type { Page } from 'playwright';
 import type { Logger } from '../../core/logger';
 import { withNameHelper } from '../../core/page-callback';
 import { withPlaceholders } from '../../matching/post-placeholders';
-import { randomDelayMs, sleep as realSleep } from '../../runner/delays';
+import { randomDelayMs, SMALL_PAUSE, sleep as realSleep } from '../../runner/delays';
 import { isCheckPage } from './session';
 import { isLinkedInLoginUrl, LINKEDIN_SELECTORS, LINKEDIN_URLS } from './selectors';
 
@@ -315,7 +315,7 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
       loadTries += 1;
       // The tries are counted in a row: only a post that was read starts the count again (below), so a page that keeps adding
       // posts already skipped or that cannot be read ends the walk after six scrolls, as a feed with nothing new does.
-      await loadMorePosts(page, parts.length, partsOnPage);
+      await loadMorePosts(page, parts.length, partsOnPage, sleep);
       continue;
     }
     handled.add(next.key);
@@ -360,8 +360,9 @@ export async function readPosts(page: Page, options: ReadPostsOptions): Promise<
 }
 
 /** Scrolls the results pane to its bottom and waits for LinkedIn to add posts; true when the count grew. */
-async function loadMorePosts(page: Page, before: number, partsOnPage: () => Promise<RawPost[]>): Promise<boolean> {
+async function loadMorePosts(page: Page, before: number, partsOnPage: () => Promise<RawPost[]>, sleep: (ms: number) => Promise<void>): Promise<boolean> {
   const sel = LINKEDIN_SELECTORS.postSearch;
+  await sleep(randomDelayMs(SMALL_PAUSE.minMs, SMALL_PAUSE.maxMs));
   // The results scroll inside their own pane, not the window; the window is the fallback when the pane is not there.
   await page.evaluate(
     `(() => { const pane = document.querySelector(${JSON.stringify(sel.pane)}); const target = pane || document.scrollingElement || document.documentElement; target.scrollTop = target.scrollHeight; })()`,

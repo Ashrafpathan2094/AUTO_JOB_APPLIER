@@ -4,6 +4,7 @@ import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
 import { isEmployerAction } from '../../core/status-words';
 import type { NaukriStatusEntry, StatusSnapshot } from '../../core/types';
+import { pause, SMALL_PAUSE } from '../../runner/delays';
 import type { StatusStore } from '../../storage/naukri-status-store';
 import { SessionLostError } from '../indeed/page-state';
 import type { CheckCounter } from '../indeed/session';
@@ -179,6 +180,7 @@ async function readAllApplications(page: Page, waits: { list: number; scroll: nu
     applications = await read();
   }
   for (let round = 1; round <= MAX_SCROLLS && applications.length > 0; round += 1) {
+    await pause(SMALL_PAUSE);
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
     let more = applications;
     for (let waited = 0; more.length <= applications.length && waited < waits.scroll; waited += LIST_POLL_MS) {
