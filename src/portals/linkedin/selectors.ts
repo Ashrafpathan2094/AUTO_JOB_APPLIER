@@ -21,8 +21,11 @@ export const LINKEDIN_PROFILE_DIR = (dataDir: string): string => join(dataDir, '
  * When a site changes its pages the spike shows which of these no longer match.
  */
 export const LINKEDIN_SELECTORS = {
-  /** The messaging link of the top bar: a logged-in page has it and the login page does not. */
-  loggedInMarker: '[data-view-name="navigation-messaging"], a[href*="/messaging/"]',
+  /**
+   * The top bar of a logged-in page: its notifications, network, or messaging link (LinkedIn's December 2026 build dropped the
+   * messaging link and the data-view-name attributes from the bar; the login page has none of these).
+   */
+  loggedInMarker: 'a[href*="/notifications/"], a[href*="/mynetwork"], a[href*="/messaging/"], [data-view-name="navigation-messaging"]',
   loginForm: 'form.login__form, #username, input[name="session_key"]',
   postSearch: {
     /**
