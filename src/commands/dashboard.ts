@@ -23,6 +23,7 @@ import { AnnotationStore } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
 import { JOB_DESCRIPTIONS_DIR, JobDescriptionStore } from '../storage/job-description-store';
 import { JOB_MATCH_FILE, JobMatchStore } from '../storage/job-match-store';
+import { LINKEDIN_COMMENTS_FILE, LinkedInCommentsStore } from '../storage/linkedin-comments-store';
 import { LINKEDIN_POSTS_FILE, LinkedInPostsStore } from '../storage/linkedin-posts-store';
 import { POST_RUNS_FILE, PostRunsStore } from '../storage/post-runs-store';
 import { StatusStore, statusFileName } from '../storage/naukri-status-store';
@@ -83,6 +84,9 @@ export function dashboardSettings(config: Config, env: NodeJS.ProcessEnv = proce
       date: config.linkedin.posts.date,
       minScore: config.linkedin.posts.minScore,
       sendEmails: config.linkedin.posts.sendEmails,
+      comments: config.linkedin.posts.comments,
+      commentMaxPerRun: config.linkedin.posts.commentMaxPerRun,
+      commentMaxPerDay: config.linkedin.posts.commentMaxPerDay,
     },
   };
 }
@@ -197,6 +201,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     jdContacts,
     matches: new JobMatchStore(join(dataDir, JOB_MATCH_FILE), log),
     posts: new LinkedInPostsStore(join(dataDir, LINKEDIN_POSTS_FILE), log),
+    comments: new LinkedInCommentsStore(join(dataDir, LINKEDIN_COMMENTS_FILE), log),
     postRuns: new PostRunsStore(join(dataDir, POST_RUNS_FILE), log),
     aiUsage: new AiUsageStore(join(dataDir, AI_USAGE_FILE), log),
     resumeHash: resumeHashReader(config.profilePath, config.resumePath, log),

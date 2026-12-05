@@ -14,6 +14,7 @@ import type { JdContactsStore } from '../storage/jd-contacts-store';
 import type { AiUsageStore } from '../storage/ai-usage-store';
 import type { JobDescriptionStore } from '../storage/job-description-store';
 import type { JobMatchStore } from '../storage/job-match-store';
+import type { LinkedInCommentsStore } from '../storage/linkedin-comments-store';
 import type { LinkedInPostsStore } from '../storage/linkedin-posts-store';
 import type { PostRunsStore } from '../storage/post-runs-store';
 import type { RunStore } from '../storage/run-store';
@@ -67,6 +68,10 @@ export interface DashboardSettings {
     /** The lowest score an opening may get and still be emailed. */
     minScore: number;
     sendEmails: boolean;
+    /** Whether a live run comments the words a post asks for (LINKEDIN_POST_COMMENTS), and its two caps. */
+    comments: boolean;
+    commentMaxPerRun: number;
+    commentMaxPerDay: number;
   };
 }
 
@@ -88,6 +93,8 @@ export interface DashboardDeps {
   resumeHash: () => string | null;
   /** Every LinkedIn post a run read (linkedin-posts.jsonl): the newest line of each post is what the Posts page shows. */
   posts: Pick<LinkedInPostsStore, 'readAll'>;
+  /** The comments the posts runs made or tried (linkedin-comments.jsonl), for the Posts page and Health. */
+  comments: Pick<LinkedInCommentsStore, 'readAll' | 'countMadeOnDay'>;
   /** The posts runs' start and finish lines (linkedin-post-runs.jsonl), for Health. */
   postRuns: Pick<PostRunsStore, 'latestFinished'>;
   /** Every AI call the tool made (ai-usage.jsonl), for the Audit page and Health. */

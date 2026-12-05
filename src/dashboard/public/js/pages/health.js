@@ -208,7 +208,7 @@ const LOGIN_WORDS = {
  */
 function postsCard(posts) {
   if (!posts) return null;
-  const { lastRun, searches, sendEmails, date } = posts;
+  const { lastRun, searches, sendEmails, date, comments } = posts;
   const counts = lastRun?.counts;
   const login = lastRun ? (LOGIN_WORDS[lastRun.login] ?? { text: String(lastRun.login), tone: 'neutral' }) : null;
   const body = [
@@ -226,14 +226,18 @@ function postsCard(posts) {
       fact('With an address', counts ? number(counts.withAddress) : muted(NO_VALUE)),
       fact('Addresses queued', counts ? number(counts.queued) : muted(NO_VALUE)),
       fact('Emails the run sent', counts ? number(counts.sent) : muted(NO_VALUE)),
+      comments ? fact('Comments', comments.on ? 'Yes, up to ' + number(comments.maxPerRun) + ' a run and ' + number(comments.maxPerDay) + ' a day' : 'No (LINKEDIN_POST_COMMENTS=false)') : null,
+      comments ? fact('Comments today', number(comments.madeToday) + ' of ' + number(comments.maxPerDay)) : null,
+      fact('Posts asking for a comment', counts ? number(counts.commentAsked ?? 0) : muted(NO_VALUE)),
+      fact('Comments the run made', counts ? number(counts.commented ?? 0) : muted(NO_VALUE)),
       fact('Too short to score', counts ? number(counts.short ?? 0) : muted(NO_VALUE)),
       fact('AI could not score', counts ? number(counts.unscored) : muted(NO_VALUE)),
       fact('Stopped early because', lastRun?.stoppedBecause ? lastRun.stoppedBecause : muted(lastRun ? 'It did not stop early' : NO_VALUE)),
       fact('Search lines', words(searches, 'none set')),
       fact('Posts from', date),
       fact('The run sends the emails', sendEmails ? 'Yes' : 'No, the Emails page sends them'),
-    ]),
-    el('p', { class: 'hint' }, ['Set in ', code('.env'), ': ', code('LINKEDIN_POST_SEARCHES'), ', ', code('LINKEDIN_POST_DATE'), ' and ', code('LINKEDIN_POST_SEND_EMAILS'), '. The run is ', code('npm run posts'), '.']),
+    ].filter(Boolean)),
+    el('p', { class: 'hint' }, ['Set in ', code('.env'), ': ', code('LINKEDIN_POST_SEARCHES'), ', ', code('LINKEDIN_POST_DATE'), ', ', code('LINKEDIN_POST_SEND_EMAILS'), ', ', code('LINKEDIN_POST_COMMENTS'), ', ', code('LINKEDIN_COMMENT_MAX_PER_RUN'), ' and ', code('LINKEDIN_COMMENT_MAX_PER_DAY'), '. The run is ', code('npm run posts'), '.']),
   ];
   return card('LinkedIn posts', { id: 'health-posts', body });
 }
