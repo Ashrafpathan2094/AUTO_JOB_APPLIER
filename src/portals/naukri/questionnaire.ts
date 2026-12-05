@@ -6,7 +6,7 @@ import type { Logger } from '../../core/logger';
 import { normalizeText, questionKey } from '../../core/question-key';
 import { stripTerminalControls } from '../../core/terminal-text';
 import type { Answer, JobRef, Question, QuestionAnswerer, QuestionType } from '../../core/types';
-import { pause, SMALL_PAUSE, typingDelayMs } from '../../runner/delays';
+import { pause, SMALL_PAUSE, TYPING_PACE, typingDelayMs } from '../../runner/delays';
 import type { QaPair } from '../portal';
 import { anyVisible, firstVisible, isApplySuccessVisible, readApplyError } from './page-state';
 import { BEHAVIOUR, SELECTORS, TEXT } from './selectors';
@@ -67,6 +67,8 @@ const MAX_STEPS_PER_JOB = MAX_QUESTIONS_PER_JOB * 2;
 const POLL_INTERVAL_MS = 400;
 /** Longest a probe may wait for an element. Playwright's default is 30 seconds, far past a step. */
 const PROBE_TIMEOUT_MS = 2000;
+/** The typing timeout before the text's length is added: the per-character delays count against it, so it grows with the text. */
+const TYPING_BASE_TIMEOUT_MS = 5000;
 /** Pause after an option click, so the drawer can settle before the next one. */
 const OPTION_CLICK_PAUSE_MS = 150;
 /** Gap between two reads of the drawer. A question is answered only once two reads in a row give the same key. */
@@ -293,7 +295,10 @@ export async function fillAnswer(page: Page, read: DrawerRead, answer: Answer): 
       await input.click();
       await input.fill('');
       // Enter would send the message and Tab would leave the box, so line breaks and tabs become spaces.
-      await input.pressSequentially(answer.text.replace(/[\r\n\t]+/g, ' '), { delay: typingDelayMs() });
+      const typed = answer.text.replace(/[\r\n\t]+/g, ' ');
+      const delay = typingDelayMs();
+      // The timeout grows with the text, because the per-character delays count against it.
+      await input.pressSequentially(typed, { delay, timeout: TYPING_BASE_TIMEOUT_MS + typed.length * TYPING_PACE.maxMs });
       return;
     }
   }

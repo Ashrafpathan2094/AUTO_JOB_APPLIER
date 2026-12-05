@@ -2,7 +2,7 @@ import type { Locator, Page } from 'playwright';
 import type { Profile } from '../../config/profile';
 import type { ResumeText } from '../../config/resume';
 import type { Answer } from '../../core/types';
-import { pause, SMALL_PAUSE, typingDelayMs } from '../../runner/delays';
+import { pause, SMALL_PAUSE, TYPING_PACE, typingDelayMs } from '../../runner/delays';
 import type { FormField, FormOption, FormStep } from './form-read';
 import { firstVisible } from './page-state';
 import { SELECTORS, TEXT } from './selectors';
@@ -146,7 +146,9 @@ async function chooseListOption(page: Page, box: Locator, option: FormOption): P
 /** Empties the box, then types the text a character at a time at one speed, as a person types (a date keeps `fill`: its format is checked as a whole). */
 async function typeInto(box: Locator, text: string): Promise<void> {
   await box.fill('', { timeout: ACTION_TIMEOUT_MS });
-  await box.pressSequentially(text, { delay: typingDelayMs(), timeout: ACTION_TIMEOUT_MS });
+  const delay = typingDelayMs();
+  // The timeout grows with the text, because the per-character delays count against it.
+  await box.pressSequentially(text, { delay, timeout: ACTION_TIMEOUT_MS + text.length * TYPING_PACE.maxMs });
 }
 
 /** Fills one field with an answer. Throws with a one-line reason when the answer does not fit the field. */
