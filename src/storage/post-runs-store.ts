@@ -6,13 +6,29 @@ export const POST_RUNS_FILE = 'linkedin-post-runs.jsonl';
 
 /** One event of a posts run: the line written when it starts, and the line written when it ends. */
 export type PostRunLine =
-  | { runId: string; event: 'started'; at: string; searches: string[]; date: string; dryRun: boolean; sendEmails: boolean }
+  | { runId: string; event: 'started'; at: string; searches: string[]; date: string; dryRun: boolean; sendEmails: boolean; comments: boolean }
   | {
       runId: string;
       event: 'finished';
       at: string;
-      /** `short` is the posts kept unscored for being short; `unscored` is only the posts the AI could not score. */
-      counts: { read: number; new: number; scored: number; jobs: number; fit: number; withAddress: number; queued: number; sent: number; unscored: number; short: number };
+      /**
+       * `short` is the posts kept unscored for being short; `unscored` is only the posts the AI could not score; `commentAsked` is
+       * the posts with a fitting opening that asks for a comment, and `commented` the comments made.
+       */
+      counts: {
+        read: number;
+        new: number;
+        scored: number;
+        jobs: number;
+        fit: number;
+        withAddress: number;
+        queued: number;
+        sent: number;
+        unscored: number;
+        short: number;
+        commentAsked: number;
+        commented: number;
+      };
       /** Why the run stopped before its searches were done, if it did. */
       stoppedBecause?: string;
       login: 'ok' | 'needed' | 'check';
@@ -28,8 +44,10 @@ function lineOf(value: unknown): PostRunLine | undefined {
   if (!isText(line.runId) || line.runId === '' || !isText(line.at)) return undefined;
   if (line.event === 'started') {
     const fits =
-      Array.isArray(line.searches) && line.searches.every(isText) && isText(line.date) && typeof line.dryRun === 'boolean' && typeof line.sendEmails === 'boolean';
-    return fits ? (line as unknown as PostRunLine) : undefined;
+      Array.isArray(line.searches) && line.searches.every(isText) && isText(line.date) && typeof line.dryRun === 'boolean' && typeof line.sendEmails === 'boolean' &&
+      // A started line written before comments existed has no `comments`; it reads as false.
+      (line.comments === undefined || typeof line.comments === 'boolean');
+    return fits ? ({ comments: false, ...line } as unknown as PostRunLine) : undefined;
   }
   if (line.event === 'finished') {
     const counts = line.counts;
@@ -39,10 +57,13 @@ function lineOf(value: unknown): PostRunLine | undefined {
       COUNT_KEYS.every((key) => typeof (counts as Record<string, unknown>)[key] === 'number') &&
       // A finished line written before short posts were counted has no `short`; it reads as none.
       ((counts as Record<string, unknown>).short === undefined || typeof (counts as Record<string, unknown>).short === 'number') &&
+      // Nor do the lines written before comments have `commentAsked` or `commented`; they read as 0.
+      ((counts as Record<string, unknown>).commentAsked === undefined || typeof (counts as Record<string, unknown>).commentAsked === 'number') &&
+      ((counts as Record<string, unknown>).commented === undefined || typeof (counts as Record<string, unknown>).commented === 'number') &&
       (line.stoppedBecause === undefined || isText(line.stoppedBecause)) &&
       (line.login === 'ok' || line.login === 'needed' || line.login === 'check');
     if (!fits) return undefined;
-    return { ...line, counts: { short: 0, ...(counts as object) } } as unknown as PostRunLine;
+    return { ...line, counts: { short: 0, commentAsked: 0, commented: 0, ...(counts as object) } } as unknown as PostRunLine;
   }
   return undefined;
 }

@@ -5,7 +5,8 @@ import type { UsageLabel } from '../answering/ai-answerer';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
 import type { Logger } from '../core/logger';
-import type { PostOpening } from '../storage/linkedin-posts-store';
+import { plainTyped } from '../core/typed-text';
+import type { PostOpening, PostVerdict } from '../storage/linkedin-posts-store';
 import {
   MAX_COOLDOWN_WAIT_MS,
   MAX_DESCRIPTION_CHARS,
@@ -20,6 +21,8 @@ import {
 const MAX_OPENINGS = 10;
 /** The most of a role, company, location, or limit that is kept. */
 const MAX_FIELD_CHARS = 200;
+/** The most characters of the words a post asks people to write in a comment. */
+const MAX_COMMENT_CHARS = 60;
 /** The longest single sleep while a cooldown is waited out, so a stop asked for ends the wait within a second. */
 const WAIT_SLICE_MS = 1000;
 
@@ -63,6 +66,7 @@ const POST_SYSTEM_PROMPT = [
   '- limit: a limit on who may apply that the candidate does not meet, going by the candidate profile: citizenship, a work permit or visa, the country or region the person must live in, or a remote opening open only to people in a country or region the candidate is not in, such as "Remote (US)" or "remote within the EU"; give it in the post\'s own words. Notice period, joining date, years of experience, and skills are never a limit: put them in gaps. Leave limit out when the post states none or the candidate meets it; never write "none" or "n/a".',
   '- emailRef or linkRef: the number N of the [email N] or [link N] placeholder the opening says to apply through; leave it out when none.',
   '- applyHow: email, link, comment, message, or unknown, as the post asks to apply.',
+  '- commentText: when applyHow is comment, the exact word or short phrase the post asks people to write in a comment, such as "Interested"; leave it out otherwise.',
   "- score: how well the candidate's resume fits the opening, a whole number 0 to 100.",
   '- summary: one sentence.',
   '- met and gaps: up to 5 short requirements each that the resume meets and does not.',
@@ -79,7 +83,7 @@ const POST_SYSTEM_PROMPT = [
   'A stated minimum of years the candidate does not reach is a missing must-have, not a small gap.',
   'Reply with one JSON object and nothing else:',
   '{"job": false} when the post is not a job posting, otherwise',
-  '{"job": true, "openings": [{"role": "...", "company": "...", "location": "...", "workMode": "remote|hybrid|onsite|unknown", "limit": "...", "applyHow": "email|link|comment|message|unknown", "emailRef": <N>, "linkRef": <N>, "score": <whole number 0 to 100>, "summary": "<one sentence>", "met": [...], "gaps": [...]}]}',
+  '{"job": true, "openings": [{"role": "...", "company": "...", "location": "...", "workMode": "remote|hybrid|onsite|unknown", "limit": "...", "applyHow": "email|link|comment|message|unknown", "commentText": "...", "emailRef": <N>, "linkRef": <N>, "score": <whole number 0 to 100>, "summary": "<one sentence>", "met": [...], "gaps": [...]}]}',
 ].join('\n');
 
 /** A text on one line: every run of whitespace, line breaks included, made one space. */
@@ -171,6 +175,14 @@ function readOpening(
   if (email.problem) return { problem: email.problem };
   const link = readRef(obj.linkRef, counts.linkCount, `${at}.linkRef`);
   if (link.problem) return { problem: link.problem };
+  let commentText: string | undefined;
+  if (obj.commentText !== undefined && obj.commentText !== null) {
+    const typed = typeof obj.commentText === 'string' ? plainTyped(oneLine(obj.commentText)).trim() : undefined;
+    if (typed === undefined || typed.length > MAX_COMMENT_CHARS) {
+      return { problem: `${at}.commentText must be a string of at most ${MAX_COMMENT_CHARS} characters` };
+    }
+    if (typed !== '') commentText = typed;
+  }
   const met = readList(obj.met, `${at}.met`);
   if (met.problem) return { problem: met.problem };
   const gaps = readList(obj.gaps, `${at}.gaps`);
@@ -189,6 +201,7 @@ function readOpening(
   if (limit !== undefined) opening.limit = limit;
   if (email.ref !== undefined) opening.emailRef = email.ref;
   if (link.ref !== undefined) opening.linkRef = link.ref;
+  if (commentText !== undefined) opening.commentText = commentText;
   if (met.list !== undefined) opening.met = met.list;
   if (gaps.list !== undefined) opening.gaps = gaps.list;
   return { opening };
@@ -215,6 +228,41 @@ export function parsePostReply(raw: string, counts: { emailCount: number; linkCo
     openings.push(read.opening);
   }
   return { ok: true, job: true, openings };
+}
+
+/** A text's letters and digits alone, lower-cased, so two writings of the same words compare equal. */
+const lettersOf = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * The words to write in a comment on a post, or undefined when the post does not ask for one. A post asks only when its text
+ * mentions commenting; the AI's words (`claimed`) are kept only when the post holds them, letters and digits alone, case and
+ * punctuation aside. With no words claimed, a post that mentions interest as well is asked for `Interested`.
+ */
+export function askedComment(text: string, claimed: string | undefined): string | undefined {
+  if (!/\bcomment/i.test(text)) return undefined;
+  if (claimed !== undefined) {
+    const letters = lettersOf(claimed);
+    return letters !== '' && lettersOf(text).includes(letters) ? claimed : undefined;
+  }
+  return /interest/i.test(text) ? 'Interested' : undefined;
+}
+
+/** The reply with each opening's `commentText` kept only where the opening says to comment and the post really asks for it. */
+function withAskedComments(parsed: Extract<ParsedPost, { ok: true }>, text: string): Extract<ParsedPost, { ok: true }> {
+  if (!parsed.job) return parsed;
+  const openings = parsed.openings.map((opening) => {
+    const { commentText: claimed, ...rest } = opening;
+    if (opening.applyHow !== 'comment') return rest;
+    const words = askedComment(text, claimed);
+    return words === undefined ? rest : { ...rest, commentText: words };
+  });
+  return { ok: true, job: true, openings };
+}
+
+/** The words the post asks to be written in a comment: those of the first fitting opening that says to comment, if any. */
+export function askedCommentOf(verdict: PostVerdict): string | undefined {
+  if ('unscored' in verdict) return undefined;
+  return verdict.openings.find((opening) => opening.fits && opening.applyHow === 'comment' && opening.commentText !== undefined)?.commentText;
 }
 
 /**
@@ -274,7 +322,7 @@ export class PostScanner {
         return { kind: 'invalid', provider: first.provider };
       }
     }
-    return { kind: 'scanned', parsed, provider: reply.provider, model: reply.model };
+    return { kind: 'scanned', parsed: withAskedComments(parsed, request.text), provider: reply.provider, model: reply.model };
   }
 
   /** The first reply, after the wait for the soonest cooldown when every provider is unavailable and it ends soon enough. */
