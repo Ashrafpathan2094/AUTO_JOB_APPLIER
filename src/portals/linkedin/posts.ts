@@ -79,7 +79,7 @@ function isLinkedInHost(url: string): boolean {
 }
 
 /** Stops the run when the page is not a LinkedIn page, is a login or check page, or is no longer the posts search. */
-async function assertSearchPage(page: Page): Promise<void> {
+export async function assertSearchPage(page: Page): Promise<void> {
   const url = page.url();
   if (!isLinkedInHost(url)) throw new LinkedInStop('off_site', 'The page left linkedin.com, so the run stopped.');
   if (isLinkedInLoginUrl(url)) {

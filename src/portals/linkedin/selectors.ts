@@ -42,8 +42,23 @@ export const LINKEDIN_SELECTORS = {
     more: '[data-testid="expandable-text-button"]',
     /** The pane the results scroll in: the window itself does not scroll. */
     pane: 'main#workspace',
+    /**
+     * The comment step, as a read-only study over the owner's own login showed on 2026-12-05 (nothing was posted). The post's own
+     * Comment button has this aria-label, and its text is the comment count.
+     */
+    commentButton: 'button[aria-label="Comment"]',
+    /** Opens inside the post's list item when Comment is pressed; its aria-label is "Text editor for creating comment". */
+    commentEditor: 'div[role="textbox"][contenteditable="true"]',
+    /**
+     * The submit button shows once the editor holds text, has no aria-label, and reads "Comment" (see LINKEDIN_TEXT); the post's
+     * own Comment button has the aria-label, so this never matches it.
+     */
+    commentSubmit: 'button:not([aria-label])',
   },
 } as const;
+
+/** The words a LinkedIn control is told apart by, where its selector alone is not enough. */
+export const LINKEDIN_TEXT = { commentSubmit: /^\s*comment\s*$/i } as const;
 
 /** The paths LinkedIn sends a person to when they are logged out or must prove something; read from the path, never the query. */
 const LOGIN_PATHS = /^\/(?:login|uas\/login|authwall|checkpoint\/|signup)/i;

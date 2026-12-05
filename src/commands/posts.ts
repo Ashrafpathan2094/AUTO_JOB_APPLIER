@@ -16,7 +16,9 @@ import { PostScanner } from '../matching/post-scanner';
 import { recordResume, resumeHashOf } from '../matching/resume-state';
 import { LINKEDIN_PROFILE_DIR } from '../portals/linkedin/selectors';
 import { isCheckPage, launchLinkedIn, probeSession } from '../portals/linkedin/session';
+import { commentOnPost } from '../portals/linkedin/comment';
 import { readPosts } from '../portals/linkedin/posts';
+import { stepPace } from '../runner/delays';
 import { isFresh, readHeartbeat, startHeartbeat } from '../runner/heartbeat';
 import { makeRunId } from '../runner/run';
 import { OFF_SITE_STOP, plainFailure, recordRunNotStarted, runPosts } from '../runner/post-run';
@@ -220,6 +222,9 @@ export async function run(_context: CommandContext): Promise<number> {
           log,
         }),
       scan,
+      comment: settings.comments
+        ? (post) => commentOnPost(page, { text: post.text, findUrl: post.url, comment: post.comment }, { pace: stepPace(settings), log, shouldStop: () => interrupted })
+        : undefined,
       send: async (queued) => {
         const jdContacts = new JdContactsStore(join(dataDir, 'jd-contacts.jsonl'), log);
         const deps = createOutreachDeps({
