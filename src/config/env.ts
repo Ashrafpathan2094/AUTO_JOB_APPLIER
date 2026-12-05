@@ -201,7 +201,7 @@ export interface Config {
       /** The random pause between two posts, not between scrolls (LINKEDIN_MIN_DELAY_MS, LINKEDIN_MAX_DELAY_MS). */
       minDelayMs: number;
       maxDelayMs: number;
-      /** The random pause before each press and move of a run's comment on LinkedIn, and before each page it loads (LINKEDIN_STEP_DELAY_MIN_MS, _MAX_MS). */
+      /** The random pause before the two presses a comment on LinkedIn makes, the post's Comment button and the submit button (LINKEDIN_STEP_DELAY_MIN_MS, _MAX_MS); the editor click takes the short pause fixed in code. */
       stepDelayMinMs: number;
       stepDelayMaxMs: number;
       /** Whether a run comments the words a post asks for on a post whose opening fits (LINKEDIN_POST_COMMENTS). */
