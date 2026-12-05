@@ -11,6 +11,7 @@ import type { StatusStore } from '../storage/naukri-status-store';
 import type { PerformanceStore } from '../storage/performance-store';
 import type { QaStore } from '../storage/qa-store';
 import type { JdContactsStore } from '../storage/jd-contacts-store';
+import type { AiUsageStore } from '../storage/ai-usage-store';
 import type { JobDescriptionStore } from '../storage/job-description-store';
 import type { JobMatchStore } from '../storage/job-match-store';
 import type { LinkedInPostsStore } from '../storage/linkedin-posts-store';
@@ -89,6 +90,8 @@ export interface DashboardDeps {
   posts: Pick<LinkedInPostsStore, 'readAll'>;
   /** The posts runs' start and finish lines (linkedin-post-runs.jsonl), for Health. */
   postRuns: Pick<PostRunsStore, 'latestFinished'>;
+  /** Every AI call the tool made (ai-usage.jsonl), for the Audit page and Health. */
+  aiUsage: Pick<AiUsageStore, 'readAll'>;
   /** The description kept for each scored job (job-descriptions), read when the detail panel asks for one. */
   descriptions: Pick<JobDescriptionStore, 'read'>;
   /** The owner's notes. The dashboard reads them and, on a POST, appends a line. */

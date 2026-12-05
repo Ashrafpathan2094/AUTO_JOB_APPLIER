@@ -23,6 +23,7 @@ export const ROUTES = [
   { name: 'runs', path: '/runs', title: 'Runs', icon: 'runs', hue: 'slate', group: 'tool', range: true, site: true, load: () => import('./pages/runs.js') },
   { name: 'visibility', path: '/visibility', title: 'Visibility', icon: 'visibility', hue: 'pink', group: 'tool', range: false, site: false, load: () => import('./pages/visibility.js') },
   { name: 'health', path: '/health', title: 'Health', icon: 'health', hue: 'indigo', group: 'tool', range: false, site: false, load: () => import('./pages/health.js') },
+  { name: 'audit', path: '/audit', title: 'Audit', icon: 'audit', hue: 'orange', group: 'tool', range: true, site: false, load: () => import('./pages/audit.js') },
 ];
 
 const DEFAULT_PATH = '/overview';

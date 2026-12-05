@@ -18,6 +18,7 @@ import { checkLoginCommand, SyncRunner } from '../dashboard/sync-runner';
 import { resumeHashOf } from '../matching/resume-state';
 import { browserProfileDir, siteInfo, SITES } from '../portals/sites';
 import { ADDED_EMAILS_FILE, AddedEmailsStore } from '../storage/added-emails-store';
+import { AI_USAGE_FILE, AiUsageStore } from '../storage/ai-usage-store';
 import { AnnotationStore } from '../storage/annotation-store';
 import { ApplicationStore } from '../storage/application-store';
 import { JOB_DESCRIPTIONS_DIR, JobDescriptionStore } from '../storage/job-description-store';
@@ -197,6 +198,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     matches: new JobMatchStore(join(dataDir, JOB_MATCH_FILE), log),
     posts: new LinkedInPostsStore(join(dataDir, LINKEDIN_POSTS_FILE), log),
     postRuns: new PostRunsStore(join(dataDir, POST_RUNS_FILE), log),
+    aiUsage: new AiUsageStore(join(dataDir, AI_USAGE_FILE), log),
     resumeHash: resumeHashReader(config.profilePath, config.resumePath, log),
     descriptions: new JobDescriptionStore(join(dataDir, JOB_DESCRIPTIONS_DIR), log),
     annotations: new AnnotationStore(join(dataDir, 'annotations.jsonl'), log),

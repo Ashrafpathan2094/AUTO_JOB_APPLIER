@@ -3310,6 +3310,8 @@ export interface ProviderRow {
   failures: number;
   cooldownUntil: string | null;
   lastSuccessAt: string | null;
+  /** The tokens the provider's calls used, all time, from ai-usage.jsonl (0 when the log has none). */
+  tokens: number;
 }
 
 const finiteOrZero = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
@@ -3318,6 +3320,7 @@ const finiteOrZero = (value: unknown): number => (typeof value === 'number' && N
 export function buildProviders(
   state: ProviderStateFile,
   configured: ReadonlyArray<{ name: string; model: string | null }>,
+  tokens: ReadonlyMap<string, number> = new Map(),
 ): ProviderRow[] {
   const models = new Map(configured.map(({ name, model }) => [name, model]));
   const names = [...new Set([...configured.map(({ name }) => name), ...Object.keys(state.providers)])];
@@ -3334,6 +3337,7 @@ export function buildProviders(
       failures: finiteOrZero(totals?.failures),
       cooldownUntil: textOrNull(entry?.cooldownUntil),
       lastSuccessAt: textOrNull(entry?.lastSuccessAt),
+      tokens: tokens.get(provider) ?? 0,
     };
   });
 }

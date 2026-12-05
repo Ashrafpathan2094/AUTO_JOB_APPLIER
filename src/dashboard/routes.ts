@@ -37,6 +37,7 @@ import {
   type Row,
   type RowFilter,
 } from './aggregate';
+import { AUDIT_CSV_HEADER, auditCsvRow, buildAudit, buildUsageHealth } from './audit';
 import { contactCsvRow, contactRows, contactsCsvHeader, withOutreachStates } from './contacts';
 import { toCsv, type CsvCell } from './csv';
 import { postCsvRow, postDetail, postOrigins, postRows, POSTS_CSV_HEADER } from './posts';
@@ -54,7 +55,7 @@ import {
   readRunState,
   readStatuses,
 } from './records';
-import { parseApplicationsQuery, parseContactsQuery, parseOverviewQuery, parsePostsQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
+import { parseApplicationsQuery, parseAuditQuery, parseContactsQuery, parseOverviewQuery, parsePostsQuery, parseSiteQuery, parseSkippedQuery, resolveNames, type ApplicationsQuery } from './request-guard';
 import type { DashboardDeps, Route, RouteContext } from './server';
 import { computeStats, dayKeyOf } from './stats';
 import {
@@ -338,7 +339,7 @@ async function visibility({ deps, json }: RouteContext): Promise<void> {
 async function health({ deps, json }: RouteContext): Promise<void> {
   // The dataset is made as the pages' is, so the AI match block counts the scores of the jobs they show; its statuses are the
   // Naukri statuses the last sync is read from.
-  const [{ dataset, data }, performance, state, files, lines, states, refreshes, resumeState, postRun] = await Promise.all([
+  const [{ dataset, data }, performance, state, files, lines, states, refreshes, resumeState, postRun, usage] = await Promise.all([
     loadDataset(deps),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
@@ -348,7 +349,10 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     readProfileRefreshes(deps.dataDir, deps.logger),
     readResumeState(deps.dataDir),
     deps.postRuns.latestFinished().catch(orFallback(deps, 'linkedin-post-runs.jsonl', null)),
+    deps.aiUsage.readAll().catch(orFallback(deps, 'ai-usage.jsonl', [])),
   ]);
+  const usageHealth = buildUsageHealth(usage, { dayKey: dayKeyOf(deps.timeZone), now: nowOf(deps) });
+  const tokensByProvider = new Map(usageHealth.byProvider.map(({ provider, totalTokens }) => [provider, totalTokens]));
   const snapshots = data.snapshots;
   // The AI match and posts settings go in their own blocks below, with what the scores and the runs say, not in `config`.
   const { providers, aiMatch, posts, ...settings } = deps.settings;
@@ -357,7 +361,9 @@ async function health({ deps, json }: RouteContext): Promise<void> {
   for (const run of runsInProgressOf(lines, states, [], nowOf(deps))) running[run.site] = true;
   const extra = await lastSyncFiles(deps);
   json(200, {
-    providers: buildProviders(state, providers),
+    providers: buildProviders(state, providers, tokensByProvider),
+    // The tokens every AI call used (ai-usage.jsonl): today, the last 7 days, all time, and all time by provider.
+    aiUsage: usageHealth,
     lastSync: lastSyncOf(snapshots, performance, extra),
     lastSyncBySite: lastSyncBySite(snapshots, performance, extra),
     // Each site's newest profile refresh, what it read of the profile's visibility, and what needs the owner.
@@ -419,6 +425,30 @@ async function listPosts({ deps, url, json, send }: RouteContext): Promise<void>
     // LINKEDIN_POST_MIN_SCORE, which the page tones a post's score against.
     aiMinScore: deps.settings.posts.minScore,
   });
+}
+
+/**
+ * Every AI call the tool made (ai-usage.jsonl), summed over the date range and listed a page at a time, newest first, kept by the
+ * provider, purpose, command, and outcome filters; with `format=csv`, every call the filters keep as a file. A file that cannot be
+ * read shows as no calls.
+ */
+async function audit({ deps, url, json, send }: RouteContext): Promise<void> {
+  const query = parseAuditQuery(url.searchParams);
+  if ('error' in query) {
+    json(400, { error: query.error });
+    return;
+  }
+  const lines = await deps.aiUsage.readAll().catch(orFallback(deps, 'ai-usage.jsonl', []));
+  const context = { dayKey: dayKeyOf(deps.timeZone), now: nowOf(deps) };
+  if (query.value.format === 'csv') {
+    const { rows } = buildAudit(lines, { ...query.value, page: 1, pageSize: Number.MAX_SAFE_INTEGER }, context);
+    send(200, `${BYTE_ORDER_MARK}${toCsv(AUDIT_CSV_HEADER, rows.map(auditCsvRow))}`, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': 'attachment; filename="ai-usage.csv"',
+    });
+    return;
+  }
+  json(200, buildAudit(lines, query.value, context));
 }
 
 /** One post in full: its masked text, its openings, its addresses with their state, and its links. */
@@ -943,6 +973,13 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  *   filter but `view`. A post's text and the AI's words are masked; its addresses are listed in `emails` with their state in
  *   the emailing (see posts.ts). `GET /api/posts/:id` is one post in full (404 when unknown). Health's `posts` block holds the
  *   newest finished posts run and the posts settings.
+ * - `GET /api/audit`: `from`, `to` (the days the call was made), `provider`, `command`, `purpose` (answer, guess, note, email,
+ *   match, company_site_match, post, test, or other), `outcome` (ok or failed), `page`, `pageSize`, `format=csv` (`ai-usage.csv`,
+ *   every call the filters keep). It answers the calls of ai-usage.jsonl summed over the range (`totals`, `byDay` with a split
+ *   by provider, `byProvider`, `byPurpose`, `byCommand`), `today` and `allTime` over every call, and `rows`, `total`, `page`,
+ *   `pageSize` for the calls the four filters keep, with `counts` by outcome and the `filters` the page can offer (see audit.ts).
+ *   Health's `aiUsage` block holds the tokens of today, the last 7 days, and all time, and each provider row has its all-time
+ *   `tokens`.
  */
 export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
@@ -974,6 +1011,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/answers$/, handler: answers },
   { method: 'GET', pattern: /^\/api\/runs$/, handler: runs },
   { method: 'GET', pattern: /^\/api\/visibility$/, handler: visibility },
+  { method: 'GET', pattern: /^\/api\/audit$/, handler: audit },
   { method: 'GET', pattern: /^\/api\/health$/, handler: health },
   { method: 'GET', pattern: /^\/api\/export\.csv$/, handler: exportCsv },
   { method: 'GET', pattern: /^\/api\/stats$/, handler: stats },
