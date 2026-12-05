@@ -123,9 +123,6 @@ function plainText(text: string): string {
   return redactContacts(text).replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
 }
 
-/** True when the line is of a comment that was made (seen under the post, or sent). */
-const isMade = (line: CommentLine | undefined): boolean => line !== undefined && MADE_RESULTS.has(line.result);
-
 /**
  * The openings with a company that is the post's author (or the author's masked name) left out, when the author is a person (a
  * profile link, or none): a person is never a job's company. A post by a company page keeps its own name as the company.
@@ -177,15 +174,6 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   // still holds no address, whatever resume or run wrote the line.
   const stillShort = (line: PostLine | undefined): boolean =>
     line !== undefined && 'unscored' in line.verdict && line.emails.length === 0 && wordCount(line.text) < settings.minWords;
-  const handled = (line: PostLine | undefined): boolean => (scoredNow(line) && (line.dryRun !== true || line.runId === runId)) || stillShort(line);
-
-  // The AI could not be used: the reason, kept for every later post.
-  let scanOff: string | undefined = deps.scan === undefined ? 'AI_PROVIDERS is none' : undefined;
-  // True once the AI stopped answering during this run (not when it was never asked): the other searches are then not read.
-  let scanLost = false;
-  let stopNow = false;
-  const stopped = (): boolean => deps.shouldStop?.() === true;
-
   // The comments already made, by post and by text, and today's count: read once, and kept up to date in memory as the run comments.
   const commentsByPost = deps.comments ? await deps.comments.latestByPost() : new Map<string, CommentLine>();
   const commentsByText = deps.comments ? await deps.comments.latestByTextHash() : new Map<string, CommentLine>();
@@ -194,6 +182,26 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   // Each of the two limits is said once in a run.
   let saidRunLimit = false;
   let saidDayLimit = false;
+
+  // A post that asked for a comment and was held back (by a cap or a stop) has no line in the comments store, of any result: a live run
+  // reads it again, so the comment step can run for it. A line of this run is left alone, so a search line later in the run does not read it twice.
+  const canComment = settings.comments && !settings.dryRun && deps.comment !== undefined && deps.comments !== undefined;
+  const awaitingComment = (line: PostLine | undefined): boolean =>
+    canComment &&
+    line !== undefined &&
+    line.runId !== runId &&
+    askedCommentOf(line.verdict) !== undefined &&
+    commentsByPost.get(line.id) === undefined &&
+    commentsByText.get(line.textHash) === undefined;
+  const handled = (line: PostLine | undefined): boolean =>
+    ((scoredNow(line) && (line.dryRun !== true || line.runId === runId)) || stillShort(line)) && !awaitingComment(line);
+
+  // The AI could not be used: the reason, kept for every later post.
+  let scanOff: string | undefined = deps.scan === undefined ? 'AI_PROVIDERS is none' : undefined;
+  // True once the AI stopped answering during this run (not when it was never asked): the other searches are then not read.
+  let scanLost = false;
+  let stopNow = false;
+  const stopped = (): boolean => deps.shouldStop?.() === true;
 
   // A login page, a check, or a page off the search ends the run, whether the reading or a comment met it.
   const endsRun = (err: LinkedInStop): void => {
@@ -353,8 +361,9 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
             log.info(`dry run: a live run would comment "${asked}" on a post`);
           } else if (deps.comment === undefined || deps.comments === undefined) {
             log.debug('a post asks for a comment, but this run has no way to comment');
-          } else if (isMade(commentsByPost.get(post.id)) || isMade(commentsByText.get(textHash))) {
-            log.debug('a post asks for a comment, and one was already made on it');
+          } else if (commentsByPost.get(post.id) !== undefined || commentsByText.get(textHash) !== undefined) {
+            // One attempt per post, ever: a comment that failed is not tried again.
+            log.debug('a post asks for a comment, and one was already tried on it');
           } else if (counts.commented >= settings.commentMaxPerRun) {
             if (!saidRunLimit) {
               saidRunLimit = true;
