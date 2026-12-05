@@ -85,4 +85,34 @@ Each pair needs the first no larger than the second, as the other pairs do. The 
 
 ## 8. As built
 
-Filled in when the branch merges.
+Where the build differs from sections 5 and 6, one line each.
+
+**Comments (6.3)**
+
+- One attempt per post, ever. Section 6.3 blocked a second comment only after a `commented` or `unverified` line; the build blocks it after a line of any result for the post id or its text (a repost under another id), so a `not_found`, `no_box`, or `failed` comment is never retried. The caps still count only `commented` and `unverified`.
+- A post a cap or a stop held back has no comment line, so the next live run with comments on reads it again (`awaitingComment` in `src/runner/post-run.ts`): no AI request is made, since its stored verdict is reused by its text, and it is commented on then. Section 6.3 said only that such posts "wait". A post read again counts again in that run's read, new, scored, and asking counts and uses a slot of its read room. A post of the same run is not read twice, and nothing is read again unless the run is live, comments are on, and the run has a way to comment.
+- The asked words are kept by a whole-word rule (`askedComment` in `src/matching/post-scanner.ts`): they must hold at least two letters or digits, and their words must appear one after another in the post within twelve words before or after the first word that starts with "comment". Section 6.3 only compared letters. A word such as "hiring" placed just before "comment" passes the window, so the window narrows the fooling cases and does not close them.
+- The pause before the editor's click is the short pause (0.8 to 3 seconds), not the LinkedIn step pace; the step pace comes before the Comment press and the submit press only. Section 6.3 gave all three presses the step pace. The README and `.env.example` say so; the doc comment of `stepDelayMinMs` in `src/config/env.ts` still says each move of the comment and each page the run loads wait for it, which the code does not do.
+- `commentOnPost` takes an optional `assertPage` (default `assertSearchPage`), so a check can run it over a local page; the real wiring leaves it unset.
+- The copies of the words under the post are counted in a clone of the list item with the editor removed from the clone, not in the item's text minus the editor's text: a post that holds the words itself made the subtraction read a sent comment as unverified. The count has its own 2 second timeout, and a failure to empty the editor is logged as a warning without the words or the post.
+- The typed words get a timeout that grows with their length (5 seconds and 100 ms a character), since the per-character delays count against Playwright's timeout. A stop is looked for before the Comment press, before the editor's click, and after the pause before the submit press (which empties the editor).
+- The started line's `comments` is `true` only for a live run with the setting on (`settings.comments && !dryRun`), not the setting alone. A dry run logs the `dry run: a live run would comment ...` line only with `LINKEDIN_POST_COMMENTS=true`.
+- The logged-in marker also keeps the old messaging link and the `data-view-name` marker as alternatives, so an older build of the page still reads as logged in.
+
+**Pauses (6.2)**
+
+- The typing timeout grows with the text on Indeed (and Wellfound, which fills through the same function) and Naukri's questionnaire (5 seconds and 95 ms a character), for the same reason; Naukri's typed text is made one line first. Wellfound's popup fills use Indeed's `fillField`, so its field pause and typing speed come from there.
+- Naukri's company-site press waits its step pace before the two listeners that precede the press, not right before it, so the pause does not use up their 15 second window. The profile refresh keeps its last-moment check of the headline box after the step pace and before the Save press.
+- The short pause also comes before each dropdown fill on Naukri's questionnaire (it sits at the start of `fillAnswer`) and before each invited job's page, replacing the fixed gap there. A deep restore of Wellfound's list (up to 100 scrolls) now waits the short pause for each scroll. The sync's jitter is up to 2 seconds on top of the gap, and not before the very first call.
+
+**AI usage (6.4)**
+
+- One line is written for each provider tried, not for each question: a question that falls back to a second provider has two lines, and the Audit page says so. A second ask after a bad reply is marked `correction`.
+- `about` and the run id are not masked by the contact filter (it turned `post 0123456789abcdef` and a run id into `[phone]` text); they are built from ids and hashes. `command`, `provider`, `model`, and the failure kind are masked on the server, and the page puts every log text in as text.
+- `NoteRequest.job` is widened with an optional portal and id, so a Wellfound note line has `about` = `wellfound:<id>`. An email request names no site or id, so email lines carry no `about`. `test-match` goes through the matcher, so its lines are purpose `match` under the command `test-match`; `test-ai` prints a third count, `completion`.
+
+**Pages**
+
+- The Audit chart draws no calls line: the day's calls are in the heading of its tooltip, and the stacked chart accepts `lineName: null` (no tooltip row, table column, or total for a line). A call whose time does not read as a date is left out of the range, the days, today, and the last 7 days, and counted in a note under the chart (`undated`); it stays in the all-time sums and in the filter lists. A usage line with a count of the wrong type is skipped by the reader.
+- The days of the chart run without gaps (the days between the first and last call have zero rows, up to 366 days). A call's tokens are the provider's own total, or the prompt and the reply added, or the prompt alone. The list drops its optional columns (About, Model, Cached, Completion, in that order) when narrow, and the page does not show its skeleton again on a filter change. Audit has no `g` shortcut, and the purpose words exist in both `audit.ts` and `audit.js`.
+- On the Posts page the Job? column is 190 pixels wide (it was 132) to hold the asked words and the state chip, and `postRows` and `postDetail` lost the default of their `listing` argument, since `comments` follows it (the only callers are in `routes.ts`).
