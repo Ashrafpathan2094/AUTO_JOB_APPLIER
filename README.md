@@ -807,7 +807,7 @@ A file holds at most 20,000 characters of description and a few lines about the 
 
 Every line of `.env`. A line that is left out, or left empty, takes its default.
 
-Every command reads them as it starts, and refuses a value it cannot use with `Invalid configuration:` and the line's name. A yes-or-no line takes `true` or `false`, in lower case. A number line takes a whole number, 0 or more, unless its row says otherwise (`NAUKRI_SALARY_MIN_LPA` and `AI_MIN_CONFIDENCE` take fractions); a list takes its values separated by commas, except `LINKEDIN_POST_SEARCHES`, which takes semicolons, since a search may hold commas. Two pauses given as a pair (`MIN_DELAY_MS` and `MAX_DELAY_MS`, and the `INDEED_`, `WELLFOUND_`, `LINKEDIN_`, and `EMAIL_` pairs) need the first no larger than the second. The dashboard reads them when it starts, so restart it after a change (the two `GMAIL_` lines aside).
+Every command reads them as it starts, and refuses a value it cannot use with `Invalid configuration:` and the line's name. A yes-or-no line takes `true` or `false`, in lower case. A number line takes a whole number, 0 or more, unless its row says otherwise (`NAUKRI_SALARY_MIN_LPA` and `AI_MIN_CONFIDENCE` take fractions); a list takes its values separated by commas, except `LINKEDIN_POST_SEARCHES`, which takes semicolons, since a search may hold commas. Two pauses given as a pair (`MIN_DELAY_MS` and `MAX_DELAY_MS`, and the `NAUKRI_STEP_DELAY_`, `INDEED_`, `WELLFOUND_`, `LINKEDIN_`, and `EMAIL_` pairs) need the first no larger than the second. The dashboard reads them when it starts, so restart it after a change (the two `GMAIL_` lines aside).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -855,6 +855,7 @@ Every command reads them as it starts, and refuses a value it cannot use with `I
 | `GUESS_UNKNOWN_ANSWERS` | true | Guess a question that nothing else can answer, instead of asking you. |
 | `PAUSE_ON_UNKNOWN_QUESTION` | true | With guessing off, ask you at the terminal. With both off, the job is marked failed. |
 | `MIN_DELAY_MS`, `MAX_DELAY_MS` | 4000, 12000 | The random pause between two Naukri jobs, in milliseconds. |
+| `NAUKRI_STEP_DELAY_MIN_MS`, `NAUKRI_STEP_DELAY_MAX_MS` | 3000, 8000 | The random pause before each press on Naukri (Apply, the questionnaire's Save or Send, "Apply on company site", and the refresh's Save), in milliseconds. |
 | `MAX_CONSECUTIVE_FAILURES` | 5 | A run stops after this many failed jobs in a row. |
 | `SYNC_AFTER_RUN` | true | A live run ends by syncing that site's statuses. |
 | `OPEN_COMPANY_SITE_JOBS` | naukri,wellfound | The sites on which a live run, after its applications, opens each company-site job it met and presses the site's own "Apply on company site" once per opening (see During a run). Your exclusions and `MAX_APPLICATIONS_PER_COMPANY` apply to these presses too. On Naukri each press is an application in its list and counts toward its 50 a day, Naukri then lists the job as applied, and Naukri follows the company. On Indeed the press does not mark the job applied (seen 2026-11-08), and Indeed may charge the employer for it, so Indeed is left out unless you add it. On a site in `AI_MATCH_COMPANY_SITE_JOBS`, only an opening scored at or above `AI_MATCH_MIN_SCORE` is pressed. `none` turns it off for every site. |
@@ -871,6 +872,9 @@ Every command reads them as it starts, and refuses a value it cannot use with `I
 | `LINKEDIN_POST_LOCATIONS` | the places of `NAUKRI_LOCATIONS` | Where you can work, separated by commas: an opening in a LinkedIn post that is remote, names no place, or names one of these fits; one onsite or hybrid elsewhere does not. `any` lets every place fit, and so does an empty line while `NAUKRI_LOCATIONS` names no place; `any` listed together with places is refused. |
 | `LINKEDIN_POST_SEND_EMAILS` | false | `true` has `npm run posts` write and send the emails for the addresses it handed to the Emails page, through the Emails page's own emailing. `false` leaves them waiting on the Emails page. |
 | `LINKEDIN_MIN_DELAY_MS`, `LINKEDIN_MAX_DELAY_MS` | 4000, 9000 | The random pause between two LinkedIn posts a run reads (not between scrolls), in milliseconds; the first no larger than the second. See The risk to your LinkedIn account. |
+| `LINKEDIN_STEP_DELAY_MIN_MS`, `LINKEDIN_STEP_DELAY_MAX_MS` | 3000, 10000 | The random pause before each press and move on LinkedIn (a scroll, the three presses of a comment, and each page a run loads), in milliseconds; the first no larger than the second. |
+| `LINKEDIN_POST_COMMENTS` | false | `true` has `npm run posts` comment the words a post asks for ("Interested") on a post that asks for a comment and has an opening that fits. Never in a dry run, never twice on one post. `false` makes no comment. LinkedIn publishes no limit on comments, and the figures vendors give are unverified. |
+| `LINKEDIN_COMMENT_MAX_PER_RUN`, `LINKEDIN_COMMENT_MAX_PER_DAY` | 5, 10 | The most comments one run makes, and the most in one day, India time; 0 or more. |
 | `DATA_DIR` | `./data` | Where the tool keeps its records and the saved login. |
 | `LOG_LEVEL` | info | `debug`, `info`, `warn`, or `error`. `debug` adds detail, such as the question part of each AI prompt. `warn` and `error` show less. |
 | `AI_PROVIDERS` | groq | The AI services to try, in order, or `none`. |
