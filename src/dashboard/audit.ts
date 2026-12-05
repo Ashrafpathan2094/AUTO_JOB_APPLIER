@@ -66,6 +66,8 @@ export interface AuditRow {
 }
 
 export interface AuditView {
+  /** The calls whose time is not a date: they are in no day, range, today, or week, and are counted here. */
+  undated: number;
   /** The days the figures cover; null for no bound. */
   range: { from: string | null; to: string | null };
   totals: TokenSums;
@@ -178,10 +180,16 @@ const MS_PER_DAY = 86_400_000;
 /** A gap between two days is filled in for the chart only up to this many days, so a log with a stray old line stays small. */
 const MAX_FILLED_DAYS = 366;
 
-/** The day after a calendar day ("YYYY-MM-DD"), by the calendar and not by the zone. */
-function nextDay(day: string): string {
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** True for a line whose `at` reads as a date; a line with any other text is left out of every day and period. */
+const isDated = (line: AiUsageLine): boolean => !Number.isNaN(Date.parse(line.at));
+
+/** The day after a calendar day ("YYYY-MM-DD"), by the calendar and not by the zone; null when the day is not a date. */
+function nextDay(day: string): string | null {
   const [year, month, date] = day.split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1, date) + MS_PER_DAY).toISOString().slice(0, 10);
+  const time = Date.UTC(year, month - 1, date) + MS_PER_DAY;
+  return Number.isNaN(new Date(time).getTime()) ? null : new Date(time).toISOString().slice(0, 10);
 }
 
 function byDayOf(lines: readonly AiUsageLine[], dayKey: DayKey): AuditView['byDay'] {
@@ -200,15 +208,20 @@ function byDayOf(lines: readonly AiUsageLine[], dayKey: DayKey): AuditView['byDa
     entry.byProvider[line.provider] = (entry.byProvider[line.provider] ?? 0) + tokens;
   }
   const present = [...days.keys()].sort();
-  const first = present[0];
-  const last = present[present.length - 1];
-  if (first === undefined || last === undefined) return [];
+  const dated = present.filter((day) => DAY_KEY.test(day));
+  const first = dated[0];
+  const last = dated[dated.length - 1];
+  if (first === undefined || last === undefined) return present.map((day) => days.get(day) as AuditView['byDay'][number]);
   const result: AuditView['byDay'] = [];
-  for (let day = first, steps = 0; day <= last && steps <= MAX_FILLED_DAYS; day = nextDay(day), steps += 1) {
+  let day: string | null = first;
+  for (let steps = 0; day !== null && day <= last && steps <= MAX_FILLED_DAYS; day = nextDay(day), steps += 1) {
     result.push(days.get(day) ?? { day, calls: 0, failed: 0, totalTokens: 0, byProvider: {} });
   }
-  // A range wider than the limit shows the days that have calls only.
-  return result.length > MAX_FILLED_DAYS ? present.map((day) => days.get(day) as AuditView['byDay'][number]) : result;
+  // A range wider than the limit, or a day that cannot be stepped past, shows the days that have calls only.
+  const complete = day !== null && day > last;
+  const other = present.filter((key) => !DAY_KEY.test(key));
+  if (!complete) return present.map((key) => days.get(key) as AuditView['byDay'][number]);
+  return [...result, ...other.map((key) => days.get(key) as AuditView['byDay'][number])];
 }
 
 const byTokens = <T extends TokenSums>(a: T, b: T): number => b.totalTokens - a.totalTokens || b.calls - a.calls;
@@ -220,8 +233,9 @@ const byTokens = <T extends TokenSums>(a: T, b: T): number => b.totalTokens - a.
  */
 export function buildAudit(lines: readonly AiUsageLine[], query: AuditQuery, context: { dayKey: DayKey; now: Date }): AuditView {
   const all = lines.map(masked);
+  const datedLines = all.filter(isDated);
   const { dayKey } = context;
-  const inRange = all.filter((line) => {
+  const inRange = datedLines.filter((line) => {
     if (query.from === undefined && query.to === undefined) return true;
     const day = dayKey(line.at);
     return (query.from === undefined || day >= query.from) && (query.to === undefined || day <= query.to);
@@ -233,12 +247,13 @@ export function buildAudit(lines: readonly AiUsageLine[], query: AuditQuery, con
   const listed = kept
     .filter((line) => query.outcome === undefined || line.ok === (query.outcome === 'ok'))
     .sort((a, b) => timeOf(b.at) - timeOf(a.at));
-  const first = all.reduce<string | null>((earliest, line) => (earliest === null || timeOf(line.at) < timeOf(earliest) ? line.at : earliest), null);
+  const first = datedLines.reduce<string | null>((earliest, line) => (earliest === null || timeOf(line.at) < timeOf(earliest) ? line.at : earliest), null);
   const sortedUnique = (values: string[]): string[] => [...new Set(values)].sort((a, b) => a.localeCompare(b));
   return {
+    undated: all.length - datedLines.length,
     range: { from: query.from ?? null, to: query.to ?? null },
     totals: sumOf(inRange),
-    today: sumOf(all.filter((line) => dayKey(line.at) === today)),
+    today: sumOf(datedLines.filter((line) => dayKey(line.at) === today)),
     allTime: { ...sumOf(all), firstAt: first },
     byDay: byDayOf(inRange, dayKey),
     providers: sortedUnique(inRange.map((line) => line.provider)),
@@ -318,11 +333,12 @@ export function buildUsageHealth(
   context: { dayKey: DayKey; now: Date },
 ): { today: TokenSums; week: TokenSums; allTime: TokenSums; byProvider: Array<{ provider: string; totalTokens: number; calls: number }> } {
   const all = lines.map(masked);
+  const datedLines = all.filter(isDated);
   const today = context.dayKey(context.now.toISOString());
   const weekStart = context.dayKey(new Date(context.now.getTime() - 6 * MS_PER_DAY).toISOString());
   return {
-    today: sumOf(all.filter((line) => context.dayKey(line.at) === today)),
-    week: sumOf(all.filter((line) => context.dayKey(line.at) >= weekStart && context.dayKey(line.at) <= today)),
+    today: sumOf(datedLines.filter((line) => context.dayKey(line.at) === today)),
+    week: sumOf(datedLines.filter((line) => context.dayKey(line.at) >= weekStart && context.dayKey(line.at) <= today)),
     allTime: sumOf(all),
     byProvider: grouped(all, (line) => line.provider, (line) => line.provider)
       .map((group) => ({ provider: group.head, totalTokens: group.sums.totalTokens, calls: group.sums.calls }))

@@ -38,13 +38,20 @@ export interface AiUsageLine {
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 
-/** The line as a usage line when it has the fields of one, or undefined when it does not fit. */
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const COUNT_FIELDS = ['status', 'ms', 'promptChars', 'replyChars', 'promptTokens', 'cachedTokens', 'completionTokens', 'reasoningTokens', 'totalTokens'] as const;
+
+/**
+ * The line as a usage line when it has the fields of one, or undefined when it does not fit. A hand-edited line whose `ok` is not
+ * true or false, or whose count (a token count, the time, a length, or the status) is not a number, is skipped.
+ */
 function lineOf(value: unknown): AiUsageLine | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const line = value as Record<string, unknown>;
   if (!isText(line.at) || !isText(line.command) || !isText(line.provider) || !isText(line.model)) return undefined;
   if (!isText(line.purpose) || !(USAGE_PURPOSES as readonly string[]).includes(line.purpose)) return undefined;
-  if (typeof line.ok !== 'boolean' || typeof line.ms !== 'number' || typeof line.promptChars !== 'number') return undefined;
+  if (typeof line.ok !== 'boolean' || !isNumber(line.ms) || !isNumber(line.promptChars)) return undefined;
+  if (COUNT_FIELDS.some((field) => line[field] !== undefined && !isNumber(line[field]))) return undefined;
   return line as unknown as AiUsageLine;
 }
 

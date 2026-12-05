@@ -30,7 +30,6 @@ const SKELETON_ROWS = 10;
 const CHART_HEIGHT = 240;
 /** One hue for each provider, in this order; a provider's place is its place among every provider the log holds, so its colour holds as the range changes. */
 const PROVIDER_HUES = ['violet', 'teal', 'amber', 'rose', 'blue', 'green'];
-const LINE_COLOUR = 'var(--c-slate)';
 /** The words for each purpose of a call, as src/dashboard/audit.ts PURPOSE_LABELS has them. */
 const PURPOSE_WORDS = {
   answer: 'Screening answer',
@@ -102,11 +101,12 @@ function figures(view) {
 function chartBody(view) {
   const every = view.filters.providers;
   const keys = view.providers.map((provider) => ({ key: provider, label: provider, color: providerColour(provider, every) }));
+  // The calls would share the token axis and read near zero, so the day's calls go in the tooltip's heading instead of a line.
   const points = view.byDay.map((entry) => ({
     label: formatDay(entry.day),
-    title: formatDay(entry.day, { weekday: true }),
+    title: formatDay(entry.day, { weekday: true }) + ': ' + plural(entry.calls, 'call'),
     parts: entry.byProvider,
-    line: entry.calls,
+    line: 0,
   }));
   return { keys, points };
 }
@@ -369,13 +369,15 @@ export function mount(root, ctx) {
     const range = rangeLabel(state.get('range'));
     const chartHost = el('div');
     const { keys, points } = chartBody(data);
+    const hasUndated = data.undated > 0;
+    const undated = el('p', { class: 'page-note audit-undated', text: plural(data.undated, 'call') + ' with no readable time ' + (data.undated === 1 ? 'is' : 'are') + ' left out.' });
     body.replaceChildren(
       figures(data),
       card('Tokens per day', {
         icon: 'trending',
         hue: 'orange',
-        aside: [el('span', { text: range }), legend([...keys.map((key) => ({ label: key.label, color: key.color })), { label: 'Calls', color: LINE_COLOUR }])],
-        body: chartHost,
+        aside: [el('span', { text: range }), legend(keys.map((key) => ({ label: key.label, color: key.color })))],
+        body: hasUndated ? [chartHost, undated] : chartHost,
       }),
       el('div', { class: 'dash-grid dash-grid--even' }, [
         card('By purpose', { icon: 'layers', hue: 'violet', aside: range, flush: data.byPurpose.length > 0, body: purposeTable(data.byPurpose) }),
@@ -391,7 +393,7 @@ export function mount(root, ctx) {
       }),
     );
     chart = createStackedChart(chartHost, { height: CHART_HEIGHT });
-    chart.update({ points, keys, lineName: 'Calls', lineColor: LINE_COLOUR, summary: `Tokens per day by provider, with the calls, ${range}` });
+    chart.update({ points, keys, lineName: null, lineColor: 'var(--c-slate)', summary: `Tokens per day by provider, the calls of each day in its heading, ${range}` });
     renderToolbar();
     summary.textContent = plural(data.total, 'call') + ' listed';
     const numbered = data.rows.map((row, index) => ({ ...row, key: `${data.page}:${index}` }));
