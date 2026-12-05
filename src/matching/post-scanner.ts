@@ -230,19 +230,32 @@ export function parsePostReply(raw: string, counts: { emailCount: number; linkCo
   return { ok: true, job: true, openings };
 }
 
-/** A text's letters and digits alone, lower-cased, so two writings of the same words compare equal. */
-const lettersOf = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** A text's words, lower-cased: runs of letters and digits, so "I'm" gives "i" and "m" whichever apostrophe is used. */
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** How many words either side of the first word that starts with "comment" the asked words must sit within. */
+const COMMENT_WINDOW_WORDS = 12;
 
 /**
  * The words to write in a comment on a post, or undefined when the post does not ask for one. A post asks only when its text
- * mentions commenting; the AI's words (`claimed`) are kept only when the post holds them, letters and digits alone, case and
- * punctuation aside. With no words claimed, a post that mentions interest as well is asked for `Interested`.
+ * mentions commenting. The AI's words (`claimed`) are kept only when they are whole words of the post, in the same order, at
+ * least two letters and digits in all, and all within twelve words before or after the first word that starts with "comment";
+ * case and punctuation do not matter. With no words claimed, a post that mentions interest as well is asked for `Interested`.
  */
 export function askedComment(text: string, claimed: string | undefined): string | undefined {
   if (!/\bcomment/i.test(text)) return undefined;
   if (claimed !== undefined) {
-    const letters = lettersOf(claimed);
-    return letters !== '' && lettersOf(text).includes(letters) ? claimed : undefined;
+    const want = wordsOf(claimed);
+    if (want.join('').length < 2) return undefined;
+    const have = wordsOf(text);
+    const at = have.findIndex((word) => word.startsWith('comment'));
+    if (at < 0) return undefined;
+    const from = Math.max(0, at - COMMENT_WINDOW_WORDS);
+    const to = Math.min(have.length, at + COMMENT_WINDOW_WORDS + 1);
+    for (let start = from; start + want.length <= to; start += 1) {
+      if (want.every((word, offset) => have[start + offset] === word)) return claimed;
+    }
+    return undefined;
   }
   return /interest/i.test(text) ? 'Interested' : undefined;
 }
