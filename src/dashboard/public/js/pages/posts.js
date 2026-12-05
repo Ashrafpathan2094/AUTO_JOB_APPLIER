@@ -248,7 +248,7 @@ function commentSection(detail) {
       fact(
         'Result',
         detail.commentsOn
-          ? 'Not commented yet: the next live run with LINKEDIN_POST_COMMENTS=true comments on it'
+          ? 'Not commented yet: a later live run with LINKEDIN_POST_COMMENTS=true may comment on it, within the limits and while the post still shows in a search'
           : 'No comment was made: comments are off (LINKEDIN_POST_COMMENTS)',
       ),
     );

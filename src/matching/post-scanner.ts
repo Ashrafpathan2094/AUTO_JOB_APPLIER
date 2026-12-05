@@ -240,7 +240,8 @@ const COMMENT_WINDOW_WORDS = 12;
  * The words to write in a comment on a post, or undefined when the post does not ask for one. A post asks only when its text
  * mentions commenting. The AI's words (`claimed`) are kept only when they are whole words of the post, in the same order, at
  * least two letters and digits in all, and all within twelve words before or after the first word that starts with "comment";
- * case and punctuation do not matter. With no words claimed, a post that mentions interest as well is asked for `Interested`.
+ * case and punctuation do not matter. With no words claimed, a post is asked for
+ * `Interested` only when the word "interested" or "interest" sits within the same twelve words of that first "comment" word.
  */
 export function askedComment(text: string, claimed: string | undefined): string | undefined {
   if (!/\bcomment/i.test(text)) return undefined;
@@ -257,7 +258,12 @@ export function askedComment(text: string, claimed: string | undefined): string 
     }
     return undefined;
   }
-  return /interest/i.test(text) ? 'Interested' : undefined;
+  const have = wordsOf(text);
+  const at = have.findIndex((word) => word.startsWith('comment'));
+  if (at < 0) return undefined;
+  const from = Math.max(0, at - COMMENT_WINDOW_WORDS);
+  const to = Math.min(have.length, at + COMMENT_WINDOW_WORDS + 1);
+  return have.slice(from, to).some((word) => word === 'interested' || word === 'interest') ? 'Interested' : undefined;
 }
 
 /** The reply with each opening's `commentText` kept only where the opening says to comment and the post really asks for it. */

@@ -186,8 +186,11 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   // A post that asked for a comment and was held back (by a cap or a stop) has no line in the comments store, of any result: a live run
   // reads it again, so the comment step can run for it. A line of this run is left alone, so a search line later in the run does not read it twice.
   const canComment = settings.comments && !settings.dryRun && deps.comment !== undefined && deps.comments !== undefined;
+  // Once the day's limit is spent a later read could not comment either, so such a post is passed over as any handled post is.
   const awaitingComment = (line: PostLine | undefined): boolean =>
     canComment &&
+    settings.commentMaxPerRun > 0 &&
+    madeToday < settings.commentMaxPerDay &&
     line !== undefined &&
     line.runId !== runId &&
     askedCommentOf(line.verdict) !== undefined &&
@@ -403,7 +406,11 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
                 runId,
                 at: now().toISOString(),
               };
-              await deps.comments.append(made);
+              try {
+                await deps.comments.append(made);
+              } catch (err) {
+                log.warn(`the comment's line could not be written: ${plainFailure(err)}; a later run may comment on this post again`);
+              }
               commentsByPost.set(post.id, made);
               commentsByText.set(textHash, made);
               if (MADE_RESULTS.has(outcome.result)) {
