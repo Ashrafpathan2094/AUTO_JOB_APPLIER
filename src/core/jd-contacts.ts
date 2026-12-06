@@ -163,12 +163,15 @@ const isIndianMobile = (digits: string): boolean => /^[6-9]\d{9}$/.test(digits);
  * - `9820012345` is `+919820012345`, `6505550100` `+916505550100`;
  * - `09820012345` is `+919820012345`, `02240001234` `+912240001234`, `08041234567` `+918041234567`, `2212345678` `+912212345678`;
  * - `919820012345` is `+919820012345`;
- * - `18001234567` (a toll-free number), `41234567` (eight digits, no area code), and `912212345678` stay as they are.
+ * - `18001234567` (a toll-free number), `41234567` (eight digits, no area code), and `912212345678` stay as they are;
+ * - `1800123456` and `1860123456` (the ten-digit forms of a toll-free line and of a company's one number) stay as they are too:
+ *   they are not anyone's phone, and no person is reached on them with a country code.
  * A value with a `+` is never given to this function: it names its own country and stays as written.
  */
 export function withIndiaCode(digits: string): string {
   if (digits.length === 12 && digits.startsWith('91') && isIndianMobile(digits.slice(2))) return `+${digits}`;
   const national = digits.startsWith('0') ? digits.slice(1) : digits;
+  if (/^18[06]0/.test(national)) return digits;
   return national.length === 10 ? `+91${national}` : digits;
 }
 
