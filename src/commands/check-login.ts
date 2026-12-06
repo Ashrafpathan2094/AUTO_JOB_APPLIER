@@ -10,6 +10,7 @@ import { naukriPaths } from '../portals/naukri/naukri-portal';
 import { ensureLoggedIn, launchNaukri, probeSession } from '../portals/naukri/session';
 import { browserProfileDir, siteInfo } from '../portals/sites';
 import { checkSession as checkWellfoundSession, ensureLoggedIn as ensureWellfoundLogin } from '../portals/wellfound/session';
+import { waitUntilLinked, WHATSAPP_PROFILE_DIR } from '../portals/whatsapp/session';
 import { createTerminalPrompt, waitForEnter } from '../runner/pause';
 import { warnIfHeadless } from './headless-warning';
 
@@ -111,14 +112,48 @@ async function checkLinkedInLogin(deps: CheckLoginDeps): Promise<void> {
   }
 }
 
+/** How long `npm run check-login:whatsapp` waits for the owner to link WhatsApp Web. */
+const WHATSAPP_LINK_WAIT_MS = 10 * 60_000;
+
+/**
+ * WhatsApp Web's own check: the folder is WhatsApp's, linking is the owner's (scan the code with the phone), and nothing of a
+ * job site is opened or asked. True when it is linked, false when it was not linked in ten minutes.
+ */
+export async function checkWhatsAppLogin(deps: CheckLoginDeps): Promise<boolean> {
+  const { config, log, out } = deps;
+  warnIfHeadless(config.run.headless, log);
+  const launch = deps.launch ?? launchNaukri;
+  const { context, page } = await launch({ userDataDir: WHATSAPP_PROFILE_DIR(config.run.dataDir), headless: config.run.headless });
+  try {
+    out('Opening WhatsApp Web.');
+    const linked = await waitUntilLinked(page, {
+      timeoutMs: WHATSAPP_LINK_WAIT_MS,
+      onWaiting: (message) => out(`WhatsApp is not linked yet. ${message} Waiting up to ten minutes.`),
+    });
+    out(linked ? 'WhatsApp is linked. The link is saved in the browser profile for the messages.' : 'WhatsApp was not linked in ten minutes.');
+    return linked;
+  } finally {
+    await context.close();
+  }
+}
+
 /** check-login only needs the login and path settings, so search keywords and AI settings are not required of it. */
 export function loadCheckLoginConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return loadConfig({ requireAi: false, requireKeywords: false }, env);
 }
 
-export async function run(context: CommandContext): Promise<void> {
+export async function run(context: CommandContext): Promise<number | void> {
   const config = loadCheckLoginConfig();
   const log = createLogger(config.run.logLevel);
+  if (context.whatsapp === true) {
+    const linked = await checkWhatsAppLogin({
+      config,
+      log,
+      waitForEnter: () => Promise.resolve(),
+      out: (line) => console.log(line),
+    });
+    return linked ? 0 : 1;
+  }
   const prompt = createTerminalPrompt();
   await checkLogin({
     config,

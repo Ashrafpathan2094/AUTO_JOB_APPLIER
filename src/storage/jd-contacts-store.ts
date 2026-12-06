@@ -1,4 +1,4 @@
-import { normalizeLink, type FoundContact } from '../core/jd-contacts';
+import { normalizeLink, withIndiaCode, type FoundContact } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
 import type { ContactSite } from '../core/types';
 import { isSiteId } from '../portals/sites';
@@ -43,10 +43,21 @@ function withParsedLink(line: JdContactLine): JdContactLine | undefined {
 }
 
 /**
+ * A line with its phone number read through withIndiaCode when it was kept with no country code (as lines written before such
+ * numbers were taken as Indian are), so the pages and the de-duplication see one form of a number. A value with a `+`, and any
+ * line that is no phone line or whose value is not as written, comes back as it is.
+ */
+function withIndiaPhone(line: JdContactLine): JdContactLine {
+  if (line === null || typeof line !== 'object' || line.kind !== 'phone' || typeof line.value !== 'string' || !/^\d+$/.test(line.value)) return line;
+  const value = withIndiaCode(line.value);
+  return value === line.value ? line : { ...line, value };
+}
+
+/**
  * `data/jd-contacts.jsonl`: the links, email addresses, and phone numbers in the job descriptions the tool reads. Each site, job,
  * kind, and value is written once, a link as its parsed address. The addresses and numbers are third parties' contact details:
  * they stay in this file, are never sent to an AI service, and the log only counts them. A line of before phone numbers were
- * kept reads as it always did.
+ * kept reads as it always did, and a phone number kept with no country code reads as withIndiaCode gives it.
  */
 export class JdContactsStore {
   private keys?: Set<string>;
@@ -65,7 +76,10 @@ export class JdContactsStore {
       read: namingContactSite,
       onMisfit: (lineNumber) => this.log.warn(`jd-contacts: skipped a line that does not fit (line ${lineNumber})`),
     });
-    return lines.flatMap((line) => withParsedLink(line) ?? []);
+    return lines.flatMap((line) => {
+      const parsed = withParsedLink(line);
+      return parsed === undefined ? [] : [withIndiaPhone(parsed)];
+    });
   }
 
   /**

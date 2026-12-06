@@ -23,6 +23,7 @@ import { isAllowedRequest } from './request-guard';
 import { ROUTES } from './routes';
 import type { SyncRunner } from './sync-runner';
 import type { OutreachService } from '../email/dashboard-outreach';
+import type { WhatsAppService } from '../whatsapp/dashboard-outreach';
 
 /**
  * The part of the configuration the dashboard shows. It holds no key, no login, and nothing from the profile, so no route can
@@ -122,6 +123,8 @@ export interface DashboardDeps {
   sync: Partial<Record<PortalId, Pick<SyncRunner, 'start' | 'status'>>>;
   /** The Emails page's emailing (writing and sending emails to the addresses found); left out, its routes answer 404. */
   outreach?: OutreachService;
+  /** The Phones page's WhatsApp messaging (writing and sending messages to the numbers found); left out, its routes answer 404. */
+  whatsapp?: WhatsAppService;
   /** The addresses the owner added by hand (email-added.jsonl), listed on the Emails page; left out, none is listed. */
   addedEmails?: Pick<AddedEmailsStore, 'latest'>;
   version: string;

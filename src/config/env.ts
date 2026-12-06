@@ -1,5 +1,6 @@
 import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
+import { phoneValue } from '../core/jd-contacts';
 import type { LogLevel } from '../core/logger';
 import type { PortalId, SearchFilters } from '../core/types';
 import { isSiteId, SITES } from '../portals/sites';
@@ -317,6 +318,25 @@ export interface Config {
     maxDelayMs: number;
     /** The owner's own email for the addresses added by hand, with its placeholders (EMAIL_TEMPLATE_PATH). */
     templatePath: string;
+  };
+  /** WhatsApp messages to the numbers on the Phones page (docs/superpowers/specs/2026-12-06-whatsapp-messages-design.md). */
+  whatsapp: {
+    /** Send the resume PDF with the message, the message as its caption (WHATSAPP_ATTACH_RESUME). */
+    attachResume: boolean;
+    /**
+     * Whether a live run writes and sends the messages for the numbers it found, when its own work is done (WHATSAPP_SEND_FROM_RUNS);
+     * off, they wait on the Phones page for the owner's Send.
+     */
+    sendFromRuns: boolean;
+    /** Messages a day at most, by India's day (WHATSAPP_MAX_PER_DAY), and the random gap between two (WHATSAPP_MIN_DELAY_MS, _MAX_MS). */
+    maxPerDay: number;
+    minDelayMs: number;
+    maxDelayMs: number;
+    /** The random pause before each button press in WhatsApp Web (WHATSAPP_STEP_DELAY_MIN_MS, _MAX_MS). */
+    stepDelayMinMs: number;
+    stepDelayMaxMs: number;
+    /** The owner's own number that Send me this one sends to, as `+` and its digits (WHATSAPP_TEST_NUMBER); never printed or logged. */
+    testNumber?: string;
   };
 }
 
@@ -681,6 +701,14 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     EMAIL_MIN_DELAY_MS: intOr(60000),
     EMAIL_MAX_DELAY_MS: intOr(120000),
     EMAIL_TEMPLATE_PATH: stringOr('./profile/email-template.txt'),
+    WHATSAPP_ATTACH_RESUME: boolOr(true),
+    WHATSAPP_SEND_FROM_RUNS: boolOr(false),
+    WHATSAPP_MAX_PER_DAY: intOr(15),
+    WHATSAPP_MIN_DELAY_MS: intOr(60000),
+    WHATSAPP_MAX_DELAY_MS: intOr(180000),
+    WHATSAPP_STEP_DELAY_MIN_MS: intOr(3000),
+    WHATSAPP_STEP_DELAY_MAX_MS: intOr(8000),
+    WHATSAPP_TEST_NUMBER: optionalString(),
   });
 }
 
@@ -885,6 +913,16 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     if (parsed.data.NAUKRI_STEP_DELAY_MIN_MS > parsed.data.NAUKRI_STEP_DELAY_MAX_MS) {
       problems.push('NAUKRI_STEP_DELAY_MIN_MS must not exceed NAUKRI_STEP_DELAY_MAX_MS');
     }
+    if (parsed.data.WHATSAPP_MIN_DELAY_MS > parsed.data.WHATSAPP_MAX_DELAY_MS) {
+      problems.push('WHATSAPP_MIN_DELAY_MS must not exceed WHATSAPP_MAX_DELAY_MS');
+    }
+    if (parsed.data.WHATSAPP_STEP_DELAY_MIN_MS > parsed.data.WHATSAPP_STEP_DELAY_MAX_MS) {
+      problems.push('WHATSAPP_STEP_DELAY_MIN_MS must not exceed WHATSAPP_STEP_DELAY_MAX_MS');
+    }
+    // The line is named, never its value: it is the owner's own number.
+    if (parsed.data.WHATSAPP_TEST_NUMBER !== undefined && !phoneValue(parsed.data.WHATSAPP_TEST_NUMBER)?.startsWith('+')) {
+      problems.push('WHATSAPP_TEST_NUMBER: must be a phone number with a country code, such as +91 and ten digits');
+    }
   }
 
   if (!parsed.success || problems.length > 0) {
@@ -981,6 +1019,16 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       minDelayMs: e.EMAIL_MIN_DELAY_MS,
       maxDelayMs: e.EMAIL_MAX_DELAY_MS,
       templatePath: e.EMAIL_TEMPLATE_PATH,
+    },
+    whatsapp: {
+      attachResume: e.WHATSAPP_ATTACH_RESUME,
+      sendFromRuns: e.WHATSAPP_SEND_FROM_RUNS,
+      maxPerDay: e.WHATSAPP_MAX_PER_DAY,
+      minDelayMs: e.WHATSAPP_MIN_DELAY_MS,
+      maxDelayMs: e.WHATSAPP_MAX_DELAY_MS,
+      stepDelayMinMs: e.WHATSAPP_STEP_DELAY_MIN_MS,
+      stepDelayMaxMs: e.WHATSAPP_STEP_DELAY_MAX_MS,
+      ...(e.WHATSAPP_TEST_NUMBER === undefined ? {} : { testNumber: phoneValue(e.WHATSAPP_TEST_NUMBER) }),
     },
   };
 }

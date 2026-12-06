@@ -468,7 +468,9 @@ const COMMANDS = [
   [['npm run refresh'], 'Refreshes your profile on each site so recruiters find it: saves your Naukri headline so Naukri records a change, and visits Indeed and Wellfound while logged in.'],
   [['npm run refresh:schedule'], 'Runs npm run refresh by itself each day with Windows Task Scheduler, every 30 minutes from 9:00 to 12:00 unless you change it. npm run refresh:unschedule removes it.'],
   [['npm run check-login', 'npm run check-login:indeed', 'npm run check-login:wellfound', 'npm run check-login:linkedin'],'Checks the site\u2019s saved login, and lets you log in in the window when there is none.'],
+  [['npm run check-login:whatsapp'], 'Opens WhatsApp Web and waits for you to scan its code with your phone, so the Phones page can send your messages from your own WhatsApp.'],
   [['npm run browser', 'npm run browser:indeed', 'npm run browser:wellfound', 'npm run browser:linkedin'],'Opens Chrome on the site\u2019s saved profile with nothing driving it, for you to use. Not while that site\u2019s run or sync is going.'],
+  [['npm run browser:whatsapp'], 'Opens Chrome on the saved WhatsApp Web profile with nothing driving it, for you to use. Not while the Phones page is sending.'],
   [['npm run test-ai'], 'Sends one sample question to your AI providers and shows the reply.'],
   [['npm run dashboard'], 'Opens this dashboard.'],
 ];

@@ -356,6 +356,7 @@ export const DATA_FILES: readonly string[] = [
   JOB_MATCH_FILE,
   COMPANY_SITE_FILE,
   'email-outbox.jsonl',
+  'whatsapp-outbox.jsonl',
   ADDED_EMAILS_FILE,
   LINKEDIN_POSTS_FILE,
   LINKEDIN_COMMENTS_FILE,

@@ -279,6 +279,52 @@ export function parseRemoveBody(body: unknown): WriteResult<{ addresses: string[
   return succeed({ addresses: addresses.value, removed: body.removed });
 }
 
+/** The most numbers one WhatsApp request may name. */
+export const MAX_NUMBERS = 200;
+/** A number the messaging takes: a `+` and 8 to 15 digits, as the outbox keeps it. */
+const NUMBER_VALUE = /^\+\d{8,15}$/;
+
+/** The number a body names: trimmed, and a `+` with 8 to 15 digits, else undefined. */
+export const messageNumberOf = (value: unknown): string | undefined => (typeof value === 'string' && NUMBER_VALUE.test(value.trim()) ? value.trim() : undefined);
+
+/** The `numbers` of a body: a list of 1 to 200 numbers, each a `+` and 8 to 15 digits, with doubles dropped. */
+function numbersOf(value: unknown): WriteResult<string[]> {
+  if (!Array.isArray(value)) return fail(400, 'numbers must be a list');
+  if (value.length === 0) return fail(400, 'no number given');
+  if (value.length > MAX_NUMBERS) return fail(400, `at most ${MAX_NUMBERS} numbers a request`);
+  const numbers = new Set<string>();
+  for (const item of value) {
+    const number = messageNumberOf(item);
+    if (number === undefined) return fail(400, 'each number must be a + and 8 to 15 digits');
+    numbers.add(number);
+  }
+  return succeed([...numbers]);
+}
+
+/** Checks the body of a request to remove numbers from the WhatsApp messaging, or to put them back: `{ "numbers": [...], "removed": true|false }`. */
+export function parseRemoveNumbersBody(body: unknown): WriteResult<{ numbers: string[]; removed: boolean }> {
+  if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
+  for (const name of Object.keys(body)) {
+    if (name !== 'numbers' && name !== 'removed') return fail(400, `unknown field ${describeField(name)}`.trim());
+  }
+  const numbers = numbersOf(body.numbers);
+  if (!numbers.ok) return numbers;
+  if (typeof body.removed !== 'boolean') return fail(400, 'invalid removed');
+  return succeed({ numbers: numbers.value, removed: body.removed });
+}
+
+/** Checks the body of a request to tick a written WhatsApp message in or out: `{ "number": ..., "send": true|false }`. */
+export function parseNumberSendBody(body: unknown): WriteResult<{ number: string; send: boolean }> {
+  if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
+  for (const name of Object.keys(body)) {
+    if (name !== 'number' && name !== 'send') return fail(400, `unknown field ${describeField(name)}`.trim());
+  }
+  const number = messageNumberOf(body.number);
+  if (number === undefined) return fail(400, 'the body must name a number: a + and 8 to 15 digits');
+  if (typeof body.send !== 'boolean') return fail(400, 'send must be true or false');
+  return succeed({ number, send: body.send });
+}
+
 /**
  * Checks the body of a request to save the template: `{ "text": ..., "opened"?: ... }` and nothing else (a path least of all:
  * the file is the one EMAIL_TEMPLATE_PATH names). The text is kept exactly as sent, its line breaks and spaces being the owner's

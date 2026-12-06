@@ -8,6 +8,8 @@ import { stripTerminalControls } from '../core/terminal-text';
 import { LINKEDIN_PROFILE_DIR, LINKEDIN_URLS } from '../portals/linkedin/selectors';
 import { NAUKRI_URLS } from '../portals/naukri/selectors';
 import { browserProfileDir } from '../portals/sites';
+import { WHATSAPP_URLS } from '../portals/whatsapp/selectors';
+import { WHATSAPP_PROFILE_DIR } from '../portals/whatsapp/session';
 import { sleep } from '../runner/delays';
 
 /** A Chrome that ends sooner than this handed its page to a Chrome already open on the profile and went away. */
@@ -21,6 +23,8 @@ const SITES = {
   wellfound: { label: 'Wellfound', profile: (dataDir: string) => browserProfileDir(dataDir, 'wellfound'), home: 'https://wellfound.com/jobs' },
   // LinkedIn's own profile, the one its posts run and its apply run share.
   linkedin: { label: 'LinkedIn', profile: LINKEDIN_PROFILE_DIR, home: LINKEDIN_URLS.home },
+  // WhatsApp Web's own profile, the one the Phones page's messages use. Not a site the tool applies on: only `--portal whatsapp` opens it.
+  whatsapp: { label: 'WhatsApp', profile: WHATSAPP_PROFILE_DIR, home: WHATSAPP_URLS.home },
 } as const;
 export type BrowserSite = keyof typeof SITES;
 
@@ -69,11 +73,11 @@ export async function openBrowser(deps: BrowserDeps): Promise<number> {
 }
 
 /**
- * `npm run browser` opens Naukri's profile; `npm run browser:indeed`, `browser:wellfound`, and `browser:linkedin` (or
- * `-- --portal <site>`) open theirs.
+ * `npm run browser` opens Naukri's profile; `npm run browser:indeed`, `browser:wellfound`, `browser:linkedin`, and
+ * `browser:whatsapp` (or `-- --portal <site>`) open theirs.
  */
 export async function run(context: CommandContext): Promise<number> {
-  const site = context.portal;
+  const site = context.whatsapp === true ? 'whatsapp' : context.portal;
   if (!Object.hasOwn(SITES, site)) {
     console.error(`${stripTerminalControls(site)} has no saved browser profile yet. Sites: ${Object.keys(SITES).join(', ')}.`);
     return 2;

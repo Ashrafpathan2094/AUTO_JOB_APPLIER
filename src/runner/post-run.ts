@@ -13,6 +13,7 @@ import type { JdTextStore } from '../storage/jd-text-store';
 import { MADE_RESULTS, type CommentLine, type CommentOutcome, type LinkedInCommentsStore } from '../storage/linkedin-comments-store';
 import { textHashOf, type LinkedInPostsStore, type PostLine, type PostOpening, type PostVerdict } from '../storage/linkedin-posts-store';
 import type { PostRunLine, PostRunsStore } from '../storage/post-runs-store';
+import { isMessageable } from '../whatsapp/recipients';
 import { randomDelayMs, sleep as realSleep, waitUnlessStopped } from './delays';
 import { makeRunId } from './run';
 
@@ -58,6 +59,8 @@ export interface PostRunSummary {
   login: 'ok' | 'needed' | 'check';
   /** The addresses this run handed to the Emails page, in memory only: they are never printed or logged. */
   queued: Array<{ address: string; postId: string }>;
+  /** The phone numbers (with a country code) this run recorded for its fitting posts, in memory only and never logged: what the command messages once the run is closed (WHATSAPP_SEND_FROM_RUNS). */
+  phones: string[];
 }
 
 /** Why a run ends when LinkedIn sends the browser off its own site; the command exits 1 on it. */
@@ -150,6 +153,8 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   const counts: FinishedCounts = { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0, commentAsked: 0, commented: 0 };
   const queued: PostRunSummary['queued'] = [];
   const queuedAddresses = new Set<string>();
+  // The phone numbers with a country code this run recorded for its fitting posts.
+  const runPhones = new Set<string>();
   let stoppedBecause: string | undefined;
   let login: PostRunSummary['login'] = 'ok';
 
@@ -337,6 +342,10 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
             const phones = extractContacts({ text: post.text }).filter((contact) => contact.kind === 'phone');
             if (phones.length > 0) {
               await deps.contacts.record({ portal: 'linkedin', id: post.id, title: first.role ?? DEFAULT_ROLE, company: first.company ?? '' }, phones, at);
+              // The placeholder copy again, never the post: a WhatsApp message to these numbers is written from it, and a text
+              // already kept for the post (an address it named) is left as it is.
+              await deps.texts.record({ portal: 'linkedin', id: post.id }, placed.text, at);
+              for (const phone of phones) if (isMessageable(phone.value)) runPhones.add(phone.value);
             }
           }
         }
@@ -495,7 +504,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
       log.warn('the run could not write its finished line');
     }
   }
-  return { runId, counts, ...(stoppedBecause === undefined ? {} : { stoppedBecause }), login, queued };
+  return { runId, counts, ...(stoppedBecause === undefined ? {} : { stoppedBecause }), login, queued, phones: [...runPhones] };
 }
 
 /** A stored verdict with `fits` and `why` worked out again, since the minimum score or the places may have changed since. */
