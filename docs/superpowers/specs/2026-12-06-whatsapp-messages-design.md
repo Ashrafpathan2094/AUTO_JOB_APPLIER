@@ -94,8 +94,10 @@ Very small and precise (the owner's words). Written by the AI through the provid
   one the emails attach, `EMAIL_RESUME_DIR`) with the text as its caption: press Attach, then Document, give the file
   chooser the PDF, type the message into the preview's caption box at the typing pace (a line break as Shift+Enter), and
   press the preview's Send. If the document's way fails before anything was sent (the menu, the chooser, or the preview
-  did not show), the preview is discarded and the message is sent as text alone, the entry saying the resume did not go
-  and why. With the setting off, the text is typed into the message box and Send pressed. Either way the tool then waits
+  did not show), the preview is discarded and NOTHING is sent: the entry is `failed` with the step that did not work, and
+  a later Send tries again. (The first draft of this design sent the text alone then; the text says the resume is
+  attached, so it never goes without the file.) With the setting off, the text is typed into the message box and Send
+  pressed. Either way the tool then waits
   to see the new message of the owner's in the chat, with a status other than pending.
 - What is recorded (`data/whatsapp-outbox.jsonl`, the latest line of a number being its state): `draft` (written),
   `skipped` (ticked out), `sending` (written just before the first press), `sent` (with whether the resume went: `sent`,
