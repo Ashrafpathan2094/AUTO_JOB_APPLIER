@@ -1,5 +1,6 @@
 import type { Locator, Page } from 'playwright';
 import type { Profile } from '../../config/profile';
+import type { ResumeText } from '../../config/resume';
 import type { Logger } from '../../core/logger';
 import { withNameHelper } from '../../core/page-callback';
 import { normalizeText } from '../../core/question-key';
@@ -203,6 +204,22 @@ export function contactValueFor(field: Pick<FormField, 'question' | 'inputType'>
   if (LINKEDIN_JOB_TEXT.countryCodeLabel.test(text)) return undefined;
   if (field.inputType === 'email' || /e-?mail/i.test(text)) return profile.personal.email;
   if (field.inputType === 'tel' || /phone|mobile/i.test(text)) return profile.personal.phone;
+  return undefined;
+}
+
+/**
+ * What the profile states for a field of a Work experience or Education page, by its whole label: "Your title" or "Title" is the
+ * resume's current title or the profile's, "Company" or "Company name" the current company, "School" the first education's
+ * institute, "Degree" its degree. Nothing else is ever stated (no date, city, description, field of study, or grade: the profile
+ * holds none of them). Undefined when the profile states nothing for the field.
+ */
+export function factValueFor(label: string, profile: Profile, resume?: ResumeText): string | undefined {
+  const text = label.trim();
+  const education = profile.education[0];
+  if (/^(?:your )?(?:job )?title$/i.test(text)) return resume?.currentTitle ?? profile.experience.currentTitle;
+  if (/^company(?: name)?$/i.test(text)) return profile.experience.currentCompany;
+  if (/^school(?: name)?$/i.test(text)) return education?.institute;
+  if (/^degree$/i.test(text)) return education?.degree;
   return undefined;
 }
 

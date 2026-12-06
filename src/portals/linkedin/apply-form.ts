@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
 import type { Profile } from '../../config/profile';
+import type { ResumeText } from '../../config/resume';
 import { redact, safeFilePart, stripHtml } from '../../core/captures';
 import { redactContacts } from '../../core/contacts';
 import { describeFailure } from '../../core/failure-text';
@@ -14,6 +15,7 @@ import {
   closeAfterSubmit,
   contactValueFor,
   countryCodeOption,
+  factValueFor,
   fillField,
   formDialog,
   isContactField,
@@ -24,7 +26,7 @@ import {
   untickFollow,
 } from './form-fill';
 import { normalizeText } from '../../core/question-key';
-import { describePage, footerKind, isResumeField, lastButton, entryNumbers, pageSignature, questionOf, readFormPage, type FormField, type FormPage } from './form-read';
+import { describePage, isProfileSectionPage, footerKind, isResumeField, lastButton, entryNumbers, pageSignature, questionOf, readFormPage, type FormField, type FormPage } from './form-read';
 import { isCheckPage, passCheck } from './session';
 import { isLinkedInLoginUrl, LINKEDIN_JOB_TEXT } from './selectors';
 
@@ -38,6 +40,8 @@ export type FormEnd =
   | 'no_resume'
   | 'needs_document'
   | 'unknown_step'
+  /** A Work experience or Education page LinkedIn did not prefill wants more than profile.yaml states, and the AI is not to invent it. */
+  | 'needs_profile_section'
   /** LinkedIn's daily-limit message showed in the form. */
   | 'refused'
   /** Submit was pressed and LinkedIn's word that the application was sent did not show in time. */
@@ -72,6 +76,9 @@ export interface FormOptions {
   job: JobRef;
   dryRun: boolean;
   profile: Profile;
+  resume?: ResumeText;
+  /** Whether the tiers may answer what a Work experience or Education page asks beyond what the profile states (LINKEDIN_FILL_PROFILE_SECTIONS). */
+  fillProfileSections: boolean;
   /** Whether the review page's follow-company box stays ticked (LINKEDIN_FOLLOW_COMPANIES). */
   followCompanies: boolean;
   /** The pause before each big press: Next, Review, Submit, Discard (LINKEDIN_STEP_DELAY_*). */
@@ -218,6 +225,8 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
   let asked = new Map<string, { count: number; answer: Answer; pair: number }>();
   /** Text boxes of the current page found to take whole numbers only (they refused text with "Invalid input"); asked as numbers from then on. */
   let numeric = new Set<string>();
+  /** Fields of the current page whose profile fact was tried once (a Work experience or Education page). */
+  let factsTried = new Set<string>();
   /** Fields of the current page already filled from the profile; one is filled that way once, then it goes to the tiers. */
   let fromProfile = new Set<string>();
 
@@ -245,6 +254,30 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
     } else {
       await fillField(page, field, { text: value, source: 'rule' }, { type: 'text', log });
     }
+    return true;
+  };
+
+  /**
+   * Fills a field of a Work experience or Education page with what the profile states for it, and records the answer in `qa` under
+   * the section-prefixed text with source `rule` (these are the owner's own facts, not contact details). False when the profile
+   * states nothing for the field.
+   */
+  const fillFact = async (field: FormField, section: string, entry: number): Promise<boolean> => {
+    const value = factValueFor(field.question, options.profile, options.resume);
+    if (value === undefined || value.trim() === '') return false;
+    const question = questionOf(field, section, false, entry);
+    let answer: Answer;
+    if (field.kind === 'select') {
+      const index = optionFor(field, value);
+      if (index === undefined) return false;
+      answer = { optionIndexes: [index], source: 'rule' };
+    } else if (field.kind === 'text' || field.kind === 'typeahead') {
+      answer = { text: value, source: 'rule' };
+    } else {
+      return false;
+    }
+    await fillField(page, field, answer, { type: question.type, log });
+    qa.push({ question, answer });
     return true;
   };
 
@@ -330,6 +363,7 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
       asked = new Map();
       fromProfile = new Set();
       numeric = new Set();
+      factsTried = new Set();
       if (pagesSeen > MAX_FORM_PAGES) {
         log?.warn(`linkedin: the form of job ${options.job.id} ran past ${MAX_FORM_PAGES} pages, giving up`);
         await capture('unknown-step');
@@ -391,7 +425,37 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
       return result('unknown_step', { step: stepName(read) });
     }
     const entries = entryNumbers(read.fields, read.section);
-    for (const field of targets) {
+    let toAsk = targets;
+    if (isProfileSectionPage(read.section)) {
+      // A Work experience or Education page: what the profile states is typed from it, with no tier and no AI. The rest is asked of
+      // the tiers only when the owner allows it; otherwise it stays empty, and a page LinkedIn then refuses ends the job as skipped.
+      const rest: FormField[] = [];
+      for (const field of targets) {
+        const key = fieldKey(field);
+        if (!factsTried.has(key)) {
+          factsTried.add(key);
+          let filled = false;
+          try {
+            filled = await fillFact(field, read.section, entries.get(field.ordinal) ?? 1);
+          } catch (err) {
+            log?.warn(`linkedin: could not fill "${shortText(field.question)}" from the profile: ${describeFailure(err)}`);
+            return result('fill_not_accepted');
+          }
+          if (filled) continue;
+        }
+        rest.push(field);
+      }
+      if (!options.fillProfileSections) {
+        if (pressedHere && rest.length > 0) {
+          log?.warn(`linkedin: ${stepName(read)} of job ${options.job.id} wants more than the profile states, and filling it is off; skipping the job`);
+          return result('needs_profile_section');
+        }
+        toAsk = [];
+      } else {
+        toAsk = rest;
+      }
+    }
+    for (const field of toAsk) {
       const key = fieldKey(field);
       if (!fromProfile.has(key) && !asked.has(key) && !field.filled) {
         fromProfile.add(key);

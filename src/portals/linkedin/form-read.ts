@@ -357,6 +357,11 @@ const QUESTION_TYPE: Record<'select' | 'radio' | 'checkboxes', QuestionType> = {
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 
+/** True for a page the form builds from the owner's LinkedIn profile: its heading is "Work experience" or "Education". */
+export function isProfileSectionPage(section: string): boolean {
+  return /^(?:work experience|education)$/i.test(section.replace(/\s*\*\s*$/, '').trim());
+}
+
 /** Words that make a label a full question of its own: at least this many words with letters in them, or a closing question mark. */
 const FULL_QUESTION_WORDS = 5;
 
@@ -369,10 +374,11 @@ const FULL_QUESTION_WORDS = 5;
  *   page: answers are cached under these texts already.
  * - Any other label gets the section in front: "Work experience: Your title", "Education: School", "Contact info: Pronouns".
  *   The sections of a resume-style form are worded as what they mean, so one answer fits every job and is safe to cache:
- *   "Work experience" is "Work experience (your most recent job)", and "Education" is "Education (your highest degree)".
+ *   "Work experience" is "Work experience (your most recent job)", and "Education" is "Education (your most recent)" (the wording
+ *   never says "degree", which a profile rule about degrees would take for a question about one).
  * - A select whose options are the twelve month names ends with " (month)", and one whose options are all four-digit years with
  *   " (year)", so a From and To pair under the same label reads "Work experience (your most recent job): From (month)" and
- *   "... From (year)", and on an Education page "Education (your highest degree): To (year)".
+ *   "... From (year)", and on an Education page "Education (your most recent): To (year)".
  */
 export function askedText(field: Pick<FormField, 'kind' | 'question' | 'options'>, section: string): string {
   const label = field.question.trim();
@@ -386,7 +392,7 @@ export function askedText(field: Pick<FormField, 'kind' | 'question' | 'options'
   const named = /^work experience$/i.test(heading)
     ? 'Work experience (your most recent job)'
     : /^education$/i.test(heading)
-      ? 'Education (your highest degree)'
+      ? 'Education (your most recent)'
       : heading;
   return named + ': ' + label + suffix;
 }

@@ -1,5 +1,6 @@
 import type { Page } from 'playwright';
 import type { Profile } from '../../config/profile';
+import type { ResumeText } from '../../config/resume';
 import { safeFilePart } from '../../core/captures';
 import { describeFailure } from '../../core/failure-text';
 import { descriptionText } from '../../core/jd-contacts';
@@ -23,6 +24,9 @@ export interface ApplyOptions {
   answer: QuestionAnswerer;
   dryRun: boolean;
   profile: Profile;
+  resume?: ResumeText;
+  /** Whether the tiers may answer a Work experience or Education page beyond what the profile states (LINKEDIN_FILL_PROFILE_SECTIONS). */
+  fillProfileSections: boolean;
   /** Whether the review page's follow-company box stays ticked (LINKEDIN_FOLLOW_COMPANIES). */
   followCompanies: boolean;
   /** The pause before each big press: Easy Apply, Next, Review, Submit, Discard (LINKEDIN_STEP_DELAY_*). */
@@ -95,6 +99,8 @@ export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
       return { status: 'skipped', reason: 'no_resume', ...base };
     case 'needs_document':
       return { status: 'skipped', reason: 'needs_document', ...base };
+    case 'needs_profile_section':
+      return { status: 'skipped', reason: 'needs_profile_section', ...base };
     case 'unknown_step':
       return { status: 'failed', reason: `unknown_step: ${result.step ?? 'no heading'}`, ...base };
     case 'refused':
@@ -213,6 +219,8 @@ async function applyOnPage(page: Page, job: JobRef, options: ApplyOptions, read:
       job: current,
       dryRun: options.dryRun,
       profile: options.profile,
+      resume: options.resume,
+      fillProfileSections: options.fillProfileSections,
       followCompanies: options.followCompanies,
       pace: options.pace,
       waitForEnter: options.waitForEnter,

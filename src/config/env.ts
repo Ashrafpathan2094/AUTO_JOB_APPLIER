@@ -222,6 +222,11 @@ export interface Config {
       stepDelayMaxMs: number;
       /** Whether the review step's "Follow company" box is left ticked (LINKEDIN_FOLLOW_COMPANIES); off, it is unticked before Submit. */
       followCompanies: boolean;
+      /**
+       * Whether a form's Work experience or Education page that LinkedIn did not prefill may be answered by the AI from the resume text
+       * (LINKEDIN_FILL_PROFILE_SECTIONS). Off, only what profile.yaml states is filled and the job is skipped when LinkedIn wants more.
+       */
+      fillProfileSections: boolean;
     };
     /** What `npm run posts` reads, and what it does with a post's openings. */
     posts: {
@@ -589,6 +594,7 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     LINKEDIN_APPLY_MIN_DELAY_MS: intOr(20000),
     LINKEDIN_APPLY_MAX_DELAY_MS: intOr(60000),
     LINKEDIN_FOLLOW_COMPANIES: boolOr(false),
+    LINKEDIN_FILL_PROFILE_SECTIONS: boolOr(false),
     LINKEDIN_POST_COMMENTS: boolOr(false),
     LINKEDIN_COMMENT_MAX_PER_RUN: intOr(5),
     LINKEDIN_COMMENT_MAX_PER_DAY: intOr(10),
@@ -771,6 +777,7 @@ function linkedinApplySettings(e: ParsedEnv): Config['linkedin']['apply'] {
     stepDelayMinMs: e.LINKEDIN_STEP_DELAY_MIN_MS,
     stepDelayMaxMs: e.LINKEDIN_STEP_DELAY_MAX_MS,
     followCompanies: e.LINKEDIN_FOLLOW_COMPANIES,
+    fillProfileSections: e.LINKEDIN_FILL_PROFILE_SECTIONS,
   };
 }
 
