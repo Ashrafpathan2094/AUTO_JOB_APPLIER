@@ -15,7 +15,7 @@ const LEGACY_KIND = 'naukri_only';
 
 // The site ids the switch accepts: set by sites.js once the list is read; until then the ones the tool ships with (those of
 // FALLBACK in sites.js). The saved choice is read against these before the list arrives, so a site missing here is lost.
-let knownSiteIds = new Set(['naukri', 'indeed', 'wellfound']);
+let knownSiteIds = new Set(['naukri', 'indeed', 'wellfound', 'linkedin']);
 
 export function setKnownSites(ids) {
   knownSiteIds = new Set(ids);

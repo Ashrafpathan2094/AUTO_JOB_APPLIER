@@ -2943,9 +2943,12 @@ export function siteRefreshOf(records: readonly ProfileRefreshRecord[], site: Po
   };
 }
 
-/** Every site's refreshes, in the order of the site list. */
+/** The sites whose profile `npm run refresh` visits. LinkedIn is not one: the tool applies there but keeps no profile of yours fresh. */
+const REFRESHED_SITES: ReadonlySet<PortalId> = new Set<PortalId>(['naukri', 'indeed', 'wellfound']);
+
+/** The refreshes of each site that has any, in the order of the site list. */
 export function buildRefreshes(records: readonly ProfileRefreshRecord[], now: Date): SiteRefresh[] {
-  return SITES.map((site) => siteRefreshOf(records, site.id, now));
+  return SITES.filter((site) => REFRESHED_SITES.has(site.id)).map((site) => siteRefreshOf(records, site.id, now));
 }
 
 type HeadlineChange = NonNullable<NaukriRefreshFacts['headline']>;
@@ -3397,7 +3400,8 @@ export function buildAiMatchHealth(
   return {
     on: settings.on,
     minScore: settings.minScore,
-    companySiteSites: SITES.map((site) => ({ id: site.id, on: settings.companySiteSites.includes(site.id) })),
+    // LinkedIn has no company-site jobs (its search asks for Easy Apply only), so it is not listed as scored or not.
+    companySiteSites: SITES.filter((site) => site.id !== 'linkedin').map((site) => ({ id: site.id, on: settings.companySiteSites.includes(site.id) })),
     companySiteMaxPerRun: settings.companySiteMaxPerRun,
     keepDescriptions: settings.keepDescriptions,
     resumeSince: isoOrNull(input.state?.since),

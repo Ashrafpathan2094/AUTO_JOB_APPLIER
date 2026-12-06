@@ -155,11 +155,12 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
   }
 
   /**
-   * What a job of a row links to: the job's detail, or for a LinkedIn post (which has no application) "post by <author>" as a link
-   * to the post on LinkedIn, in a new tab. A post whose address is not https is shown as text, never as a link.
+   * What a job of a row links to: the job's detail (a LinkedIn job's too), or for a LinkedIn post (which has no application, and
+   * which the server marks with `post`) "post by <author>" as a link to the post on LinkedIn, in a new tab. A post whose address
+   * is not https is shown as text, never as a link.
    */
   function jobLink(job) {
-    if (job.site !== 'linkedin') return el('a', { href: detailHref(job.applicationId), title: job.title || 'Untitled job', text: job.title || 'Untitled job' });
+    if (!job.post) return el('a', { href: detailHref(job.applicationId), title: job.title || 'Untitled job', text: job.title || 'Untitled job' });
     const text = job.author ? 'post by ' + job.author : 'LinkedIn post';
     if (!isHttps(job.postUrl)) return el('span', { title: text, text });
     return el('a', { href: job.postUrl, target: '_blank', rel: 'noopener noreferrer', title: 'Search LinkedIn for the post in a new tab (LinkedIn gives no link to the post itself)' + (job.title ? '. Opening: ' + job.title : ''), text });
@@ -212,7 +213,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     onOpen: (row) => {
       const job = row.jobs[0];
       if (!job) return;
-      window.location.hash = job.site === 'linkedin' ? hrefFor(['posts', job.applicationId.replace(/^linkedin:/, '')]) : detailHref(job.applicationId);
+      window.location.hash = job.post ? hrefFor(['posts', job.applicationId.replace(/^linkedin:/, '')]) : detailHref(job.applicationId);
     },
   });
   state.subscribe('density', (value) => table.setDensity(value), { signal });

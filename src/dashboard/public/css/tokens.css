@@ -114,9 +114,9 @@
   --site-wellfound-text: #ff85c4;
   --site-wellfound-fill: color-mix(in srgb, var(--site-wellfound) 16%, transparent);
   --site-wellfound-line: color-mix(in srgb, var(--site-wellfound) 40%, transparent);
-  /* LinkedIn's own blue, which no status uses */
-  --site-linkedin: #3b8fe0;
-  --site-linkedin-text: #7ab8f5;
+  /* LinkedIn's blue turned toward indigo, so it is not the sky blue of --info (a viewed application) and not the orchid of the accent */
+  --site-linkedin: #5a7df0;
+  --site-linkedin-text: #93abff;
   --site-linkedin-fill: color-mix(in srgb, var(--site-linkedin) 16%, transparent);
   --site-linkedin-line: color-mix(in srgb, var(--site-linkedin) 40%, transparent);
 
@@ -275,8 +275,8 @@
   --site-indeed-text: #8a4b05;
   --site-wellfound: #bf2a82;
   --site-wellfound-text: #a7016d;
-  --site-linkedin: #0a66c2;
-  --site-linkedin-text: #0a5aa8;
+  --site-linkedin: #3f5fd8;
+  --site-linkedin-text: #3049b8;
 
   --scrim: rgba(20, 26, 36, 0.4);
 

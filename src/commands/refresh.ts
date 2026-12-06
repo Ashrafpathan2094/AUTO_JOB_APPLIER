@@ -115,6 +115,9 @@ export async function refreshSite(site: PortalId, deps: RefreshDeps): Promise<Pr
         const outcome = await refreshWellfoundProfile(page, { log });
         return record({ result: outcome.result, ...(outcome.detail ? { detail: outcome.detail } : {}), wellfound: outcome.facts });
       }
+      case 'linkedin':
+        // Unreachable: `refresh` refuses LinkedIn before any site is opened.
+        throw new Error(`${name} has no profile refresh.`);
       default: {
         const unbuilt: never = site;
         throw new Error(`no refresh is built for ${String(unbuilt)}`);
@@ -170,10 +173,15 @@ export function refreshLine(record: ProfileRefreshRecord): string {
 }
 
 /**
- * `npm run refresh` covers the sites in REFRESH_SITES (all three by default), one after the other; `--portal <site>` covers
- * one. It needs no AI and no search keywords. It exits 1 when any site needs the owner or failed, so a scheduled task shows it.
+ * `npm run refresh` covers the sites in REFRESH_SITES (Naukri, Indeed, and Wellfound by default; LinkedIn has no refresh), one after
+ * the other; `--portal <site>` covers one, and `--portal linkedin` is refused with one line and exit code 2. It needs no AI and no
+ * search keywords. It exits 1 when any site needs the owner or failed, so a scheduled task shows it.
  */
 export async function run(context: CommandContext): Promise<number> {
+  if (context.portalGiven && context.portal === 'linkedin') {
+    console.error('LinkedIn has no profile refresh. Sites: naukri, indeed, wellfound.');
+    return 2;
+  }
   const config = loadConfig({ requireAi: false, requireKeywords: false });
   const log = createLogger(config.run.logLevel);
   warnIfHeadless(config.run.headless, log);

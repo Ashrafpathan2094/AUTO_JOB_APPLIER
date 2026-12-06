@@ -58,6 +58,11 @@ export interface DashboardSettings {
     keywords: string[];
     locations: string[];
     profileExists: boolean;
+    /**
+     * LinkedIn's search lines beyond its keywords and places (LINKEDIN_JOB_AGE_DAYS, _MAX_PAGES); left out for every other site.
+     * A job age of null is no limit.
+     */
+    linkedinSearch?: { jobAgeDays: number | null; maxPages: number };
   }>;
   /** The AI match settings: whether applying is gated by the score, the threshold, the company-site sites, and the rest. */
   aiMatch: AiMatchSettings;

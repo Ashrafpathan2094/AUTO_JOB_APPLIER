@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { describeFailure } from '../core/failure-text';
 import { isRecord } from '../core/json-fields';
 import type { Logger } from '../core/logger';
+import { stripTerminalControls } from '../core/terminal-text';
 import type { PortalId } from '../core/types';
 
 /** How often a run in progress writes its state file. A reader can take a file much older than this for a run that died. */
@@ -11,6 +12,31 @@ export const HEARTBEAT_INTERVAL_MS = 30000;
 /** The run-in-progress file of one site, `<dataDir>/run-state-<site>.json`: each site has its own, since each runs on its own. */
 export function runStatePath(dataDir: string, site: PortalId): string {
   return join(dataDir, `run-state-${site}.json`);
+}
+
+/**
+ * The run-in-progress file of the LinkedIn posts run (`npm run posts`). LinkedIn's apply run keeps `runStatePath(dataDir,
+ * 'linkedin')`, as any site's run does, so the two can tell each other apart while sharing one saved browser profile.
+ */
+export function linkedinPostsStatePath(dataDir: string): string {
+  return join(dataDir, 'run-state-linkedin-posts.json');
+}
+
+/**
+ * LinkedIn's apply run and its posts run drive one saved browser profile, and two sessions of one account at once is the
+ * pattern a site notices, so each refuses to start while the other is going. `mine` is the run asking: it looks for the other
+ * one's fresh beat. Answers the line to show (naming the run that is going, and how long ago it was last seen) when the other
+ * run is going, and undefined when the way is clear. A beat that has gone stale is a run that died, and does not hold the way.
+ */
+export async function otherLinkedInRunGoing(dataDir: string, mine: 'apply' | 'posts', now: Date = new Date()): Promise<string | undefined> {
+  const other = mine === 'apply' ? 'posts' : 'apply';
+  const beat = await readHeartbeat(other === 'posts' ? linkedinPostsStatePath(dataDir) : runStatePath(dataDir, 'linkedin'));
+  if (!beat || !isFresh(beat, now)) return undefined;
+  const seconds = Math.max(0, Math.round((now.getTime() - Date.parse(beat.at)) / 1000));
+  return (
+    `A LinkedIn ${other} run is going over the same saved browser profile (run ${stripTerminalControls(beat.runId)}, last seen ${seconds} s ago). ` +
+    `Wait for it to end, or stop it, before starting a LinkedIn ${mine} run.`
+  );
 }
 
 /** What a run-in-progress file holds, or null when there is no readable one. */

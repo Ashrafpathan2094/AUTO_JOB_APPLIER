@@ -10,7 +10,7 @@ import { syncNaukri } from '../portals/naukri/history';
 import { naukriPaths, naukriSyncStores } from '../portals/naukri/naukri-portal';
 import { ensureLoggedIn, launchNaukri } from '../portals/naukri/session';
 import type { SyncSummary } from '../portals/portal';
-import { siteInfo } from '../portals/sites';
+import { browserProfileDir, siteInfo } from '../portals/sites';
 import { ensureLoggedIn as ensureWellfoundLogin } from '../portals/wellfound/session';
 import { syncWellfound } from '../portals/wellfound/status-sync';
 import { wellfoundPaths, wellfoundSyncDeps } from '../portals/wellfound/wellfound-portal';
@@ -59,6 +59,9 @@ export async function runSync(config: Config, log: Logger, site: PortalId = 'nau
         await ensureWellfoundLogin(page, { waitForEnter: ask, log, checks });
         return await syncWellfound(page, wellfoundSyncDeps(dataDir, log), { checks, waitForEnter: ask });
       }
+      case 'linkedin':
+        // Unreachable: the check at the top of this function refuses a site whose `syncs` is false.
+        throw new Error(`${siteInfo(site).name} has no sync.`);
       default: {
         const unbuilt: never = site;
         throw new Error(`no sync is built for ${String(unbuilt)}`);
@@ -78,6 +81,8 @@ function syncProfileDir(site: PortalId, dataDir: string): string {
       return indeedPaths(dataDir).userDataDir;
     case 'wellfound':
       return wellfoundPaths(dataDir).userDataDir;
+    case 'linkedin':
+      return browserProfileDir(dataDir, 'linkedin');
   }
 }
 
@@ -105,8 +110,15 @@ export function syncSummaryLines(summary: SyncSummary, site: PortalId = 'naukri'
   return lines;
 }
 
-/** The sync reads the saved login and the data folder only, so search keywords and AI settings are not required of it. */
+/**
+ * The sync reads the saved login and the data folder only, so search keywords and AI settings are not required of it. A site with
+ * no sync (LinkedIn) ends with one line saying so, before any setting is read or any browser opened.
+ */
 export async function run(context: CommandContext): Promise<number> {
+  if (!siteInfo(context.portal).syncs) {
+    console.log(`${siteInfo(context.portal).name} has no status sync.`);
+    return 0;
+  }
   const config = loadConfig({ requireAi: false, requireKeywords: false });
   const log = createLogger(config.run.logLevel);
   const summary = await runSync(config, log, context.portal);

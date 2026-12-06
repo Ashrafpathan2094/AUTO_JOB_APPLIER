@@ -14,7 +14,7 @@ export interface Recipient {
   source: 'jd' | 'added';
   /** The person's name, when the owner typed one with an added address. */
   name?: string;
-  /** The job's site and ids (`linkedin` and the post's id for a LinkedIn post); an added address has none. */
+  /** The job's site and ids (`linkedin` and a LinkedIn job's id or a LinkedIn post's id); an added address has none. */
   site?: ContactSite;
   jobId?: string;
   applicationId?: string;

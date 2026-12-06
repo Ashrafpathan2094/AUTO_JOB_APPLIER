@@ -9,7 +9,7 @@ export interface JdContactLine {
   kind: 'link' | 'email';
   value: string;
   text?: string;
-  /** The site the job is on, or `linkedin` for a LinkedIn post (its `jobId` the post's id). */
+  /** The site the job is on; `linkedin` is a LinkedIn job (its `jobId` LinkedIn's numeric job id) or a LinkedIn post (its `jobId` the post's id). */
   site: ContactSite;
   jobId: string;
   title: string;
@@ -22,8 +22,8 @@ export interface JdContactLine {
 
 const keyOf = (line: Pick<JdContactLine, 'site' | 'jobId' | 'kind' | 'value'>): string => `${line.site}|${line.jobId}|${line.kind}|${line.value}`;
 
-/** True for a site the contacts come from: one of the sites, or LinkedIn's posts. */
-const isContactSite = (value: unknown): value is ContactSite => typeof value === 'string' && (isSiteId(value) || value === 'linkedin');
+/** True for a site the contacts come from: one of the sites, LinkedIn (its jobs and its posts) included. */
+const isContactSite = (value: unknown): value is ContactSite => typeof value === 'string' && isSiteId(value);
 
 /** A parsed line as a contact line when it is an object naming a site the contacts come from; its other fields are the readers' to check. */
 const namingContactSite = (value: unknown): JdContactLine | undefined =>

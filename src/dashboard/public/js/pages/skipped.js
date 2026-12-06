@@ -41,7 +41,7 @@ const LEFT_QUOTE = '“';
 const RIGHT_QUOTE = '”';
 const quoted = (text) => LEFT_QUOTE + text + RIGHT_QUOTE;
 
-/** A site's own settings line, as .env names it (NAUKRI_EXCLUDE_COMPANIES, INDEED_..., WELLFOUND_...): each site filters by its own. */
+/** A site's own settings line, as .env names it (NAUKRI_EXCLUDE_COMPANIES, INDEED_..., WELLFOUND_..., LINKEDIN_...): each site filters by its own. */
 const siteSetting = (site, name) => `${String(site).toUpperCase()}_${name}`;
 
 /** Why a job was skipped, in plain words: a short label for the chip and a sentence for its tooltip, given the detail, the job's site, and its row. */
@@ -56,7 +56,30 @@ const REASONS = {
   },
   no_apply_button: { label: 'No Apply button', text: () => 'The job page showed no Apply button: a walk-in, a closed posting, or a page that did not load fully.' },
   already_applied: { label: 'Already applied', text: () => 'The job page said the job was already applied to. Mark it applied if that is right.' },
-  no_resume: { label: 'No resume on Indeed', text: () => 'Indeed had no resume chosen for the application. Add a resume to your Indeed profile, then run again.' },
+  no_resume: {
+    label: 'No resume on the site',
+    text: (detail, site) =>
+      site === 'linkedin'
+        ? 'The form asked for a resume and your LinkedIn account has none. Upload one on LinkedIn, then run again.'
+        : `${siteName(site)} had no resume chosen for the application. Add a resume to your ${siteName(site)} profile, then run again.`,
+  },
+  closed: { label: 'Closed', text: () => 'The job no longer takes applications, so nothing was sent.' },
+  apply_refused: {
+    label: "Site's apply limit",
+    text: (detail, site) => `${siteName(site)} refused the application because its limit for the day was reached, so nothing was sent. A later run tries the job again.`,
+  },
+  fill_not_accepted: { label: 'Answer not accepted', text: () => "The form did not accept an answer the tool gave, so nothing was sent. A later run tries the job again." },
+  unanswered_question: { label: 'Question not answered', text: () => "The form asked a question nothing could answer, so the tool stopped at it and sent nothing." },
+  no_outcome: { label: 'No outcome seen', text: () => 'The tool pressed the final button but the page showed no sign that the application was sent, so it may or may not have gone through. Check the job on the site.' },
+  needs_profile_section: {
+    label: 'Needs your work or education details',
+    text: () =>
+      'The form asked for work experience or education details LinkedIn did not prefill and profile.yaml does not state. Fill Experience and Education on your LinkedIn profile, or set LINKEDIN_FILL_PROFILE_SECTIONS=true to let the AI answer from your resume text.',
+  },
+  required_box: {
+    label: 'Needs a box ticked by you',
+    text: () => 'The form has a required box the tool does not tick for you, so nothing was sent. Apply by hand, or see LINKEDIN_TICK_REQUIRED_CONSENTS.',
+  },
   needs_document: { label: 'Needs a document', text: () => 'The application asks for a file (a cover letter or another document). The tool uploads nothing; apply by hand if you want this job.' },
   captcha_box: { label: 'Asked "I\'m not a robot"', text: () => 'The site showed its "I\'m not a robot" box, or another check, before the application could be sent. The tool never ticks it, so nothing was sent. A later run tries the job again, or apply by hand.' },
   no_note: { label: 'No note written', text: () => 'No AI provider could write a note for this Wellfound job that passed its checks, so nothing was sent. A later run tries the job again.' },

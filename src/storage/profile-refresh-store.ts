@@ -71,6 +71,7 @@ export interface ProfileRefreshRecord {
   wellfound?: WellfoundRefreshFacts;
 }
 
+/** The sites that have a profile refresh. LinkedIn has none, so a line naming it is not a refresh record. */
 const SITES: ReadonlySet<string> = new Set(['naukri', 'indeed', 'wellfound']);
 const RESULTS: ReadonlySet<string> = new Set(REFRESH_RESULTS);
 

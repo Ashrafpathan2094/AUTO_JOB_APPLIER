@@ -6,8 +6,12 @@ export interface FoundContact {
   text?: string;
 }
 
-/** The job sites' own hosts and their asset hosts: their links say nothing about the employer (spec section 9). */
-const SITE_HOSTS = ['naukri.com', 'naukimg.com', 'indeed.com', 'wellfound.com', 'angel.co'];
+/**
+ * The job sites' own hosts and their asset hosts: their links say nothing about the employer (spec section 9). LinkedIn adds only
+ * its asset host, licdn.com. Its own address, linkedin.com, stays a lead: a LinkedIn post often links to the opening's own page
+ * there, which is where the owner can apply. lnkd.in, its link shortener, stays too, as it hides the employer's own page.
+ */
+const SITE_HOSTS = ['naukri.com', 'naukimg.com', 'indeed.com', 'wellfound.com', 'angel.co', 'licdn.com'];
 /** A link to one of the page's own files (an image, a style sheet, a script) is no lead. */
 const ASSET_PATH = /\.(png|jpe?g|gif|svg|webp|ico|css|js)$/i;
 /** Addresses a description shows as an example, not as a way to write to anyone. */

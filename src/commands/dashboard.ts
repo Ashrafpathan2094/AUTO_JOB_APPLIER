@@ -70,6 +70,10 @@ export function dashboardSettings(config: Config, env: NodeJS.ProcessEnv = proce
         keywords: [...settings.filters.keywords],
         locations: [...settings.filters.locations],
         profileExists: existsSync(browserProfileDir(config.run.dataDir, site.id)),
+        // LinkedIn's search lines beyond its keywords and places, which siteRunSettings already gives as the place names; no job age is null.
+        ...(site.id === 'linkedin'
+          ? { linkedinSearch: { jobAgeDays: settings.filters.jobAgeDays ?? null, maxPages: settings.filters.maxPages } }
+          : {}),
       };
     }),
     aiMatch: {

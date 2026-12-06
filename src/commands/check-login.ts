@@ -20,8 +20,6 @@ export interface CheckLoginDeps {
   out: (line: string) => void;
   /** Which site's saved login to check. Defaults to Naukri. */
   site?: PortalId;
-  /** Set to `linkedin` to check LinkedIn's saved login instead of a site's: it is decided before any site is looked at. */
-  source?: 'linkedin';
   /** Replaces LinkedIn's session check; checks use it, the tool leaves it undefined. */
   linkedinProbe?: () => Promise<boolean>;
   /** Opens the browser. Defaults to launchNaukri (the one launcher every site uses); tests replace it. */
@@ -36,8 +34,8 @@ const LOGGED_IN_LINE = 'Logged in. The session is saved in the browser profile f
  */
 export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
   const { config, log, out } = deps;
-  if (deps.source === 'linkedin') return checkLinkedInLogin(deps);
   const site = deps.site ?? 'naukri';
+  if (site === 'linkedin') return checkLinkedInLogin(deps);
   const name = siteInfo(site).name;
   warnIfHeadless(config.run.headless, log);
   const launch = deps.launch ?? launchNaukri;
@@ -91,8 +89,8 @@ export async function checkLogin(deps: CheckLoginDeps): Promise<void> {
 }
 
 /**
- * LinkedIn's own check, apart from every site's: the folder is LinkedIn's, the login is always the person's, and nothing of
- * Naukri's is opened or asked.
+ * LinkedIn's own check, apart from the other sites': the folder is LinkedIn's (the one the posts run and the apply run share), the
+ * login is always the person's, and nothing of Naukri's is opened or asked.
  */
 async function checkLinkedInLogin(deps: CheckLoginDeps): Promise<void> {
   const { config, log, out } = deps;
@@ -126,7 +124,6 @@ export async function run(context: CommandContext): Promise<void> {
     config,
     log,
     site: context.portal,
-    ...(context.source === undefined ? {} : { source: context.source }),
     waitForEnter: (message) => waitForEnter(message, prompt),
     out: (line) => console.log(line),
   });

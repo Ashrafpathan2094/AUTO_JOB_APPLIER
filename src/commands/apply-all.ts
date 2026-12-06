@@ -11,8 +11,12 @@ export interface LaunchWindow {
 /** What `apply:all` and `all` do: one console window per run on Windows, or the commands to run in separate terminals elsewhere. */
 export type LaunchPlan = { windows: LaunchWindow[] } | { lines: string[] };
 
-/** The LinkedIn posts run, which `npm run all` adds after the sites' runs. */
-export const POSTS_WINDOW: LaunchWindow = { title: 'LinkedIn posts', command: 'npm run posts' };
+/**
+ * The one LinkedIn window `npm run all` opens, in place of LinkedIn's apply window and a posts window of its own: `npm run
+ * linkedin` runs LinkedIn's applications and then its posts, one after the other, because the two runs drive one saved browser
+ * profile and must not run at once.
+ */
+export const LINKEDIN_WINDOW: LaunchWindow = { title: 'LinkedIn', command: 'npm run linkedin' };
 
 /** The plan for this system: each site's own `npm run apply:<site>`, titled with its name, then the `more` windows in their order. */
 export function launchPlan(platform: NodeJS.Platform, sites: readonly SiteInfo[], more: readonly LaunchWindow[] = []): LaunchPlan {
@@ -48,7 +52,7 @@ export function launch(plan: LaunchPlan): number {
   return 0;
 }
 
-/** `npm run apply:all` (spec section 8): every site's run at once, each in a window of its own. */
+/** `npm run apply:all` (spec section 8): every site's apply run at once, LinkedIn's among them, each in a window of its own. */
 export async function run(_context: CommandContext): Promise<number> {
   return launch(launchPlan(process.platform, SITES));
 }

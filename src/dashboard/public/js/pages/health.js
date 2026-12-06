@@ -208,11 +208,13 @@ const LOGIN_WORDS = {
  */
 function postsCard(posts) {
   if (!posts) return null;
-  const { lastRun, searches, sendEmails, date, comments } = posts;
+  const { lastRun, searches, sendEmails, date, comments, running } = posts;
   const counts = lastRun?.counts;
   const login = lastRun ? (LOGIN_WORDS[lastRun.login] ?? { text: String(lastRun.login), tone: 'neutral' }) : null;
   const body = [
     el('dl', { class: 'facts' }, [
+      // The posts run keeps its own run-in-progress file, apart from LinkedIn's apply run (shown in the LinkedIn block of Sites).
+      fact('Run in progress', running === true ? 'Yes' : 'No'),
       fact(
         'Last run',
         lastRun
@@ -265,12 +267,24 @@ function settingsCard(config) {
 
 /**
  * A site's search. Wellfound's is the account's own saved search on wellfound.com/jobs, so the settings hold no keywords or
- * places for it and one line says so; the other sites search by their keywords and places.
+ * places for it and one line says so; the other sites search by their keywords and places. LinkedIn's has its places by name
+ * (its own default place when none is set), its job age and pages (when the server sends them), and searches Easy Apply jobs only.
  */
-const searchFacts = (site) =>
-  site.id === 'wellfound'
-    ? [fact('Search', 'Your saved search on wellfound.com/jobs')]
-    : [fact('Search keywords', words(site.keywords, 'none set')), fact('Locations', words(site.locations, 'any'))];
+function searchFacts(site) {
+  if (site.id === 'wellfound') return [fact('Search', 'Your saved search on wellfound.com/jobs')];
+  const linkedin = site.id === 'linkedin';
+  const base = [
+    fact('Search keywords', words(site.keywords, 'none set')),
+    fact(linkedin ? 'Places' : 'Locations', words(site.locations, linkedin ? 'LinkedIn’s own default place' : 'any')),
+  ];
+  const search = site.linkedinSearch;
+  if (!linkedin) return base;
+  return [
+    ...base,
+    fact('Jobs searched', 'Easy Apply jobs only'),
+    ...(search ? [fact('Job age', orAny(search.jobAgeDays, 'days or newer')), fact('Pages per search', number(search.maxPages))] : []),
+  ];
+}
 
 /**
  * One block per site: its own search, caps, dry-run setting, whether its saved browser profile exists, whether a run is going,
@@ -443,15 +457,18 @@ const COMMANDS = [
   [['npm run apply'], 'Applies to jobs on Naukri and records the run (the same as npm run apply:naukri).'],
   [['npm run apply:indeed'], 'Applies to Easily-apply jobs on Indeed, in a dry run until INDEED_DRY_RUN=false.'],
   [['npm run apply:wellfound'], 'Applies to jobs on Wellfound with a note written for each, in a dry run until WELLFOUND_DRY_RUN=false.'],
-  [['npm run apply:all'], 'Starts every site\u2019s run at once, each in a window of its own.'],
-  [['npm run all'], 'Starts the runs of every site and the LinkedIn posts run at once, each in a window of its own.'],
+  [['npm run apply:linkedin'], 'Applies to LinkedIn\u2019s Easy Apply jobs, in a dry run until LINKEDIN_DRY_RUN=false.'],
+  [['npm run linkedin'], 'The LinkedIn apply run, then the posts run, in one window, since the two share one saved login.'],
+  [['npm run posts'], 'Reads LinkedIn posts for job openings that fit your resume and queues the addresses they hold. npm run linkedin runs it after the apply run.'],
+  [['npm run apply:all'], 'Starts every site\u2019s apply run at once, LinkedIn\u2019s among them, each in a window of its own.'],
+  [['npm run all'], 'Starts the Naukri, Indeed, and Wellfound runs and one LinkedIn window (its apply run, then its posts run) at once, each in a window of its own.'],
   [['npm run sync'], 'Reads the status of each application and your profile figures from Naukri.'],
   [['npm run sync:indeed'], 'Reads the status of each Indeed application from Indeed\u2019s My jobs page.'],
   [['npm run sync:wellfound'], 'Reads the status of each Wellfound application from Wellfound\u2019s applications page.'],
   [['npm run refresh'], 'Refreshes your profile on each site so recruiters find it: saves your Naukri headline so Naukri records a change, and visits Indeed and Wellfound while logged in.'],
   [['npm run refresh:schedule'], 'Runs npm run refresh by itself each day with Windows Task Scheduler, every 30 minutes from 9:00 to 12:00 unless you change it. npm run refresh:unschedule removes it.'],
-  [['npm run check-login', 'npm run check-login:indeed', 'npm run check-login:wellfound'], 'Checks the site\u2019s saved login, and lets you log in in the window when there is none.'],
-  [['npm run browser', 'npm run browser:indeed', 'npm run browser:wellfound'], 'Opens Chrome on the site\u2019s saved profile with nothing driving it, for you to use. Not while that site\u2019s run or sync is going.'],
+  [['npm run check-login', 'npm run check-login:indeed', 'npm run check-login:wellfound', 'npm run check-login:linkedin'],'Checks the site\u2019s saved login, and lets you log in in the window when there is none.'],
+  [['npm run browser', 'npm run browser:indeed', 'npm run browser:wellfound', 'npm run browser:linkedin'],'Opens Chrome on the site\u2019s saved profile with nothing driving it, for you to use. Not while that site\u2019s run or sync is going.'],
   [['npm run test-ai'], 'Sends one sample question to your AI providers and shows the reply.'],
   [['npm run dashboard'], 'Opens this dashboard.'],
 ];
