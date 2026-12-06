@@ -42,19 +42,22 @@ export const WELLFOUND_SORTS = ['most_recent', 'recommended', 'last_active'] as 
 export type WellfoundSort = (typeof WELLFOUND_SORTS)[number];
 
 /**
- * The experience levels LinkedIn's job search filters by (LINKEDIN_EXPERIENCE_LEVELS), in the order of its own list, each sent
- * as a number in the address's f_E part: internship 1, entry 2, associate 3, mid-senior 4, director 5, executive 6.
+ * The places LINKEDIN_LOCATIONS can name, each with LinkedIn's own number for it (the geoId of its search address), confirmed on
+ * LinkedIn's search page on 2026-12-06. LinkedIn's search takes a place by that number only: a typed place name in the address
+ * is dropped. Bangalore is the old name of bengaluru. Another place is given as its number.
  */
-export const LINKEDIN_EXPERIENCE_LEVELS = ['internship', 'entry', 'associate', 'mid-senior', 'director', 'executive'] as const;
-export type LinkedInExperienceLevel = (typeof LINKEDIN_EXPERIENCE_LEVELS)[number];
+export const LINKEDIN_PLACES: Readonly<Record<string, string>> = {
+  india: '102713980',
+  mumbai: '106164952',
+  bengaluru: '105214831',
+  bangalore: '105214831',
+};
 
-/** The places of work LinkedIn's job search filters by (LINKEDIN_WORK_TYPES), sent as f_WT: on-site 1, remote 2, hybrid 3. */
-export const LINKEDIN_WORK_TYPES = ['on-site', 'remote', 'hybrid'] as const;
-export type LinkedInWorkType = (typeof LINKEDIN_WORK_TYPES)[number];
-
-/** The orders LinkedIn's job search lists in (LINKEDIN_SORT): the most recent first (sortBy=DD) or the most relevant (sortBy=R). */
-export const LINKEDIN_SORTS = ['recent', 'relevant'] as const;
-export type LinkedInSort = (typeof LINKEDIN_SORTS)[number];
+/** A place a LinkedIn search is made in: the name it was given by (the number itself for a bare number) and LinkedIn's number for it. */
+export interface LinkedInPlace {
+  name: string;
+  geoId: string;
+}
 
 /** LinkedIn's "Date posted" filter on its post search (LINKEDIN_POST_DATE): the last 24 hours, week, or month. */
 export const LINKEDIN_POST_DATES = ['past-24h', 'past-week', 'past-month'] as const;
@@ -198,11 +201,12 @@ export interface Config {
     /** What `npm run apply:linkedin` searches for and how it applies; every line is LinkedIn's own and takes nothing from another site's. */
     apply: {
       filters: SearchFilters;
-      /** The experience levels kept (LINKEDIN_EXPERIENCE_LEVELS); empty adds no experience filter. */
-      experienceLevels: LinkedInExperienceLevel[];
-      /** The places of work kept (LINKEDIN_WORK_TYPES); empty adds no work-type filter. */
-      workTypes: LinkedInWorkType[];
-      sort: LinkedInSort;
+      /**
+       * The places to search (LINKEDIN_LOCATIONS) with LinkedIn's number for each; the search address carries the number. Empty:
+       * one search per keyword with no place, which LinkedIn answers in the account's own default place. `filters.locations`
+       * holds the same names, for the run's recorded filters.
+       */
+      places: LinkedInPlace[];
       excludeTitleKeywords: string[];
       requireTitleKeywords: string[];
       excludeCompanies: string[];
@@ -449,26 +453,30 @@ const refreshSites = z.preprocess(blankToUndefined, z.string().optional()).trans
 });
 
 /**
- * A comma-separated setting whose every name must be one of `allowed` (LINKEDIN_EXPERIENCE_LEVELS, LINKEDIN_WORK_TYPES): names
- * in any case, repeats dropped, empty giving none. A name outside the list is a problem under the setting's name, which says
- * what the allowed names are.
+ * LINKEDIN_LOCATIONS: comma-separated places, each a name from LINKEDIN_PLACES (in any case, spaces around it ignored) or
+ * LinkedIn's own number for a place, digits only. Empty gives no place, so each keyword is searched once, in the account's own
+ * default place. A place met twice (a name and its number, or two names for one place) is taken once. An entry that is neither
+ * is a problem under the setting's name that lists the known names and says how to find a number.
  */
-function nameList<T extends string>(allowed: readonly T[], noun: string) {
-  const isAllowed = (name: string): name is T => (allowed as readonly string[]).includes(name);
-  return z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): T[] => {
-    if (value === undefined) return [];
-    const names = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-    const unknown = names.filter((name) => !isAllowed(name));
-    if (unknown.length > 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `unknown ${noun}${unknown.length === 1 ? '' : 's'} ${unknown.map((name) => `"${name}"`).join(', ')} (the ${noun}s are ${allowed.join(', ')})`,
-      });
-      return z.NEVER;
-    }
-    return [...new Set(names.filter(isAllowed))];
+const linkedinPlaces = z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): LinkedInPlace[] => {
+  if (value === undefined) return [];
+  const entries = value.split(',').map((s) => s.trim()).filter(Boolean);
+  const unknown = entries.filter((entry) => !/^\d+$/.test(entry) && !Object.hasOwn(LINKEDIN_PLACES, entry.toLowerCase()));
+  if (unknown.length > 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        `unknown place${unknown.length === 1 ? '' : 's'} ${unknown.map((entry) => `"${entry}"`).join(', ')} (the known places are ${Object.keys(LINKEDIN_PLACES).join(', ')}; ` +
+        'for another, search jobs on LinkedIn, choose the place, and copy the number after geoId= in the address)',
+    });
+    return z.NEVER;
+  }
+  const places: LinkedInPlace[] = entries.map((entry) => {
+    const name = entry.toLowerCase();
+    return /^\d+$/.test(entry) ? { name: entry, geoId: entry } : { name, geoId: LINKEDIN_PLACES[name] };
   });
-}
+  return places.filter((place, index) => places.findIndex((other) => other.geoId === place.geoId) === index);
+});
 
 /** LINKEDIN_POST_SEARCHES: search lines separated by semicolons, since a line may hold commas; each trimmed, empty ones dropped. */
 const postSearches = z
@@ -569,14 +577,8 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     LINKEDIN_STEP_DELAY_MIN_MS: intOr(3000),
     LINKEDIN_STEP_DELAY_MAX_MS: intOr(10000),
     LINKEDIN_KEYWORDS: csv,
-    LINKEDIN_LOCATIONS: csv,
+    LINKEDIN_LOCATIONS: linkedinPlaces,
     LINKEDIN_JOB_AGE_DAYS: optionalInt(),
-    LINKEDIN_EXPERIENCE_LEVELS: nameList(LINKEDIN_EXPERIENCE_LEVELS, 'experience level'),
-    LINKEDIN_WORK_TYPES: nameList(LINKEDIN_WORK_TYPES, 'work type'),
-    LINKEDIN_SORT: z.preprocess(
-      (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase() : undefined),
-      z.enum(LINKEDIN_SORTS).default('recent'),
-    ),
     LINKEDIN_MAX_PAGES: intOr(3, 1),
     LINKEDIN_EXCLUDE_TITLE_KEYWORDS: csv,
     LINKEDIN_REQUIRE_TITLE_KEYWORDS: csv,
@@ -756,10 +758,8 @@ function wellfoundSettings(e: ParsedEnv): Config['wellfound'] {
 /** LinkedIn's own apply lines; a line left empty stays empty (no other site's line stands in for it). */
 function linkedinApplySettings(e: ParsedEnv): Config['linkedin']['apply'] {
   return {
-    filters: { keywords: e.LINKEDIN_KEYWORDS, locations: e.LINKEDIN_LOCATIONS, jobAgeDays: e.LINKEDIN_JOB_AGE_DAYS, maxPages: e.LINKEDIN_MAX_PAGES },
-    experienceLevels: e.LINKEDIN_EXPERIENCE_LEVELS,
-    workTypes: e.LINKEDIN_WORK_TYPES,
-    sort: e.LINKEDIN_SORT,
+    filters: { keywords: e.LINKEDIN_KEYWORDS, locations: e.LINKEDIN_LOCATIONS.map((place) => place.name), jobAgeDays: e.LINKEDIN_JOB_AGE_DAYS, maxPages: e.LINKEDIN_MAX_PAGES },
+    places: e.LINKEDIN_LOCATIONS,
     excludeTitleKeywords: e.LINKEDIN_EXCLUDE_TITLE_KEYWORDS,
     requireTitleKeywords: e.LINKEDIN_REQUIRE_TITLE_KEYWORDS,
     excludeCompanies: e.LINKEDIN_EXCLUDE_COMPANIES,
@@ -1029,7 +1029,7 @@ export function siteRunSettings(config: Config, site: PortalId): SiteRunSettings
     const { apply } = config.linkedin;
     return {
       site,
-      // The experience levels, work types, and sort are LinkedIn's alone and are read from config.linkedin.apply.
+      // The place names are in filters.locations; the portal reads the numbers from config.linkedin.apply.places.
       filters: apply.filters,
       excludeTitleKeywords: apply.excludeTitleKeywords,
       requireTitleKeywords: apply.requireTitleKeywords,
