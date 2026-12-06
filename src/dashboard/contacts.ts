@@ -39,8 +39,8 @@ export function isLinkedInPost(applicationId: string, posts?: PostOrigins): bool
 /** One link or address, with every job whose description held it (spec section 9). */
 export interface ContactRow {
   value: string;
-  kind: 'link' | 'email';
-  /** For a link, the text a description showed for it, when one did. */
+  kind: 'link' | 'email' | 'phone';
+  /** For a link, the text a description showed for it, when one did; for a phone number, how a description wrote it, when that is not the value. */
   text: string | null;
   /** When the tool first found it, over the lines the query keeps. */
   firstSeenAt: string;
@@ -73,7 +73,7 @@ export interface ContactRow {
 }
 
 export interface ContactsQuery {
-  kind: 'link' | 'email';
+  kind: 'link' | 'email' | 'phone';
   portals?: ReadonlySet<PortalId>;
   /** First seen on or after this day (YYYY-MM-DD, the dashboard's own days). */
   from?: string;
@@ -88,7 +88,7 @@ export interface ContactsQuery {
 }
 
 /**
- * The rows of the Links or Emails page: one per value of the asked kind, with its jobs, newest first by when it was first
+ * The rows of the Links, Emails, or Phones page: one per value of the asked kind, with its jobs, newest first by when it was first
  * found. The site filter keeps lines of that site; the date range keeps values first found in it; the search matches the
  * value, its text, and its jobs' titles and companies. On the Emails page, each address added by hand (`added`) is a row too,
  * whatever sites the query asks for (it belongs to none), first seen when its newest line was written, its name, company, and
@@ -204,9 +204,12 @@ export function withOutreachStates(rows: readonly ContactRow[], query: Pick<Cont
 export const CONTACTS_CSV_HEADER = ['value', 'text', 'jobs', 'first_seen', 'sites', 'titles', 'companies'] as const;
 /** The Emails page's: the same, and where each address came from. */
 export const EMAIL_CONTACTS_CSV_HEADER = [...CONTACTS_CSV_HEADER, 'source'] as const;
+/** The Phones page's: the same as the Links page's, with the number and how it was written in the first two. */
+export const PHONE_CONTACTS_CSV_HEADER = ['number', 'as_written', 'jobs', 'first_seen', 'sites', 'titles', 'companies'] as const;
 
 /** The header of the page's CSV export, by the kind it lists. */
-export const contactsCsvHeader = (kind: ContactsQuery['kind']): readonly string[] => (kind === 'email' ? EMAIL_CONTACTS_CSV_HEADER : CONTACTS_CSV_HEADER);
+export const contactsCsvHeader = (kind: ContactsQuery['kind']): readonly string[] =>
+  kind === 'email' ? EMAIL_CONTACTS_CSV_HEADER : kind === 'phone' ? PHONE_CONTACTS_CSV_HEADER : CONTACTS_CSV_HEADER;
 
 const unique = (values: string[]): string[] => [...new Set(values.filter((value) => value !== ''))];
 

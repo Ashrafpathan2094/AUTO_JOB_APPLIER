@@ -87,7 +87,7 @@ export interface DashboardDeps {
   statuses: Pick<StatusStore, 'readAll'>;
   performance: Pick<PerformanceStore, 'readAll'>;
   runs: Pick<RunStore, 'readAll'>;
-  /** The links and email addresses found in job descriptions (jd-contacts.jsonl), for the Links and Emails pages. */
+  /** The links, email addresses, and phone numbers found in job descriptions (jd-contacts.jsonl), for the Links, Emails, and Phones pages. */
   jdContacts: Pick<JdContactsStore, 'readAll'>;
   /** The AI's scores (job-matches.jsonl): the newest of each job is the score every page shows. */
   matches: Pick<JobMatchStore, 'latestById'>;

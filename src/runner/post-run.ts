@@ -1,6 +1,7 @@
 import type { Config } from '../config/env';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
+import { extractContacts } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
 import { askedCommentOf, judgeOpenings, type PostScanner } from '../matching/post-scanner';
 import { isAuthorName, isPersonProfile, maskAuthorName, withPlaceholders } from '../matching/post-placeholders';
@@ -319,7 +320,12 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
             if (settings.dryRun) continue;
             await deps.contacts.record(
               { portal: 'linkedin', id: post.id, title: opening.role ?? DEFAULT_ROLE, company: opening.company ?? '' },
-              [{ kind: 'email', value: address }, ...placed.links.map((link) => ({ kind: 'link' as const, value: link.value, ...(link.text === undefined ? {} : { text: link.text }) }))],
+              [
+                { kind: 'email', value: address },
+                ...placed.links.map((link) => ({ kind: 'link' as const, value: link.value, ...(link.text === undefined ? {} : { text: link.text }) })),
+                // The phone numbers come from the post's own text, as the AI's copy shows only [phone]; they go to the Phones page alone.
+                ...extractContacts({ text: post.text }).filter((contact) => contact.kind === 'phone'),
+              ],
               at,
             );
             // The placeholder copy, not the post: its other addresses and phone numbers must not reach the email writer.

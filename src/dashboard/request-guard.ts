@@ -250,13 +250,13 @@ export interface ContactsRequest extends ContactsQuery {
 }
 
 /**
- * Reads the query of `/api/contacts`: `kind` (link or email, required), `site`, `from` and `to` (days), `search`, `state`
+ * Reads the query of `/api/contacts`: `kind` (link, email, or phone, required), `site`, `from` and `to` (days), `search`, `state`
  * (active, the default, removed, or all; the email rows only), `page`, `pageSize`, and `format` (csv for the export). A value
  * that is not one of the known ones is an error.
  */
 export function parseContactsQuery(params: URLSearchParams): Parsed<ContactsRequest> {
   const kind = (params.get('kind') ?? '').trim();
-  if (kind !== 'link' && kind !== 'email') return { error: 'invalid kind' };
+  if (kind !== 'link' && kind !== 'email' && kind !== 'phone') return { error: 'invalid kind' };
   const state = (params.get('state') ?? '').trim() || 'active';
   if (state !== 'active' && state !== 'removed' && state !== 'all') return { error: 'invalid state' };
   const site = siteOf(params);

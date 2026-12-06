@@ -361,8 +361,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   };
 
   /**
-   * Keeps the links and addresses in a job's description, for the dashboard's Links and Emails pages. Counted in the log, never
-   * named there; a failure here never changes the job's outcome. `title` names the job in the log line.
+   * Keeps the links, addresses, and phone numbers in a job's description, for the dashboard's Links, Emails, and Phones pages.
+   * Counted in the log, never named there; a failure here never changes the job's outcome. `title` names the job in the log line.
    */
   const keepContacts = async (description: ApplyOutcome['description'], job: JobRef, at: string, title: string): Promise<void> => {
     const contacts = deps.jdContacts;
@@ -376,11 +376,14 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
           await deps.jdTexts.record(job, descriptionText(description), at);
         }
         const links = found.filter((contact) => contact.kind === 'link').length;
-        const emails = found.length - links;
-        log.info(`found ${links} link${links === 1 ? '' : 's'} and ${emails} email address${emails === 1 ? '' : 'es'} in the description of ${title}`);
+        const phones = found.filter((contact) => contact.kind === 'phone').length;
+        const emails = found.length - links - phones;
+        log.info(
+          `found ${links} link${links === 1 ? '' : 's'}, ${emails} email address${emails === 1 ? '' : 'es'}, and ${phones} phone number${phones === 1 ? '' : 's'} in the description of ${title}`,
+        );
       }
     } catch (err) {
-      log.warn(`could not save the links and email addresses of a job description (${describeFailure(err)})`);
+      log.warn(`could not save the links, email addresses, and phone numbers of a job description (${describeFailure(err)})`);
     }
   };
 
