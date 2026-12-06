@@ -39,6 +39,7 @@
     "spike:naukri": "tsx scripts/naukri-spike.ts",
     "spike:indeed": "tsx scripts/indeed-spike.ts",
     "spike:linkedin": "tsx scripts/linkedin-spike.ts",
+    "spike:linkedin-jobs": "tsx scripts/linkedin-jobs-spike.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
