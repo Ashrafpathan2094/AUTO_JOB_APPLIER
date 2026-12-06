@@ -51,6 +51,8 @@ export const WHATSAPP_SELECTORS = {
 export const WHATSAPP_TEXT = {
   /** Seen 2026-12-06: `The number <number> isn't on WhatsApp.` in a dialog with one OK button. */
   notOnWhatsApp: /isn.t on whatsapp|is not on whatsapp|not on whatsapp/i,
+  /** Expected wording of a bad number, not yet seen: `Phone number shared via url is invalid.` in a dialog with one button. */
+  invalidNumber: /phone number shared via url is invalid/i,
   /**
    * Seen 2026-12-06 in the first live send: while WhatsApp looks a number up it shows `Starting chat` in a dialog with a `Cancel`
    * button. It is a loading notice: it goes by itself when the chat opens (or gives way to the "isn't on WhatsApp" notice), and

@@ -197,20 +197,45 @@ const failed = (error: string): WhatsAppSendResult => ({ kind: 'failed', error }
  * Sends one message through the open WhatsApp Web page and says what came of it. Never throws: a problem before a Send press
  * is `failed` (nothing was sent), one after it is `unknown` (it may have gone). Nothing here presses a Send control twice for
  * one message, and the number and the text are never logged (only that a number is meant, and the text's length).
+ *
+ * With a resume asked for, the message goes as ONE message, the file with the text as its caption, or not at all: the text says
+ * the resume is attached, so it never goes alone. When the file's way fails before the Send press (the menu, the chooser, the
+ * preview, the caption), the preview is discarded and the result is `failed`, saying at which step. A text typed into a box
+ * and not sent is taken out again.
  */
 export async function sendMessage(page: Page, message: WhatsAppMessage, options: SendOptions): Promise<WhatsAppSendResult> {
-  const state = { pressed: false };
+  const state = { pressed: false, typed: false };
+  let result: WhatsAppSendResult;
   try {
-    return await run(page, message, options, state);
+    result = await run(page, message, options, state);
   } catch (err) {
     options.log.warn(`whatsapp: sending ended on an error (${safeLine(err)})`);
-    return state.pressed
+    result = state.pressed
       ? { kind: 'unknown', error: `A send was pressed and then something failed: ${safeLine(err)}` }
       : failed(safeLine(err));
   }
+  if (!state.pressed && result.kind === 'failed' && state.typed) await emptyBoxQuietly(page);
+  return result;
 }
 
-async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: { pressed: boolean }): Promise<WhatsAppSendResult> {
+/** Best effort, never throwing: empties the chat's message box when it holds text we typed and did not send. */
+async function emptyBoxQuietly(page: Page): Promise<void> {
+  try {
+    if (((await readBoxText(page, sel.box)) ?? '').trim() === '') return;
+    await page.locator(sel.box).first().click({ timeout: 5_000 });
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Backspace');
+  } catch {
+    // Nothing more can be done for a box that cannot be reached.
+  }
+}
+
+async function run(
+  page: Page,
+  message: WhatsAppMessage,
+  o: SendOptions,
+  state: { pressed: boolean; typed: boolean },
+): Promise<WhatsAppSendResult> {
   const t = { ...SEND_TIMEOUTS, ...o.timeouts };
   const sleepFn = o.sleep ?? realSleep;
   const delay = o.typingDelayMs ?? realTypingDelayMs;
@@ -229,8 +254,9 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
   };
 
   /** Types text into a box at a person's pace: a character at a time, a line break as Shift+Enter (Enter alone would send). */
-  const typeInto = async (target: Locator): Promise<void> => {
+  const typeInto = async (target: Locator, inBox: boolean): Promise<void> => {
     await target.click({ timeout: 10_000 });
+    if (inBox) state.typed = true;
     const deadline = Date.now() + 10_000 + text.length * TYPING_PACE.maxMs * 2;
     const lines = text.split('\n');
     for (const [index, line] of lines.entries()) {
@@ -302,32 +328,38 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
   const attachWanted = message.resumePath !== undefined && message.resumePath !== '';
   o.log.info(`whatsapp: sending ${text.length} characters${attachWanted ? ' with the resume' : ''}`);
   if (attachWanted) {
-    const viaFile = await sendWithFile(message.resumePath as string);
-    if (viaFile.kind !== 'fallback') return viaFile.result;
-    o.log.warn(`whatsapp: the resume could not be attached (${viaFile.reason}); sending the text alone`);
-    if (!(await resetToChat())) return failed(`The resume preview could not be closed (${viaFile.reason}); nothing was sent.`);
-    const alone = await sendText();
-    return alone.kind === 'sent' ? { kind: 'sent', resume: 'failed', resumeError: viaFile.reason } : alone;
+    return sendWithFile(message.resumePath as string);
   }
   return sendText();
 
   // ---- the pieces ----
 
-  /** Waits for the chat's message box, the "not on WhatsApp" notice, the linking code, or a dialog. */
+  /**
+   * Waits for the chat's message box, the "not on WhatsApp" notice, the linking code, or a dialog. The chat that shows is tied to
+   * the number: this load was seen without the box before it appeared (a page left on another chat would show it at once), and
+   * either the "Starting chat" notice was seen or the address still carries the number.
+   */
   async function waitForChat(): Promise<'ready' | WhatsAppSendResult> {
     const deadline = Date.now() + t.open;
     let dismissed = false;
+    let sawNoBox = false;
+    let sawStarting = false;
     while (Date.now() < deadline) {
       const now = await readChatState(page);
-      const notOn = now.dialogs.find((dialog) => dialog.lines.some((line) => words.notOnWhatsApp.test(line)));
+      if (!now.box) sawNoBox = true;
+      const notOn = now.dialogs.find((dialog) =>
+        dialog.lines.some((line) => words.notOnWhatsApp.test(line) || words.invalidNumber.test(line)),
+      );
       if (notOn !== undefined) {
         await small();
-        await pressDialogButton(words.okButton).catch((err: unknown) => o.log.debug(`whatsapp: the notice's OK was not pressed (${safeLine(err)})`));
+        // The notice has one button (OK, as seen; the wording of a bad number is expected to be the same): it is pressed whatever it reads.
+        await pressDialogButton(/\S/).catch((err: unknown) => o.log.debug(`whatsapp: the notice's button was not pressed (${safeLine(err)})`));
         return { kind: 'not_on_whatsapp' };
       }
       if (now.linkCode) return failed('WhatsApp is no longer linked.');
       // "Starting chat" (with its Cancel) shows while WhatsApp looks the number up: waited out, its button never pressed.
       if (now.dialogs.some((shown) => shown.lines.some((line) => words.startingChat.test(line)))) {
+        sawStarting = true;
         await settle(500);
         continue;
       }
@@ -342,7 +374,14 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
         continue;
       }
       // A dialog with no button is taken as a loading screen and waited out.
-      if (dialog === undefined && now.box) return 'ready';
+      if (dialog === undefined && now.box) {
+        const urlHolds = page.url().includes(`phone=${digits}`);
+        o.log.debug(
+          `whatsapp: the chat is tied to the number by: seen without the box ${sawNoBox}, "Starting chat" seen ${sawStarting}, address carries the number ${urlHolds}`,
+        );
+        if (sawNoBox && (sawStarting || urlHolds)) return 'ready';
+        return failed('The chat that opened could not be tied to the number; nothing was sent.');
+      }
       await settle(500);
     }
     return failed('The chat did not open in time.');
@@ -389,7 +428,9 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
     try {
       await button.click({ timeout: 10_000 });
     } catch (err) {
-      // A click that failed before it landed leaves the text where it was and no new message; then nothing was sent.
+      // A click that failed before it landed leaves the text where it was and no new message; then nothing was sent. Two seconds
+      // are given first, so a message on its way out is not mistaken for one that stayed.
+      await settle(2000);
       const own = await readOwnMessages(page);
       const now = await readChatState(page);
       const stillThere = kind === 'file' ? now.caption : !(await boxIsEmpty());
@@ -411,7 +452,7 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
       if (!(await boxIsEmpty())) return failed('The message box held a draft that could not be cleared.');
     }
     await small();
-    await typeInto(box());
+    await typeInto(box(), true);
     if (!(await holds(sel.box))) {
       await clearBox().catch(() => undefined);
       return failed('The message box did not hold the text as it was typed.');
@@ -431,11 +472,20 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
     return press(send, 'text', clearBox);
   }
 
-  async function sendWithFile(path: string): Promise<{ kind: 'result'; result: WhatsAppSendResult } | { kind: 'fallback'; reason: string }> {
-    let step = 'the Attach button';
+  /** The resume's way: one message, the file with the text as its caption. Failing before the press, it sends nothing at all. */
+  async function sendWithFile(path: string): Promise<WhatsAppSendResult> {
+    let step = 'the message box';
     try {
       await o.pace();
-      if (stopped()) return { kind: 'result', result: failed(STOPPED) };
+      if (stopped()) return failed(STOPPED);
+      // As the text's way does: a draft the chat's box holds is cleared before anything is attached.
+      await small();
+      await box().click({ timeout: 10_000 });
+      if (!(await boxIsEmpty())) {
+        await clearBox();
+        if (!(await boxIsEmpty())) throw new Error('the box held a draft that could not be cleared');
+      }
+      step = 'the Attach button';
       await page.locator(sel.attach).first().click({ timeout: 10_000 });
       step = 'the attach menu';
       await page.locator(sel.menu).first().waitFor({ state: 'visible', timeout: t.menu });
@@ -452,7 +502,7 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
       await caption().waitFor({ state: 'visible', timeout: t.preview });
       await small();
       step = 'the caption box';
-      await typeInto(caption());
+      await typeInto(caption(), false);
       if (!(await holds(sel.caption))) throw new Error('the caption box did not hold the text as it was typed');
       step = "the preview's send control";
       const send = page.locator(sel.previewSend).filter({ visible: true });
@@ -461,13 +511,17 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
       await o.pace();
       if (stopped()) {
         await resetToChat();
-        return { kind: 'result', result: failed(STOPPED) };
+        return failed(STOPPED);
       }
-      return { kind: 'result', result: await press(send.first(), 'file', resetToChat) };
+      return await press(send.first(), 'file', resetToChat);
     } catch (err) {
       // Past the press the send is seen through, never retried: the outer handler says unknown.
       if (state.pressed) throw err;
-      return { kind: 'fallback', reason: `${step} did not work: ${safeLine(err)}` };
+      // The text says the resume is attached, so it never goes without the file: the preview is closed and nothing is sent.
+      const closed = await resetToChat();
+      return failed(
+        `The resume could not be attached (${step}: ${safeLine(err)})${closed ? '' : '; the preview could not be closed either'}. Nothing was sent.`,
+      );
     }
   }
 }
