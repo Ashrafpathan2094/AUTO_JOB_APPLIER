@@ -1,0 +1,389 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Page } from 'playwright';
+import type { Profile } from '../../config/profile';
+import { redact, safeFilePart, stripHtml } from '../../core/captures';
+import { redactContacts } from '../../core/contacts';
+import { describeFailure } from '../../core/failure-text';
+import type { Logger } from '../../core/logger';
+import { normalizeText } from '../../core/question-key';
+import type { Answer, JobRef, Question, QuestionAnswerer } from '../../core/types';
+import type { QaPair } from '../portal';
+import { SessionLostError } from '../indeed/page-state';
+import type { CheckCounter } from '../indeed/session';
+import {
+  closeAfterSubmit,
+  contactValueFor,
+  fillField,
+  formDialog,
+  isReviewPage,
+  optionFor,
+  pressLastButton,
+  sentWordShows,
+  untickFollow,
+} from './form-fill';
+import { describePage, footerKind, isResumeField, lastButton, pageSignature, questionOf, readFormPage, type FormField, type FormPage } from './form-read';
+import { isCheckPage, passCheck } from './session';
+import { isLinkedInLoginUrl } from './selectors';
+
+export type FormEnd =
+  | 'submitted'
+  | 'dry_run'
+  | 'skip_job'
+  | 'stop_run'
+  | 'unanswered'
+  | 'fill_not_accepted'
+  | 'no_resume'
+  | 'needs_document'
+  | 'unknown_step'
+  /** LinkedIn's daily-limit message showed in the form. */
+  | 'refused'
+  /** Submit was pressed and LinkedIn's word that the application was sent did not show in time. */
+  | 'timeout';
+
+export interface FormResult {
+  end: FormEnd;
+  qa: QaPair[];
+  /** With the `unanswered` end: the question no tier could answer. */
+  unanswered?: Question;
+  /** With the `unknown_step` end: the page and its heading, `page 4/5 "Additional Questions"`, or why the walk stopped. */
+  step?: string;
+  /** With the `refused` end: LinkedIn's message, as one line. */
+  refusal?: string;
+  /** True once Submit was pressed: from then on the application may have gone in, whatever the end says. */
+  submitPressed: boolean;
+}
+
+/** What a walk has done so far, held by its caller so that nothing of it is lost when the walk ends in an error. */
+export interface FormProgress {
+  submitPressed: boolean;
+  pressed: boolean;
+  qa: QaPair[];
+}
+
+export function newFormProgress(): FormProgress {
+  return { submitPressed: false, pressed: false, qa: [] };
+}
+
+export interface FormOptions {
+  answer: QuestionAnswerer;
+  job: JobRef;
+  dryRun: boolean;
+  profile: Profile;
+  /** Whether the review page's follow-company box stays ticked (LINKEDIN_FOLLOW_COMPANIES). */
+  followCompanies: boolean;
+  /** The pause before each big press: Next, Review, Submit, Discard (LINKEDIN_STEP_DELAY_*). */
+  pace: () => Promise<void>;
+  waitForEnter: (message: string) => Promise<void>;
+  checks: CheckCounter;
+  log?: Logger;
+  /** Folder for masked copies of pages the walk cannot place; nothing is saved without it. */
+  captureDir?: string;
+  runId: string;
+  shouldStop?: () => boolean;
+  /** Where the walk keeps what it has done; the caller reads it after an error. A fresh one is made when left out. */
+  progress?: FormProgress;
+  /** Shortens the waits; checks use them. */
+  readyMs?: number;
+  advanceMs?: number;
+  sentMs?: number;
+}
+
+/** The most pages one form may show before the walk gives up on it. */
+export const MAX_FORM_PAGES = 15;
+/** The most turns (a page's first visit and each retry of it) one form may take. */
+const MAX_TURNS = 45;
+/** How long the form gets to draw its first page after Easy Apply was pressed. */
+const FORM_READY_MS = 10_000;
+/** How long a page gets, after Next or Review, to change, show errors, or close. */
+const ADVANCE_MS = 8_000;
+/** How long, after Submit, LinkedIn gets to say the application was sent. */
+const SENT_MS = 20_000;
+const POLL_MS = 300;
+const MAX_SHOWN = 100;
+
+const shortText = (text: string): string => {
+  const squashed = text.replace(/\s+/g, ' ').trim();
+  return squashed.length > MAX_SHOWN ? `${squashed.slice(0, MAX_SHOWN - 1)}...` : squashed;
+};
+
+/** What a page is called in a reason: its counter and its own heading, `page 4/5 "Additional Questions"`. */
+export function stepName(page: Pick<FormPage, 'counter' | 'section' | 'dialogHeading'>): string {
+  const counter = page.counter ? `page ${page.counter.current}/${page.counter.total}` : 'a page';
+  return `${counter} "${shortText(page.section || page.dialogHeading)}"`;
+}
+
+/**
+ * Saves a masked copy of the page, or of the form's dialog alone, to `<captureDir>/<runId>-<jobId>-<tag>.html`, so a page the walk
+ * cannot place can be studied and the selectors corrected. The masking is the study's own (stripHtml, redact, redactContacts): no
+ * script, token, email address, or phone number is kept. Never throws; nothing is saved without a folder.
+ */
+export async function captureLinkedInPage(
+  page: Page,
+  options: { captureDir?: string; runId: string; jobId: string; log?: Logger },
+  tag: string,
+  scope: 'page' | 'dialog' = 'page',
+): Promise<void> {
+  if (!options.captureDir) return;
+  try {
+    const html =
+      scope === 'dialog'
+        ? await formDialog(page).first().evaluate((el) => el.outerHTML, undefined, { timeout: 5_000 })
+        : await page.evaluate(() => document.body?.outerHTML ?? '');
+    await mkdir(options.captureDir, { recursive: true });
+    const file = join(options.captureDir, `${safeFilePart(options.runId)}-${safeFilePart(options.jobId)}-${safeFilePart(tag)}.html`);
+    await writeFile(file, redactContacts(redact(stripHtml(html))), 'utf8');
+    options.log?.info(`linkedin: saved the ${tag} page of job ${options.jobId} to ${file} for inspection`);
+  } catch (err) {
+    options.log?.debug(`linkedin: could not save the ${tag} page (${describeFailure(err)})`);
+  }
+}
+
+/** Waits, within `timeoutMs`, for the form's first page to be drawn: a dialog with a footer button. Returns the read. */
+async function waitForFormReady(page: Page, timeoutMs: number): Promise<FormPage> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const read = await readFormPage(page);
+    if (read.open && read.buttons.length > 0) return read;
+    if (Date.now() >= deadline) return read;
+    await page.waitForTimeout(POLL_MS);
+  }
+}
+
+/** Waits, within `timeoutMs`, for the page to change (counter, progress, heading, last button), the dialog to close, or the limit message to show. */
+async function waitForChange(page: Page, signature: string, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const read = await readFormPage(page);
+    if (!read.open || read.limitMessage !== undefined || pageSignature(read) !== signature) return;
+    if (Date.now() >= deadline) return;
+    await page.waitForTimeout(POLL_MS);
+  }
+}
+
+/** True when a page's field needs the walk's attention: it is required and empty, or LinkedIn shows an error on it. */
+export function needsAttention(field: FormField): boolean {
+  return field.error !== '' || (field.required && !field.filled);
+}
+
+/** The fields of a page the walk asks about, in page order: those that need attention, less the resume choice, files, and lone boxes. */
+export function targetsOf(page: Pick<FormPage, 'fields'>): FormField[] {
+  return page.fields.filter((field) => field.kind !== 'file' && field.kind !== 'checkbox' && !isResumeField(field) && needsAttention(field));
+}
+
+type Outcome = FormResult | undefined;
+
+/**
+ * Walks LinkedIn's Easy Apply form (spec 2026-12-06, section 4.4): each turn reads the open dialog, then answers what its page
+ * needs and presses its last button, until the review page (where a dry run stops, and a live run presses Submit and waits for
+ * LinkedIn's word that the application was sent) or an end the job cannot get past. A field that already holds a value is left as
+ * it is (LinkedIn fills contact details and earlier answers), unless LinkedIn then shows an error on it. Every other required
+ * field is asked through the answer tiers, once more with the refused answer when LinkedIn refuses it, and a second refusal ends
+ * the job. The empty email and phone fields, if any, come from the profile. It stops at once when LinkedIn's limit message shows.
+ */
+export async function runLinkedInForm(page: Page, options: FormOptions): Promise<FormResult> {
+  const progress = options.progress ?? newFormProgress();
+  const qa = progress.qa;
+  const result = (end: FormEnd, extra: Partial<FormResult> = {}): FormResult => ({ end, qa, submitPressed: progress.submitPressed, ...extra });
+  const log = options.log;
+  const capture = (tag: string, scope: 'page' | 'dialog' = 'page'): Promise<void> =>
+    captureLinkedInPage(page, { captureDir: options.captureDir, runId: options.runId, jobId: options.job.id, log }, tag, scope);
+
+  /** The questions asked on the current page: how many times, the last answer, and where its pair is in `qa`. */
+  let asked = new Map<string, { count: number; answer: Answer; pair: number }>();
+  /** Fields of the current page already filled from the profile; one is filled that way once, then it goes to the tiers. */
+  let fromProfile = new Set<string>();
+
+  const sessionChecks = async (): Promise<void> => {
+    if (isLinkedInLoginUrl(page.url())) throw new SessionLostError('login', { submitAttempted: progress.submitPressed, site: 'linkedin' });
+    if (await isCheckPage(page)) await passCheck(page, { waitForEnter: options.waitForEnter, log, checks: options.checks });
+  };
+
+  /** Fills an empty email or phone field from the profile, with nothing recorded in `qa` and nothing logged of the value. */
+  const fillContact = async (field: FormField): Promise<boolean> => {
+    if (field.kind !== 'text' && field.kind !== 'select') return false;
+    const value = contactValueFor(field.question, options.profile);
+    if (value === undefined) return false;
+    if (field.kind === 'select') {
+      const index = optionFor(field, value);
+      if (index === undefined) return false;
+      await fillField(page, field, { optionIndexes: [index], source: 'rule' }, { type: 'select', log });
+    } else {
+      await fillField(page, field, { text: value, source: 'rule' }, { type: 'text', log });
+    }
+    return true;
+  };
+
+  /** Asks the tiers about one field and fills the answer. Undefined when the page can go on; a result when the job ends here. */
+  const answerField = async (field: FormField): Promise<Outcome> => {
+    const question = questionOf(field);
+    const key = `${field.kind}:${normalizeText(field.question)}`;
+    const before = asked.get(key);
+    if (before !== undefined && before.count >= 2) {
+      log?.warn(`linkedin: "${shortText(field.question)}" was refused twice, giving up on the job`);
+      return result('fill_not_accepted');
+    }
+    let rejected: Answer | undefined;
+    if (before !== undefined) {
+      qa[before.pair] = { ...qa[before.pair], rejected: true };
+      rejected = before.answer;
+      log?.warn(`linkedin: LinkedIn did not take the answer to "${shortText(field.question)}", answering it once more`);
+    }
+    log?.debug(`linkedin: question (${question.type}): ${shortText(question.text)}`);
+    const answered = await options.answer(question, { job: options.job, ...(rejected ? { rejected } : {}) });
+    if (answered.kind === 'skip_job') return result('skip_job');
+    if (answered.kind === 'stop_run') return result('stop_run');
+    if (answered.kind === 'unanswered') return result('unanswered', { unanswered: question });
+    qa.push({ question, answer: answered.answer });
+    asked.set(key, { count: (before?.count ?? 0) + 1, answer: answered.answer, pair: qa.length - 1 });
+    try {
+      await fillField(page, field, answered.answer, { type: question.type, log });
+    } catch (err) {
+      log?.warn(`linkedin: could not fill the answer to "${shortText(question.text)}": ${describeFailure(err)}`);
+      qa[qa.length - 1] = { ...qa[qa.length - 1], rejected: true };
+      return result('fill_not_accepted');
+    }
+    return undefined;
+  };
+
+  /** The resume page: a ticked resume is kept, else the first is pressed; with none to press the job needs a resume LinkedIn does not have. */
+  const chooseResume = async (read: FormPage): Promise<Outcome> => {
+    const field = read.fields.find(isResumeField);
+    if (field === undefined) return /^resume$/i.test(read.section.trim()) ? result('no_resume') : undefined;
+    if (field.filled) return undefined;
+    const first = field.options?.[0];
+    if (first === undefined) return field.required ? result('no_resume') : undefined;
+    try {
+      await fillField(page, field, { optionIndexes: [0], source: 'rule' }, { type: 'single', log });
+    } catch (err) {
+      log?.warn(`linkedin: could not choose the resume: ${describeFailure(err)}`);
+      return result('fill_not_accepted');
+    }
+    return undefined;
+  };
+
+  let signature: string | undefined;
+  let pagesSeen = 0;
+  let pressedHere = false;
+  let read = await waitForFormReady(page, options.readyMs ?? FORM_READY_MS);
+
+  for (let turn = 1; turn <= MAX_TURNS; turn += 1) {
+    if (turn > 1) read = await readFormPage(page);
+    await sessionChecks();
+    if (!read.open) {
+      log?.warn(`linkedin: the form of job ${options.job.id} is not open (it closed, or never drew)`);
+      return result('unknown_step', { step: 'the form is not open' });
+    }
+    if (read.limitMessage !== undefined) return result('refused', { refusal: read.limitMessage });
+
+    const now = pageSignature(read);
+    if (now !== signature) {
+      signature = now;
+      pagesSeen += 1;
+      pressedHere = false;
+      asked = new Map();
+      fromProfile = new Set();
+      if (pagesSeen > MAX_FORM_PAGES) {
+        log?.warn(`linkedin: the form of job ${options.job.id} ran past ${MAX_FORM_PAGES} pages, giving up`);
+        await capture('unknown-step');
+        return result('unknown_step', { step: `more than ${MAX_FORM_PAGES} pages` });
+      }
+      log?.info(`linkedin: ${describePage(read)}`);
+    }
+
+    // The resume and files first: a page that needs a document the account does not have ends here, before anything is typed.
+    const needsFile = read.fields.some((field) => field.kind === 'file' && field.required && !read.fields.some(isResumeField));
+    if (needsFile) {
+      log?.warn(`linkedin: job ${options.job.id} asks for a document to upload, which the tool never does`);
+      return result('needs_document');
+    }
+
+    const last = lastButton(read);
+    const kind = footerKind(last);
+
+    if (isReviewPage(read)) {
+      if (!options.followCompanies && (await untickFollow(page, log).catch(() => false))) log?.debug('linkedin: unticked the follow-company box');
+      if (options.dryRun) {
+        log?.info(`linkedin: dry run, stopping at the review page of job ${options.job.id} without submitting`);
+        await capture('review', 'dialog');
+        return result('dry_run');
+      }
+      if (options.shouldStop?.() === true) return result('stop_run');
+      await options.pace();
+      progress.submitPressed = true;
+      progress.pressed = true;
+      await pressLastButton(page, last);
+      return awaitSent(read);
+    }
+
+    const resumeOutcome = await chooseResume(read);
+    if (resumeOutcome) return resumeOutcome;
+
+    const targets = targetsOf(read);
+    // A required lone box (a consent, say) is not one the tool ticks for the owner.
+    const loneRequired = read.fields.find((field) => field.kind === 'checkbox' && field.required && !field.filled && !isResumeField(field));
+    if (loneRequired !== undefined) {
+      log?.warn(`linkedin: job ${options.job.id} has a required box to tick ("${shortText(loneRequired.question)}"), which the tool leaves to the owner`);
+      await capture('unknown-step');
+      return result('unknown_step', { step: `${stepName(read)} with a required box` });
+    }
+    if (pressedHere && targets.length === 0) {
+      log?.warn(`linkedin: ${stepName(read)} of job ${options.job.id} did not move on, and nothing on it is refused or empty`);
+      await capture('unknown-step');
+      return result('unknown_step', { step: stepName(read) });
+    }
+    for (const field of targets) {
+      const key = `${field.kind}:${normalizeText(field.question)}`;
+      if (!fromProfile.has(key) && !asked.has(key) && !field.filled) {
+        fromProfile.add(key);
+        let filled = false;
+        try {
+          filled = await fillContact(field);
+        } catch (err) {
+          log?.warn(`linkedin: could not fill "${shortText(field.question)}" from the profile: ${describeFailure(err)}`);
+          return result('fill_not_accepted');
+        }
+        if (filled) continue;
+      }
+      const outcome = await answerField(field);
+      if (outcome) return outcome;
+    }
+
+    if (kind !== 'advance' && kind !== 'review') {
+      log?.warn(`linkedin: ${stepName(read)} of job ${options.job.id} has no button the tool knows (${last === '' ? 'none' : `"${shortText(last)}"`})`);
+      await capture('unknown-step');
+      return result('unknown_step', { step: stepName(read) });
+    }
+    await options.pace();
+    await pressLastButton(page, last);
+    progress.pressed = true;
+    pressedHere = true;
+    await waitForChange(page, now, options.advanceMs ?? ADVANCE_MS);
+  }
+  log?.warn(`linkedin: the form of job ${options.job.id} took more than ${MAX_TURNS} turns, giving up`);
+  await capture('unknown-step');
+  return result('unknown_step', { step: `more than ${MAX_TURNS} turns` });
+
+  /**
+   * After Submit nothing more is pressed: the page is only read until LinkedIn says the application was sent. A limit message is a
+   * refusal (nothing was sent), a sign-in page a session lost after the submit, a check goes to the owner. No word in time is
+   * `timeout`, which the caller looks into.
+   */
+  async function awaitSent(before: FormPage): Promise<FormResult> {
+    const deadline = Date.now() + (options.sentMs ?? SENT_MS);
+    for (;;) {
+      await sessionChecks();
+      if (await sentWordShows(page)) {
+        log?.info(`linkedin: LinkedIn says the application to job ${options.job.id} was sent`);
+        await closeAfterSubmit(page, log);
+        return result('submitted');
+      }
+      const now = await readFormPage(page);
+      if (now.open && now.limitMessage !== undefined) return result('refused', { refusal: now.limitMessage });
+      if (Date.now() >= deadline) break;
+      await page.waitForTimeout(POLL_MS);
+    }
+    log?.warn(`linkedin: no word that the application to job ${options.job.id} was sent showed after Submit (${stepName(before)}); its outcome is unknown`);
+    return result('timeout');
+  }
+}

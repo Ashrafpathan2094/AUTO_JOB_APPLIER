@@ -1,5 +1,7 @@
 import type { Page } from 'playwright';
 import type { Logger } from '../../core/logger';
+import { RepeatedCheckError, SessionLostError } from '../indeed/page-state';
+import type { CheckCounter } from '../indeed/session';
 import { launchNaukri } from '../naukri/session';
 import { CHECK_TITLE, isLinkedInLoginUrl, LINKEDIN_SELECTORS, LINKEDIN_URLS } from './selectors';
 
@@ -29,6 +31,8 @@ export async function isCheckPage(page: Page): Promise<boolean> {
   if (path.includes('/checkpoint/')) return true;
   // A search results page is never a check, whatever its title says: the title carries the owner's search words.
   if (path.startsWith('/search/')) return false;
+  // A jobs page is never one either: its title is the job's own, and "Verification Engineer" is a job title.
+  if (path.startsWith('/jobs/')) return false;
   return CHECK_TITLE.test(await page.title().catch(() => ''));
 }
 
@@ -65,4 +69,29 @@ export async function ensureLoggedIn(page: Page, options: LinkedInLoginOptions):
     options.log.warn('linkedin: still not logged in');
   }
   throw new Error('LinkedIn login was not completed');
+}
+
+/** How long a page gets to settle after the person says a check is passed, before it is looked at again. */
+const AFTER_CHECK_SETTLE_MS = 1500;
+
+export interface LinkedInCheckOptions {
+  waitForEnter: (message: string) => Promise<void>;
+  log?: Logger;
+  /** How many checks LinkedIn has shown in this run: a second one ends the run. */
+  checks: CheckCounter;
+}
+
+/**
+ * A check in front of the owner is left to them: the run pauses until they say it is passed. A second check in the same run is
+ * fatal (RepeatedCheckError); a check still showing after the owner's go-ahead is a lost session of kind `check`. Nothing here
+ * solves, hides, or works around a check. Does nothing when the page is no check.
+ */
+export async function passCheck(page: Page, options: LinkedInCheckOptions): Promise<void> {
+  if (!(await isCheckPage(page))) return;
+  options.checks.seen += 1;
+  if (options.checks.seen > 1) throw new RepeatedCheckError('LinkedIn');
+  options.log?.warn('linkedin: a check is showing, asking you to pass it');
+  await options.waitForEnter(CHECK_MESSAGE);
+  await page.waitForTimeout(AFTER_CHECK_SETTLE_MS);
+  if (await isCheckPage(page)) throw new SessionLostError('check', { site: 'linkedin' });
 }
