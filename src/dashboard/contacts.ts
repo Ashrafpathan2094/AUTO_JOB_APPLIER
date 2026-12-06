@@ -4,6 +4,7 @@ import { isSiteId } from '../portals/sites';
 import type { AddedAddress } from '../storage/added-emails-store';
 import type { OutboxStatus } from '../storage/email-outbox-store';
 import type { JdContactLine } from '../storage/jd-contacts-store';
+import type { WhatsAppStatus } from '../storage/whatsapp-outbox-store';
 import type { CsvCell } from './csv';
 
 /**
@@ -70,6 +71,11 @@ export interface ContactRow {
    * Link rows have none.
    */
   writesAsFound?: boolean;
+  /**
+   * For a phone row, where the number stands in the Phones page's WhatsApp messaging: its outbox state, `waiting` when no message is
+   * written for it yet, or null for a number that gets none (one kept with no country code, or the owner's own). Other rows have none.
+   */
+  state?: WhatsAppStatus | 'waiting' | null;
 }
 
 export interface ContactsQuery {
@@ -198,6 +204,19 @@ export function withOutreachStates(rows: readonly ContactRow[], query: Pick<Cont
   const marked = rows.map((row) => ({ ...row, outreach: states.get(row.value.trim().toLowerCase()) ?? null }));
   if (state === 'all') return marked;
   return marked.filter((row) => (row.outreach === 'removed') === (state === 'removed'));
+}
+
+/**
+ * The Phones page's rows with each number's state in the messaging (`states`, as WhatsAppService.states gives them; a number not in
+ * it reads null), kept by the query's `state` as the email rows are: the removed ones are left out by default. Other rows come back
+ * as they are.
+ */
+export function withMessageStates(rows: readonly ContactRow[], query: Pick<ContactsQuery, 'kind' | 'state'>, states: ReadonlyMap<string, WhatsAppStatus | 'waiting'>): ContactRow[] {
+  if (query.kind !== 'phone') return [...rows];
+  const state = query.state ?? 'active';
+  const marked = rows.map((row) => ({ ...row, state: states.get(row.value.trim()) ?? null }));
+  if (state === 'all') return marked;
+  return marked.filter((row) => (row.state === 'removed') === (state === 'removed'));
 }
 
 /** The Links page's exported columns. */

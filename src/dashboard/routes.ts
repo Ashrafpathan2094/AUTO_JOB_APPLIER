@@ -38,7 +38,7 @@ import {
   type RowFilter,
 } from './aggregate';
 import { AUDIT_CSV_HEADER, auditCsvRow, buildAudit, buildUsageHealth } from './audit';
-import { contactCsvRow, contactRows, contactsCsvHeader, withOutreachStates } from './contacts';
+import { contactCsvRow, contactRows, contactsCsvHeader, withMessageStates, withOutreachStates } from './contacts';
 import { toCsv, type CsvCell } from './csv';
 import { indexComments, postCsvRow, postDetail, postOrigins, postRows, POSTS_CSV_HEADER } from './posts';
 import {
@@ -63,11 +63,14 @@ import {
   MAX_ADDRESS_CHARS,
   MAX_FLAGGED_ANSWERS,
   MAX_TEMPLATE_BODY_BYTES,
+  messageNumberOf,
   parseAddEmailsBody,
   parseAddressesBody,
   parseAnnotationBody,
   parseFlagBody,
+  parseNumberSendBody,
   parseRemoveBody,
+  parseRemoveNumbersBody,
   parseTemplateBody,
   readWriteBody,
 } from './write-guard';
@@ -587,17 +590,19 @@ async function contacts({ deps, url, json, send }: RouteContext): Promise<void> 
     return;
   }
   const emails = query.value.kind === 'email';
-  // With no emailing in this dashboard no address is in it, so none is removed.
-  const [lines, states, added] = await Promise.all([
+  const phones = query.value.kind === 'phone';
+  // With no emailing in this dashboard no address is in it, so none is removed; the same for the numbers and the messaging.
+  const [lines, states, added, messageStates] = await Promise.all([
     readJdContacts(deps.jdContacts, deps.logger),
     emails && deps.outreach !== undefined ? deps.outreach.states() : new Map(),
     emails && deps.addedEmails !== undefined ? deps.addedEmails.latest() : undefined,
+    phones && deps.whatsapp !== undefined ? deps.whatsapp.states() : new Map(),
   ]);
   // The posts are read only when a contact came from one.
   const origins = lines.some((line) => line.site === 'linkedin')
     ? postOrigins(await deps.posts.readAll().catch(orFallback(deps, 'linkedin-posts.jsonl', [])))
     : undefined;
-  const rows = withOutreachStates(contactRows(lines, query.value, dayKeyOf(deps.timeZone), added, origins), query.value, states);
+  const rows = withMessageStates(withOutreachStates(contactRows(lines, query.value, dayKeyOf(deps.timeZone), added, origins), query.value, states), query.value, messageStates);
   if (query.value.format === 'csv') {
     send(200, `${BYTE_ORDER_MARK}${toCsv(contactsCsvHeader(query.value.kind), rows.map(contactCsvRow))}`, {
       'content-type': 'text/csv; charset=utf-8',
@@ -909,6 +914,82 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
   json(200, { saved: true, ok: result.ok, problem: result.problem });
 }
 
+const NO_WHATSAPP = 'WhatsApp messaging is not set up in this dashboard';
+
+/** The Phones page's messaging: its setup, the job going, the counts, and the written messages. */
+async function whatsappView({ deps, json }: RouteContext): Promise<void> {
+  if (deps.whatsapp === undefined) return refuse(json, 404, NO_WHATSAPP);
+  json(200, await deps.whatsapp.view());
+}
+
+/** Starts writing a message for every number that has none (202), unless a job is going or a number is being changed (409). */
+async function whatsappWrite({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.whatsapp === undefined) return refuse(json, 404, NO_WHATSAPP);
+  const body = await emailBody(req, []);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const result = await deps.whatsapp.write();
+  if ('error' in result) return refuse(json, 409, result.error);
+  json(202, result);
+}
+
+/** Starts sending every ticked message (202); what is missing, or a job going, is 400 with what to do. */
+async function whatsappSend({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.whatsapp === undefined) return refuse(json, 404, NO_WHATSAPP);
+  const body = await emailBody(req, []);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const result = await deps.whatsapp.send();
+  if ('error' in result) return refuse(json, 400, result.error);
+  json(202, result);
+}
+
+/** Stops the job going after the message being written or sent. */
+async function whatsappStop({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.whatsapp === undefined) return refuse(json, 404, NO_WHATSAPP);
+  const body = await emailBody(req, []);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  deps.whatsapp.stop();
+  json(200, { stopping: true });
+}
+
+/** Sends one written message (the number's, or the first unsent) and the resume to the owner's own number: `{ number? }`. */
+async function whatsappTest({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.whatsapp === undefined) return refuse(json, 404, NO_WHATSAPP);
+  const body = await emailBody(req, ['number']);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const number = body.value.number === undefined ? undefined : messageNumberOf(body.value.number);
+  if (body.value.number !== undefined && number === undefined) return refuse(json, 400, 'the number must be a + and 8 to 15 digits');
+  const result = await deps.whatsapp.test(number);
+  if ('error' in result) return refuse(json, 400, result.error);
+  json(200, result);
+}
+
+/** Ticks one written message in or out: `{ number, send }`. */
+async function whatsappDraft({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.whatsapp === undefined) return refuse(json, 404, NO_WHATSAPP);
+  const body = await readWriteBody(req);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const input = parseNumberSendBody(body.value);
+  if (!input.ok) return refuse(json, input.status, input.error);
+  const result = await deps.whatsapp.setSend(input.value.number, input.value.send);
+  if ('error' in result) return refuse(json, 400, result.error);
+  json(200, result);
+}
+
+/**
+ * Removes numbers from the messaging, or puts them back: `{ numbers, removed }`. Answers how many changed and each number refused
+ * with why; 409 while a job is going.
+ */
+async function whatsappRemove({ deps, req, json }: RouteContext): Promise<void> {
+  if (deps.whatsapp === undefined) return refuse(json, 404, NO_WHATSAPP);
+  const body = await readWriteBody(req);
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const change = parseRemoveNumbersBody(body.value);
+  if (!change.ok) return refuse(json, change.status, change.error);
+  const result = await deps.whatsapp.setRemoved(change.value.numbers, change.value.removed);
+  if ('error' in result) return refuse(json, 409, result.error);
+  json(200, result);
+}
+
 /**
  * The routes. The shapes of the answers are the interfaces in aggregate.ts (Overview, Row, Detail, CompanyRow, AnswerGroup,
  * RunRow, Visibility, ProviderRow, and SiteRefresh for the health route's profile refreshes) and sync-runner.ts (SyncStatus).
@@ -982,8 +1063,17 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  *   answer is 409 with what to do. It answers `{ saved: true, ok, problem }` (a text that cannot be used yet is saved all the
  *   same), or 500 with why when the file cannot be written. It is allowed while a job is going: Write emails reads the template
  *   when it is pressed.
+ * - `GET /api/whatsapp/outreach`: the Phones page's messaging (whatsapp/dashboard-outreach.ts WhatsAppView): `setup` (`linked`: what the
+ *   last opening of WhatsApp in this process found, null before any; `resume`, `attachResume`, `maxPerDay`, `sentToday`), `status`,
+ *   `counts` (`waiting` and each outbox state), and `drafts` (the written messages with their numbers whole; removed ones left out).
+ * - `POST /api/whatsapp/write`, `/send`, `/stop` take `{}`; `POST /api/whatsapp/test` takes `{}` or `{ "number": ... }` (the number whose
+ *   message is sent to the owner's own number; changes nothing in the outbox); `POST /api/whatsapp/draft` takes `{ "number": ...,
+ *   "send": true|false }`; `POST /api/whatsapp/remove` takes `{ "numbers": [...], "removed": true|false }` (1 to 200 numbers, each a
+ *   `+` and 8 to 15 digits) and answers `{ changed, refused: [{ number, why }] }`. Write is 409 while a job is going or a number is
+ *   being changed; send, test, and draft are 400 with what to do when something is missing; remove is 409 while a job is going.
  * - `GET /api/contacts`: `kind` (link, email, or phone), `site`, `from`, `to`, `search`, `page`, `pageSize`, `format=csv`, and, for
- *   the email rows, `state` (active, the default, removed, or all). An email row's `outreach` is its address's state in the
+ *   the email and phone rows, `state` (active, the default, removed, or all). A phone row's `state` is its number's state in the
+ *   WhatsApp messaging: an outbox state, `waiting`, or null for a number that gets no message. An email row's `outreach` is its address's state in the
  *   emailing, `added` the details of an address added by hand, `foundToo` whether a job description on any site holds it,
  *   whatever `site` asks for, and `writesAsFound` whether the page writes to it as found there (not for a no-reply or support
  *   kind of address; see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for. A job of site
@@ -998,7 +1088,7 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  *   the emailing (see posts.ts). `GET /api/posts/:id` is one post in full (404 when unknown). Health's `posts` block holds the
  *   newest finished posts run, the posts settings, and `comments` (`on`, `maxPerRun`, `maxPerDay`, and `madeToday`).
  * - `GET /api/audit`: `from`, `to` (the days the call was made), `provider`, `command`, `purpose` (answer, guess, note, email,
- *   match, company_site_match, post, test, or other), `outcome` (ok or failed), `page`, `pageSize`, `format=csv` (`ai-usage.csv`,
+ *   whatsapp, match, company_site_match, post, test, or other), `outcome` (ok or failed), `page`, `pageSize`, `format=csv` (`ai-usage.csv`,
  *   every call the filters keep). It answers the calls of ai-usage.jsonl summed over the range (`totals`, `byDay` with a split
  *   by provider, `byProvider`, `byPurpose`, `byCommand`), `today` and `allTime` over every call, and `rows`, `total`, `page`,
  *   `pageSize` for the calls the four filters keep, with `counts` by outcome and the `filters` the page can offer (see audit.ts).
@@ -1027,6 +1117,13 @@ export const ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/api\/emails\/forget$/, handler: emailsForget },
   { method: 'GET', pattern: /^\/api\/emails\/template$/, handler: emailsTemplate },
   { method: 'POST', pattern: /^\/api\/emails\/template$/, handler: emailsSaveTemplate },
+  { method: 'GET', pattern: /^\/api\/whatsapp\/outreach$/, handler: whatsappView },
+  { method: 'POST', pattern: /^\/api\/whatsapp\/write$/, handler: whatsappWrite },
+  { method: 'POST', pattern: /^\/api\/whatsapp\/send$/, handler: whatsappSend },
+  { method: 'POST', pattern: /^\/api\/whatsapp\/stop$/, handler: whatsappStop },
+  { method: 'POST', pattern: /^\/api\/whatsapp\/test$/, handler: whatsappTest },
+  { method: 'POST', pattern: /^\/api\/whatsapp\/draft$/, handler: whatsappDraft },
+  { method: 'POST', pattern: /^\/api\/whatsapp\/remove$/, handler: whatsappRemove },
   { method: 'GET', pattern: /^\/api\/skipped$/, handler: skipped },
   { method: 'GET', pattern: /^\/api\/contacts$/, handler: contacts },
   { method: 'GET', pattern: /^\/api\/posts$/, handler: listPosts },
