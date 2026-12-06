@@ -575,7 +575,7 @@ async function exportCsv({ deps, url, json, send }: RouteContext): Promise<void>
 }
 
 /**
- * The links or email addresses found in the job descriptions the tool read (`kind`), one row per value with the jobs that
+ * The links, email addresses, or phone numbers found in the job descriptions the tool read (`kind`), one row per value with the jobs that
  * held it, and, for the email kind, the addresses the owner added by hand, a page at a time; with `format=csv`, every row as a
  * file. An email row carries its address's state in the emailing, and `state` keeps the addresses in play (the default), the
  * removed ones, or all.
@@ -982,7 +982,7 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  *   answer is 409 with what to do. It answers `{ saved: true, ok, problem }` (a text that cannot be used yet is saved all the
  *   same), or 500 with why when the file cannot be written. It is allowed while a job is going: Write emails reads the template
  *   when it is pressed.
- * - `GET /api/contacts`: `kind` (link or email), `site`, `from`, `to`, `search`, `page`, `pageSize`, `format=csv`, and, for
+ * - `GET /api/contacts`: `kind` (link, email, or phone), `site`, `from`, `to`, `search`, `page`, `pageSize`, `format=csv`, and, for
  *   the email rows, `state` (active, the default, removed, or all). An email row's `outreach` is its address's state in the
  *   emailing, `added` the details of an address added by hand, `foundToo` whether a job description on any site holds it,
  *   whatever `site` asks for, and `writesAsFound` whether the page writes to it as found there (not for a no-reply or support

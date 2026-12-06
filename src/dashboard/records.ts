@@ -238,11 +238,11 @@ async function readGuarded<T>(
   return valid;
 }
 
-/** A line of jd-contacts.jsonl the pages can show: a link or an address, with the job it came from. */
+/** A line of jd-contacts.jsonl the pages can show: a link, an address, or a phone number, with the job it came from. */
 export function isJdContactLine(value: unknown): value is JdContactLine {
   return (
     isObject(value) &&
-    (value.kind === 'link' || value.kind === 'email') &&
+    (value.kind === 'link' || value.kind === 'email' || value.kind === 'phone') &&
     typeof value.value === 'string' &&
     value.value !== '' &&
     value.value.length <= 4000 &&

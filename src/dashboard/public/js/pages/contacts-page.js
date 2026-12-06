@@ -1,6 +1,8 @@
-// The Links and Emails pages: the links and the email addresses found in the descriptions of the jobs the tool read, on every
-// site, one row per value with the jobs that held it. A link opens in a new tab with no referrer and an address as mailto;
-// any other value is shown as text and never becomes a link.
+// The Links, Emails, and Phones pages: the links, the email addresses, and the phone numbers found in the descriptions of the jobs
+// the tool read, on every site, one row per value with the jobs that held it. A link opens in a new tab with no referrer, an
+// address as mailto, and a phone number as tel (with a WhatsApp link when it has a country code), each built from the stored
+// value only when it has the shape it should; any other value is shown as text and never becomes a link. The tool calls and
+// messages no one: the links are the owner's to press.
 //
 // The Emails page lists the addresses the owner added by hand too, and adds its own parts from email-list.js: each address's
 // place in the emailing, the In play and Removed views, Remove all shown, the line of what the list hides with Show all, and
@@ -27,6 +29,9 @@ const SKELETON_ROWS = 8;
 const SHOWN_JOBS = 3;
 const WEB_ADDRESS = /^https?:\/\//i;
 const ONE_ADDRESS = /^[^\s@<>"',;:]+@[^\s@<>"',;:]+\.[a-z0-9-]{2,}$/i;
+// A stored phone number: a leading + and the digits of a number with its country code, or the digits alone. Only a value of this
+// shape becomes a tel link, and only one with the + a WhatsApp link (wa.me wants the country code and no +).
+const DIALLED = /^\+?\d{7,15}$/;
 
 const COPY = {
   link: {
@@ -49,10 +54,20 @@ const COPY = {
     emptyText: 'Each run reads the description of every job it takes up and keeps the addresses it holds here, and Add email adds your own.',
     emptyIcon: 'emails',
   },
+  phone: {
+    noun: 'phone number',
+    nouns: 'phone numbers',
+    column: 'Number',
+    search: 'Search phone numbers',
+    note: 'Phone numbers found in the descriptions of the jobs the tool read, on every site: only numbers that are clearly phone numbers, not ids, salaries, or years. They stay on this computer and never go to an AI. A number written without a country code is listed as its digits and has no WhatsApp link. The tool calls and messages no one; a number opens your phone app, and a WhatsApp link opens a chat only when you press it.',
+    emptyTitle: 'No phone numbers found yet',
+    emptyText: 'Each run reads the description of every job it takes up and keeps the phone numbers it holds here.',
+    emptyIcon: 'phones',
+  },
 };
 
 /**
- * Mounts the page for one kind: `link` or `email`. For the email kind, `onChanged()` is called after an address was removed,
+ * Mounts the page for one kind: `link`, `email`, or `phone`. For the email kind, `onChanged()` is called after an address was removed,
  * put back, added, or deleted, so the panel above reads its counts again; the page returns `setGoing(going)`, for the panel to
  * say whether emails are being written or sent.
  */
@@ -146,12 +161,19 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
   function valueCell(row) {
     const isLink = kind === 'link' && WEB_ADDRESS.test(row.value);
     const isMail = kind === 'email' && ONE_ADDRESS.test(row.value);
+    const isPhone = kind === 'phone' && DIALLED.test(row.value);
     const main = isLink
       ? el('a', { class: 'contact__value', href: row.value, target: '_blank', rel: 'noopener noreferrer', title: row.value, text: row.value })
       : isMail
         ? el('a', { class: 'contact__value', href: 'mailto:' + row.value, title: row.value, text: row.value })
-        : el('span', { class: 'contact__value', title: row.value, text: row.value });
-    return el('div', { class: 'contact' }, [main, row.text ? el('span', { class: 'contact__text muted', title: row.text, text: row.text }) : null]);
+        : isPhone
+          ? el('a', { class: 'contact__value', href: 'tel:' + row.value, title: 'Call ' + row.value + ' with your phone app', text: row.value })
+          : el('span', { class: 'contact__value', title: row.value, text: row.value });
+    // A number with a country code can be opened in WhatsApp: wa.me wants its digits and no +.
+    const chat = isPhone && row.value.startsWith('+')
+      ? el('a', { class: 'contact__text', href: 'https://wa.me/' + row.value.slice(1), target: '_blank', rel: 'noopener noreferrer', title: 'Open a WhatsApp chat with ' + row.value + ' in a new tab', text: 'WhatsApp' })
+      : null;
+    return el('div', { class: 'contact' }, [main, row.text ? el('span', { class: 'contact__text muted', title: row.text, text: row.text }) : null, chat]);
   }
 
   /**
@@ -205,7 +227,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
   ];
 
   const table = new DataTable({
-    caption: kind === 'link' ? 'Links found in job descriptions' : 'Email addresses found in job descriptions or added by hand',
+    caption: kind === 'link' ? 'Links found in job descriptions' : kind === 'phone' ? 'Phone numbers found in job descriptions' : 'Email addresses found in job descriptions or added by hand',
     columns,
     getKey: (row) => row.value,
     density: state.get('density'),

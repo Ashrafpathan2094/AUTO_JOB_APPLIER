@@ -4,10 +4,11 @@ import type { ContactSite } from '../core/types';
 import { isSiteId } from '../portals/sites';
 import { appendJsonl, readJsonl } from './jsonl';
 
-/** One link or address found in one job's description, written the first time that job showed it (spec section 9). */
+/** One link, address, or phone number found in one job's description, written the first time that job showed it (spec section 9). */
 export interface JdContactLine {
-  kind: 'link' | 'email';
+  kind: 'link' | 'email' | 'phone';
   value: string;
+  /** For a link, the text the description showed for it; for a phone number, how it was written, when that is not the value. */
   text?: string;
   /** The site the job is on; `linkedin` is a LinkedIn job (its `jobId` LinkedIn's numeric job id) or a LinkedIn post (its `jobId` the post's id). */
   site: ContactSite;
@@ -42,9 +43,10 @@ function withParsedLink(line: JdContactLine): JdContactLine | undefined {
 }
 
 /**
- * `data/jd-contacts.jsonl`: the links and email addresses in the job descriptions the tool reads. Each site, job, kind, and value
- * is written once, a link as its parsed address. The addresses are third parties' contact details: they stay in this file, are
- * never sent to an AI service, and the log only counts them.
+ * `data/jd-contacts.jsonl`: the links, email addresses, and phone numbers in the job descriptions the tool reads. Each site, job,
+ * kind, and value is written once, a link as its parsed address. The addresses and numbers are third parties' contact details:
+ * they stay in this file, are never sent to an AI service, and the log only counts them. A line of before phone numbers were
+ * kept reads as it always did.
  */
 export class JdContactsStore {
   private keys?: Set<string>;
@@ -70,9 +72,13 @@ export class JdContactsStore {
    * Writes what the job's description (or the LinkedIn post) held that this file does not have yet, and says how many of each
    * kind it wrote. A run's JobRef is such a job.
    */
-  async record(job: { portal: ContactSite; id: string; title: string; company: string }, found: readonly FoundContact[], at: string): Promise<{ links: number; emails: number }> {
+  async record(
+    job: { portal: ContactSite; id: string; title: string; company: string },
+    found: readonly FoundContact[],
+    at: string,
+  ): Promise<{ links: number; emails: number; phones: number }> {
     if (this.keys === undefined) this.keys = new Set((await this.readAll()).map(keyOf));
-    const written = { links: 0, emails: 0 };
+    const written = { links: 0, emails: 0, phones: 0 };
     for (const contact of found) {
       const value = contact.kind === 'link' ? normalizeLink(contact.value) : contact.value;
       if (value === undefined) continue;
@@ -92,7 +98,8 @@ export class JdContactsStore {
       await appendJsonl(this.path, line);
       this.keys.add(key);
       if (contact.kind === 'link') written.links += 1;
-      else written.emails += 1;
+      else if (contact.kind === 'email') written.emails += 1;
+      else written.phones += 1;
     }
     return written;
   }

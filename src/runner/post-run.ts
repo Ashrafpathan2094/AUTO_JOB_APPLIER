@@ -1,6 +1,7 @@
 import type { Config } from '../config/env';
 import { redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
+import { extractContacts } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
 import { askedCommentOf, judgeOpenings, type PostScanner } from '../matching/post-scanner';
 import { isAuthorName, isPersonProfile, maskAuthorName, withPlaceholders } from '../matching/post-placeholders';
@@ -327,6 +328,16 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
             queuedAddresses.add(key);
             handedOver.push(address);
             queued.push({ address, postId: post.id });
+          }
+          // A post with a fitting opening keeps its phone numbers whether or not it names an address ("WhatsApp your CV to ..."), once,
+          // under the first fitting opening. They come from the post's own text, as the AI's copy shows only [phone]; they go to the
+          // Phones page alone. A dry run keeps nothing.
+          const first = fitting[0];
+          if (first !== undefined && !settings.dryRun) {
+            const phones = extractContacts({ text: post.text }).filter((contact) => contact.kind === 'phone');
+            if (phones.length > 0) {
+              await deps.contacts.record({ portal: 'linkedin', id: post.id, title: first.role ?? DEFAULT_ROLE, company: first.company ?? '' }, phones, at);
+            }
           }
         }
 

@@ -18,6 +18,7 @@ export const ROUTES = [
   { name: 'companies', path: '/companies', title: 'Companies', icon: 'companies', hue: 'orange', group: 'hunt', range: true, site: true, load: () => import('./pages/companies.js') },
   { name: 'emails', path: '/emails', title: 'Emails', icon: 'emails', hue: 'rose', group: 'reach', range: true, site: true, load: () => import('./pages/emails.js') },
   { name: 'links', path: '/links', title: 'Links', icon: 'links', hue: 'teal', group: 'reach', range: true, site: true, load: () => import('./pages/links.js') },
+  { name: 'phones', path: '/phones', title: 'Phones', icon: 'phones', hue: 'green', group: 'reach', range: true, site: true, load: () => import('./pages/phones.js') },
   { name: 'posts', path: '/posts/:id?', title: 'Posts', icon: 'posts', hue: 'cyan', group: 'reach', range: true, site: false, load: () => import('./pages/posts.js') },
   { name: 'answers', path: '/answers', title: 'Answers', icon: 'answers', hue: 'lime', group: 'tool', range: false, site: false, load: () => import('./pages/answers.js') },
   { name: 'runs', path: '/runs', title: 'Runs', icon: 'runs', hue: 'slate', group: 'tool', range: true, site: true, load: () => import('./pages/runs.js') },

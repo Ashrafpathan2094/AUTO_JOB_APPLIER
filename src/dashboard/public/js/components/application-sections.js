@@ -144,7 +144,7 @@ export function descriptionSection(applicationId, { signal } = {}) {
       el('p', { class: 'hint description__kept', title: exactTime(kept.at) || undefined, text: Number.isNaN(at) ? 'Kept when a run scored the job' : `Kept ${relativeTime(kept.at)}` }),
       ...(kept.from ? [el('p', { class: 'hint description__kept', text: 'Scored on another posting of this opening.' })] : []),
       el('p', { class: 'excerpt description__text', text: kept.text }),
-      el('p', { class: 'hint', text: 'Email addresses and phone numbers show as [email] and [phone] here. The Emails and Links pages list the addresses and links found in job descriptions.' }),
+      el('p', { class: 'hint', text: 'Email addresses and phone numbers show as [email] and [phone] here. The Emails, Links, and Phones pages list the addresses, links, and phone numbers found in job descriptions.' }),
     );
   }
 
