@@ -40,6 +40,7 @@
     "spike:indeed": "tsx scripts/indeed-spike.ts",
     "spike:linkedin": "tsx scripts/linkedin-spike.ts",
     "spike:linkedin-jobs": "tsx scripts/linkedin-jobs-spike.ts",
+    "spike:whatsapp": "tsx scripts/whatsapp-spike.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
