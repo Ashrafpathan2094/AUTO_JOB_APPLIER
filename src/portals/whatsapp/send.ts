@@ -428,13 +428,19 @@ async function run(
     try {
       await button.click({ timeout: 10_000 });
     } catch (err) {
-      // A click that failed before it landed leaves the text where it was and no new message; then nothing was sent. Two seconds
-      // are given first, so a message on its way out is not mistaken for one that stayed.
-      await settle(2000);
-      const own = await readOwnMessages(page);
-      const now = await readChatState(page);
-      const stillThere = kind === 'file' ? now.caption : !(await boxIsEmpty());
-      if (stillThere && !isNew(own)) {
+      // A click that threw may still have landed, and a message can leave a little after. A message called failed is tried again
+      // by the next Send, while one called unknown never is, so doubt goes to unknown: the page is read over about five seconds,
+      // and only when at the end of them the text is still where it was typed, with no new message of the owner's and no change
+      // in the box or the preview, was nothing sent. Any other sight goes on to verify, which says unknown if it cannot confirm.
+      let unchanged = true;
+      for (let look = 0; look < 5 && unchanged; look += 1) {
+        await settle(1000);
+        const own = await readOwnMessages(page);
+        const now = await readChatState(page);
+        const stillThere = kind === 'file' ? now.caption && (await holds(sel.caption)) : await holds(sel.box);
+        unchanged = stillThere && !isNew(own);
+      }
+      if (unchanged) {
         state.pressed = false;
         await undo().catch(() => undefined);
         return failed(`The Send control could not be pressed (${safeLine(err)})`);

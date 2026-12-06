@@ -7,6 +7,10 @@
 export const WHATSAPP_URLS = {
   /** Seen 2026-12-06: the linking page, or the chat list when linked. */
   home: 'https://web.whatsapp.com/',
+  /**
+   * Seen 2026-12-06 (live): the address does NOT keep `phone=` once the chat has opened (the page rewrites it), so the address can
+   * tie a chat to its number only in the first moments; the "Starting chat" notice is what held on the live page.
+   */
   /** Seen 2026-12-06: opens the chat with a number, as a whole page load; `digits` is the country code and the number, no plus. */
   send: (digits: string): string => `https://web.whatsapp.com/send?phone=${digits}`,
 };
