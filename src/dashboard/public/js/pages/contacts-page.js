@@ -6,7 +6,8 @@
 //
 // The Emails page lists the addresses the owner added by hand too, and adds its own parts from email-list.js: each address's
 // place in the emailing, the In play and Removed views, Remove all shown, the line of what the list hides with Show all, and
-// Add email. The Links page builds none of them.
+// Add email. The Phones page adds the same kind of parts from whatsapp-list.js (each number's place in the WhatsApp messaging, and
+// the In play and Removed views). The Links page builds none of them.
 
 import { api, createLoader, queryOf } from '../api.js';
 import { bindAddress } from '../address.js';
@@ -21,6 +22,7 @@ import { exactTime, number, plural, relativeTime } from '../format.js';
 import { detailHref, hrefFor } from '../router.js';
 import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 import { addedLine, createEmailList, viewOfQuery } from './email-list.js';
+import { createPhoneList } from './whatsapp-list.js';
 
 const PAGE_SIZES = [25, 50, 100];
 const DEFAULT_PAGE_SIZE = 50;
@@ -59,7 +61,7 @@ const COPY = {
     nouns: 'phone numbers',
     column: 'Number',
     search: 'Search phone numbers',
-    note: 'Phone numbers found in the descriptions of the jobs the tool read, on every site: only numbers that are clearly phone numbers, not ids, salaries, or years. They stay on this computer and never go to an AI. A number written without a country code is taken as an Indian one (+91); the few that cannot be, a toll-free or a short local number, are listed as written with no WhatsApp link. The tool calls and messages no one; a number opens your phone app, and a WhatsApp link opens a chat only when you press it.',
+    note: 'Phone numbers found in the descriptions of the jobs the tool read, on every site: only numbers that are clearly phone numbers, not ids, salaries, or years. They stay on this computer and never go to an AI. A number written without a country code is taken as an Indian one (+91); the few that cannot be, a toll-free or a short local number, are listed as written with no WhatsApp link and get no message. The tool calls no one and messages a number only from the panel above, when you press Send; a number opens your phone app, and a WhatsApp link opens a chat only when you press it.',
     emptyTitle: 'No phone numbers found yet',
     emptyText: 'Each run reads the description of every job it takes up and keeps the phone numbers it holds here.',
     emptyIcon: 'phones',
@@ -74,6 +76,8 @@ const COPY = {
 export function mountContacts(root, ctx, { kind, onChanged }) {
   const copy = COPY[kind];
   const emails = kind === 'email';
+  // The Emails and Phones pages list each value's place in their messaging, and keep the removed ones in a view of their own.
+  const messaging = emails || kind === 'phone';
   const { signal } = ctx;
   const loader = createLoader(signal);
   let data = { rows: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE };
@@ -89,7 +93,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
       const size = Number(query.get('pageSize'));
       return {
         q: (query.get('q') ?? '').trim().slice(0, 200),
-        state: emails ? viewOfQuery(query) : 'active',
+        state: messaging ? viewOfQuery(query) : 'active',
         page: Number.isInteger(page) && page >= 1 ? page : 1,
         pageSize: PAGE_SIZES.includes(size) ? size : DEFAULT_PAGE_SIZE,
       };
@@ -118,8 +122,8 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
   });
 
   // The Emails page's own parts, joined to the list by what they read of it and what they ask of it (see createEmailList).
-  const emailList = emails
-    ? createEmailList({
+  const emailList = messaging
+    ? (emails ? createEmailList : createPhoneList)({
         signal,
         view: () => address.view,
         showView: (view) => address.set({ state: view, page: 1 }),
@@ -207,13 +211,13 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
   const columns = [
     { key: 'value', label: copy.column, min: 260, render: valueCell, skeleton: () => skeleton({ width: 220, height: 16 }) },
     // On the Emails page the count and the first time give way first in a narrow window, so the actions keep their room.
-    { key: 'count', label: 'Jobs', width: 64, ...(emails ? { optional: true, priority: 10 } : {}), render: (row) => el('span', { class: 'num', text: number(row.jobs.length) }) },
-    { key: 'jobs', label: 'Found in', min: emails ? 220 : 260, render: jobsCell, skeleton: () => skeleton({ width: 180, height: 16 }) },
+    { key: 'count', label: 'Jobs', width: 64, ...(messaging ?{ optional: true, priority: 10 } : {}), render: (row) => el('span', { class: 'num', text: number(row.jobs.length) }) },
+    { key: 'jobs', label: 'Found in', min: messaging ? 220 : 260, render: jobsCell, skeleton: () => skeleton({ width: 180, height: 16 }) },
     {
       key: 'first',
       label: 'First found',
       width: 112,
-      ...(emails ? { optional: true, priority: 20 } : {}),
+      ...(messaging ? { optional: true, priority: 20 } : {}),
       render: (row) => el('span', { class: 'muted', title: exactTime(row.firstSeenAt), text: relativeTime(row.firstSeenAt) }),
     },
     {
@@ -397,10 +401,16 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     update(route) {
       address.sync(route);
     },
-    /** Emails are being written or sent (or no longer are), as the panel says: see createEmailList. */
+    /** Emails or messages are being written or sent (or no longer are), as the panel says: see createEmailList and createPhoneList. */
     setGoing(going) {
       emailList?.setGoing(going);
     },
+    /** The Phones page: the numbers whose sent message went without the resume, for their chip. */
+    setResumeFailed(numbers) {
+      emailList?.setResumeFailed?.(numbers);
+    },
+    /** Reads the list again, quietly, after the panel changed a number. */
+    reload: () => load({ quiet: true }),
     unmount() {
       table.destroy();
     },

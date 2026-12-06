@@ -36,6 +36,7 @@ const PURPOSE_WORDS = {
   guess: 'Best guess',
   note: 'Wellfound note',
   email: 'Email',
+  whatsapp: 'WhatsApp message',
   match: 'Job match',
   company_site_match: 'Company-site match',
   post: 'LinkedIn post',
