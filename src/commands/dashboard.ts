@@ -31,10 +31,8 @@ import { PerformanceStore } from '../storage/performance-store';
 import { QaStore } from '../storage/qa-store';
 import { JdContactsStore } from '../storage/jd-contacts-store';
 import { createOutreachService, reloadDashboardConfig } from '../email/dashboard-outreach';
-import { describeFailure } from '../core/failure-text';
 import { createWhatsAppService } from '../whatsapp/dashboard-outreach';
-import { lazyTransport } from '../whatsapp/lazy-transport';
-import type { WhatsAppTransport } from '../whatsapp/transport';
+import { realWhatsAppTransport } from '../whatsapp/real-transport';
 import { RunStore } from '../storage/run-store';
 
 /** The dashboard only reads the data folder, so it starts with no AI settings and no search keywords. */
@@ -196,28 +194,6 @@ function readVersion(): string {
 /** How long a Send that finds WhatsApp not linked waits for the code to be scanned in the window it opened (design 4.3). */
 const WHATSAPP_LINK_WAIT_MS = 3 * 60 * 1000;
 
-/**
- * The transport the WhatsApp messaging sends through: WhatsApp Web in the tool's own Chrome (src/portals/whatsapp/), visible, loaded
- * only when WhatsApp is first opened. The dashboard has a Ctrl+C handler of its own, so the browser keeps none.
- */
-function whatsappTransport(config: Config, log: Logger): WhatsAppTransport {
-  return lazyTransport(
-    async () => {
-      const { createWhatsAppTransport } = await import('../portals/whatsapp/transport');
-      return createWhatsAppTransport({
-        dataDir: config.run.dataDir,
-        headless: false,
-        stepDelayMinMs: config.whatsapp.stepDelayMinMs,
-        stepDelayMaxMs: config.whatsapp.stepDelayMaxMs,
-        linkWaitMs: WHATSAPP_LINK_WAIT_MS,
-        handleSignals: false,
-        log,
-      });
-    },
-    describeFailure,
-  );
-}
-
 // Builds the server's dependencies from the config. It opens no sockets. The file names are the ones the apply command and
 // the sync write (see naukriSyncStores, which is not imported here: it would load the browser library).
 export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.ProcessEnv = process.env): DashboardDeps {
@@ -251,7 +227,7 @@ export function buildDashboardDeps(config: Config, log: Logger, env: NodeJS.Proc
     outreach: createOutreachService({ config, reloadConfig: reloadDashboardConfig, applications, jdContacts, added: addedEmails, log }),
     // WhatsApp messages to the numbers on the Phones page: the AI is set up only when Write messages is pressed, and the browser
     // library is loaded only when WhatsApp is first opened, so showing the pages loads none.
-    whatsapp: createWhatsAppService({ config, reloadConfig: reloadDashboardConfig, applications, jdContacts, transport: whatsappTransport(config, log), log }),
+    whatsapp: createWhatsAppService({ config, reloadConfig: reloadDashboardConfig, applications, jdContacts, transport: realWhatsAppTransport(config, log, WHATSAPP_LINK_WAIT_MS), log }),
     addedEmails,
     version: readVersion(),
     logger: log,

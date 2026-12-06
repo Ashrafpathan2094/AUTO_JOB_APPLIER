@@ -27,6 +27,7 @@ import { siteInfo } from '../portals/sites';
 import { isFresh, otherLinkedInRunGoing, readHeartbeat, runStatePath } from '../runner/heartbeat';
 import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pause';
 import { runApply } from '../runner/run';
+import { sendRunMessages, whatsappClosingLine } from '../whatsapp/run-send';
 import { AnnotationStore, appliedByHandIds, flaggedAnswerPairs } from '../storage/annotation-store';
 import { AI_USAGE_FILE, AiUsageStore } from '../storage/ai-usage-store';
 import { ApplicationStore } from '../storage/application-store';
@@ -332,5 +333,11 @@ export async function run(context: CommandContext): Promise<number | void> {
   console.log('');
   console.log(`Run ${summary.runId}${site.dryRun ? ' (dry run)' : ''}: applied ${summary.applied}, skipped ${summary.skipped}, failed ${summary.failed}`);
   if (summary.stoppedBecause) console.log(`Stopped: ${summary.stoppedBecause}`);
+  // The numbers the run's descriptions held, written to and sent in a window of WhatsApp's own once the site's work is done, only
+  // with WHATSAPP_SEND_FROM_RUNS on and never from a dry run or after a stop (an error already left through the throw above).
+  if (config.whatsapp.sendFromRuns && !site.dryRun && !interrupted && summary.phones.length > 0) {
+    const counts = await sendRunMessages({ config, runId: summary.runId, command: `apply:${context.portal}`, numbers: summary.phones, log, shouldStop: () => interrupted });
+    console.log(whatsappClosingLine(counts));
+  }
   console.log(`Records: ${join(dataDir, 'applications.jsonl')}`);
 }

@@ -2,6 +2,7 @@ import { siteRunSettings, type Config } from '../config/env';
 import { describeFailure } from '../core/failure-text';
 import { descriptionText, extractContacts } from '../core/jd-contacts';
 import { jobGroupKey } from '../core/job-group';
+import { isMessageable } from '../whatsapp/recipients';
 import type { Logger } from '../core/logger';
 import type { ApplicationRecord, JobMatch, JobRef, PortalId, Question, QuestionAnswerer, RunCounts, RunEvent } from '../core/types';
 import type { MatchJob } from '../matching/job-matcher';
@@ -123,6 +124,11 @@ export interface RunSummary {
   skipped: number;
   failed: number;
   stoppedBecause?: string;
+  /**
+   * The phone numbers with a country code that the descriptions this run read held, in memory only (never logged): what
+   * WHATSAPP_SEND_FROM_RUNS writes and sends messages for once the run is done.
+   */
+  phones: string[];
 }
 
 export function makeRunId(now: Date): string {
@@ -280,7 +286,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const wait = deps.sleep ?? sleep;
   const runId = makeRunId(now());
   deps.onRunId?.(runId);
-  const summary: RunSummary = { runId, applied: 0, skipped: 0, failed: 0 };
+  const summary: RunSummary = { runId, applied: 0, skipped: 0, failed: 0, phones: [] };
+  const runPhones = new Set<string>();
   // The site's own search, exclusions, dry-run line, caps, and delays; the company limit and the failure limit are shared.
   const site = siteRunSettings(config, portal.id);
   const siteName = siteInfo(portal.id).name;
@@ -371,6 +378,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       const found = extractContacts(description);
       if (found.length > 0) {
         await contacts.record(job, found, at);
+        for (const contact of found) if (contact.kind === 'phone' && isMessageable(contact.value)) runPhones.add(contact.value);
+        summary.phones = [...runPhones];
         // A description holding an address or a phone number is kept whole, so an email or a WhatsApp message to it can be written from all of it.
         if (deps.jdTexts && found.some((contact) => contact.kind === 'email' || contact.kind === 'phone')) {
           await deps.jdTexts.record(job, descriptionText(description), at);

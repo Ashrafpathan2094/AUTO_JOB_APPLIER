@@ -88,6 +88,11 @@ export interface WhatsAppServiceOptions {
   jdContacts: Pick<JdContactsStore, 'readAll'>;
   /** What sends: the real transport (a lazy one in the dashboard), or a made-up one in checks. */
   transport: WhatsAppTransport;
+  /** What the AI usage log says the calls are for: the command and the run (a run's own sending), `dashboard` by default. */
+  usage?: { command: string; runId?: () => string | undefined };
+  /** Who holds the outbox lock (a run's id) and how long to wait for it; the dashboard's own defaults otherwise. */
+  lockOwner?: string;
+  lockWaitMs?: number;
   log: Logger;
 }
 
@@ -127,7 +132,7 @@ const firstNameOf = (fullName: string | undefined): string | undefined => fullNa
  * Builds the dashboard's WhatsApp messaging over the data folder: the outbox, the kept descriptions, the AI, the resume PDF, and
  * the transport it is given. The owner's own numbers (the profile's phone and WHATSAPP_TEST_NUMBER) are never messaged.
  */
-export function createWhatsAppService(options: WhatsAppServiceOptions): WhatsAppService {
+function whatsappParts(options: WhatsAppServiceOptions) {
   const { config, log } = options;
   const dataDir = config.run.dataDir;
   const outbox = new WhatsAppOutboxStore(join(dataDir, WHATSAPP_OUTBOX_FILE), log);
@@ -180,7 +185,7 @@ export function createWhatsAppService(options: WhatsAppServiceOptions): WhatsApp
         withAi.ai.providers,
         new OpenAiCompatibleClient(),
         new ProviderStateStore(join(dataDir, 'ai-state.json')),
-        chainOptionsFromConfig(withAi.ai, log, { store: new AiUsageStore(join(dataDir, AI_USAGE_FILE), log), command: 'dashboard' }),
+        chainOptionsFromConfig(withAi.ai, log, { store: new AiUsageStore(join(dataDir, AI_USAGE_FILE), log), ...(options.usage ?? { command: 'dashboard' }) }),
       );
       await chain.init();
       const resume = loadResumeText(withAi.resumePath, log);
@@ -213,8 +218,23 @@ export function createWhatsAppService(options: WhatsAppServiceOptions): WhatsApp
     minDelayMs: config.whatsapp.minDelayMs,
     maxDelayMs: config.whatsapp.maxDelayMs,
     dataDir,
+    ...(options.lockOwner === undefined ? {} : { lockOwner: options.lockOwner }),
+    ...(options.lockWaitMs === undefined ? {} : { lockWaitMs: options.lockWaitMs }),
     log,
   };
+
+  return { deps, outbox, recipients, ownNumbers };
+}
+
+/** The messaging's parts as the dashboard has them (the writer, sender, resume, recipients, and limits); a run's own sending builds from it too. */
+export function createWhatsAppDeps(options: WhatsAppServiceOptions): WhatsAppOutreachDeps {
+  return whatsappParts(options).deps;
+}
+
+/** Builds the dashboard's WhatsApp messaging over the data folder: the outbox, the kept descriptions, the AI, the resume PDF, and the transport. */
+export function createWhatsAppService(options: WhatsAppServiceOptions): WhatsAppService {
+  const { config } = options;
+  const { deps, outbox, recipients, ownNumbers } = whatsappParts(options);
   const outreach = new WhatsAppOutreach(deps);
 
   return {

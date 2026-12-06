@@ -31,6 +31,7 @@ import { JdTextStore } from '../storage/jd-text-store';
 import { LINKEDIN_COMMENTS_FILE, LinkedInCommentsStore } from '../storage/linkedin-comments-store';
 import { LINKEDIN_POSTS_FILE, LinkedInPostsStore } from '../storage/linkedin-posts-store';
 import { POST_RUNS_FILE, PostRunsStore } from '../storage/post-runs-store';
+import { sendRunMessages, whatsappClosingLine } from '../whatsapp/run-send';
 import { warnIfHeadless } from './headless-warning';
 
 /** How long the run waits for the dashboard to give back the outbox before its emails stay on the Emails page. */
@@ -243,6 +244,10 @@ export async function run(_context: CommandContext): Promise<number> {
         });
         return sendQueuedEmails({ deps, queued, runId, log, shouldStop: () => interrupted });
       },
+      // The numbers of the fitting posts, messaged after the emails, only with WHATSAPP_SEND_FROM_RUNS on (the run's own dry-run and stop checks are in runPosts).
+      sendPhones: config.whatsapp.sendFromRuns
+        ? (numbers) => sendRunMessages({ config, runId, command: 'posts', numbers, log, shouldStop: () => interrupted })
+        : undefined,
       settings: { ...settings, dryRun: config.run.dryRun, resumeHash },
       log,
       shouldStop: () => interrupted,
@@ -253,6 +258,7 @@ export async function run(_context: CommandContext): Promise<number> {
     console.log(`Run ${summary.runId}${config.run.dryRun ? ' (dry run)' : ''}: ${counts.read} posts read, ${counts.new} new, ${counts.jobs} job posts, ${counts.fit} fit`);
     console.log(`${counts.withAddress} with an address, ${counts.queued} addresses handed to the Emails page, ${counts.short} too short, ${counts.unscored} not scored, ${counts.commentAsked} asked for a comment, ${counts.commented} commented`);
     if (settings.sendEmails && !config.run.dryRun) console.log(`${counts.sent} emails sent`);
+    if (summary.whatsapp !== undefined) console.log(whatsappClosingLine(summary.whatsapp));
     if (summary.stoppedBecause) console.log(`Stopped: ${summary.stoppedBecause}`);
     if (summary.login === 'needed') console.log('Log in again with npm run check-login:linkedin, then run this again.');
     if (summary.login === 'check') console.log('LinkedIn showed a check: open it with npm run check-login:linkedin, pass it, then run this again.');

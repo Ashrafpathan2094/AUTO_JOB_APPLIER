@@ -47,7 +47,14 @@ export interface WhatsAppOutreachDeps {
   dataDir?: string;
   /** How long a job waits for a lock another holds before it is refused (5 s). */
   lockWaitMs?: number;
+  /** Who holds the lock: `dashboard` (the default), or a run's id. */
+  lockOwner?: string;
   log: Logger;
+}
+
+/** Which numbers a job takes: the ones in `only`, or every one when there is none. A number outside it is left exactly as it is. */
+export interface JobScope {
+  only?: ReadonlySet<string>;
 }
 
 export type OutreachState = 'idle' | 'writing' | 'sending';
@@ -152,7 +159,7 @@ export class WhatsAppOutreach {
   }
 
   /** Starts writing a message for every number that has none yet (a removed number has its entry, so it is never written to). */
-  async startWriting(): Promise<{ started: true } | { error: string }> {
+  async startWriting(scope: JobScope = {}): Promise<{ started: true } | { error: string }> {
     if (this.current.state !== 'idle') return { error: BUSY };
     if (this.changing > 0) return { error: CHANGING };
     // Taken at once, before the lock is waited for, so a second press cannot start a second job.
@@ -174,7 +181,7 @@ export class WhatsAppOutreach {
     let writer: WriterLike | undefined;
     try {
       const outbox = await this.deps.outbox.latest();
-      unwritten = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.number));
+      unwritten = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.number) && (scope.only === undefined || scope.only.has(recipient.number)));
       if (unwritten.length > 0) {
         this.current = { ...this.current, message: 'getting the AI ready', settingUpAi: true };
         const made = await this.deps.writer();
@@ -197,7 +204,7 @@ export class WhatsAppOutreach {
     if (this.deps.dataDir === undefined) return undefined;
     try {
       const lock = await acquireOutboxLock(this.deps.dataDir, {
-        owner: 'dashboard',
+        owner: this.deps.lockOwner ?? 'dashboard',
         waitMs: this.deps.lockWaitMs ?? 5000,
         staleMs: WHATSAPP_LOCK_STALE_MS,
         file: WHATSAPP_LOCK_FILE,
@@ -270,7 +277,7 @@ export class WhatsAppOutreach {
   }
 
   /** Starts sending every ticked message (and every one that failed with nothing sent), paced and capped. An error says why it cannot start. */
-  async startSending(): Promise<{ started: true } | { error: string }> {
+  async startSending(scope: JobScope = {}): Promise<{ started: true } | { error: string }> {
     if (this.current.state !== 'idle') return { error: BUSY };
     if (this.changing > 0) return { error: CHANGING };
     // Taken at once, before anything is awaited, so a second press (another tab) cannot start a second round.
@@ -295,7 +302,7 @@ export class WhatsAppOutreach {
         resume = found;
       }
       const entries = await this.deps.outbox.latest();
-      const queue = [...entries.values()].filter((entry) => SENDABLE.has(entry.status));
+      const queue = [...entries.values()].filter((entry) => SENDABLE.has(entry.status) && (scope.only === undefined || scope.only.has(entry.number)));
       if (queue.length === 0) return await refuse('no messages to send: press Write messages first, or tick the ones to send');
       if (sentOnDay(entries.values(), indiaDay(this.now().toISOString())) >= this.deps.maxPerDay) {
         return await refuse(`today's limit of ${this.deps.maxPerDay} messages is reached: the rest wait for tomorrow`);

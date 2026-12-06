@@ -323,6 +323,11 @@ export interface Config {
   whatsapp: {
     /** Send the resume PDF with the message, the message as its caption (WHATSAPP_ATTACH_RESUME). */
     attachResume: boolean;
+    /**
+     * Whether a live run writes and sends the messages for the numbers it found, when its own work is done (WHATSAPP_SEND_FROM_RUNS);
+     * off, they wait on the Phones page for the owner's Send.
+     */
+    sendFromRuns: boolean;
     /** Messages a day at most, by India's day (WHATSAPP_MAX_PER_DAY), and the random gap between two (WHATSAPP_MIN_DELAY_MS, _MAX_MS). */
     maxPerDay: number;
     minDelayMs: number;
@@ -697,6 +702,7 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     EMAIL_MAX_DELAY_MS: intOr(120000),
     EMAIL_TEMPLATE_PATH: stringOr('./profile/email-template.txt'),
     WHATSAPP_ATTACH_RESUME: boolOr(true),
+    WHATSAPP_SEND_FROM_RUNS: boolOr(false),
     WHATSAPP_MAX_PER_DAY: intOr(15),
     WHATSAPP_MIN_DELAY_MS: intOr(60000),
     WHATSAPP_MAX_DELAY_MS: intOr(180000),
@@ -1016,6 +1022,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     },
     whatsapp: {
       attachResume: e.WHATSAPP_ATTACH_RESUME,
+      sendFromRuns: e.WHATSAPP_SEND_FROM_RUNS,
       maxPerDay: e.WHATSAPP_MAX_PER_DAY,
       minDelayMs: e.WHATSAPP_MIN_DELAY_MS,
       maxDelayMs: e.WHATSAPP_MAX_DELAY_MS,
