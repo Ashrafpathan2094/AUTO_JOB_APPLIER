@@ -39,7 +39,10 @@ function quoted(value: string): string {
 export async function findField(page: Page, field: Pick<FormField, 'ordinal' | 'question' | 'kind'>): Promise<{ read: FormPage; field: FormField } | undefined> {
   const read = await readFormPage(page);
   const same = read.fields.filter((candidate) => candidate.kind === field.kind && normalizeText(candidate.question) === normalizeText(field.question));
-  const found = same.find((candidate) => candidate.ordinal === field.ordinal) ?? same[0];
+  // Two fields may share one text (a From month and a From year): the place decides first, the text second.
+  const found =
+    same.find((candidate) => candidate.ordinal === field.ordinal) ??
+    [...same].sort((a, b) => Math.abs(a.ordinal - field.ordinal) - Math.abs(b.ordinal - field.ordinal))[0];
   return found === undefined ? undefined : { read, field: found };
 }
 

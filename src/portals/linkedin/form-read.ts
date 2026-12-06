@@ -353,16 +353,56 @@ export function isNumberQuestion(text: string, inputType?: string): boolean {
 
 const QUESTION_TYPE: Record<'select' | 'radio' | 'checkboxes', QuestionType> = { select: 'select', radio: 'single', checkboxes: 'multi' };
 
-/** The question a field puts to the answer tiers: its key, type, and options, always required (only required fields are asked). */
-export function questionOf(field: FormField): Question {
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+/** Words that make a label a full question of its own: at least this many words with letters in them, or a closing question mark. */
+const FULL_QUESTION_WORDS = 5;
+
+/**
+ * The text a field is asked as. The field's own label (`field.question`) stays the field's identity on the page; this is what the
+ * answer tiers and the answer cache see, so a bare label such as "From" or "School" is never asked without its section.
+ *
+ * - The section is the page's heading. On a page headed "Additional Questions", or with no heading, nothing is put in front, and a
+ *   label that is a full question of its own (it ends with a question mark, or has five or more words) is left as it is whatever the
+ *   page: answers are cached under these texts already.
+ * - Any other label gets the section in front: "Work experience: Your title", "Education: School", "Contact info: Pronouns".
+ *   The sections of a resume-style form are worded as what they mean, so one answer fits every job and is safe to cache:
+ *   "Work experience" is "Work experience (your most recent job)", and "Education" is "Education (your highest degree)".
+ * - A select whose options are the twelve month names ends with " (month)", and one whose options are all four-digit years with
+ *   " (year)", so a From and To pair under the same label reads "Work experience (your most recent job): From (month)" and
+ *   "... From (year)", and on an Education page "Education (your highest degree): To (year)".
+ */
+export function askedText(field: Pick<FormField, 'kind' | 'question' | 'options'>, section: string): string {
+  const label = field.question.trim();
+  const texts = (field.options ?? []).map((option) => option.text.trim().toLowerCase());
+  const isMonth = field.kind === 'select' && texts.length === 12 && texts.every((text) => MONTHS.includes(text));
+  const isYear = field.kind === 'select' && texts.length > 0 && texts.every((text) => /^\d{4}$/.test(text));
+  const suffix = isMonth ? ' (month)' : isYear ? ' (year)' : '';
+  const heading = section.replace(/\s*\*\s*$/, '').trim();
+  const full = /\?\s*$/.test(label) || label.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length >= FULL_QUESTION_WORDS;
+  if (heading === '' || /^additional questions$/i.test(heading) || (full && suffix === '')) return label + suffix;
+  const named = /^work experience$/i.test(heading)
+    ? 'Work experience (your most recent job)'
+    : /^education$/i.test(heading)
+      ? 'Education (your highest degree)'
+      : heading;
+  return named + ': ' + label + suffix;
+}
+
+/**
+ * The question a field puts to the answer tiers: its key, type, and options, always required (only required fields are asked). The
+ * text is askedText(): the label with its section in front where the label is not a full question of its own.
+ */
+export function questionOf(field: FormField, section = ''): Question {
   const options = field.options?.map((option) => option.text);
+  const text = askedText(field, section);
   const type: QuestionType =
     field.kind === 'select' || field.kind === 'radio' || field.kind === 'checkboxes'
       ? QUESTION_TYPE[field.kind]
       : field.kind !== 'typeahead' && isNumberQuestion(field.question, field.inputType)
         ? 'number'
         : 'text';
-  return { key: questionKey(field.question, type, options), text: field.question, type, ...(options ? { options } : {}), required: true };
+  return { key: questionKey(text, type, options), text, type, ...(options ? { options } : {}), required: true };
 }
 
 export type FooterKind = 'submit' | 'review' | 'advance' | 'back' | 'other';

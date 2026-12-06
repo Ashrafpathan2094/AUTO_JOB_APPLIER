@@ -6,7 +6,6 @@ import { redact, safeFilePart, stripHtml } from '../../core/captures';
 import { redactContacts } from '../../core/contacts';
 import { describeFailure } from '../../core/failure-text';
 import type { Logger } from '../../core/logger';
-import { normalizeText } from '../../core/question-key';
 import type { Answer, JobRef, Question, QuestionAnswerer } from '../../core/types';
 import type { QaPair } from '../portal';
 import { SessionLostError } from '../indeed/page-state';
@@ -171,9 +170,24 @@ export function needsAttention(field: FormField): boolean {
   return field.error !== '' || (field.required && !field.filled);
 }
 
-/** The fields of a page the walk asks about, in page order: those that need attention, less the resume choice, files, and lone boxes. */
-export function targetsOf(page: Pick<FormPage, 'fields'>): FormField[] {
-  return page.fields.filter((field) => field.kind !== 'file' && field.kind !== 'checkbox' && !isResumeField(field) && needsAttention(field));
+/** What a field is told apart by on one page: its kind and its place. Two fields can share a text (a From month and a From year), so the text is not used. */
+export function fieldKey(field: Pick<FormField, 'kind' | 'ordinal'>): string {
+  return `${field.kind}:${field.ordinal}`;
+}
+
+/**
+ * The fields of a page the walk asks about, in page order: those that need attention, less the resume choice, files, and lone boxes.
+ * `widened` adds every other empty field the tiers may answer (not a contact field): used when a press was refused and nothing is
+ * starred or marked, since LinkedIn can refuse a page over fields it never starred (the month and year selects of a work history).
+ */
+export function targetsOf(page: Pick<FormPage, 'fields'>, widened = false): FormField[] {
+  return page.fields.filter(
+    (field) =>
+      field.kind !== 'file' &&
+      field.kind !== 'checkbox' &&
+      !isResumeField(field) &&
+      (needsAttention(field) || (widened && !field.filled && !isContactField(field))),
+  );
 }
 
 type Outcome = FormResult | undefined;
@@ -220,14 +234,14 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
   };
 
   /** Asks the tiers about one field and fills the answer. Undefined when the page can go on; a result when the job ends here. */
-  const answerField = async (field: FormField): Promise<Outcome> => {
+  const answerField = async (field: FormField, section: string): Promise<Outcome> => {
     // A contact field is never asked of the tiers, never recorded in `qa`, and nothing of its value or options is logged.
     if (isContactField(field)) {
       log?.warn('linkedin: a contact field could not be filled from the profile, giving up on the job');
       return result('fill_not_accepted');
     }
-    const question = questionOf(field);
-    const key = `${field.kind}:${normalizeText(field.question)}`;
+    const question = questionOf(field, section);
+    const key = fieldKey(field);
     const before = asked.get(key);
     if (before !== undefined && before.count >= 2) {
       log?.warn(`linkedin: "${shortText(field.question)}" was refused twice, giving up on the job`);
@@ -338,7 +352,9 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
     const resumeOutcome = await chooseResume(read);
     if (resumeOutcome) return resumeOutcome;
 
-    const targets = targetsOf(read);
+    let targets = targetsOf(read);
+    // A press that did not move on, with nothing starred, empty, or marked wrong: LinkedIn may want fields it never starred.
+    if (pressedHere && targets.length === 0) targets = targetsOf(read, true);
     // A required lone box (a consent, say) is not one the tool ticks for the owner.
     const loneRequired = read.fields.find((field) => field.kind === 'checkbox' && field.required && !field.filled && !isResumeField(field));
     if (loneRequired !== undefined) {
@@ -352,7 +368,7 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
       return result('unknown_step', { step: stepName(read) });
     }
     for (const field of targets) {
-      const key = `${field.kind}:${normalizeText(field.question)}`;
+      const key = fieldKey(field);
       if (!fromProfile.has(key) && !asked.has(key) && !field.filled) {
         fromProfile.add(key);
         let filled = false;
@@ -365,7 +381,7 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
         }
         if (filled) continue;
       }
-      const outcome = await answerField(field);
+      const outcome = await answerField(field, read.section);
       if (outcome) return outcome;
     }
 
