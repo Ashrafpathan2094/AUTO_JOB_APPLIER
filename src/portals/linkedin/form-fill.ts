@@ -172,6 +172,17 @@ export async function fillField(
   }
 }
 
+/** The questions of a contact field: an email address, a phone or mobile number, a phone country code. */
+const CONTACT_QUESTION = /\be-?mail\b|\b(?:mobile|phone)\b|country code/i;
+
+/**
+ * True for a contact field: an email address, a phone or mobile number, or a phone country code. These are filled from the profile
+ * alone and never go to the answer tiers or into the application's answers, and nothing of their values or options is logged.
+ */
+export function isContactField(field: Pick<FormField, 'kind' | 'question'>): boolean {
+  return (field.kind === 'text' || field.kind === 'select' || field.kind === 'typeahead') && CONTACT_QUESTION.test(field.question);
+}
+
 /** What the profile holds for an empty contact field, by its question: the email address, or the phone number. Undefined for any other. */
 export function contactValueFor(question: string, profile: Profile): string | undefined {
   const text = question.trim();
@@ -191,11 +202,16 @@ export function optionFor(field: FormField, value: string): number | undefined {
   return holding >= 0 ? holding : undefined;
 }
 
-/** Presses the footer's last button (the one that advances or submits), by its place, after checking it still reads `expected`. */
-export async function pressLastButton(page: Page, expected: string): Promise<void> {
+/**
+ * Presses the footer's last button (the one that advances or submits), by its place, after checking it still reads `expected`.
+ * `beforeClick` runs immediately before the click itself, so a caller that records "Submit was pressed" does so only once nothing
+ * more can fail before the press.
+ */
+export async function pressLastButton(page: Page, expected: string, beforeClick?: () => void): Promise<void> {
   const button = formDialog(page).locator(LINKEDIN_JOBS.form.footerButton).last();
   const text = ((await button.textContent({ timeout: ACTION_TIMEOUT_MS })) ?? '').replace(/\s+/g, ' ').trim();
   if (text !== expected) throw new Error(`the footer's last button reads "${text}", not "${expected}"`);
+  beforeClick?.();
   await button.click({ timeout: ACTION_TIMEOUT_MS });
 }
 
@@ -266,6 +282,7 @@ export async function discardForm(page: Page, pace: () => Promise<void>, log?: L
     if ((await openDialogs(page)) === 0) return true;
     if (!escaped) {
       escaped = true;
+      await pause(SMALL_PAUSE);
       await page.keyboard.press('Escape').catch(() => undefined);
       await page.waitForTimeout(POLL_MS);
     }

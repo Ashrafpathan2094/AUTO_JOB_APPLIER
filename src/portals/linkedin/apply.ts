@@ -8,6 +8,7 @@ import type { JobMatch, JobRef, QuestionAnswerer } from '../../core/types';
 import type { MatchJob } from '../../matching/job-matcher';
 import { SessionLostError } from '../indeed/page-state';
 import type { CheckCounter } from '../indeed/session';
+import { pause, SMALL_PAUSE } from '../../runner/delays';
 import { companySiteSkip, skipForMatch } from '../match-gate';
 import { captureScreenshot } from '../naukri/apply';
 import { firstVisible } from '../naukri/page-state';
@@ -36,6 +37,8 @@ export interface ApplyOptions {
   shouldStop?: () => boolean;
   /** Scores the job against the resume before Easy Apply is pressed. Left undefined, no job is scored. */
   matchJob?: MatchJob;
+  /** Whether the dry run saves a masked copy of the review page (it holds the owner's name and place, so only while debugging). */
+  captureReview?: boolean;
   /** How long the job page may take to load before the attempt fails. Defaults to 30 seconds. */
   navigationTimeoutMs?: number;
 }
@@ -108,6 +111,7 @@ export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
  */
 export async function confirmAppliedAfterReload(page: Page, job: JobRef, options: Pick<ApplyOptions, 'log' | 'navigationTimeoutMs'>): Promise<boolean> {
   try {
+    await pause(SMALL_PAUSE);
     await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS });
     await waitForJobMarkers(page, MARKER_WAIT_MS);
     const applied = jobStateFrom(await readJobPage(page)) === 'already_applied';
@@ -154,6 +158,8 @@ async function applyOnPage(page: Page, job: JobRef, options: ApplyOptions, read:
   // Held here, not in the walk, so that an error after Submit still knows Submit was pressed and what was answered.
   const progress = newFormProgress();
   try {
+    // Every page load waits a short random pause first.
+    await pause(SMALL_PAUSE);
     await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS });
     if (isLinkedInLoginUrl(page.url())) throw new SessionLostError('login', { site: 'linkedin' });
     await passCheck(page, checkOptions);
@@ -213,6 +219,7 @@ async function applyOnPage(page: Page, job: JobRef, options: ApplyOptions, read:
       checks: options.checks,
       log: options.log,
       captureDir: options.captureDir,
+      captureReview: options.captureReview,
       runId: options.runId,
       shouldStop: options.shouldStop,
       progress,

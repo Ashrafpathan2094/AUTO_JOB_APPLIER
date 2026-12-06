@@ -289,14 +289,23 @@ export async function readFormPage(page: Page): Promise<FormPage> {
         const progressText = bar ?? (spoken ? spoken[1] : null);
 
         const limit = new RegExp(arg.limit.source, arg.limit.flags);
-        const rendered = clean(dialog instanceof HTMLElement ? dialog.innerText : dialog.textContent);
-        const limitAt = rendered.search(limit);
+        // The limit message is looked for only in text that is not a question: not inside a field's wrapper, fieldset, or label, and
+        // not a paragraph that is a field's own question. The review page repeats the questions and answers as plain paragraphs, so
+        // there only alert and status regions are read.
+        const questions = new Set((fields as { question?: string }[]).map((field) => (field.question ?? '').toLowerCase()));
+        const onReview = /^review your application/i.test(clean(dialog.querySelector(arg.heading)?.textContent)) || /^review/i.test(clean(headingElement?.textContent));
+        const notices = Array.from(dialog.querySelectorAll(onReview ? '[role="alert"], [role="status"]' : 'p, h2, h3, h4, [role="alert"], [role="status"]'))
+          .filter((el) => el.closest('fieldset, label, [componentkey^="easyApplyFieldFocus_"]') === null)
+          .map((el) => clean(el.textContent))
+          .filter((text) => text !== '' && !questions.has(splitStar(text).text.toLowerCase()));
+        const noticeText = notices.find((text) => limit.test(text));
         let limitMessage: string | undefined;
-        if (limitAt >= 0) {
+        if (noticeText !== undefined) {
+          const limitAt = noticeText.search(limit);
           const from = Math.max(0, limitAt - 80);
-          const before = rendered.slice(from, limitAt);
+          const before = noticeText.slice(from, limitAt);
           const start = Math.max(before.lastIndexOf('. '), before.lastIndexOf('! ')) + 1;
-          limitMessage = rendered.slice(from + start, limitAt + arg.maxLimit).trim().slice(0, arg.maxLimit);
+          limitMessage = noticeText.slice(from + start, limitAt + arg.maxLimit).trim().slice(0, arg.maxLimit);
         }
         return {
           open: true,

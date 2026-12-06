@@ -119,40 +119,55 @@ export interface JobSearchOptions {
   /** The places to search, each with LinkedIn's number for it; none gives one search per keyword with no place. */
   places: readonly LinkedInPlace[];
   log?: Logger;
-  /** Hands a check to the person (passCheck, which counts it and throws on a second one). */
-  onCheck: () => Promise<void>;
-  /** Logs in again after the session ended; the page is then loaded once more. */
-  onLogin: () => Promise<void>;
+  /**
+   * Called when a results page is a login page or shows a check; the error's `kind` says which. It should put that right (ask for a
+   * login, or hand the check to the person), after which the same page is loaded once more. A second loss on that page ends the
+   * search with a warning instead of an error, so the run goes on with what it has.
+   */
+  onSessionLost: (error: SessionLostError) => Promise<void>;
   /** Counts the cards left out because their id cannot be trusted; read at the end of the run as `leftOutUntrusted`. */
   counters: { leftOutUntrusted: number };
 }
 
 /**
  * Loads one results page and waits for its first card, or for LinkedIn's "no results" state (up to RESULTS_WAIT_MS). A login
- * address after the load is a lost session (thrown); a check is left to the person and the page is loaded once more.
+ * address or a check after the load is a lost session (thrown).
  */
-async function loadResultsPage(page: Page, url: string, options: JobSearchOptions): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAVIGATION_TIMEOUT_MS });
-    if (isLinkedInLoginUrl(page.url())) {
-      if (attempt > 0) throw new SessionLostError('login', { site: 'linkedin' });
-      options.log?.warn('linkedin: the session was lost during the search, asking you to log in again');
-      await options.onLogin();
-      continue;
-    }
-    if (await isCheckPage(page)) {
-      if (attempt > 0) throw new SessionLostError('check', { site: 'linkedin' });
-      await options.onCheck();
-      continue;
-    }
-    break;
-  }
+async function loadResultsPage(page: Page, url: string): Promise<void> {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAVIGATION_TIMEOUT_MS });
+  if (isLinkedInLoginUrl(page.url())) throw new SessionLostError('login', { site: 'linkedin' });
+  if (await isCheckPage(page)) throw new SessionLostError('check', { site: 'linkedin' });
   await page
     .locator(LINKEDIN_JOBS.results.card)
     .or(page.getByText(LINKEDIN_JOB_TEXT.noResults))
     .first()
     .waitFor({ state: 'visible', timeout: RESULTS_WAIT_MS })
     .catch(() => undefined);
+}
+
+/**
+ * Loads one results page. A lost session is handed to `onSessionLost` once, then, after the short pause every page load waits for,
+ * the same page is loaded again. Returns false when the session is lost again (or could not be put right): the search ends there.
+ * Any other failure, and a fatal portal error, is thrown.
+ */
+async function loadWithRecovery(page: Page, url: string, options: JobSearchOptions): Promise<boolean> {
+  try {
+    await loadResultsPage(page, url);
+    return true;
+  } catch (err) {
+    if (!(err instanceof SessionLostError)) throw err;
+    options.log?.warn(`linkedin: ${err.kind === 'check' ? 'a check is showing' : 'the session was lost'} during the search, asking you to deal with it`);
+    try {
+      await options.onSessionLost(err);
+      await pause(SMALL_PAUSE);
+      await loadResultsPage(page, url);
+      return true;
+    } catch (again) {
+      if (!(again instanceof SessionLostError)) throw again;
+      options.log?.warn('linkedin: the session was lost again during the search, ending the search with the jobs found so far');
+      return false;
+    }
+  }
 }
 
 /**
@@ -176,9 +191,9 @@ export async function* searchLinkedInJobs(page: Page, filters: SearchFilters, op
         loads += 1;
         options.log?.info(`linkedin: searching ${where}, page ${pageIndex + 1}`);
         try {
-          await loadResultsPage(page, url, options);
+          if (!(await loadWithRecovery(page, url, options))) return;
         } catch (err) {
-          if (err instanceof SessionLostError || err instanceof FatalPortalError || page.isClosed()) throw err;
+          if (err instanceof FatalPortalError || page.isClosed()) throw err;
           options.log?.warn(`linkedin: could not load the results for ${where} (${describeFailure(err)}), going on with the next search`);
           break;
         }

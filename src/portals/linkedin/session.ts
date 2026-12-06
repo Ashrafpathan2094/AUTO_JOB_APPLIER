@@ -90,6 +90,15 @@ export async function passCheck(page: Page, options: LinkedInCheckOptions): Prom
   if (!(await isCheckPage(page))) return;
   options.checks.seen += 1;
   if (options.checks.seen > 1) throw new RepeatedCheckError('LinkedIn');
+  await waitOutCheck(page, options);
+}
+
+/**
+ * Waits for the owner to pass the check that is showing, without counting it: the check was counted when it was first met, and
+ * the same one still showing after the owner's go-ahead is a lost session of kind `check`, which the caller hands back here once
+ * more. A second, later check is counted by `passCheck` and ends the run.
+ */
+export async function waitOutCheck(page: Page, options: Pick<LinkedInCheckOptions, 'waitForEnter' | 'log'>): Promise<void> {
   options.log?.warn('linkedin: a check is showing, asking you to pass it');
   await options.waitForEnter(CHECK_MESSAGE);
   await page.waitForTimeout(AFTER_CHECK_SETTLE_MS);

@@ -14,7 +14,7 @@ import { FatalPortalError, type ApplyOutcome, type ApplyRunContext, type Portal 
 import { browserProfileDir } from '../sites';
 import { applyToLinkedInJob, confirmAppliedAfterReload, type ApplyOptions } from './apply';
 import { searchLinkedInJobs } from './job-search';
-import { ensureLoggedIn, launchLinkedIn, passCheck } from './session';
+import { ensureLoggedIn, launchLinkedIn, passCheck, waitOutCheck } from './session';
 
 export interface LinkedInPortalDeps {
   config: Config;
@@ -72,8 +72,11 @@ export class LinkedInPortal implements Portal {
       places: apply.places,
       log: this.deps.log,
       counters: this.counters,
-      onCheck: () => passCheck(page, { waitForEnter: this.deps.waitForEnter, log: this.deps.log, checks: this.checks }),
-      onLogin: () => ensureLoggedIn(page, { waitForEnter: this.deps.waitForEnter, log: this.deps.log }),
+      // A check met by the search is counted here, as the first sighting; a login page asks the owner to log in again.
+      onSessionLost: async (lost) => {
+        if (lost.kind === 'check') await passCheck(page, { waitForEnter: this.deps.waitForEnter, log: this.deps.log, checks: this.checks });
+        else await ensureLoggedIn(page, { waitForEnter: this.deps.waitForEnter, log: this.deps.log });
+      },
     });
   }
 
@@ -95,6 +98,8 @@ export class LinkedInPortal implements Portal {
       log: this.deps.log,
       shouldStop: run.shouldStop,
       matchJob: this.deps.matchJob,
+      // The review page's copy holds the owner's name and place, so it is saved only while debugging.
+      captureReview: this.deps.log.level === 'debug',
     };
 
     let pressedEarlier = false;
@@ -149,11 +154,14 @@ export class LinkedInPortal implements Portal {
     return { leftOutCompanySite: 0, leftOutUntrusted: this.counters.leftOutUntrusted };
   }
 
-  /** A check is still in front of the person, so they only need to pass it; a sign-in needs a new login. */
+  /**
+   * A check is still in front of the person, so they only need to pass it; a sign-in needs a new login. The check was counted when
+   * it was first met, so waiting for the owner here does not count it again (a second, later check still ends the run).
+   */
   private async restoreSession(lost: SessionLostError): Promise<void> {
     const page = this.requirePage();
     if (lost.kind === 'check') {
-      await passCheck(page, { waitForEnter: this.deps.waitForEnter, log: this.deps.log, checks: this.checks });
+      await waitOutCheck(page, { waitForEnter: this.deps.waitForEnter, log: this.deps.log });
     } else {
       await ensureLoggedIn(page, { waitForEnter: this.deps.waitForEnter, log: this.deps.log });
     }

@@ -83,19 +83,27 @@ export async function readJobPage(page: Page): Promise<JobPageRead> {
         if (about) box = boxes.find((el) => (about.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
         if (!box) box = boxes[0];
 
-        const lines = (main as HTMLElement).innerText.split('\n').map((line) => clean(line)).filter((line) => line !== '');
+        const lines = (main as HTMLElement).innerText.split(/\n/).map((line) => clean(line)).filter((line) => line !== '');
         const aboutAt = lines.findIndex((line) => /^about the job$/i.test(line));
-        const topLines = lines.slice(0, aboutAt > 0 ? Math.min(aboutAt, arg.maxLines) : arg.maxLines);
+        // The lines that hold the job's title or its company are never read for a mark: "Applied Scientist" is a title, and
+        // "Applied Materials" a company. They are named by the page's own title ("<Title> | <Company> | LinkedIn") and the company link.
+        const owners = document.title.split('|').map((part) => clean(part).toLowerCase()).filter((part) => part !== '');
+        for (const link of Array.from(document.querySelectorAll('a[aria-label^="Company,"]'))) owners.push(clean(link.textContent).toLowerCase());
+        const topLines = lines.slice(0, aboutAt > 0 ? Math.min(aboutAt, arg.maxLines) : arg.maxLines).filter((line) => !owners.includes(line.toLowerCase()));
 
         const names = labelled.map((el) => clean(el.textContent));
-        // The rendered text only: textContent would include the page's scripts, whose strings can hold any wording.
-        const bodyText = clean(document.body.innerText);
-        const limitAt = bodyText.search(limit);
+        // The limit message is looked for in the lines above "About the job" (when the heading is there) and in alert, status, and
+        // dialog regions, never inside a description's text box: a description that talks about a limit on applications is not a message.
+        const outside = (el: Element): boolean => el.closest(arg.textBox) === null;
+        const regions = Array.from(document.querySelectorAll('[role="alert"], [role="status"], dialog[open]')).filter(outside);
+        const candidates = [...(aboutAt > 0 ? topLines : []), ...regions.map((region) => clean((region as HTMLElement).innerText))];
+        const hit = candidates.find((text) => limit.test(text));
         let limitMessage: string | undefined;
-        if (limitAt >= 0) {
-          const before = bodyText.slice(Math.max(0, limitAt - 80), limitAt);
+        if (hit !== undefined) {
+          const limitAt = hit.search(limit);
+          const before = hit.slice(Math.max(0, limitAt - 80), limitAt);
           const sentenceStart = Math.max(before.lastIndexOf('. '), before.lastIndexOf('! ')) + 1;
-          limitMessage = bodyText.slice(Math.max(0, limitAt - 80) + sentenceStart, limitAt + arg.maxLimit).trim().slice(0, arg.maxLimit);
+          limitMessage = hit.slice(Math.max(0, limitAt - 80) + sentenceStart, limitAt + arg.maxLimit).trim().slice(0, arg.maxLimit);
         }
         return {
           easyApplyVisible,

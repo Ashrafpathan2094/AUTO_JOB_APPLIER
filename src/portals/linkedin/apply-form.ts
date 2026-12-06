@@ -16,6 +16,7 @@ import {
   contactValueFor,
   fillField,
   formDialog,
+  isContactField,
   isReviewPage,
   optionFor,
   pressLastButton,
@@ -79,6 +80,8 @@ export interface FormOptions {
   log?: Logger;
   /** Folder for masked copies of pages the walk cannot place; nothing is saved without it. */
   captureDir?: string;
+  /** Whether a dry run saves a masked copy of the review page. It holds the owner's name and place, so it is saved only while debugging. */
+  captureReview?: boolean;
   runId: string;
   shouldStop?: () => boolean;
   /** Where the walk keeps what it has done; the caller reads it after an error. A fresh one is made when left out. */
@@ -150,12 +153,14 @@ async function waitForFormReady(page: Page, timeoutMs: number): Promise<FormPage
   }
 }
 
-/** Waits, within `timeoutMs`, for the page to change (counter, progress, heading, last button), the dialog to close, or the limit message to show. */
+/** Waits, within `timeoutMs`, for the page to change (counter, progress, heading, last button), the dialog to close, the limit message to show, or a field error to appear. */
 async function waitForChange(page: Page, signature: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const read = await readFormPage(page);
     if (!read.open || read.limitMessage !== undefined || pageSignature(read) !== signature) return;
+    // A refused press shows an error on a field: no reason to wait out the rest of the time.
+    if (read.fields.some((field) => field.error !== '')) return;
     if (Date.now() >= deadline) return;
     await page.waitForTimeout(POLL_MS);
   }
@@ -201,7 +206,7 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
 
   /** Fills an empty email or phone field from the profile, with nothing recorded in `qa` and nothing logged of the value. */
   const fillContact = async (field: FormField): Promise<boolean> => {
-    if (field.kind !== 'text' && field.kind !== 'select') return false;
+    if (!isContactField(field) || (field.kind !== 'text' && field.kind !== 'select')) return false;
     const value = contactValueFor(field.question, options.profile);
     if (value === undefined) return false;
     if (field.kind === 'select') {
@@ -216,6 +221,11 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
 
   /** Asks the tiers about one field and fills the answer. Undefined when the page can go on; a result when the job ends here. */
   const answerField = async (field: FormField): Promise<Outcome> => {
+    // A contact field is never asked of the tiers, never recorded in `qa`, and nothing of its value or options is logged.
+    if (isContactField(field)) {
+      log?.warn('linkedin: a contact field could not be filled from the profile, giving up on the job');
+      return result('fill_not_accepted');
+    }
     const question = questionOf(field);
     const key = `${field.kind}:${normalizeText(field.question)}`;
     const before = asked.get(key);
@@ -305,14 +315,23 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
       if (!options.followCompanies && (await untickFollow(page, log).catch(() => false))) log?.debug('linkedin: unticked the follow-company box');
       if (options.dryRun) {
         log?.info(`linkedin: dry run, stopping at the review page of job ${options.job.id} without submitting`);
-        await capture('review', 'dialog');
+        if (options.captureReview === true) await capture('review', 'dialog');
         return result('dry_run');
       }
       if (options.shouldStop?.() === true) return result('stop_run');
+      // Nothing is submitted over an empty required field, a field showing an error, or a required box left unticked.
+      const reviewed = await readFormPage(page);
+      if (reviewed.open && reviewed.fields.some(needsAttention)) {
+        log?.warn(`linkedin: the review page of job ${options.job.id} still has an empty required field or an error, so nothing is submitted`);
+        await capture('unknown-step');
+        return result('unknown_step', { step: `${stepName(read)} with a field still open` });
+      }
       await options.pace();
-      progress.submitPressed = true;
-      progress.pressed = true;
-      await pressLastButton(page, last);
+      // Submit counts as pressed only from the moment of the click: a press that fails before it sent nothing.
+      await pressLastButton(page, last, () => {
+        progress.submitPressed = true;
+        progress.pressed = true;
+      });
       return awaitSent(read);
     }
 
@@ -339,8 +358,9 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
         let filled = false;
         try {
           filled = await fillContact(field);
-        } catch (err) {
-          log?.warn(`linkedin: could not fill "${shortText(field.question)}" from the profile: ${describeFailure(err)}`);
+        } catch {
+          // Nothing of the field, its value, or its options goes into the log.
+          log?.warn('linkedin: a contact field could not be filled from the profile, giving up on the job');
           return result('fill_not_accepted');
         }
         if (filled) continue;
@@ -365,9 +385,9 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
   return result('unknown_step', { step: `more than ${MAX_TURNS} turns` });
 
   /**
-   * After Submit nothing more is pressed: the page is only read until LinkedIn says the application was sent. A limit message is a
-   * refusal (nothing was sent), a sign-in page a session lost after the submit, a check goes to the owner. No word in time is
-   * `timeout`, which the caller looks into.
+   * After Submit nothing more is pressed: the page is only read until LinkedIn says the application was sent. A sign-in page is a
+   * session lost after the submit, a check goes to the owner. No word in time, a limit message included, is `timeout`, which the
+   * caller looks into.
    */
   async function awaitSent(before: FormPage): Promise<FormResult> {
     const deadline = Date.now() + (options.sentMs ?? SENT_MS);
@@ -378,8 +398,8 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
         await closeAfterSubmit(page, log);
         return result('submitted');
       }
-      const now = await readFormPage(page);
-      if (now.open && now.limitMessage !== undefined) return result('refused', { refusal: now.limitMessage });
+      // A limit message after Submit is not a refusal: the application may have gone in, so it is read as no word (the job page is
+      // looked at, and the job is counted and never tried again).
       if (Date.now() >= deadline) break;
       await page.waitForTimeout(POLL_MS);
     }

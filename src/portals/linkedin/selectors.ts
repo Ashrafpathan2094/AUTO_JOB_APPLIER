@@ -130,8 +130,11 @@ export const LINKEDIN_JOBS = {
  */
 export const LINKEDIN_JOB_TEXT = {
   limit: /easy apply limit|limit (?:of|on) (?:daily )?(?:easy apply )?applications|exceeded the daily application limit/i,
-  /** A line of its own near the top of a job page that says the account applied: "Applied", "Applied 2 days ago", "Application submitted". */
-  applied: /^applied\b|^application submitted\b|^applied \d+ \w+ ago\b/i,
+  /**
+   * A whole line near the top of a job page that says the account applied: "Applied", "Applied 2 days ago", "Application submitted".
+   * Whole lines only, and never the lines that hold the job's title or company ("Applied Scientist", "Applied Materials").
+   */
+  applied: /^(?:applied|application submitted|applied \d+ \w+ ago)$/i,
   closed: /no longer accepting applications/i,
   /** LinkedIn's own word after a submission: a dialog or toast reading "Your application was sent to ...". */
   sent: /application (?:was )?sent|your application was sent|application submitted/i,
