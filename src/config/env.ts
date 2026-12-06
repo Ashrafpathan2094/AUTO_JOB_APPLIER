@@ -41,6 +41,21 @@ export type NaukriSource = (typeof NAUKRI_SOURCES)[number];
 export const WELLFOUND_SORTS = ['most_recent', 'recommended', 'last_active'] as const;
 export type WellfoundSort = (typeof WELLFOUND_SORTS)[number];
 
+/**
+ * The experience levels LinkedIn's job search filters by (LINKEDIN_EXPERIENCE_LEVELS), in the order of its own list, each sent
+ * as a number in the address's f_E part: internship 1, entry 2, associate 3, mid-senior 4, director 5, executive 6.
+ */
+export const LINKEDIN_EXPERIENCE_LEVELS = ['internship', 'entry', 'associate', 'mid-senior', 'director', 'executive'] as const;
+export type LinkedInExperienceLevel = (typeof LINKEDIN_EXPERIENCE_LEVELS)[number];
+
+/** The places of work LinkedIn's job search filters by (LINKEDIN_WORK_TYPES), sent as f_WT: on-site 1, remote 2, hybrid 3. */
+export const LINKEDIN_WORK_TYPES = ['on-site', 'remote', 'hybrid'] as const;
+export type LinkedInWorkType = (typeof LINKEDIN_WORK_TYPES)[number];
+
+/** The orders LinkedIn's job search lists in (LINKEDIN_SORT): the most recent first (sortBy=DD) or the most relevant (sortBy=R). */
+export const LINKEDIN_SORTS = ['recent', 'relevant'] as const;
+export type LinkedInSort = (typeof LINKEDIN_SORTS)[number];
+
 /** LinkedIn's "Date posted" filter on its post search (LINKEDIN_POST_DATE): the last 24 hours, week, or month. */
 export const LINKEDIN_POST_DATES = ['past-24h', 'past-week', 'past-month'] as const;
 export type LinkedInPostDate = (typeof LINKEDIN_POST_DATES)[number];
@@ -166,7 +181,7 @@ export interface Config {
   };
   /** The profile refresh (`npm run refresh`) and its schedule (`npm run refresh:schedule`). */
   refresh: {
-    /** The sites `npm run refresh` covers when no site is named (REFRESH_SITES): all three unless the line names fewer. */
+    /** The sites `npm run refresh` covers when no site is named (REFRESH_SITES): Naukri, Indeed, and Wellfound unless the line names fewer; LinkedIn has no refresh. */
     sites: PortalId[];
     /**
      * When the scheduled refresh runs each day (REFRESH_SCHEDULE_FROM, REFRESH_SCHEDULE_TO, as HH:MM on this computer's
@@ -175,10 +190,35 @@ export interface Config {
     schedule: { from: string; to: string; everyMinutes: number };
   };
   /**
-   * LinkedIn's own lines (LINKEDIN_*). LinkedIn's posts are a source of addresses and links, not a site the tool applies on
-   * (docs/superpowers/specs/2026-11-28-linkedin-posts-design.md).
+   * LinkedIn's own lines (LINKEDIN_*). LinkedIn is two things here: a site the tool applies on, through the Easy Apply jobs of
+   * its search (`apply`, docs/superpowers/specs/2026-12-06-linkedin-easy-apply-design.md), and a source of addresses and links
+   * in its posts (`posts`, docs/superpowers/specs/2026-11-28-linkedin-posts-design.md). Both drive the one saved browser profile.
    */
   linkedin: {
+    /** What `npm run apply:linkedin` searches for and how it applies; every line is LinkedIn's own and takes nothing from another site's. */
+    apply: {
+      filters: SearchFilters;
+      /** The experience levels kept (LINKEDIN_EXPERIENCE_LEVELS); empty adds no experience filter. */
+      experienceLevels: LinkedInExperienceLevel[];
+      /** The places of work kept (LINKEDIN_WORK_TYPES); empty adds no work-type filter. */
+      workTypes: LinkedInWorkType[];
+      sort: LinkedInSort;
+      excludeTitleKeywords: string[];
+      requireTitleKeywords: string[];
+      excludeCompanies: string[];
+      /** LinkedIn's own dry-run line (LINKEDIN_DRY_RUN), on by default; the shared DRY_RUN turns it on as well. */
+      dryRun: boolean;
+      maxApplicationsPerRun: number;
+      maxApplicationsPerDay: number;
+      /** The random pause between two jobs (LINKEDIN_APPLY_MIN_DELAY_MS, _MAX_DELAY_MS); not the posts run's pause between posts. */
+      minDelayMs: number;
+      maxDelayMs: number;
+      /** The random pause before each button press on LinkedIn, the form's included (LINKEDIN_STEP_DELAY_MIN_MS, _MAX_MS: the posts run's lines too). */
+      stepDelayMinMs: number;
+      stepDelayMaxMs: number;
+      /** Whether the review step's "Follow company" box is left ticked (LINKEDIN_FOLLOW_COMPANIES); off, it is unticked before Submit. */
+      followCompanies: boolean;
+    };
     /** What `npm run posts` reads, and what it does with a post's openings. */
     posts: {
       /** The search lines (LINKEDIN_POST_SEARCHES, separated by semicolons). `npm run posts` needs at least one. */
@@ -306,6 +346,25 @@ const isNoProviders = (value: string): boolean => value.trim().toLowerCase() ===
 const parseProviderNames = (value: string): string[] =>
   value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 
+/**
+ * The sites whose jobs can lead to a company's own site: every site but LinkedIn, whose search asks for Easy Apply only, so
+ * it has no "Apply on company site" press to make and no company-site job to score. Naming LinkedIn in OPEN_COMPANY_SITE_JOBS
+ * or AI_MATCH_COMPANY_SITE_JOBS is a problem that says so, rather than a line that quietly does nothing.
+ */
+const COMPANY_SITE_IDS: readonly PortalId[] = SITES.map((site) => site.id).filter((id) => id !== 'linkedin');
+
+/** The problem for names that cannot be listed in a company-site setting: unknown ones first, then LinkedIn; undefined when all are fine. */
+function companySiteNamesProblem(names: string[], ending: string): string | undefined {
+  const unknown = names.filter((name) => !isSiteId(name));
+  if (unknown.length > 0) {
+    return `unknown site${unknown.length === 1 ? '' : 's'} ${unknown.map((name) => `"${name}"`).join(', ')} (the sites are ${COMPANY_SITE_IDS.join(', ')}; ${ending})`;
+  }
+  if (names.includes('linkedin')) {
+    return `linkedin has no company-site jobs (its search asks for Easy Apply only); remove it (the sites are ${COMPANY_SITE_IDS.join(', ')}; ${ending})`;
+  }
+  return undefined;
+}
+
 /** The sites a run opens company-site jobs on when OPEN_COMPANY_SITE_JOBS is empty. Indeed's press does not mark the job applied. */
 const DEFAULT_COMPANY_SITE_OPENS: readonly PortalId[] = ['naukri', 'wellfound'];
 
@@ -317,13 +376,9 @@ const companySiteOpens = z.preprocess(blankToUndefined, z.string().optional()).t
   if (value === undefined) return [...DEFAULT_COMPANY_SITE_OPENS];
   if (value.trim().toLowerCase() === 'none') return [];
   const names = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const unknown = names.filter((name) => !isSiteId(name));
-  if (unknown.length > 0) {
-    const sites = SITES.map((site) => site.id).join(', ');
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: `unknown site${unknown.length === 1 ? '' : 's'} ${unknown.map((name) => `"${name}"`).join(', ')} (the sites are ${sites}; none alone opens no company-site job)`,
-    });
+  const problem = companySiteNamesProblem(names, 'none alone opens no company-site job');
+  if (problem) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
     return z.NEVER;
   }
   const sites = [...new Set(names.filter(isSiteId))];
@@ -338,13 +393,9 @@ const companySiteOpens = z.preprocess(blankToUndefined, z.string().optional()).t
 const companySiteScores = z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): PortalId[] => {
   if (value === undefined || value.trim().toLowerCase() === 'none') return [];
   const names = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const unknown = names.filter((name) => !isSiteId(name));
-  if (unknown.length > 0) {
-    const sites = SITES.map((site) => site.id).join(', ');
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: `unknown site${unknown.length === 1 ? '' : 's'} ${unknown.map((name) => `"${name}"`).join(', ')} (the sites are ${sites}; none alone scores no company-site job)`,
-    });
+  const problem = companySiteNamesProblem(names, 'none alone scores no company-site job');
+  if (problem) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
     return z.NEVER;
   }
   return [...new Set(names.filter(isSiteId))];
@@ -370,9 +421,12 @@ const naukriSources = z.preprocess(blankToUndefined, z.string().optional()).tran
   return sources.length > 0 ? sources : [...NAUKRI_SOURCES];
 });
 
-/** REFRESH_SITES: site ids, comma-separated, in any case. Empty gives every site. A name that is no site's id is a problem. */
+/**
+ * REFRESH_SITES: site ids, comma-separated, in any case. Empty gives every site that has a profile refresh, which is every site
+ * but LinkedIn. A name that is no site's id is a problem, and so is linkedin, which has nothing to refresh.
+ */
 const refreshSites = z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): PortalId[] => {
-  const every = SITES.map((site) => site.id);
+  const every = SITES.map((site) => site.id).filter((id) => id !== 'linkedin');
   if (value === undefined) return every;
   const names = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   const unknown = names.filter((name) => !isSiteId(name));
@@ -383,9 +437,38 @@ const refreshSites = z.preprocess(blankToUndefined, z.string().optional()).trans
     });
     return z.NEVER;
   }
+  if (names.includes('linkedin')) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `linkedin has no profile refresh; remove it (the sites are ${every.join(', ')})`,
+    });
+    return z.NEVER;
+  }
   const sites = [...new Set(names.filter(isSiteId))];
   return sites.length > 0 ? sites : every;
 });
+
+/**
+ * A comma-separated setting whose every name must be one of `allowed` (LINKEDIN_EXPERIENCE_LEVELS, LINKEDIN_WORK_TYPES): names
+ * in any case, repeats dropped, empty giving none. A name outside the list is a problem under the setting's name, which says
+ * what the allowed names are.
+ */
+function nameList<T extends string>(allowed: readonly T[], noun: string) {
+  const isAllowed = (name: string): name is T => (allowed as readonly string[]).includes(name);
+  return z.preprocess(blankToUndefined, z.string().optional()).transform((value, ctx): T[] => {
+    if (value === undefined) return [];
+    const names = value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const unknown = names.filter((name) => !isAllowed(name));
+    if (unknown.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `unknown ${noun}${unknown.length === 1 ? '' : 's'} ${unknown.map((name) => `"${name}"`).join(', ')} (the ${noun}s are ${allowed.join(', ')})`,
+      });
+      return z.NEVER;
+    }
+    return [...new Set(names.filter(isAllowed))];
+  });
+}
 
 /** LINKEDIN_POST_SEARCHES: search lines separated by semicolons, since a line may hold commas; each trimmed, empty ones dropped. */
 const postSearches = z
@@ -485,6 +568,25 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     LINKEDIN_MAX_DELAY_MS: intOr(9000),
     LINKEDIN_STEP_DELAY_MIN_MS: intOr(3000),
     LINKEDIN_STEP_DELAY_MAX_MS: intOr(10000),
+    LINKEDIN_KEYWORDS: csv,
+    LINKEDIN_LOCATIONS: csv,
+    LINKEDIN_JOB_AGE_DAYS: optionalInt(),
+    LINKEDIN_EXPERIENCE_LEVELS: nameList(LINKEDIN_EXPERIENCE_LEVELS, 'experience level'),
+    LINKEDIN_WORK_TYPES: nameList(LINKEDIN_WORK_TYPES, 'work type'),
+    LINKEDIN_SORT: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase() : undefined),
+      z.enum(LINKEDIN_SORTS).default('recent'),
+    ),
+    LINKEDIN_MAX_PAGES: intOr(3, 1),
+    LINKEDIN_EXCLUDE_TITLE_KEYWORDS: csv,
+    LINKEDIN_REQUIRE_TITLE_KEYWORDS: csv,
+    LINKEDIN_EXCLUDE_COMPANIES: csv,
+    LINKEDIN_DRY_RUN: boolOr(true),
+    LINKEDIN_MAX_APPLICATIONS_PER_RUN: intOr(10),
+    LINKEDIN_MAX_APPLICATIONS_PER_DAY: intOr(20),
+    LINKEDIN_APPLY_MIN_DELAY_MS: intOr(20000),
+    LINKEDIN_APPLY_MAX_DELAY_MS: intOr(60000),
+    LINKEDIN_FOLLOW_COMPANIES: boolOr(false),
     LINKEDIN_POST_COMMENTS: boolOr(false),
     LINKEDIN_COMMENT_MAX_PER_RUN: intOr(5),
     LINKEDIN_COMMENT_MAX_PER_DAY: intOr(10),
@@ -651,6 +753,27 @@ function wellfoundSettings(e: ParsedEnv): Config['wellfound'] {
   };
 }
 
+/** LinkedIn's own apply lines; a line left empty stays empty (no other site's line stands in for it). */
+function linkedinApplySettings(e: ParsedEnv): Config['linkedin']['apply'] {
+  return {
+    filters: { keywords: e.LINKEDIN_KEYWORDS, locations: e.LINKEDIN_LOCATIONS, jobAgeDays: e.LINKEDIN_JOB_AGE_DAYS, maxPages: e.LINKEDIN_MAX_PAGES },
+    experienceLevels: e.LINKEDIN_EXPERIENCE_LEVELS,
+    workTypes: e.LINKEDIN_WORK_TYPES,
+    sort: e.LINKEDIN_SORT,
+    excludeTitleKeywords: e.LINKEDIN_EXCLUDE_TITLE_KEYWORDS,
+    requireTitleKeywords: e.LINKEDIN_REQUIRE_TITLE_KEYWORDS,
+    excludeCompanies: e.LINKEDIN_EXCLUDE_COMPANIES,
+    dryRun: e.LINKEDIN_DRY_RUN,
+    maxApplicationsPerRun: e.LINKEDIN_MAX_APPLICATIONS_PER_RUN,
+    maxApplicationsPerDay: e.LINKEDIN_MAX_APPLICATIONS_PER_DAY,
+    minDelayMs: e.LINKEDIN_APPLY_MIN_DELAY_MS,
+    maxDelayMs: e.LINKEDIN_APPLY_MAX_DELAY_MS,
+    stepDelayMinMs: e.LINKEDIN_STEP_DELAY_MIN_MS,
+    stepDelayMaxMs: e.LINKEDIN_STEP_DELAY_MAX_MS,
+    followCompanies: e.LINKEDIN_FOLLOW_COMPANIES,
+  };
+}
+
 /**
  * LinkedIn's posts lines. With no places of its own, the run takes the places of NAUKRI_LOCATIONS, and with none there either
  * any place, as Naukri's search then is; with no score of its own, AI_MATCH_MIN_SCORE.
@@ -705,6 +828,9 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     if (requireKeywords && site === 'indeed' && parsed.data.INDEED_KEYWORDS.length === 0) {
       problems.push('INDEED_KEYWORDS: must list at least one keyword (Indeed no longer takes NAUKRI_KEYWORDS)');
     }
+    if (requireKeywords && site === 'linkedin' && parsed.data.LINKEDIN_KEYWORDS.length === 0) {
+      problems.push('LINKEDIN_KEYWORDS: must list at least one keyword (LinkedIn jobs are searched by LINKEDIN_KEYWORDS alone)');
+    }
     if (requireAi && parsed.data.AI_MATCH_JOBS && requestedProviderNames(env.AI_PROVIDERS).length === 0) {
       problems.push('AI_MATCH_JOBS=true needs an AI provider in AI_PROVIDERS');
     }
@@ -729,7 +855,10 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     if (parsed.data.INDEED_MIN_DELAY_MS > parsed.data.INDEED_MAX_DELAY_MS) {
       problems.push('INDEED_MIN_DELAY_MS must not exceed INDEED_MAX_DELAY_MS');
     }
-    // The search lines are not required here: only `npm run posts` reads them, and it says so itself.
+    // The post search lines are not required here: only `npm run posts` reads them, and it says so itself.
+    if (parsed.data.LINKEDIN_APPLY_MIN_DELAY_MS > parsed.data.LINKEDIN_APPLY_MAX_DELAY_MS) {
+      problems.push('LINKEDIN_APPLY_MIN_DELAY_MS must not exceed LINKEDIN_APPLY_MAX_DELAY_MS');
+    }
     if (parsed.data.LINKEDIN_MIN_DELAY_MS > parsed.data.LINKEDIN_MAX_DELAY_MS) {
       problems.push('LINKEDIN_MIN_DELAY_MS must not exceed LINKEDIN_MAX_DELAY_MS');
     }
@@ -812,7 +941,7 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
       sites: e.REFRESH_SITES,
       schedule: { from: e.REFRESH_SCHEDULE_FROM, to: e.REFRESH_SCHEDULE_TO, everyMinutes: e.REFRESH_SCHEDULE_EVERY_MINUTES },
     },
-    linkedin: { posts: linkedinPostSettings(e) },
+    linkedin: { apply: linkedinApplySettings(e), posts: linkedinPostSettings(e) },
     ai: {
       providers,
       minConfidence: e.AI_MIN_CONFIDENCE,
@@ -862,8 +991,8 @@ export interface SiteRunSettings {
 }
 
 /**
- * Naukri runs on the shared lines it always had; Indeed and Wellfound on their own, each dry whenever DRY_RUN or its own dry-run
- * line (INDEED_DRY_RUN, WELLFOUND_DRY_RUN) says so.
+ * Naukri runs on the shared lines it always had; Indeed, Wellfound, and LinkedIn on their own, each dry whenever DRY_RUN or its own
+ * dry-run line (INDEED_DRY_RUN, WELLFOUND_DRY_RUN, LINKEDIN_DRY_RUN) says so.
  */
 export function siteRunSettings(config: Config, site: PortalId): SiteRunSettings {
   if (site === 'naukri') {
@@ -894,6 +1023,22 @@ export function siteRunSettings(config: Config, site: PortalId): SiteRunSettings
       maxApplicationsPerDay: indeed.maxApplicationsPerDay,
       minDelayMs: indeed.minDelayMs,
       maxDelayMs: indeed.maxDelayMs,
+    };
+  }
+  if (site === 'linkedin') {
+    const { apply } = config.linkedin;
+    return {
+      site,
+      // The experience levels, work types, and sort are LinkedIn's alone and are read from config.linkedin.apply.
+      filters: apply.filters,
+      excludeTitleKeywords: apply.excludeTitleKeywords,
+      requireTitleKeywords: apply.requireTitleKeywords,
+      excludeCompanies: apply.excludeCompanies,
+      dryRun: config.run.dryRun || apply.dryRun,
+      maxApplicationsPerRun: apply.maxApplicationsPerRun,
+      maxApplicationsPerDay: apply.maxApplicationsPerDay,
+      minDelayMs: apply.minDelayMs,
+      maxDelayMs: apply.maxDelayMs,
     };
   }
   const { wellfound } = config;

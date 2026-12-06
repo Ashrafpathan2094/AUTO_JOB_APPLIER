@@ -1,5 +1,6 @@
 import type { Logger } from '../core/logger';
 import type { PortalId } from '../core/types';
+import { isSiteId } from '../portals/sites';
 import { appendJsonl, readJsonl } from './jsonl';
 
 /** The file in the data folder that keeps every company-site open. */
@@ -44,7 +45,6 @@ export interface CompanySiteOpen {
   at: string;
 }
 
-const PORTALS: ReadonlySet<string> = new Set(['naukri', 'indeed', 'wellfound']);
 const RESULTS: ReadonlySet<string> = new Set(COMPANY_SITE_RESULTS);
 
 function isOpen(value: unknown): value is CompanySiteOpen {
@@ -53,7 +53,7 @@ function isOpen(value: unknown): value is CompanySiteOpen {
   return (
     typeof line.applicationId === 'string' &&
     typeof line.portal === 'string' &&
-    PORTALS.has(line.portal) &&
+    isSiteId(line.portal) &&
     typeof line.jobId === 'string' &&
     typeof line.groupKey === 'string' &&
     typeof line.result === 'string' &&

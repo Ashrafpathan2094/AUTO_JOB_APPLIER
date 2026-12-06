@@ -1,5 +1,6 @@
 import type { Logger } from '../core/logger';
 import type { JobMatch, PortalId } from '../core/types';
+import { isSiteId } from '../portals/sites';
 import { appendJsonl, readJsonl } from './jsonl';
 
 /** The file in the data folder that keeps every job's match score. */
@@ -17,8 +18,6 @@ export interface JobMatchLine extends JobMatch {
   at: string;
 }
 
-const PORTALS: ReadonlySet<string> = new Set(['naukri', 'indeed', 'wellfound']);
-
 function isStringArray(value: unknown): boolean {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
@@ -29,7 +28,7 @@ function isLine(value: unknown): value is JobMatchLine {
   return (
     typeof line.applicationId === 'string' &&
     typeof line.portal === 'string' &&
-    PORTALS.has(line.portal) &&
+    isSiteId(line.portal) &&
     typeof line.jobId === 'string' &&
     typeof line.score === 'number' &&
     Number.isFinite(line.score) &&

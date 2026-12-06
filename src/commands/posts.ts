@@ -19,7 +19,7 @@ import { isCheckPage, launchLinkedIn, probeSession } from '../portals/linkedin/s
 import { commentOnPost } from '../portals/linkedin/comment';
 import { readPosts } from '../portals/linkedin/posts';
 import { stepPace } from '../runner/delays';
-import { isFresh, readHeartbeat, startHeartbeat } from '../runner/heartbeat';
+import { isFresh, linkedinPostsStatePath, otherLinkedInRunGoing, readHeartbeat, startHeartbeat } from '../runner/heartbeat';
 import { makeRunId } from '../runner/run';
 import { OFF_SITE_STOP, plainFailure, recordRunNotStarted, runPosts } from '../runner/post-run';
 import { ADDED_EMAILS_FILE, AddedEmailsStore } from '../storage/added-emails-store';
@@ -130,7 +130,7 @@ export async function run(_context: CommandContext): Promise<number> {
   }
   const dataDir = config.run.dataDir;
   // One run at a time, since the saved browser profile cannot be shared: a fresh run-in-progress file means one is going.
-  const statePath = join(dataDir, 'run-state-linkedin-posts.json');
+  const statePath = linkedinPostsStatePath(dataDir);
   const going = await readHeartbeat(statePath);
   if (going && isFresh(going, new Date())) {
     const seconds = Math.max(0, Math.round((Date.now() - Date.parse(going.at)) / 1000));
@@ -138,6 +138,12 @@ export async function run(_context: CommandContext): Promise<number> {
       `A LinkedIn posts run is already going (run ${stripTerminalControls(going.runId)}, last seen ${seconds} s ago). ` +
         'Wait for it to end, or stop it, before starting another.',
     );
+    return 1;
+  }
+  // LinkedIn's apply run drives the same saved browser profile, so the two never run at once.
+  const applyGoing = await otherLinkedInRunGoing(dataDir, 'posts');
+  if (applyGoing) {
+    console.log(applyGoing);
     return 1;
   }
   warnIfHeadless(config.run.headless, log);

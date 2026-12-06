@@ -1,10 +1,10 @@
-export type PortalId = 'naukri' | 'indeed' | 'wellfound';
+export type PortalId = 'naukri' | 'indeed' | 'wellfound' | 'linkedin';
 
 /**
- * Where a found link or address came from: one of the sites the tool applies on, or LinkedIn's posts, which are a source of
- * addresses and links and never a site the tool applies on.
+ * Where a found link or address came from: one of the sites the tool applies on. LinkedIn is both a site the tool applies on
+ * (its Easy Apply jobs) and the source of posts (`npm run posts`), whose addresses and links carry the same id.
  */
-export type ContactSite = PortalId | 'linkedin';
+export type ContactSite = PortalId;
 
 export interface JobRef {
   portal: PortalId;

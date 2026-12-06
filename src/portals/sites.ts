@@ -17,6 +17,8 @@ export const SITES: readonly SiteInfo[] = [
   { id: 'indeed', name: 'Indeed', short: 'In', defaultDailyCap: 25, syncs: true },
   // Wellfound's limit on applications is unknown, so its cap starts low.
   { id: 'wellfound', name: 'Wellfound', short: 'W', defaultDailyCap: 20, syncs: true },
+  // LinkedIn gives no number for its Easy Apply limit, so its cap starts low. It has no status sync.
+  { id: 'linkedin', name: 'LinkedIn', short: 'Li', defaultDailyCap: 20, syncs: false },
 ];
 
 /** True only for the ids in SITES. */
@@ -31,7 +33,10 @@ export function siteInfo(id: PortalId): SiteInfo {
   return site;
 }
 
-/** Where a site keeps its saved browser profile: Naukri's is the original folder, and every later site has its own under its name. */
+/**
+ * Where a site keeps its saved browser profile: Naukri's is the original folder, and every later site has its own under its name.
+ * LinkedIn's is data/linkedin/browser-profile, the folder the posts run already uses (LINKEDIN_PROFILE_DIR), so one login serves both.
+ */
 export function browserProfileDir(dataDir: string, site: PortalId): string {
   return site === 'naukri' ? join(dataDir, 'browser-profile') : join(dataDir, site, 'browser-profile');
 }

@@ -24,7 +24,7 @@ import { recordResume, resumeHashOf } from '../matching/resume-state';
 import { runMatching, type RunMatching } from '../matching/run-matching';
 import { createPortal } from '../portals/create-portal';
 import { siteInfo } from '../portals/sites';
-import { isFresh, readHeartbeat, runStatePath } from '../runner/heartbeat';
+import { isFresh, otherLinkedInRunGoing, readHeartbeat, runStatePath } from '../runner/heartbeat';
 import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pause';
 import { runApply } from '../runner/run';
 import { AnnotationStore, appliedByHandIds, flaggedAnswerPairs } from '../storage/annotation-store';
@@ -120,6 +120,14 @@ export async function run(context: CommandContext): Promise<number | void> {
         'Wait for it to end, or stop it, before starting another.',
     );
     return 1;
+  }
+  // LinkedIn's posts run drives the same saved browser profile as its apply run, so the two never run at once.
+  if (context.portal === 'linkedin') {
+    const postsGoing = await otherLinkedInRunGoing(config.run.dataDir, 'apply');
+    if (postsGoing) {
+      console.log(postsGoing);
+      return 1;
+    }
   }
   warnIfHeadless(config.run.headless, log);
   const prompt = createTerminalPrompt();

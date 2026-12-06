@@ -19,7 +19,7 @@ const SITES = {
   // Indeed's own profile, so that a Naukri run and an Indeed run can be open at the same time.
   indeed: { label: 'Indeed', profile: (dataDir: string) => browserProfileDir(dataDir, 'indeed'), home: 'https://in.indeed.com/' },
   wellfound: { label: 'Wellfound', profile: (dataDir: string) => browserProfileDir(dataDir, 'wellfound'), home: 'https://wellfound.com/jobs' },
-  // LinkedIn's own profile, for its posts: a source of addresses and links, not a site the tool applies on.
+  // LinkedIn's own profile, the one its posts run and its apply run share.
   linkedin: { label: 'LinkedIn', profile: LINKEDIN_PROFILE_DIR, home: LINKEDIN_URLS.home },
 } as const;
 export type BrowserSite = keyof typeof SITES;
@@ -73,7 +73,7 @@ export async function openBrowser(deps: BrowserDeps): Promise<number> {
  * `-- --portal <site>`) open theirs.
  */
 export async function run(context: CommandContext): Promise<number> {
-  const site = context.source ?? context.portal;
+  const site = context.portal;
   if (!Object.hasOwn(SITES, site)) {
     console.error(`${stripTerminalControls(site)} has no saved browser profile yet. Sites: ${Object.keys(SITES).join(', ')}.`);
     return 2;
