@@ -157,23 +157,34 @@ const isPlaceholderNumber = (digits: string): boolean => isPlainDigitRun(digits.
 const isIndianMobile = (digits: string): boolean => /^[6-9]\d{9}$/.test(digits);
 
 /**
- * A number from the digits as dialled and whether a `+` was written: `+<digits>` for 8 to 15 digits after a `+`; for an Indian
- * mobile number (ten digits starting 6 to 9, alone or after `0` or `91`) `+91` and its ten digits; any other number its digits,
- * a leading `0` kept. Undefined for fewer than 7 or more than 15 digits, a number all one digit or a plain sequence, or a `+`
- * with fewer than 8 digits.
+ * The value of a number written without a country code: it is taken as an Indian number whenever it can be one. One leading `0`
+ * (the trunk prefix) is dropped; when exactly ten digits remain, the value is `+91` and those ten digits. A mobile number after
+ * `91` (twelve digits) is `+` and its digits. Any other run cannot be given a country code and comes back as written.
+ * - `9820012345` is `+919820012345`, `6505550100` `+916505550100`;
+ * - `09820012345` is `+919820012345`, `02240001234` `+912240001234`, `08041234567` `+918041234567`, `2212345678` `+912212345678`;
+ * - `919820012345` is `+919820012345`;
+ * - `18001234567` (a toll-free number), `41234567` (eight digits, no area code), and `912212345678` stay as they are.
+ * A value with a `+` is never given to this function: it names its own country and stays as written.
+ */
+export function withIndiaCode(digits: string): string {
+  if (digits.length === 12 && digits.startsWith('91') && isIndianMobile(digits.slice(2))) return `+${digits}`;
+  const national = digits.startsWith('0') ? digits.slice(1) : digits;
+  return national.length === 10 ? `+91${national}` : digits;
+}
+
+/**
+ * A number from the digits as dialled and whether a `+` was written: `+<digits>` for 8 to 15 digits after a `+`, as written;
+ * without a `+`, withIndiaCode's value. Undefined for fewer than 7 or more than 15 digits, a number all one digit or a plain
+ * sequence, or a `+` with fewer than 8 digits.
  */
 function dialledValue(digits: string, plus: boolean): string | undefined {
   if (digits.length > 15 || digits.length < (plus ? 8 : 7) || isPlaceholderNumber(digits)) return undefined;
-  if (plus) return `+${digits}`;
-  if (isIndianMobile(digits)) return `+91${digits}`;
-  if (digits.length === 11 && digits.startsWith('0') && isIndianMobile(digits.slice(1))) return `+91${digits.slice(1)}`;
-  if (digits.length === 12 && digits.startsWith('91') && isIndianMobile(digits.slice(2))) return `+${digits}`;
-  return digits;
+  return plus ? `+${digits}` : withIndiaCode(digits);
 }
 
 /**
  * The number a `tel:` address dials, or undefined. `tel:+91 98200 00000`, `tel:+91-98200-00000;ext=5` (the extension dropped),
- * `tel:09820000000` (all `+919820000000`) and `tel:022-12345678` (`02212345678`) are numbers; `tel:` alone, `tel:1800-CALL-NOW`
+ * `tel:09820000000` (`+919820000000`) and `tel:022-12345678` (`+912212345678`) are numbers; `tel:` alone, `tel:1800-CALL-NOW`
  * (a word in it), `tel:1234567890` (a plain sequence), and `tel:12345` (too short) are not.
  */
 export function telNumber(href: string): { value: string; written: string } | undefined {
@@ -276,13 +287,12 @@ function readPhone(text: string, match: RegExpMatchArray): PhoneHit | undefined 
     const ten = digits.slice(-10);
     // One bare run of ten digits ending in six or more zeros is a quantity (`7500000000 requests`), unless a cue word stands before it.
     if (isPlaceholderNumber(ten) || (/^[6-9]\d{9}$/.test(written) && /0{6}$/.test(written) && !cued)) return undefined;
-    // Ten digits in 3-3-4 groups with no prefix are North American as much as Indian: the digits alone, no country claimed.
-    return { index, value: /^[6-9]\d{2}[ \xa0-]\d{3}[ \xa0-]\d{4}$/.test(written) ? ten : `+91${ten}`, written };
+    return { index, value: withIndiaCode(ten), written };
   }
   // Any other national form: a cue word within CUE_REACH characters before it, on its line, and 8 to 12 digits.
   if (digits.length < 8 || digits.length > 12 || !cued) return undefined;
-  // Its digits as written, a leading 0 kept: `(080) 4123 4567` is a Bangalore line, not a mobile number after a 0.
-  return isPlaceholderNumber(digits) ? undefined : { index, value: digits, written };
+  // Taken as an Indian number when it can be one (`(080) 4123 4567` is `+918041234567`); its digits as written when it cannot.
+  return isPlaceholderNumber(digits) ? undefined : { index, value: withIndiaCode(digits), written };
 }
 
 /**
@@ -292,23 +302,25 @@ function readPhone(text: string, match: RegExpMatchArray): PhoneHit | undefined 
  *   `(+91) 98200-00000`, `+44 20 7946 0000`;
  * - an Indian mobile number, ten digits starting 6 to 9, after `0`, `91`, `+91`, or none, written as one run or in groups of 5-5,
  *   3-3-4, 4-3-3, not part of a longer run of digits or token: `98200 00000`, `098200 00000`, `91-98200-00000`, `9820 000 000`.
- *   Exceptions: ten digits in 3-3-4 groups with no prefix (`650-555-0100`, `982 001 2345`) are kept as their ten digits alone, no
- *   country claimed; a bare run of ten digits ending in six or more zeros (`7500000000 requests`) is a quantity unless a cue word
- *   (below) stands before it; a `0` before the ten digits is the trunk prefix and is dropped, so `08041234567` is `+918041234567`,
- *   the same line whether it is a mobile number or a Bengaluru one (area code 80), while `080 4123 4567` (a 0, an area code, eight
- *   digits) is not one of these groupings and is read as the next form;
+ *   Ten digits in 3-3-4 groups with no prefix (`650-555-0100`, `982 001 2345`) are `+91` and the ten digits, as every number
+ *   written without a country code is taken as an Indian one (withIndiaCode). Exceptions: a bare run of ten digits ending in six
+ *   or more zeros (`7500000000 requests`) is a quantity unless a cue word (below) stands before it; a `0` before the ten digits is
+ *   the trunk prefix and is dropped, so `08041234567` is `+918041234567`, while `080 4123 4567` (a 0, an area code, eight digits)
+ *   is not one of these groupings and is read as the next form;
  *   two numbers joined by a slash (`9820012345/9820012346`, `9820012345 / 9820012346`) are two, while a slash before a unit word
  *   (`60000/month`) makes an amount and a slash after a letter (`/jobs/view/4495795379`) a path;
  * - any other national form only when `call`, `contact`, `phone`, `ph`, `mobile`, `mob`, `cell`, `whatsapp`, `tel`,
  *   `telephone`, `helpline`, `reach us at` (or an `M:`, `T:`, `P:` label) stands within 40 characters before it on its line:
- *   `Call 022-1234 5678`, `Ph. (080) 4123 4567`, `Contact: 2212345678`; with no cue, `022-1234 5678` is left out.
+ *   `Call 022-4000 1234` (`+912240001234`), `Ph. (080) 4123 4567` (`+918041234567`), `Contact: 2212345678` (`+912212345678`); with
+ *   no cue, `022-4000 1234` is left out. Of these, a number that is not ten digits after one leading 0 is dropped (an eight-digit
+ *   local number, a toll-free `1800 123 4567`) keeps its digits as written, with no country.
  * Never a phone number: a run after `id`, `job id`, `ref`, `req`, `gst`, `cin`, `pan`, `pin`, `pincode`, `rs`, `inr`, `usd`,
  * `ctc`, `lpa`, `salary`, `₹`, or `$` (`Job ID: 4495795379`, `Pin 400001`, `CTC 1200000`, `GST 27AAAAA0000A1Z5`, `₹ 9,00,000`); an
  * amount (`60000-80000 per month`); a year, a year range, or a date (`2019-2024`, `12-05-2024`); a number of one repeated
  * digit or a plain sequence (`9999999999`, `1234567890`); a digit run inside a longer token, such as an id in an address
  * (`/jobs/view/4495795379`, `?id=9820000000`). Text holding an address or an email address is read after taking them out (see
- * extractContacts). Values: `+<country code><digits>`, an Indian mobile number as `+91` and its ten digits, a national number as its
- * digits with a leading `0` kept (a 3-3-4 mobile-shaped number with no prefix: its ten digits).
+ * extractContacts). Values: a number written with a `+` as written (`+971 50 123 4567` is `+971501234567`); any other as
+ * withIndiaCode gives it.
  */
 export function phonesInText(text: string): PhoneHit[] {
   const found: PhoneHit[] = [];
