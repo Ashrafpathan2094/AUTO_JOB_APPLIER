@@ -14,11 +14,13 @@ import { pause, randomDelayMs, sleep, SMALL_PAUSE } from '../src/runner/delays';
  *
  *   login [minutes]   opens WhatsApp Web and waits for you to link this browser (WhatsApp on your phone > Linked devices >
  *                     Link a device > scan the code in the window); prints what the page shows before and after
- *   chat              opens the chat with your own number (profile.yaml's phone), reads the message box and its buttons, opens
- *                     the attach menu and reads it, puts your resume PDF in the document preview and reads that, then closes
- *                     the preview: nothing is typed and nothing is sent
- *   rows              opens the chat with your own number and reads the shape of its last messages (whose they are, which
- *                     status icons they show), never their text
+ *   chat              opens the chat with your own number (profile.yaml's phone), reads the message box and its buttons, types
+ *                     two letters into the box to see the Send button and takes them out again, opens the attach menu and
+ *                     reads it, puts your resume PDF in the document preview and reads that, then closes the preview and
+ *                     discards it: nothing is sent
+ *   rows [test]       opens the chat with your own number (with `test`, the chat of WHATSAPP_TEST_NUMBER, where the tool's
+ *                     own test messages are) and reads the shape of its last messages (whose they are, which status they
+ *                     show), never their text
  *   invalid           opens a chat with a number that cannot exist and reads what WhatsApp says
  *
  * Nothing is saved: no page copy, no screenshot. What is printed is the controls' own attributes (labels, icons, roles) from
