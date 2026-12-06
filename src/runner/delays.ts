@@ -8,6 +8,24 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Waits `ms` in slices of `sliceMs`, and no further once `shouldStop` answers true, so a long pause (the gap after a comment)
+ * still lets Ctrl+C end a run within a slice. The slices are whole except the last, which is what is left.
+ */
+export async function waitUnlessStopped(
+  ms: number,
+  shouldStop: () => boolean,
+  sleepFn: (ms: number) => Promise<void> = sleep,
+  sliceMs = 1000,
+): Promise<void> {
+  let left = ms;
+  while (left > 0 && !shouldStop()) {
+    const slice = Math.min(sliceMs, left);
+    await sleepFn(slice);
+    left -= slice;
+  }
+}
+
 /** A range of milliseconds a pause is drawn from. */
 export interface Pace {
   minMs: number;

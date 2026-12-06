@@ -19,6 +19,7 @@ export interface CommandContext {
 type CommandModule = { run(context: CommandContext): Promise<number | void> };
 
 const COMMANDS: Record<string, () => Promise<CommandModule>> = {
+  all: () => import('./commands/all'),
   apply: () => import('./commands/apply'),
   'apply-all': () => import('./commands/apply-all'),
   browser: () => import('./commands/browser'),
