@@ -13,6 +13,7 @@ import type { CheckCounter } from '../indeed/session';
 import {
   closeAfterSubmit,
   contactValueFor,
+  countryCodeOption,
   fillField,
   formDialog,
   isContactField,
@@ -22,7 +23,8 @@ import {
   sentWordShows,
   untickFollow,
 } from './form-fill';
-import { describePage, footerKind, isResumeField, lastButton, pageSignature, questionOf, readFormPage, type FormField, type FormPage } from './form-read';
+import { normalizeText } from '../../core/question-key';
+import { describePage, footerKind, isResumeField, lastButton, entryNumbers, pageSignature, questionOf, readFormPage, type FormField, type FormPage } from './form-read';
 import { isCheckPage, passCheck } from './session';
 import { isLinkedInLoginUrl, LINKEDIN_JOB_TEXT } from './selectors';
 
@@ -170,9 +172,13 @@ export function needsAttention(field: FormField): boolean {
   return field.error !== '' || (field.required && !field.filled);
 }
 
-/** What a field is told apart by on one page: its kind and its place. Two fields can share a text (a From month and a From year), so the text is not used. */
-export function fieldKey(field: Pick<FormField, 'kind' | 'ordinal'>): string {
-  return `${field.kind}:${field.ordinal}`;
+/**
+ * What a field is told apart by on one page: its kind, its place, and its text. Two fields can share a text (a From month and a From
+ * year), so the place is in it; and when answering one field reveals another above the rest, the places shift, so the text is in
+ * it too: an entry kept for a field is found only by a field that still has that text at that place, and a stale one is never met.
+ */
+export function fieldKey(field: Pick<FormField, 'kind' | 'ordinal' | 'question'>): string {
+  return `${field.kind}:${field.ordinal}:${normalizeText(field.question)}`;
 }
 
 /**
@@ -223,7 +229,14 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
   /** Fills an empty email or phone field from the profile, with nothing recorded in `qa` and nothing logged of the value. */
   const fillContact = async (field: FormField): Promise<boolean> => {
     if (!isContactField(field) || (field.kind !== 'text' && field.kind !== 'select')) return false;
-    const value = contactValueFor(field.question, options.profile);
+    const value = contactValueFor(field, options.profile);
+    if (field.kind === 'select' && LINKEDIN_JOB_TEXT.countryCodeLabel.test(field.question.trim())) {
+      // The option holding the dialling prefix of the profile's phone; none, or several, and the job ends as fill_not_accepted.
+      const prefixed = countryCodeOption(field, options.profile.personal.phone);
+      if (prefixed === undefined) return false;
+      await fillField(page, field, { optionIndexes: [prefixed], source: 'rule' }, { type: 'select', log });
+      return true;
+    }
     if (value === undefined) return false;
     if (field.kind === 'select') {
       const index = optionFor(field, value);
@@ -236,7 +249,7 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
   };
 
   /** Asks the tiers about one field and fills the answer. Undefined when the page can go on; a result when the job ends here. */
-  const answerField = async (field: FormField, section: string): Promise<Outcome> => {
+  const answerField = async (field: FormField, section: string, entry: number): Promise<Outcome> => {
     // A contact field is never asked of the tiers, never recorded in `qa`, and nothing of its value or options is logged.
     if (isContactField(field)) {
       log?.warn('linkedin: a contact field could not be filled from the profile, giving up on the job');
@@ -246,7 +259,7 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
     const before = asked.get(key);
     // A text box that refused with "Invalid input" wants a number, whatever its wording said: it is asked again as one.
     if (before !== undefined && field.kind === 'text' && LINKEDIN_JOB_TEXT.invalidInput.test(field.error)) numeric.add(key);
-    const question = questionOf(field, section, numeric.has(key));
+    const question = questionOf(field, section, numeric.has(key), entry);
     if (before !== undefined && before.count >= 2) {
       log?.warn(`linkedin: "${shortText(field.question)}" was refused twice, giving up on the job`);
       return result('fill_not_accepted');
@@ -377,6 +390,7 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
       await capture('unknown-step');
       return result('unknown_step', { step: stepName(read) });
     }
+    const entries = entryNumbers(read.fields, read.section);
     for (const field of targets) {
       const key = fieldKey(field);
       if (!fromProfile.has(key) && !asked.has(key) && !field.filled) {
@@ -391,7 +405,7 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
         }
         if (filled) continue;
       }
-      const outcome = await answerField(field, read.section);
+      const outcome = await answerField(field, read.section, entries.get(field.ordinal) ?? 1);
       if (outcome) return outcome;
     }
 

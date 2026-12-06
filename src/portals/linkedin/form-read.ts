@@ -392,14 +392,31 @@ export function askedText(field: Pick<FormField, 'kind' | 'question' | 'options'
 }
 
 /**
+ * Which block of a repeated label each field is in, by the field's ordinal: the first field of an asked text is entry 1, a later field
+ * of the same asked text on the same page is entry 2, 3, and so on. Only the first block is asked with the plain text.
+ */
+export function entryNumbers(fields: readonly FormField[], section: string): Map<number, number> {
+  const seen = new Map<string, number>();
+  const entries = new Map<number, number>();
+  for (const field of fields) {
+    const text = askedText(field, section);
+    const entry = (seen.get(text) ?? 0) + 1;
+    seen.set(text, entry);
+    entries.set(field.ordinal, entry);
+  }
+  return entries;
+}
+
+/**
  * The question a field puts to the answer tiers: its key, type, and options, always required (only required fields are asked). The
  * text is askedText(): the label with its section in front where the label is not a full question of its own. A text input is a
  * number question when its words say so (isNumberQuestion) or when `asNumber` is set: the walk sets it for a box that refused text
  * with "Invalid input", since such a box takes whole numbers only. A textarea is never a number question.
  */
-export function questionOf(field: FormField, section = '', asNumber = false): Question {
+export function questionOf(field: FormField, section = '', asNumber = false, entry = 1): Question {
   const options = field.options?.map((option) => option.text);
-  const text = askedText(field, section);
+  // A later repeat of the same text on one page (a second job on a work-history page) carries its number, so it has a key of its own.
+  const text = entry > 1 ? askedText(field, section) + ' (entry ' + entry + ')' : askedText(field, section);
   const type: QuestionType =
     field.kind === 'select' || field.kind === 'radio' || field.kind === 'checkboxes'
       ? QUESTION_TYPE[field.kind]

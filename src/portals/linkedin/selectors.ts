@@ -1,8 +1,10 @@
 import { join } from 'node:path';
 
 /**
- * The addresses the LinkedIn posts source uses. LinkedIn is a source of addresses and links, not a site the tool applies on
- * (docs/superpowers/specs/2026-11-28-linkedin-posts-design.md); what its pages hold is studied with `npm run spike:linkedin`.
+ * The addresses LinkedIn's two uses share. LinkedIn is a source of addresses and links in its posts
+ * (docs/superpowers/specs/2026-11-28-linkedin-posts-design.md) and a site the tool applies on through the Easy Apply jobs of its
+ * search (docs/superpowers/specs/2026-12-06-linkedin-easy-apply-design.md); what its pages hold is studied with
+ * `npm run spike:linkedin` and `npm run spike:linkedin-jobs`.
  */
 export const LINKEDIN_URLS = {
   /** The feed: where a logged-in browser lands, and the page `npm run browser:linkedin` opens. */
@@ -153,6 +155,14 @@ export const LINKEDIN_JOB_TEXT = {
   /** Closing what is left after a submission: Done, Not now, or the dialog's own Dismiss. */
   closing: /^\s*(?:done|not now|close)\s*$/i,
   follow: /follow/i,
+  /**
+   * A contact field's whole label (star already dropped): the labels seen live are "Email address", "Phone country code", and
+   * "Mobile phone number"; the rest are the same words in other orders. A label that only holds one of these words ("Experience with
+   * email marketing") is a question, not a contact field.
+   */
+  contactLabel: /^(?:e-?mail(?: address)?|phone(?: number)?|mobile(?: phone)? number|phone country code|country code)$/i,
+  /** The label of a country-code select, chosen by the dialling prefix of the profile's phone. */
+  countryCodeLabel: /^(?:phone country code|country code)$/i,
   /** The helper's error under a text box that took text it cannot use: LinkedIn's short amount boxes take whole numbers only. */
   invalidInput: /invalid input/i,
   /** A whole answer that means none or at once, typed as 0 into a number box: "Immediate", "None", "N/A". */

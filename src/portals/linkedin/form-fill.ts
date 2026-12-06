@@ -182,23 +182,43 @@ export async function fillField(
   }
 }
 
-/** The questions of a contact field: an email address, a phone or mobile number, a phone country code. */
-const CONTACT_QUESTION = /\be-?mail\b|\b(?:mobile|phone)\b|country code/i;
-
 /**
- * True for a contact field: an email address, a phone or mobile number, or a phone country code. These are filled from the profile
- * alone and never go to the answer tiers or into the application's answers, and nothing of their values or options is logged.
+ * True for a contact field, and only for one: an input whose type is email or tel, or a field whose whole label (trimmed, star
+ * dropped) is one of the contact labels (LINKEDIN_JOB_TEXT.contactLabel: "Email address", "Phone country code", "Mobile phone
+ * number", and the like). A label that only holds the word, such as "How many years of experience in mobile app development?", is a
+ * question for the answer tiers. A contact field is filled from the profile alone and never goes to the tiers or into the
+ * application's answers, and nothing of its value or options is logged.
  */
-export function isContactField(field: Pick<FormField, 'kind' | 'question'>): boolean {
-  return (field.kind === 'text' || field.kind === 'select' || field.kind === 'typeahead') && CONTACT_QUESTION.test(field.question);
+export function isContactField(field: Pick<FormField, 'kind' | 'question' | 'inputType'>): boolean {
+  if (field.kind !== 'text' && field.kind !== 'select' && field.kind !== 'typeahead') return false;
+  return field.inputType === 'email' || field.inputType === 'tel' || LINKEDIN_JOB_TEXT.contactLabel.test(field.question.trim());
 }
 
-/** What the profile holds for an empty contact field, by its question: the email address, or the phone number. Undefined for any other. */
-export function contactValueFor(question: string, profile: Profile): string | undefined {
-  const text = question.trim();
-  if (/\be-?mail\b/i.test(text)) return profile.personal.email;
-  if (/country code/i.test(text)) return undefined;
-  if (/\b(?:mobile|phone)\b/i.test(text)) return profile.personal.phone;
+/**
+ * What the profile holds for an empty contact field: the email address for an email field, the phone number for a phone field.
+ * Undefined for a country-code field (see countryCodeOption) and any other.
+ */
+export function contactValueFor(field: Pick<FormField, 'question' | 'inputType'>, profile: Profile): string | undefined {
+  const text = field.question.trim();
+  if (LINKEDIN_JOB_TEXT.countryCodeLabel.test(text)) return undefined;
+  if (field.inputType === 'email' || /e-?mail/i.test(text)) return profile.personal.email;
+  if (field.inputType === 'tel' || /phone|mobile/i.test(text)) return profile.personal.phone;
+  return undefined;
+}
+
+/**
+ * The index of the country-code option that holds the dialling prefix the phone starts with: "+91 98..." chooses the one option
+ * whose text ends with "(+91)". The longest prefix of one to three digits that matches any option decides, and it must match
+ * exactly one (many countries share +1). Undefined when the phone has no "+" prefix or no single option matches.
+ */
+export function countryCodeOption(field: Pick<FormField, 'options'>, phone: string): number | undefined {
+  const all = /^\+(\d+)/.exec(phone.replace(/[\s()-]/g, ''))?.[1];
+  if (all === undefined) return undefined;
+  for (let length = Math.min(3, all.length); length >= 1; length -= 1) {
+    const tail = `(+${all.slice(0, length)})`;
+    const matches = (field.options ?? []).flatMap((option, index) => (option.text.trim().endsWith(tail) ? [index] : []));
+    if (matches.length > 0) return matches.length === 1 ? matches[0] : undefined;
+  }
   return undefined;
 }
 
