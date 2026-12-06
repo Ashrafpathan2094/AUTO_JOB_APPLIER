@@ -53,6 +53,8 @@ export interface WhatsAppView {
     resume: { ok: boolean; filename: string | null; problem: string | null };
     attachResume: boolean;
     maxPerDay: number;
+    /** WHATSAPP_SEND_FROM_RUNS as loaded at the dashboard's start: whether an apply run or a posts run messages the numbers it found when it ends. */
+    sendFromRuns: boolean;
     sentToday: number;
   };
   status: Omit<OutreachStatus, 'message' | 'error'> & { message: string | null; error: string | null };
@@ -261,6 +263,7 @@ export function createWhatsAppService(options: WhatsAppServiceOptions): WhatsApp
           resume: resume.ok ? { ok: true, filename: resume.filename, problem: null } : { ok: false, filename: null, problem: resume.problem },
           attachResume: config.whatsapp.attachResume,
           maxPerDay: config.whatsapp.maxPerDay,
+          sendFromRuns: config.whatsapp.sendFromRuns,
           sentToday: sentOnDay(entries.values(), indiaDay(new Date().toISOString())),
         },
         status: { ...status, message: status.message ?? null, error: status.error ?? null },

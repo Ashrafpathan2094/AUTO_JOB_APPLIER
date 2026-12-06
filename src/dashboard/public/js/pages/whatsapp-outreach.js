@@ -218,6 +218,15 @@ export function mountWhatsAppOutreach(root, ctx, { onView, onChanged } = {}) {
         ? setupItem(true, 'Resume: not attached (WHATSAPP_ATTACH_RESUME is off in .env), so only the text goes.')
         : setupItem(s.resume.ok, s.resume.ok ? `Resume: ${s.resume.filename} goes with every message.` : `Resume: ${s.resume.problem}.`),
       setupItem(s.sentToday < s.maxPerDay, `Today: ${number(s.sentToday)} of ${number(s.maxPerDay)} sent.`),
+      // Only when the server says so: a switch is a thing to be aware of, so it is a warning mark when runs send by themselves.
+      typeof s.sendFromRuns === 'boolean'
+        ? setupItem(
+            !s.sendFromRuns,
+            s.sendFromRuns
+              ? 'Runs send by themselves: each run messages the numbers it found when it ends, within the same daily limit (WHATSAPP_SEND_FROM_RUNS=true).'
+              : 'Runs do not send: numbers wait here until you press Send (WHATSAPP_SEND_FROM_RUNS=false).',
+          )
+        : null,
       setupItem(
         counts.waiting === 0,
         counts.waiting === 0 ? `Every number has a message written${removed}.` : `${plural(counts.waiting, 'number has', 'numbers have')} no message written yet${removed}.`,
