@@ -76,6 +76,10 @@ const REASONS = {
     text: () =>
       'The form asked for work experience or education details LinkedIn did not prefill and profile.yaml does not state. Fill Experience and Education on your LinkedIn profile, or set LINKEDIN_FILL_PROFILE_SECTIONS=true to let the AI answer from your resume text.',
   },
+  required_box: {
+    label: 'Needs a box ticked by you',
+    text: () => 'The form has a required box the tool does not tick for you, so nothing was sent. Apply by hand, or see LINKEDIN_TICK_REQUIRED_CONSENTS.',
+  },
   needs_document: { label: 'Needs a document', text: () => 'The application asks for a file (a cover letter or another document). The tool uploads nothing; apply by hand if you want this job.' },
   captcha_box: { label: 'Asked "I\'m not a robot"', text: () => 'The site showed its "I\'m not a robot" box, or another check, before the application could be sent. The tool never ticks it, so nothing was sent. A later run tries the job again, or apply by hand.' },
   no_note: { label: 'No note written', text: () => 'No AI provider could write a note for this Wellfound job that passed its checks, so nothing was sent. A later run tries the job again.' },

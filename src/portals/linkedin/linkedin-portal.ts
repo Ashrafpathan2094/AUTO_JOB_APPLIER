@@ -89,6 +89,7 @@ export class LinkedInPortal implements Portal {
       profile: this.deps.profile,
       resume: this.deps.resume,
       fillProfileSections: apply.fillProfileSections,
+      tickRequiredConsents: apply.tickRequiredConsents,
       followCompanies: apply.followCompanies,
       // The pause before each big press on LinkedIn (LINKEDIN_STEP_DELAY_*): Easy Apply, Next, Review, Submit, Discard.
       pace: stepPace(apply),

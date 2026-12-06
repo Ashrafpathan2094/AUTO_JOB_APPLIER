@@ -280,6 +280,20 @@ export async function untickFollow(page: Page, log?: Logger): Promise<boolean> {
   return true;
 }
 
+/**
+ * Ticks a lone box the way a person does: a short pause, the box found again, its label pressed (the input itself is not visible),
+ * and the box read back as ticked. Throws when it did not stay ticked.
+ */
+export async function tickLoneBox(page: Page, field: FormField): Promise<void> {
+  await pause(SMALL_PAUSE);
+  const found = await findField(page, field);
+  if (found === undefined) throw new Error('the box is no longer on the page');
+  const id = await controlAt(page, found.field.ordinal).getAttribute('id', { timeout: ACTION_TIMEOUT_MS });
+  if (id === null) throw new Error('the box has no id to press its label by');
+  if (!found.field.filled) await pressChoice(page, id);
+  if ((await findField(page, field))?.field.filled !== true) throw new Error('the box did not stay ticked');
+}
+
 /** True when the footer's last button says this is the review page. */
 export function isReviewPage(page: Pick<FormPage, 'buttons'>): boolean {
   return footerKind(page.buttons[page.buttons.length - 1] ?? '') === 'submit';

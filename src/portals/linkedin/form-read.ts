@@ -357,6 +357,24 @@ const QUESTION_TYPE: Record<'select' | 'radio' | 'checkboxes', QuestionType> = {
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 
+/** Labels of boxes that are never a consent: the top choice, following a company, and a current job. */
+const CONSENT_EXCLUDED = /top choice|\bfollow\b|currently work|current(?:ly)? (?:employer|job|role)/i;
+/** The words that make a box's label read as a consent. */
+const CONSENT_WORDS = /\b(?:agree|consent|acknowledge|declare|certify|confirm|authori[sz]e|privacy|terms|policy)\b/i;
+
+/**
+ * True for a required, unticked lone box whose label reads as a consent: it asks you to agree, consent, acknowledge, declare,
+ * certify, confirm, or authorize something, or names a privacy notice, terms, or a policy. "You declare that you have read and agree
+ * to the privacy notice of X" is one, as are "I agree to the terms and conditions" and "I certify that my details are true". The
+ * top-choice box, the follow-company box, and "I currently work here" are never one: none is required, and a label about a top
+ * choice, following, or a current job is excluded by its words as well.
+ */
+export function isConsentBox(field: Pick<FormField, 'kind' | 'question' | 'required' | 'filled'>): boolean {
+  if (field.kind !== 'checkbox' || !field.required || field.filled) return false;
+  if (CONSENT_EXCLUDED.test(field.question)) return false;
+  return CONSENT_WORDS.test(field.question);
+}
+
 /** True for a page the form builds from the owner's LinkedIn profile: its heading is "Work experience" or "Education". */
 export function isProfileSectionPage(section: string): boolean {
   return /^(?:work experience|education)$/i.test(section.replace(/\s*\*\s*$/, '').trim());

@@ -27,6 +27,8 @@ export interface ApplyOptions {
   resume?: ResumeText;
   /** Whether the tiers may answer a Work experience or Education page beyond what the profile states (LINKEDIN_FILL_PROFILE_SECTIONS). */
   fillProfileSections: boolean;
+  /** Whether a required consent box is ticked (LINKEDIN_TICK_REQUIRED_CONSENTS). */
+  tickRequiredConsents: boolean;
   /** Whether the review page's follow-company box stays ticked (LINKEDIN_FOLLOW_COMPANIES). */
   followCompanies: boolean;
   /** The pause before each big press: Easy Apply, Next, Review, Submit, Discard (LINKEDIN_STEP_DELAY_*). */
@@ -99,6 +101,8 @@ export function outcomeFromForm(result: FormResult, job: JobRef): ApplyOutcome {
       return { status: 'skipped', reason: 'no_resume', ...base };
     case 'needs_document':
       return { status: 'skipped', reason: 'needs_document', ...base };
+    case 'required_box':
+      return { status: 'skipped', reason: 'required_box', ...base };
     case 'needs_profile_section':
       return { status: 'skipped', reason: 'needs_profile_section', ...base };
     case 'unknown_step':
@@ -221,6 +225,7 @@ async function applyOnPage(page: Page, job: JobRef, options: ApplyOptions, read:
       profile: options.profile,
       resume: options.resume,
       fillProfileSections: options.fillProfileSections,
+      tickRequiredConsents: options.tickRequiredConsents,
       followCompanies: options.followCompanies,
       pace: options.pace,
       waitForEnter: options.waitForEnter,

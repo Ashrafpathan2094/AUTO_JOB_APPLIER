@@ -227,6 +227,11 @@ export interface Config {
        * (LINKEDIN_FILL_PROFILE_SECTIONS). Off, only what profile.yaml states is filled and the job is skipped when LinkedIn wants more.
        */
       fillProfileSections: boolean;
+      /**
+       * Whether a required box that asks you to agree to, acknowledge, or declare something is ticked for you
+       * (LINKEDIN_TICK_REQUIRED_CONSENTS). Off, such a job is skipped as `required_box`.
+       */
+      tickRequiredConsents: boolean;
     };
     /** What `npm run posts` reads, and what it does with a post's openings. */
     posts: {
@@ -595,6 +600,7 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     LINKEDIN_APPLY_MAX_DELAY_MS: intOr(60000),
     LINKEDIN_FOLLOW_COMPANIES: boolOr(false),
     LINKEDIN_FILL_PROFILE_SECTIONS: boolOr(false),
+    LINKEDIN_TICK_REQUIRED_CONSENTS: boolOr(true),
     LINKEDIN_POST_COMMENTS: boolOr(false),
     LINKEDIN_COMMENT_MAX_PER_RUN: intOr(5),
     LINKEDIN_COMMENT_MAX_PER_DAY: intOr(10),
@@ -778,6 +784,7 @@ function linkedinApplySettings(e: ParsedEnv): Config['linkedin']['apply'] {
     stepDelayMaxMs: e.LINKEDIN_STEP_DELAY_MAX_MS,
     followCompanies: e.LINKEDIN_FOLLOW_COMPANIES,
     fillProfileSections: e.LINKEDIN_FILL_PROFILE_SECTIONS,
+    tickRequiredConsents: e.LINKEDIN_TICK_REQUIRED_CONSENTS,
   };
 }
 
