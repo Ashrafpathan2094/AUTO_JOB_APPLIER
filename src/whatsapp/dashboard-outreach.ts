@@ -20,9 +20,12 @@ import type { JdContactsStore } from '../storage/jd-contacts-store';
 import { JdTextStore } from '../storage/jd-text-store';
 import { WHATSAPP_OUTBOX_FILE, WhatsAppOutboxStore, type ResumeResult, type WhatsAppEntry, type WhatsAppStatus } from '../storage/whatsapp-outbox-store';
 import { WhatsAppWriter } from './message-writer';
-import { isMessageable, recipientsFrom } from './recipients';
+import { countryUnsureNumbers, isMessageable, recipientsFrom } from './recipients';
 import { sentOnDay, WhatsAppOutreach, type OutreachStatus, type WhatsAppOutreachDeps } from './outreach';
 import type { WhatsAppTransport } from './transport';
+
+/** Why a number gets no message (see WhatsAppService.noMessages). */
+export type NoMessageReason = 'own' | 'no_country_code' | 'country_unsure';
 
 /** One written message as the Phones page shows it. The number is shown whole: this is the owner's own dashboard. */
 export interface WhatsAppDraftView {
@@ -75,6 +78,11 @@ export interface WhatsAppService {
    * that gets none (one kept with no country code, or the owner's own) is not in it.
    */
   states(): Promise<Map<string, WhatsAppStatus | 'waiting'>>;
+  /**
+   * Why each number that gets no message gets none: `own` (the owner's own number), `no_country_code`, or `country_unsure` (written
+   * like a North American number, see isCountryUnsure). A number that may get one is not in it.
+   */
+  noMessages(): Promise<Map<string, NoMessageReason>>;
   /** Marks a send left going when the dashboard last stopped as unknown; run once at start. */
   recover(): Promise<number>;
 }
@@ -214,6 +222,7 @@ function whatsappParts(options: WhatsAppServiceOptions) {
     attachResume: config.whatsapp.attachResume,
     testNumber,
     own: ownNumbers,
+    unsure: async () => countryUnsureNumbers(await options.jdContacts.readAll()),
     maxPerDay: config.whatsapp.maxPerDay,
     minDelayMs: config.whatsapp.minDelayMs,
     maxDelayMs: config.whatsapp.maxDelayMs,
@@ -267,6 +276,20 @@ export function createWhatsAppService(options: WhatsAppServiceOptions): WhatsApp
       for (const recipient of listed) if (!entries.has(recipient.number)) states.set(recipient.number, 'waiting');
       for (const [number, entry] of entries) states.set(number, entry.status);
       return states;
+    },
+    async noMessages(): Promise<Map<string, NoMessageReason>> {
+      const contacts = await options.jdContacts.readAll();
+      const own = ownNumbers();
+      const unsure = countryUnsureNumbers(contacts);
+      const reasons = new Map<string, NoMessageReason>();
+      for (const line of contacts) {
+        if (line === null || typeof line !== 'object' || line.kind !== 'phone' || typeof line.value !== 'string') continue;
+        const number = line.value.trim();
+        if (own.has(number)) reasons.set(number, 'own');
+        else if (!isMessageable(number)) reasons.set(number, 'no_country_code');
+        else if (unsure.has(number)) reasons.set(number, 'country_unsure');
+      }
+      return reasons;
     },
     write: () => outreach.startWriting(),
     send: () => outreach.startSending(),

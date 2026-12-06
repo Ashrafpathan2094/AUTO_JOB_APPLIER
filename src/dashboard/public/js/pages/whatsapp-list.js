@@ -37,13 +37,19 @@ export const STATES = {
 /** A sent message whose resume did not go with it. */
 export const SENT_WITHOUT_RESUME = { label: 'Sent without the resume', tone: 'warn', title: 'The message went out, but the resume could not be attached' };
 
-/** The chip of a number that gets no message (its state is null): the reason, as far as the page can tell. */
+/** The chip of a number that gets no message (its state is null), by the reason the server gives in the row's `noMessage`. */
 const NO_MESSAGE = {
-  label: 'No message',
-  tone: 'neutral',
-  titleNoCode: 'No message: this number has no country code, so WhatsApp cannot be reached with it',
-  title: 'No message: the tool does not message your own number',
+  own: { label: 'No message', tone: 'neutral', title: 'No message: the tool does not message your own number' },
+  no_country_code: { label: 'No message', tone: 'neutral', title: 'No message: this number has no country code, so WhatsApp cannot be reached with it' },
+  country_unsure: {
+    label: 'No message: country unsure',
+    tone: 'warn',
+    title:
+      'Written like a North American number with no country code, so the tool listed it as an Indian one but will not message it by itself. Use the WhatsApp link to write to it by hand if it is right.',
+  },
 };
+/** A row the server gave no reason for (a server from before it did): the plain chip. */
+const NO_MESSAGE_PLAIN = { label: 'No message', tone: 'neutral', title: 'No message is written or sent to this number' };
 
 /**
  * Builds the Phones page's parts of the list. `list` is how they reach the list around them, as for createEmailList: `signal`,
@@ -104,7 +110,7 @@ export function createPhoneList(list) {
     let mark;
     if (state === 'sent' && withoutResume.has(row.value)) mark = SENT_WITHOUT_RESUME;
     else if (state !== null) mark = STATES[state];
-    else mark = { ...NO_MESSAGE, title: row.value.startsWith('+') ? NO_MESSAGE.title : NO_MESSAGE.titleNoCode };
+    else mark = NO_MESSAGE[row.noMessage] ?? NO_MESSAGE_PLAIN;
     const parts = [mark ? chip(mark.label, { tone: mark.tone, title: mark.title }) : null];
     if (REMOVABLE.has(state)) {
       parts.push(rowButton('Remove', 'Remove ' + row.value, 'Take this number out of the messaging: no message is written or sent to it', () => setRemoved(row, true), held));

@@ -76,6 +76,8 @@ export interface ContactRow {
    * written for it yet, or null for a number that gets none (one kept with no country code, or the owner's own). Other rows have none.
    */
   state?: WhatsAppStatus | 'waiting' | null;
+  /** For a phone row whose `state` is null, why it gets no message: the owner's own number, no country code, or a country that is unsure. */
+  noMessage?: 'own' | 'no_country_code' | 'country_unsure';
 }
 
 export interface ContactsQuery {
@@ -211,10 +213,19 @@ export function withOutreachStates(rows: readonly ContactRow[], query: Pick<Cont
  * it reads null), kept by the query's `state` as the email rows are: the removed ones are left out by default. Other rows come back
  * as they are.
  */
-export function withMessageStates(rows: readonly ContactRow[], query: Pick<ContactsQuery, 'kind' | 'state'>, states: ReadonlyMap<string, WhatsAppStatus | 'waiting'>): ContactRow[] {
+export function withMessageStates(
+  rows: readonly ContactRow[],
+  query: Pick<ContactsQuery, 'kind' | 'state'>,
+  states: ReadonlyMap<string, WhatsAppStatus | 'waiting'>,
+  reasons: ReadonlyMap<string, 'own' | 'no_country_code' | 'country_unsure'> = new Map(),
+): ContactRow[] {
   if (query.kind !== 'phone') return [...rows];
   const state = query.state ?? 'active';
-  const marked = rows.map((row) => ({ ...row, state: states.get(row.value.trim()) ?? null }));
+  const marked = rows.map((row) => {
+    const mark = states.get(row.value.trim()) ?? null;
+    const why = mark === null ? reasons.get(row.value.trim()) : undefined;
+    return { ...row, state: mark, ...(why === undefined ? {} : { noMessage: why }) };
+  });
   if (state === 'all') return marked;
   return marked.filter((row) => (row.state === 'removed') === (state === 'removed'));
 }

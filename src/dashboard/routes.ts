@@ -592,17 +592,18 @@ async function contacts({ deps, url, json, send }: RouteContext): Promise<void> 
   const emails = query.value.kind === 'email';
   const phones = query.value.kind === 'phone';
   // With no emailing in this dashboard no address is in it, so none is removed; the same for the numbers and the messaging.
-  const [lines, states, added, messageStates] = await Promise.all([
+  const [lines, states, added, messageStates, noMessages] = await Promise.all([
     readJdContacts(deps.jdContacts, deps.logger),
     emails && deps.outreach !== undefined ? deps.outreach.states() : new Map(),
     emails && deps.addedEmails !== undefined ? deps.addedEmails.latest() : undefined,
     phones && deps.whatsapp !== undefined ? deps.whatsapp.states() : new Map(),
+    phones && deps.whatsapp !== undefined ? deps.whatsapp.noMessages() : new Map(),
   ]);
   // The posts are read only when a contact came from one.
   const origins = lines.some((line) => line.site === 'linkedin')
     ? postOrigins(await deps.posts.readAll().catch(orFallback(deps, 'linkedin-posts.jsonl', [])))
     : undefined;
-  const rows = withMessageStates(withOutreachStates(contactRows(lines, query.value, dayKeyOf(deps.timeZone), added, origins), query.value, states), query.value, messageStates);
+  const rows = withMessageStates(withOutreachStates(contactRows(lines, query.value, dayKeyOf(deps.timeZone), added, origins), query.value, states), query.value, messageStates, noMessages);
   if (query.value.format === 'csv') {
     send(200, `${BYTE_ORDER_MARK}${toCsv(contactsCsvHeader(query.value.kind), rows.map(contactCsvRow))}`, {
       'content-type': 'text/csv; charset=utf-8',

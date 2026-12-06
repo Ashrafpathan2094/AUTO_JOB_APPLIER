@@ -334,10 +334,16 @@ export async function run(context: CommandContext): Promise<number | void> {
   console.log(`Run ${summary.runId}${site.dryRun ? ' (dry run)' : ''}: applied ${summary.applied}, skipped ${summary.skipped}, failed ${summary.failed}`);
   if (summary.stoppedBecause) console.log(`Stopped: ${summary.stoppedBecause}`);
   // The numbers the run's descriptions held, written to and sent in a window of WhatsApp's own once the site's work is done, only
-  // with WHATSAPP_SEND_FROM_RUNS on and never from a dry run or after a stop (an error already left through the throw above).
-  if (config.whatsapp.sendFromRuns && !site.dryRun && !interrupted && summary.phones.length > 0) {
-    const counts = await sendRunMessages({ config, runId: summary.runId, command: `apply:${context.portal}`, numbers: summary.phones, log, shouldStop: () => interrupted });
-    console.log(whatsappClosingLine(counts));
+  // with WHATSAPP_SEND_FROM_RUNS on. Never from a dry run (`site.dryRun`), after Ctrl+C (`interrupted`), after any stop but the run's
+  // cap or the day's limit (`summary.completed`: false after a stop at a prompt, refusals or failures in a row, or a portal's own
+  // stop), nor after an error: runApply throws it, so this line is not reached.
+  if (config.whatsapp.sendFromRuns && !site.dryRun && summary.phones.length > 0) {
+    if (interrupted || !summary.completed) {
+      log.info('the run stopped, so its phone numbers are not messaged; they are on the Phones page');
+    } else {
+      const counts = await sendRunMessages({ config, runId: summary.runId, command: `apply:${context.portal}`, numbers: summary.phones, log, shouldStop: () => interrupted });
+      console.log(whatsappClosingLine(counts));
+    }
   }
   console.log(`Records: ${join(dataDir, 'applications.jsonl')}`);
 }

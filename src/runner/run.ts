@@ -129,6 +129,11 @@ export interface RunSummary {
    * WHATSAPP_SEND_FROM_RUNS writes and sends messages for once the run is done.
    */
   phones: string[];
+  /**
+   * True when the run ran its course: the search ran out, or the run's cap or the day's limit was reached. False after Ctrl+C, a
+   * stop request, refusals or failures in a row, or a dry run that submitted (an error thrown ends runApply before it returns).
+   */
+  completed: boolean;
 }
 
 export function makeRunId(now: Date): string {
@@ -286,7 +291,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   const wait = deps.sleep ?? sleep;
   const runId = makeRunId(now());
   deps.onRunId?.(runId);
-  const summary: RunSummary = { runId, applied: 0, skipped: 0, failed: 0, phones: [] };
+  const summary: RunSummary = { runId, applied: 0, skipped: 0, failed: 0, phones: [], completed: false };
   const runPhones = new Set<string>();
   // The site's own search, exclusions, dry-run line, caps, and delays; the company limit and the failure limit are shared.
   const site = siteRunSettings(config, portal.id);
@@ -977,7 +982,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     // Only once the run has run its course (the search ran out, or the run's cap or the day's limit was reached): never after
     // Ctrl+C, a stop request, the caller's stop, refusals or failures in a row, or a dry run that submitted. The company-site
     // jobs are scored first, so that their opens can go by the score; the scores never set why the run stopped.
-    if (summary.stoppedBecause === undefined || endedAtLimit) {
+    summary.completed = summary.stoppedBecause === undefined || endedAtLimit;
+    if (summary.completed) {
       // The scores are an extra the run's applications never wait on: an error in them (a ledger that cannot be read or written,
       // say) is one warning, and the run goes on to its opens. A FatalPortalError ends the run, as it would mid-run.
       try {

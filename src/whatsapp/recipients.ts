@@ -22,6 +22,40 @@ const MESSAGEABLE = /^\+\d{8,15}$/;
 
 export const isMessageable = (value: string): boolean => MESSAGEABLE.test(value);
 
+/** Three groups of 3, 3, and 4 digits split by a space, dash, or dot, the first group possibly in brackets. */
+const NORTH_AMERICAN_FORM = /^(?:\(\d{3}\)[ \xa0.-]?|\d{3}[ \xa0.-])\d{3}[ \xa0.-]\d{4}$/;
+
+/**
+ * Whether a number's country code was only assumed (it is "country unsure"), by how its job description wrote it (the contact line's
+ * `text`): no `+`, no leading `0`, no leading `91`, and written as three groups of 3, 3, and 4 digits split by spaces, dashes, or
+ * dots, or with the first group in brackets, the way a North American number is. Such a number is kept as an Indian one, but gets no
+ * message by itself.
+ * - unsure: `650-555-0100`, `(650) 555-0100`, `(650)555-0100`, `650.555.0100`, `650 555 0100`;
+ * - not unsure: no `text` (written exactly as kept), `+91 650 555 0100`, `+1 650 555 0100`, `(+91) 650-555-0100`, `0650 555 0100`,
+ *   `916 505 5501`, `9820012345`, `98200 12345`, `9820 012 345`, `022-4000 1234`, `09820012345`.
+ */
+export function isCountryUnsure(written: string | undefined): boolean {
+  const text = written?.trim() ?? '';
+  if (text === '' || /^\(?\s*\+/.test(text)) return false;
+  const digits = text.replace(/\D/g, '');
+  if (digits.startsWith('0') || digits.startsWith('91')) return false;
+  return NORTH_AMERICAN_FORM.test(text);
+}
+
+/**
+ * The numbers whose country is unsure on every line that holds them (`contacts`): one line that writes the number another way (a
+ * second job that writes it `+91 650 555 0100`, or with no `text`) makes it sure.
+ */
+export function countryUnsureNumbers(contacts: readonly JdContactLine[]): Set<string> {
+  const unsure = new Map<string, boolean>();
+  for (const line of contacts) {
+    if (line === null || typeof line !== 'object' || line.kind !== 'phone' || typeof line.value !== 'string') continue;
+    const number = line.value.trim();
+    unsure.set(number, (unsure.get(number) ?? true) && isCountryUnsure(line.text));
+  }
+  return new Set([...unsure].filter(([, isUnsure]) => isUnsure).map(([number]) => number));
+}
+
 /** A number whose message went out, may have, or is going, or that WhatsApp said is not on WhatsApp: never messaged again. */
 const DONE: ReadonlySet<WhatsAppStatus> = new Set(['sent', 'unknown', 'sending', 'not_on_whatsapp']);
 
@@ -31,7 +65,7 @@ const DONE: ReadonlySet<WhatsAppStatus> = new Set(['sent', 'unknown', 'sending',
  * numbers (`own`, each already read through the phone rule: the profile's phone and WHATSAPP_TEST_NUMBER), and numbers already
  * messaged (or that may have been, or that WhatsApp does not know). A removed number is listed, as the Emails page lists a removed
  * address; the messaging passes it by. The description is the kept full text (`texts`, by `<site>:<jobId>`), else the record's
- * excerpt (`excerpts`), else empty.
+ * excerpt (`excerpts`), else empty. A number whose country is unsure (isCountryUnsure, on every line that holds it) is left out too.
  */
 export function recipientsFrom(input: {
   contacts: readonly JdContactLine[];
@@ -40,12 +74,13 @@ export function recipientsFrom(input: {
   outbox: ReadonlyMap<string, { status: WhatsAppStatus }>;
   own?: ReadonlySet<string>;
 }): Recipient[] {
+  const unsure = countryUnsureNumbers(input.contacts);
   const latest = new Map<string, JdContactLine>();
   for (const line of input.contacts) {
     // A line of the file that is no object at all (`null`) is passed over, so it cannot fail the Phones list.
     if (line === null || typeof line !== 'object' || line.kind !== 'phone' || typeof line.value !== 'string') continue;
     const number = line.value.trim();
-    if (!isMessageable(number) || input.own?.has(number) === true) continue;
+    if (!isMessageable(number) || input.own?.has(number) === true || unsure.has(number)) continue;
     const status = input.outbox.get(number)?.status;
     if (status !== undefined && DONE.has(status)) continue;
     const kept = latest.get(number);
