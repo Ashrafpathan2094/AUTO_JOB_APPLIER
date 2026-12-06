@@ -153,5 +153,9 @@ export const LINKEDIN_JOB_TEXT = {
   /** Closing what is left after a submission: Done, Not now, or the dialog's own Dismiss. */
   closing: /^\s*(?:done|not now|close)\s*$/i,
   follow: /follow/i,
+  /** The helper's error under a text box that took text it cannot use: LinkedIn's short amount boxes take whole numbers only. */
+  invalidInput: /invalid input/i,
+  /** A whole answer that means none or at once, typed as 0 into a number box: "Immediate", "None", "N/A". */
+  zeroAnswer: /^(?:immediate|immediately|none|nil|no|zero|n\/a)\.?$/i,
   saveDialog: /save this application/i,
 } as const;

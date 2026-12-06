@@ -342,11 +342,13 @@ export function isResumeField(field: Pick<FormField, 'kind' | 'question'>): bool
 /**
  * True when a typed question wants a number: it asks how many, for a count of something, for years or months of anything, or for
  * an amount of money (salary, CTC, pay, a package, LPA), or its input is a number input. The character limit is not looked at: a
- * limit of 20 sits under a "describe yourself" box as well as under a years box, so the words decide.
+ * limit of 20 sits under a "describe yourself" box as well as under a years box, so the words decide. "Current CTC", "expected CTC",
+ * and "financial expectations (monthly gross)" are numbers; "What is your notice period?" is left as text, since it may be answered
+ * in words (a refused answer is then asked again as a number, see questionOf). A textarea is never a number question (questionOf).
  */
 export function isNumberQuestion(text: string, inputType?: string): boolean {
   if (inputType === 'number') return true;
-  return /\bhow many\b|\byears?\b|\bmonths?\b|\b(?:number|count|total) of\b|\bhow much\b|\b(?:salary|ctc|compensation|stipend|lpa|package)\b|\bexpected pay\b|\bper (?:month|annum|year)\b/i.test(
+  return /\bhow many\b|\byears?\b|\bmonths?\b|\b(?:number|count|total) of\b|\bhow much\b|\b(?:salary|ctc|compensation|stipend|lpa|package)\b|\bexpected pay\b|\bper (?:month|annum|year)\b|\bfinancial expectations?\b|\bgross\b|\bmonthly\b/i.test(
     text,
   );
 }
@@ -391,15 +393,17 @@ export function askedText(field: Pick<FormField, 'kind' | 'question' | 'options'
 
 /**
  * The question a field puts to the answer tiers: its key, type, and options, always required (only required fields are asked). The
- * text is askedText(): the label with its section in front where the label is not a full question of its own.
+ * text is askedText(): the label with its section in front where the label is not a full question of its own. A text input is a
+ * number question when its words say so (isNumberQuestion) or when `asNumber` is set: the walk sets it for a box that refused text
+ * with "Invalid input", since such a box takes whole numbers only. A textarea is never a number question.
  */
-export function questionOf(field: FormField, section = ''): Question {
+export function questionOf(field: FormField, section = '', asNumber = false): Question {
   const options = field.options?.map((option) => option.text);
   const text = askedText(field, section);
   const type: QuestionType =
     field.kind === 'select' || field.kind === 'radio' || field.kind === 'checkboxes'
       ? QUESTION_TYPE[field.kind]
-      : field.kind !== 'typeahead' && isNumberQuestion(field.question, field.inputType)
+      : field.kind === 'text' && (asNumber || isNumberQuestion(field.question, field.inputType))
         ? 'number'
         : 'text';
   return { key: questionKey(text, type, options), text, type, ...(options ? { options } : {}), required: true };

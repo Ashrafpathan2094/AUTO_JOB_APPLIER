@@ -24,7 +24,7 @@ import {
 } from './form-fill';
 import { describePage, footerKind, isResumeField, lastButton, pageSignature, questionOf, readFormPage, type FormField, type FormPage } from './form-read';
 import { isCheckPage, passCheck } from './session';
-import { isLinkedInLoginUrl } from './selectors';
+import { isLinkedInLoginUrl, LINKEDIN_JOB_TEXT } from './selectors';
 
 export type FormEnd =
   | 'submitted'
@@ -210,6 +210,8 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
 
   /** The questions asked on the current page: how many times, the last answer, and where its pair is in `qa`. */
   let asked = new Map<string, { count: number; answer: Answer; pair: number }>();
+  /** Text boxes of the current page found to take whole numbers only (they refused text with "Invalid input"); asked as numbers from then on. */
+  let numeric = new Set<string>();
   /** Fields of the current page already filled from the profile; one is filled that way once, then it goes to the tiers. */
   let fromProfile = new Set<string>();
 
@@ -240,9 +242,11 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
       log?.warn('linkedin: a contact field could not be filled from the profile, giving up on the job');
       return result('fill_not_accepted');
     }
-    const question = questionOf(field, section);
     const key = fieldKey(field);
     const before = asked.get(key);
+    // A text box that refused with "Invalid input" wants a number, whatever its wording said: it is asked again as one.
+    if (before !== undefined && field.kind === 'text' && LINKEDIN_JOB_TEXT.invalidInput.test(field.error)) numeric.add(key);
+    const question = questionOf(field, section, numeric.has(key));
     if (before !== undefined && before.count >= 2) {
       log?.warn(`linkedin: "${shortText(field.question)}" was refused twice, giving up on the job`);
       return result('fill_not_accepted');
@@ -261,7 +265,12 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
     qa.push({ question, answer: answered.answer });
     asked.set(key, { count: (before?.count ?? 0) + 1, answer: answered.answer, pair: qa.length - 1 });
     try {
-      await fillField(page, field, answered.answer, { type: question.type, log });
+      const typed = await fillField(page, field, answered.answer, { type: question.type, log });
+      // The record holds what was typed: a number answer goes in as the whole number.
+      if (typed !== undefined && question.type === 'number' && typed !== answered.answer.text) {
+        qa[qa.length - 1] = { question, answer: { ...answered.answer, text: typed } };
+        asked.set(key, { count: (before?.count ?? 0) + 1, answer: qa[qa.length - 1].answer, pair: qa.length - 1 });
+      }
     } catch (err) {
       log?.warn(`linkedin: could not fill the answer to "${shortText(question.text)}": ${describeFailure(err)}`);
       qa[qa.length - 1] = { ...qa[qa.length - 1], rejected: true };
@@ -307,6 +316,7 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
       pressedHere = false;
       asked = new Map();
       fromProfile = new Set();
+      numeric = new Set();
       if (pagesSeen > MAX_FORM_PAGES) {
         log?.warn(`linkedin: the form of job ${options.job.id} ran past ${MAX_FORM_PAGES} pages, giving up`);
         await capture('unknown-step');

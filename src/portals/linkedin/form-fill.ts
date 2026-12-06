@@ -54,11 +54,17 @@ export function cutAtWord(text: string, limit: number): string {
   return (space > limit / 2 ? cut.slice(0, space) : cut).trimEnd();
 }
 
-/** The first number in an answer, with no thousands separators and at most one decimal point: "3 years" gives "3", "4.5" stays. */
+/**
+ * A number answer as the whole number LinkedIn's amount boxes take: the first number in the answer, thousands separators dropped,
+ * floored. "3 years" gives "3", "3.5" gives "3", "8.5" gives "8", "12-14 LPA" gives "12", "1,500" gives "1500". An answer with no
+ * digit that as a whole means none or at once ("Immediate", "None", "No", "N/A", "zero", case aside) gives "0"; any other answer
+ * without a digit throws, so the job ends as fill_not_accepted.
+ */
 export function numberText(text: string): string {
-  const match = text.replace(/,/g, '').match(/\d+(?:\.\d+)?/);
-  if (!match) throw new Error('the answer holds no number for a number field');
-  return match[0];
+  const match = text.replace(/,/g, '').match(/\d+/);
+  if (match) return String(Math.floor(Number(match[0])));
+  if (LINKEDIN_JOB_TEXT.zeroAnswer.test(text.trim())) return '0';
+  throw new Error('the answer holds no number for a number field');
 }
 
 /** The options an answer chose, by index. Throws, before anything is pressed, when one is missing or out of range. */
@@ -119,7 +125,7 @@ export async function fillField(
   field: FormField,
   answer: Answer,
   options: { type: QuestionType; log?: Logger } = { type: 'text' },
-): Promise<void> {
+): Promise<string | undefined> {
   const { log } = options;
   await pause(SMALL_PAUSE);
   const current = await findField(page, field);
@@ -167,7 +173,8 @@ export async function fillField(
       }
       if (fresh.kind === 'typeahead') await typeAhead(page, control, text);
       else await typeInto(control, text);
-      return;
+      // What was actually typed, so the record of the answer holds it (a number answer is typed as a whole number).
+      return text;
     }
     case 'checkbox':
     case 'file':
