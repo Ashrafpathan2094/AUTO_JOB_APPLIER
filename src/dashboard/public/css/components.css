@@ -1240,6 +1240,11 @@ input[type="radio"] {
   background: var(--site-wellfound-fill);
 }
 
+.hero__run--linkedin {
+  border-color: var(--site-linkedin-line);
+  background: var(--site-linkedin-fill);
+}
+
 /* Today's applications against each site's daily limit: a tile per site, a bar in the site's colour */
 .meters {
   display: grid;

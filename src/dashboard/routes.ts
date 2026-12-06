@@ -47,6 +47,7 @@ import {
   readCompanySiteOpens,
   readDataFiles,
   readJdContacts,
+  postsRunGoing,
   readLastSyncFile,
   readPerformance,
   readProfileRefreshes,
@@ -339,7 +340,7 @@ async function visibility({ deps, json }: RouteContext): Promise<void> {
 async function health({ deps, json }: RouteContext): Promise<void> {
   // The dataset is made as the pages' is, so the AI match block counts the scores of the jobs they show; its statuses are the
   // Naukri statuses the last sync is read from.
-  const [{ dataset, data }, performance, state, files, lines, states, refreshes, resumeState, postRun, usage, commentsToday] = await Promise.all([
+  const [{ dataset, data }, performance, state, files, lines, states, refreshes, resumeState, postRun, usage, commentsToday, postsGoing] = await Promise.all([
     loadDataset(deps),
     readPerformance(deps.performance, deps.logger),
     deps.providerState.load(),
@@ -351,6 +352,7 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     deps.postRuns.latestFinished().catch(orFallback(deps, 'linkedin-post-runs.jsonl', null)),
     deps.aiUsage.readAll().catch(orFallback(deps, 'ai-usage.jsonl', [])),
     deps.comments.countMadeOnDay(indiaDay(nowOf(deps).toISOString())).catch(orFallback(deps, 'linkedin-comments.jsonl', 0)),
+    postsRunGoing(deps.dataDir, nowOf(deps)),
   ]);
   const usageHealth = buildUsageHealth(usage, { dayKey: dayKeyOf(deps.timeZone), now: nowOf(deps) });
   const tokensByProvider = new Map(usageHealth.byProvider.map(({ provider, totalTokens }) => [provider, totalTokens]));
@@ -379,6 +381,8 @@ async function health({ deps, json }: RouteContext): Promise<void> {
     aiMatch: buildAiMatchHealth(aiMatch, { dataset, resumeHash: data.resumeHash, state: resumeState }),
     // The newest posts run that finished (a run going now, or one cut off, does not hide it), and the posts settings.
     posts: {
+      // Whether a posts run is going now (its own file), apart from `running.linkedin`, which is LinkedIn's apply run.
+      running: postsGoing,
       lastRun:
         postRun?.finished.event === 'finished'
           ? {
@@ -983,7 +987,8 @@ async function emailsSaveTemplate({ deps, req, json }: RouteContext): Promise<vo
  *   emailing, `added` the details of an address added by hand, `foundToo` whether a job description on any site holds it,
  *   whatever `site` asks for, and `writesAsFound` whether the page writes to it as found there (not for a no-reply or support
  *   kind of address; see contacts.ts ContactRow); an address added by hand is listed whatever `site` asks for. A job of site
- *   `linkedin` (a LinkedIn post) carries `postUrl` and `author` when the post is in linkedin-posts.jsonl.
+ *   `linkedin` is a LinkedIn job (its id `linkedin:<numeric job id>`, an application of its own) or a LinkedIn post: the id is looked
+ *   up among the posts first, and a post carries `post: true`, with `postUrl` and `author` when it is in linkedin-posts.jsonl.
  * - `GET /api/posts`: `view` (jobs, the default, all, fit, address, emailed, not_job, or comment), `search`, `from`, `to` (the days the
  *   post was read), `scoreMin`, `scoreMax`, `scored`, `sort` (readAt or score), `dir`, `page`, `pageSize`, `format=csv`. It answers
  *   `{ rows, total, page, pageSize, counts: { jobs, all, fit, address, emailed, notJob, comment }, aiMinScore,

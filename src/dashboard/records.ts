@@ -13,7 +13,7 @@ import {
   type StatusSnapshot,
 } from '../core/types';
 import { isSiteId, SITES } from '../portals/sites';
-import { runStatePath } from '../runner/heartbeat';
+import { isFresh, linkedinPostsStatePath, readHeartbeat, runStatePath } from '../runner/heartbeat';
 import { ADDED_EMAILS_FILE } from '../storage/added-emails-store';
 import { AI_USAGE_FILE } from '../storage/ai-usage-store';
 import { LINKEDIN_COMMENTS_FILE } from '../storage/linkedin-comments-store';
@@ -327,6 +327,15 @@ export async function readRunState(dataDir: string, site: PortalId = 'naukri'): 
   const state = await readRunStateFile(runStatePath(dataDir, site));
   if (state !== null || site !== 'naukri') return state;
   return readRunStateFile(join(dataDir, 'run-state.json'));
+}
+
+/**
+ * Whether a LinkedIn posts run (`npm run posts`) is going: its own run-in-progress file, `run-state-linkedin-posts.json`, holds a
+ * fresh beat. It is not LinkedIn's apply run, which keeps `run-state-linkedin.json` like any site's run (see readRunState).
+ */
+export async function postsRunGoing(dataDir: string, now: Date): Promise<boolean> {
+  const beat = await readHeartbeat(linkedinPostsStatePath(dataDir));
+  return beat !== null && isFresh(beat, now);
 }
 
 /** The data files the health page lists, in the order it lists them: the shared files, then each site's run-in-progress file. */

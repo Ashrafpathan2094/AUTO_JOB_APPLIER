@@ -6,12 +6,17 @@ import type { OutboxStatus } from '../storage/email-outbox-store';
 import type { JdContactLine } from '../storage/jd-contacts-store';
 import type { CsvCell } from './csv';
 
-/** A job whose description held the link or address, or the LinkedIn post that held it (site `linkedin`). */
+/**
+ * A job whose description held the link or address, or the LinkedIn post that held it. Both carry site `linkedin`: a LinkedIn
+ * job's application id is `linkedin:<numeric job id>` and has an application of its own, a post's is `linkedin:<post id>` and has none.
+ */
 export interface ContactJob {
   applicationId: string;
   title: string;
   company: string;
   site: ContactSite;
+  /** True for a LinkedIn post (see `isLinkedInPost`); left out for a job, whose application has a detail page. */
+  post?: true;
   /** For a LinkedIn post: the post's link and its author's name (masked), from the Posts store; left out when the post is not in it. */
   postUrl?: string;
   author?: string;
@@ -19,6 +24,17 @@ export interface ContactJob {
 
 /** The post behind a contact of site `linkedin`, by the contact's application id (`linkedin:<post id>`). */
 export type PostOrigins = ReadonlyMap<string, { url: string; author: string }>;
+
+/** A LinkedIn job's application id: LinkedIn's numeric job id after `linkedin:`. A post's id is a `c` and 16 hex characters. */
+const LINKEDIN_JOB_ID = /^linkedin:\d+$/;
+
+/**
+ * Whether a contact line of site `linkedin` is a post's rather than a job's. The id is looked up among the posts first; one
+ * not found there (the Posts file lost or cleared) is still a post unless it has a job's numeric id.
+ */
+export function isLinkedInPost(applicationId: string, posts?: PostOrigins): boolean {
+  return posts?.has(applicationId) === true || !LINKEDIN_JOB_ID.test(applicationId);
+}
 
 /** One link or address, with every job whose description held it (spec section 9). */
 export interface ContactRow {
@@ -99,7 +115,7 @@ export function contactRows(
   };
   for (const line of lines) {
     if (line.kind !== query.kind) continue;
-    // A LinkedIn post's line is no site's, so a site switch set to one site leaves it out.
+    // A LinkedIn post's line carries site `linkedin`, as a LinkedIn job's does, so the LinkedIn switch keeps both and another site's leaves them out.
     if (query.portals !== undefined && !(isSiteId(line.site) && query.portals.has(line.site))) continue;
     const time = Date.parse(line.at);
     let row = groups.get(line.value);
@@ -118,12 +134,14 @@ export function contactRows(
     if (row.text === null && line.text) row.text = line.text;
     if (!row.sites.includes(line.site)) row.sites.push(line.site);
     if (!row.jobs.some((job) => job.applicationId === line.applicationId)) {
-      const post = line.site === 'linkedin' ? posts?.get(line.applicationId) : undefined;
+      const isPost = line.site === 'linkedin' && isLinkedInPost(line.applicationId, posts);
+      const post = isPost ? posts?.get(line.applicationId) : undefined;
       row.jobs.push({
         applicationId: line.applicationId,
         title: line.title,
         company: line.company,
         site: line.site,
+        ...(isPost ? { post: true as const } : {}),
         ...(post === undefined ? {} : { postUrl: post.url, author: post.author }),
       });
     }
