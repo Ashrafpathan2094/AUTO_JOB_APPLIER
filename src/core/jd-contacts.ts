@@ -251,8 +251,6 @@ const NEVER_AFTER =
  */
 const AMOUNT_AFTER =
   /^\s*(?:\/\s*(?:months?|mo|mon|years?|yrs?|annum|days?|hrs?|hours?|weeks?|wk|pm|pa|monthly|annual|yearly)\b|per\b|p\.?[ma]\b|lpa\b|k\b|inr\b|rs\b|usd\b|monthly\b|annum\b|yearly\b|a\s+(?:month|year)\b|ctc\b|₹)/i;
-/** Area codes of the big cities written after a 0 (`080`, `079`): an eleven-digit run after a 0 that starts with one is a landline, not a mobile number. */
-const CITY_CODE_AFTER_ZERO = /^0(?:79|80)/;
 
 /** True for a digit run that is a year, a run of years, a year range, or a date (`2019-2024`, `12-05-2024`). */
 function looksLikeDate(written: string, digits: string): boolean {
@@ -274,12 +272,12 @@ function readPhone(text: string, match: RegExpMatchArray): PhoneHit | undefined 
   }
   const near = before.slice(-CUE_REACH);
   const cued = PHONE_CUE.test(near) || PHONE_LABEL.test(near);
-  if (mobile !== undefined && !(written.startsWith('0') && CITY_CODE_AFTER_ZERO.test(digits))) {
+  if (mobile !== undefined) {
     const ten = digits.slice(-10);
     // One bare run of ten digits ending in six or more zeros is a quantity (`7500000000 requests`), unless a cue word stands before it.
     if (isPlaceholderNumber(ten) || (/^[6-9]\d{9}$/.test(written) && /0{6}$/.test(written) && !cued)) return undefined;
     // Ten digits in 3-3-4 groups with no prefix are North American as much as Indian: the digits alone, no country claimed.
-    return { index, value: /^[6-9]\d{2}[  -]\d{3}[  -]\d{4}$/.test(written) ? ten : `+91${ten}`, written };
+    return { index, value: /^[6-9]\d{2}[ \xa0-]\d{3}[ \xa0-]\d{4}$/.test(written) ? ten : `+91${ten}`, written };
   }
   // Any other national form: a cue word within CUE_REACH characters before it, on its line, and 8 to 12 digits.
   if (digits.length < 8 || digits.length > 12 || !cued) return undefined;
@@ -296,7 +294,9 @@ function readPhone(text: string, match: RegExpMatchArray): PhoneHit | undefined 
  *   3-3-4, 4-3-3, not part of a longer run of digits or token: `98200 00000`, `098200 00000`, `91-98200-00000`, `9820 000 000`.
  *   Exceptions: ten digits in 3-3-4 groups with no prefix (`650-555-0100`, `982 001 2345`) are kept as their ten digits alone, no
  *   country claimed; a bare run of ten digits ending in six or more zeros (`7500000000 requests`) is a quantity unless a cue word
- *   (below) stands before it; a 0 followed by `79` or `80` (`080 4123 4567`, `08041234567`) is a city landline, read as the next form;
+ *   (below) stands before it; a `0` before the ten digits is the trunk prefix and is dropped, so `08041234567` is `+918041234567`,
+ *   the same line whether it is a mobile number or a Bengaluru one (area code 80), while `080 4123 4567` (a 0, an area code, eight
+ *   digits) is not one of these groupings and is read as the next form;
  *   two numbers joined by a slash (`9820012345/9820012346`, `9820012345 / 9820012346`) are two, while a slash before a unit word
  *   (`60000/month`) makes an amount and a slash after a letter (`/jobs/view/4495795379`) a path;
  * - any other national form only when `call`, `contact`, `phone`, `ph`, `mobile`, `mob`, `cell`, `whatsapp`, `tel`,
