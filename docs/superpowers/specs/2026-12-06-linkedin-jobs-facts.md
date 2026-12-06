@@ -67,10 +67,13 @@ served and are not built for; when a run meets a page it cannot read it must fai
   that `data-sdui-screen`.
 - Progress: `[role="progressbar"]` with `aria-valuenow` 20, 40, 60, 80 and a `p[componentkey="sduiA11y_screenStart"]`
   reading `4/5 pages`. The job studied had 5 pages: contact, resume, top choice, questions, review.
-- Footer: `footer` with `button`s whose text is `Back`, `Next`, `Review`; the last button advances. The review page (page 5
-  of 5) was not reached, since the study answers nothing: its Submit button, its "Follow company" box, and LinkedIn's word
-  after a submission are NOT yet seen. The first dry run of the build reads the review page; what follows a real Submit is
-  seen only in a live run.
+- Footer: `footer` with `button`s whose text is `Back`, `Next`, `Review`; the last button advances.
+- The review page (page 5 of 5, heading `Review your application`), read by the build's first dry run on 2026-12-06 (run
+  20261206-162042, nothing sent): it repeats each section under an `h4` with a `button[aria-label="Edit <section>"]`, shows
+  the top-choice box again (`input[type="checkbox"][aria-label="Mark job as a top choice"]`), then
+  `input[type="checkbox"][aria-label="Follow <Company> to stay up to date with their page"]`, ticked by default, with an
+  empty `label[for]` and the same words in a `p` beside it; the footer holds one `button` reading `Submit application`.
+  LinkedIn's word after a real Submit is NOT yet seen: only a live run shows it.
 - Close: `button[data-dialog-dismiss][aria-label="Dismiss"]` at the dialog's top. It opens a second
   `dialog[data-testid="dialog"]` whose `h2` reads `Save this application?`, with `button`s `Discard` and `Save` (and its own
   Dismiss). Discard closes both: no dialog is left.
