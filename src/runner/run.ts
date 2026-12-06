@@ -371,8 +371,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       const found = extractContacts(description);
       if (found.length > 0) {
         await contacts.record(job, found, at);
-        // A description holding an address is kept whole, so an email to that address can be written from all of it.
-        if (deps.jdTexts && found.some((contact) => contact.kind === 'email')) {
+        // A description holding an address or a phone number is kept whole, so an email or a WhatsApp message to it can be written from all of it.
+        if (deps.jdTexts && found.some((contact) => contact.kind === 'email' || contact.kind === 'phone')) {
           await deps.jdTexts.record(job, descriptionText(description), at);
         }
         const links = found.filter((contact) => contact.kind === 'link').length;

@@ -13,8 +13,8 @@ interface JdTextLine {
 }
 
 /**
- * `data/jd-texts.jsonl`: the full text of each job description that held an email address, written once per job, so an email to
- * that address can be written from the whole description (the records keep only a 600-character excerpt).
+ * `data/jd-texts.jsonl`: the full text of each job description that held an email address or a phone number, written once per job,
+ * so an email or a WhatsApp message to it can be written from the whole description (the records keep only a 600-character excerpt).
  */
 export class JdTextStore {
   private ids?: Set<string>;

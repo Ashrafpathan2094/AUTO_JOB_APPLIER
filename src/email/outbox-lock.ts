@@ -18,6 +18,10 @@ export interface OutboxLockOptions {
   refreshMs?: number;
   /** Told once if a renewal fails; the message holds no address. */
   onWarn?: (message: string) => void;
+  /** The lock file in the data folder: the emails' (`email-outbox.lock`) by default; the WhatsApp messages' has a file of its own. */
+  file?: string;
+  /** What the renewal warning calls the job: `emails` by default. */
+  label?: string;
 }
 
 export type OutboxLock = { ok: true; release: () => Promise<void> } | { ok: false; heldBy: string };
@@ -82,7 +86,7 @@ function processAlive(pid: number): boolean {
  * is still ours (the owner and the process match), so a lock taken over from us is never deleted by us.
  */
 export async function acquireOutboxLock(dataDir: string, options: OutboxLockOptions): Promise<OutboxLock> {
-  const path = join(dataDir, OUTBOX_LOCK_FILE);
+  const path = join(dataDir, options.file ?? OUTBOX_LOCK_FILE);
   const now = options.now ?? (() => new Date());
   const pollMs = options.pollMs ?? 2000;
   const mine: LockLine = { owner: options.owner, pid: process.pid, at: now().toISOString() };
@@ -106,7 +110,7 @@ export async function acquireOutboxLock(dataDir: string, options: OutboxLockOpti
             if ((await ours()) && !released) await writeFile(path, JSON.stringify({ ...mine, at: now().toISOString() }));
           } catch {
             clearInterval(timer);
-            options.onWarn?.('emails: the lock on the outbox could not be renewed; it may be taken over if the job runs past 20 minutes');
+            options.onWarn?.(`${options.label ?? 'emails'}: the lock on the outbox could not be renewed; it may be taken over if the job runs past 20 minutes`);
           }
         })().finally(() => {
           renewing = undefined;
@@ -152,8 +156,8 @@ export async function acquireOutboxLock(dataDir: string, options: OutboxLockOpti
  * True when another running process holds the lock on the outbox now: a posts run that is writing or sending. The lock of a
  * process that is gone, of this process, or older than `staleMs` does not count.
  */
-export async function outboxHeldByAnotherProcess(dataDir: string, staleMs: number, now: () => Date = () => new Date()): Promise<boolean> {
-  const held = await readLock(join(dataDir, OUTBOX_LOCK_FILE));
+export async function outboxHeldByAnotherProcess(dataDir: string, staleMs: number, now: () => Date = () => new Date(), file: string = OUTBOX_LOCK_FILE): Promise<boolean> {
+  const held = await readLock(join(dataDir, file));
   if (held?.line === undefined) return false;
   if (held.line.pid === process.pid || !processAlive(held.line.pid)) return false;
   const since = Date.parse(held.line.at);

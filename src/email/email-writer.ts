@@ -20,7 +20,7 @@ export interface EmailText {
 }
 
 /** The most of a description a request carries: the free providers count tokens per minute. */
-const MAX_DESCRIPTION_CHARS = 4000;
+export const MAX_DESCRIPTION_CHARS = 4000;
 const MIN_SUBJECT_CHARS = 8;
 const MAX_SUBJECT_CHARS = 120;
 const MIN_WORDS = 90;

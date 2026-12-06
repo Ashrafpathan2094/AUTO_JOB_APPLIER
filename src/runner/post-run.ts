@@ -337,6 +337,9 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
             const phones = extractContacts({ text: post.text }).filter((contact) => contact.kind === 'phone');
             if (phones.length > 0) {
               await deps.contacts.record({ portal: 'linkedin', id: post.id, title: first.role ?? DEFAULT_ROLE, company: first.company ?? '' }, phones, at);
+              // The placeholder copy again, never the post: a WhatsApp message to these numbers is written from it, and a text
+              // already kept for the post (an address it named) is left as it is.
+              await deps.texts.record({ portal: 'linkedin', id: post.id }, placed.text, at);
             }
           }
         }

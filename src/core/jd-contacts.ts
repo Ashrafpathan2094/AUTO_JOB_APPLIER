@@ -216,6 +216,15 @@ export function whatsappNumber(raw: string): string | undefined {
   return match === null ? undefined : dialledValue(match[1] ?? '', true);
 }
 
+/**
+ * The value a number the owner wrote by hand is kept as (a settings line, a profile's phone), by the rule a `tel:` address is read
+ * with: `+91 98200 12345` is `+919820012345`, `98200 12345` and `098200 12345` too. Undefined when it holds anything but digits and
+ * the usual separators, or is not a number (too short or long, one digit repeated, a plain sequence).
+ */
+export function phoneValue(raw: string): string | undefined {
+  return telNumber(`tel:${raw.trim()}`)?.value;
+}
+
 const NO_BREAK_SPACE = '\\u00a0';
 /** The gap inside a number: one space or dash (or a dot, for the forms that allow it). */
 const GAP = `[ ${NO_BREAK_SPACE}-]?`;

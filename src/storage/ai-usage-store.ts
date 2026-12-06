@@ -5,8 +5,8 @@ import { appendJsonl, readJsonl } from './jsonl';
 /** The file in the data folder that keeps one line for every AI call: when, what for, which provider, and its tokens. */
 export const AI_USAGE_FILE = 'ai-usage.jsonl';
 
-/** What a call was for: the screening answer, its best guess, a Wellfound note, an email, a job match, a LinkedIn post, or a test. */
-export const USAGE_PURPOSES = ['answer', 'guess', 'note', 'email', 'match', 'company_site_match', 'post', 'test', 'other'] as const;
+/** What a call was for: the screening answer, its best guess, a Wellfound note, an email, a WhatsApp message, a job match, a LinkedIn post, or a test. */
+export const USAGE_PURPOSES = ['answer', 'guess', 'note', 'email', 'whatsapp', 'match', 'company_site_match', 'post', 'test', 'other'] as const;
 export type UsagePurpose = (typeof USAGE_PURPOSES)[number];
 
 /**
