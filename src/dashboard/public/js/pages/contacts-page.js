@@ -59,7 +59,7 @@ const COPY = {
     nouns: 'phone numbers',
     column: 'Number',
     search: 'Search phone numbers',
-    note: 'Phone numbers found in the descriptions of the jobs the tool read, on every site: only numbers that are clearly phone numbers, not ids, salaries, or years. They stay on this computer and never go to an AI. The tool calls and messages no one; a number opens your phone app, and a WhatsApp link opens a chat only when you press it.',
+    note: 'Phone numbers found in the descriptions of the jobs the tool read, on every site: only numbers that are clearly phone numbers, not ids, salaries, or years. They stay on this computer and never go to an AI. A number written without a country code is listed as its digits and has no WhatsApp link. The tool calls and messages no one; a number opens your phone app, and a WhatsApp link opens a chat only when you press it.',
     emptyTitle: 'No phone numbers found yet',
     emptyText: 'Each run reads the description of every job it takes up and keeps the phone numbers it holds here.',
     emptyIcon: 'phones',

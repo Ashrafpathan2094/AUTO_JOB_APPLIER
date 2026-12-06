@@ -320,12 +320,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
             if (settings.dryRun) continue;
             await deps.contacts.record(
               { portal: 'linkedin', id: post.id, title: opening.role ?? DEFAULT_ROLE, company: opening.company ?? '' },
-              [
-                { kind: 'email', value: address },
-                ...placed.links.map((link) => ({ kind: 'link' as const, value: link.value, ...(link.text === undefined ? {} : { text: link.text }) })),
-                // The phone numbers come from the post's own text, as the AI's copy shows only [phone]; they go to the Phones page alone.
-                ...extractContacts({ text: post.text }).filter((contact) => contact.kind === 'phone'),
-              ],
+              [{ kind: 'email', value: address }, ...placed.links.map((link) => ({ kind: 'link' as const, value: link.value, ...(link.text === undefined ? {} : { text: link.text }) }))],
               at,
             );
             // The placeholder copy, not the post: its other addresses and phone numbers must not reach the email writer.
@@ -333,6 +328,16 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
             queuedAddresses.add(key);
             handedOver.push(address);
             queued.push({ address, postId: post.id });
+          }
+          // A post with a fitting opening keeps its phone numbers whether or not it names an address ("WhatsApp your CV to ..."), once,
+          // under the first fitting opening. They come from the post's own text, as the AI's copy shows only [phone]; they go to the
+          // Phones page alone. A dry run keeps nothing.
+          const first = fitting[0];
+          if (first !== undefined && !settings.dryRun) {
+            const phones = extractContacts({ text: post.text }).filter((contact) => contact.kind === 'phone');
+            if (phones.length > 0) {
+              await deps.contacts.record({ portal: 'linkedin', id: post.id, title: first.role ?? DEFAULT_ROLE, company: first.company ?? '' }, phones, at);
+            }
           }
         }
 

@@ -209,18 +209,22 @@ const NO_BREAK_SPACE = '\\u00a0';
 /** The gap inside a number: one space or dash (or a dot, for the forms that allow it). */
 const GAP = `[ ${NO_BREAK_SPACE}-]?`;
 const DOT_GAP = `[ ${NO_BREAK_SPACE}.-]?`;
-/** The ten digits of a number written as one run or in the usual groups (5-5, 3-3-4, 4-3-3, 2-4-4) with the given first digit. */
+/**
+ * The ten digits of a number written as one run or in the usual groups (5-5, 3-3-4, 4-3-3) with the given first digit. A 2-4-4
+ * grouping is not one: `080 4123 4567` is a landline (a 0, a two-digit area code, eight digits).
+ */
 const tenDigits = (first: string): string =>
-  [
-    `${first}\\d{4}${GAP}\\d{5}`,
-    `${first}\\d{2}${GAP}\\d{3}${GAP}\\d{4}`,
-    `${first}\\d{3}${GAP}\\d{3}${GAP}\\d{3}`,
-    `${first}\\d${GAP}\\d{4}${GAP}\\d{4}`,
-  ].join('|');
-/** Not directly after a letter, digit, `/`, `=`, `#`, `_`, or `+`, nor after a digit and a dash or dot. */
-const PHONE_BEFORE = '(?<![A-Za-z0-9/=#_+]|\\d[-.])';
-/** Not directly before a letter, digit, `/`, `=`, `#`, `_`, nor a dash or dot and a digit. */
-const PHONE_AFTER = '(?![A-Za-z0-9/=#_]|[.-]\\d)';
+  [`${first}\\d{4}${GAP}\\d{5}`, `${first}\\d{2}${GAP}\\d{3}${GAP}\\d{4}`, `${first}\\d{3}${GAP}\\d{3}${GAP}\\d{3}`].join('|');
+/**
+ * Not directly after a letter, digit, `=`, `#`, `_`, or `+`, nor after a digit and a dash or dot, nor after a slash unless a digit
+ * stands directly before that slash (`9820012345/9820012346`; `linkedin.com/jobs/view/4495795379` is a path).
+ */
+const PHONE_BEFORE = '(?<![A-Za-z0-9=#_+]|\\d[-.]|^/|[^\\d]/)';
+/**
+ * Not directly before a letter, digit, `=`, `#`, `_`, nor a dash or dot and a digit, nor a slash unless a digit, a `+`, or a space
+ * and a digit follows it.
+ */
+const PHONE_AFTER = '(?![A-Za-z0-9=#_]|[.-]\\d|/(?![\\d+]|\\s\\d))';
 /**
  * In order: a number with a `+` and a country code (8 to 15 digits), an Indian mobile number (ten digits from 6 to 9, after
  * `0`, `91`, `+91`, or `(+91)` or none), and any other national form (an area code, a middle group, and a last group). The last
@@ -241,8 +245,14 @@ const CUE_REACH = 40;
 /** What a digit run stands after when it is no phone number: an id, a reference, a registration, an amount. */
 const NEVER_AFTER =
   /(?:\b(?:id|ref(?:erence)?|req(?:uisition)?|gst(?:in)?|cin|pan|pin(?:\s?code)?|pincode|rs|inr|usd|ctc|lpa|salary|job\s*(?:no|number|code))|[₹$])\.?[\s:#.–-]*(?:(?:no|number|id|code)\b\.?[\s:#.–-]*)*$/i;
-/** What an amount is followed by (`60000 per month`, `9000000 INR`, `800000 lpa`). */
-const AMOUNT_AFTER = /^\s*(?:\/|per\b|p\.?[ma]\b|lpa\b|k\b|inr\b|rs\b|usd\b|monthly\b|annum\b|yearly\b|a\s+(?:month|year)\b|ctc\b|₹)/i;
+/**
+ * What an amount is followed by (`60000 per month`, `60000/month`, `9000000 INR`, `800000 lpa`). A slash makes an amount only
+ * with a unit word after it, never with a digit, a `+`, or a space and a digit (`9820012345 / 9820012346`).
+ */
+const AMOUNT_AFTER =
+  /^\s*(?:\/\s*(?:months?|mo|mon|years?|yrs?|annum|days?|hrs?|hours?|weeks?|wk|pm|pa|monthly|annual|yearly)\b|per\b|p\.?[ma]\b|lpa\b|k\b|inr\b|rs\b|usd\b|monthly\b|annum\b|yearly\b|a\s+(?:month|year)\b|ctc\b|₹)/i;
+/** Area codes of the big cities written after a 0 (`080`, `079`): an eleven-digit run after a 0 that starts with one is a landline, not a mobile number. */
+const CITY_CODE_AFTER_ZERO = /^0(?:79|80)/;
 
 /** True for a digit run that is a year, a run of years, a year range, or a date (`2019-2024`, `12-05-2024`). */
 function looksLikeDate(written: string, digits: string): boolean {
@@ -262,13 +272,17 @@ function readPhone(text: string, match: RegExpMatchArray): PhoneHit | undefined 
     const value = dialledValue(digits, true);
     return value === undefined ? undefined : { index, value, written };
   }
-  if (mobile !== undefined) {
+  const near = before.slice(-CUE_REACH);
+  const cued = PHONE_CUE.test(near) || PHONE_LABEL.test(near);
+  if (mobile !== undefined && !(written.startsWith('0') && CITY_CODE_AFTER_ZERO.test(digits))) {
     const ten = digits.slice(-10);
-    return isPlaceholderNumber(ten) ? undefined : { index, value: `+91${ten}`, written };
+    // One bare run of ten digits ending in six or more zeros is a quantity (`7500000000 requests`), unless a cue word stands before it.
+    if (isPlaceholderNumber(ten) || (/^[6-9]\d{9}$/.test(written) && /0{6}$/.test(written) && !cued)) return undefined;
+    // Ten digits in 3-3-4 groups with no prefix are North American as much as Indian: the digits alone, no country claimed.
+    return { index, value: /^[6-9]\d{2}[  -]\d{3}[  -]\d{4}$/.test(written) ? ten : `+91${ten}`, written };
   }
   // Any other national form: a cue word within CUE_REACH characters before it, on its line, and 8 to 12 digits.
-  const near = before.slice(-CUE_REACH);
-  if (digits.length < 8 || digits.length > 12 || !(PHONE_CUE.test(near) || PHONE_LABEL.test(near))) return undefined;
+  if (digits.length < 8 || digits.length > 12 || !cued) return undefined;
   // Its digits as written, a leading 0 kept: `(080) 4123 4567` is a Bangalore line, not a mobile number after a 0.
   return isPlaceholderNumber(digits) ? undefined : { index, value: digits, written };
 }
@@ -279,7 +293,12 @@ function readPhone(text: string, match: RegExpMatchArray): PhoneHit | undefined 
  * - with a `+` and a country code, 8 to 15 digits, groups split by spaces, dashes, dots, or brackets: `+91 98200 00000`,
  *   `(+91) 98200-00000`, `+44 20 7946 0000`;
  * - an Indian mobile number, ten digits starting 6 to 9, after `0`, `91`, `+91`, or none, written as one run or in groups of 5-5,
- *   3-3-4, 4-3-3, 2-4-4, not part of a longer run of digits or token: `98200 00000`, `098200 00000`, `91-98200-00000`, `982 000 0000`;
+ *   3-3-4, 4-3-3, not part of a longer run of digits or token: `98200 00000`, `098200 00000`, `91-98200-00000`, `9820 000 000`.
+ *   Exceptions: ten digits in 3-3-4 groups with no prefix (`650-555-0100`, `982 001 2345`) are kept as their ten digits alone, no
+ *   country claimed; a bare run of ten digits ending in six or more zeros (`7500000000 requests`) is a quantity unless a cue word
+ *   (below) stands before it; a 0 followed by `79` or `80` (`080 4123 4567`, `08041234567`) is a city landline, read as the next form;
+ *   two numbers joined by a slash (`9820012345/9820012346`, `9820012345 / 9820012346`) are two, while a slash before a unit word
+ *   (`60000/month`) makes an amount and a slash after a letter (`/jobs/view/4495795379`) a path;
  * - any other national form only when `call`, `contact`, `phone`, `ph`, `mobile`, `mob`, `cell`, `whatsapp`, `tel`,
  *   `telephone`, `helpline`, `reach us at` (or an `M:`, `T:`, `P:` label) stands within 40 characters before it on its line:
  *   `Call 022-1234 5678`, `Ph. (080) 4123 4567`, `Contact: 2212345678`; with no cue, `022-1234 5678` is left out.
@@ -289,7 +308,7 @@ function readPhone(text: string, match: RegExpMatchArray): PhoneHit | undefined 
  * digit or a plain sequence (`9999999999`, `1234567890`); a digit run inside a longer token, such as an id in an address
  * (`/jobs/view/4495795379`, `?id=9820000000`). Text holding an address or an email address is read after taking them out (see
  * extractContacts). Values: `+<country code><digits>`, an Indian mobile number as `+91` and its ten digits, a national number as its
- * digits with a leading `0` kept.
+ * digits with a leading `0` kept (a 3-3-4 mobile-shaped number with no prefix: its ten digits).
  */
 export function phonesInText(text: string): PhoneHit[] {
   const found: PhoneHit[] = [];
