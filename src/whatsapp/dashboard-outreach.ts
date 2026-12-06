@@ -208,6 +208,7 @@ export function createWhatsAppService(options: WhatsAppServiceOptions): WhatsApp
     resume: () => findResumePdf(config.email.resumeDir),
     attachResume: config.whatsapp.attachResume,
     testNumber,
+    own: ownNumbers,
     maxPerDay: config.whatsapp.maxPerDay,
     minDelayMs: config.whatsapp.minDelayMs,
     maxDelayMs: config.whatsapp.maxDelayMs,

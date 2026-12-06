@@ -1,8 +1,9 @@
 import type { CandidateProfile } from '../ai/prompt';
 import { AllProvidersExhausted, type ChatMessage, type ChatResult } from '../ai/types';
 import type { ChainLike } from '../answering/ai-answerer';
-import { hasContactDetails, redactContacts } from '../core/contacts';
+import { hasContactDetails, readBracketedAddresses, redactContacts } from '../core/contacts';
 import { describeFailure } from '../core/failure-text';
+import { extractContacts, phonesInText } from '../core/jd-contacts';
 import type { Logger } from '../core/logger';
 import { cutSignOff, MAX_DESCRIPTION_CHARS } from '../email/email-writer';
 
@@ -26,20 +27,80 @@ export const MAX_WORDS = 45;
 export const MAX_CHARS = 320;
 export const MAX_LINE_BREAKS = 2;
 
-/** A company name of this many letters and digits or fewer is not required in the message: it could be written in too many ways. */
-const SHORT_COMPANY = 2;
-
 /** What a message is compared by: lower case, a run of spaces one space. */
 const normalize = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim();
 /** What a company's name is compared by: its letters and digits only, in lower case. */
 const lettersAndDigits = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-/** The words a company's legal form adds, which a person leaves out when naming it. */
-const LEGAL_FORM = /\b(pvt|private|ltd|limited|inc|incorporated|llp|llc|corp|corporation|co)\b\.?/gi;
+
+/** The words a company's legal form, or a word any company has, adds: a person leaves them out when naming it. */
+const GENERIC_WORDS: ReadonlySet<string> = new Set([
+  ...['pvt', 'private', 'ltd', 'limited', 'inc', 'incorporated', 'llp', 'llc', 'corp', 'corporation', 'co', 'company'],
+  ...['technologies', 'technology', 'tech', 'infotech', 'services', 'solutions', 'systems', 'software', 'india', 'global'],
+  ...['group', 'consulting', 'labs', 'lab', 'digital', 'worldwide', 'international', 'enterprises'],
+]);
+/** A domain ending a company's name may carry (`Dream11.in`). */
+const DOMAIN_ENDING = /\.(?:co\.in|com|in|io|org|net|co|ai|app|dev)\s*$/i;
+/** A word of a company's name must be this long, in letters and digits, to be asked for. */
+const MIN_NAME_WORD = 3;
+
+/**
+ * Whether a message names the company the job names, by the name as people say it. The bracketed parts, a trailing domain ending, and
+ * the legal and generic words (Pvt, Ltd, Technologies, Services, India, Global, Group, and the like) are dropped; the message passes
+ * when it holds the first word left of three or more letters or digits, or the whole name left (letters and digits only, any case).
+ * A name with no such word asks for nothing. With "Capgemini Technology Services India Limited" the word is "Capgemini"; "Foo (India)"
+ * asks for "Foo", and "Dream11.in" for "Dream11"; "Acme Pvt Ltd" for "Acme"; "AB" and "Services Ltd" ask for nothing.
+ */
+export function namesCompany(message: string, company: string): boolean {
+  const plain = company.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').trim().replace(DOMAIN_ENDING, '');
+  const words = plain.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '' && !GENERIC_WORDS.has(word.toLowerCase()));
+  const first = words.find((word) => word.length >= MIN_NAME_WORD);
+  if (first === undefined) return true;
+  const said = lettersAndDigits(message);
+  return said.includes(lettersAndDigits(first)) || said.includes(lettersAndDigits(words.join('')));
+}
+
+/** An address with its scheme, `www.`, `wa.me/`, or `whatsapp://`: everything up to the next space. */
+const URLISH = /(?:https?:\/\/|www\.|wa\.me\/|whatsapp:\/\/)[^\s<>"']+/gi;
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The text with every contact detail the strict reader (src/core/jd-contacts.ts) finds, and every one redactContacts finds, replaced:
+ * addresses and links as `[email]` and `[link]`, then each hit of phonesInText (its text as written) as `[phone]`, then redactContacts.
+ * It catches what redactContacts alone leaves, numbers shorter or more widely spaced than ten digits close together:
+ * - `Call 022 4123 4567` is `Call [phone]`; `+353 1 234 567` (nine digits after the +) is `[phone]`;
+ * - `9820012345 / 9820012346` is `[phone] / [phone]`; `hr@acme.org` is `[email]`; `https://acme.in/careers` and `www.acme.in` are `[link]`;
+ * - a text with none of these, and a year, a salary, or `Job ID: 123`, comes back as it was.
+ * It is what a description or a job's name goes through before any request, and what a reply is checked against.
+ */
+export function maskedForAi(text: string): string {
+  let out = readBracketedAddresses(text).replace(EMAIL, '[email]').replace(URLISH, '[link]');
+  for (const contact of extractContacts({ text })) {
+    if (contact.kind === 'phone') continue;
+    const forms = contact.kind === 'link' ? [contact.value, contact.value.replace(/\/$/, '')] : [contact.value];
+    for (const form of forms) out = out.replace(new RegExp(escapeRegExp(form), 'gi'), contact.kind === 'link' ? '[link]' : '[email]');
+  }
+  const hits = phonesInText(out).sort((a, b) => b.index - a.index);
+  for (const hit of hits) out = `${out.slice(0, hit.index)}[phone]${out.slice(hit.index + hit.written.length)}`;
+  return redactContacts(out);
+}
 
 /** Markdown, or WhatsApp's own marks for bold and italics: a star or backtick, doubled underscores or tildes, a heading, or a list line. */
 const MARKDOWN = /[*`]|__|~~|^\s*(#{1,6}\s|[-\u{2022}]\s|\d+[.)]\s)/mu;
-/** An address with its scheme, `www.`, or a bare name ending in a common top-level domain. */
-const LINK = /https?:\/\/|www\.|\b[a-z0-9-]+\.(?:com|in|io|org|ai|dev|app|me|ly|co)\b/i;
+/** A bare name ending in a common top-level domain, not followed by a letter. */
+const BARE_DOMAIN = /\b[a-z0-9-]+\.(com|in|io|org|ai|dev|app|me|ly|co)(?![a-z])/gi;
+
+/**
+ * Whether a text holds a link: an address with its scheme or `www.`, or a bare name ending in a common top-level domain.
+ * `example.com` and `acme.in/careers` are links; `experience.In my` (a full stop with no space after it, and a capitalised word) is not.
+ */
+export function hasLink(text: string): boolean {
+  if (/https?:\/\/|www\./i.test(text)) return true;
+  for (const match of text.matchAll(BARE_DOMAIN)) {
+    if (!/^[A-Z][a-z]+$/.test(match[1] ?? '')) return true;
+  }
+  return false;
+}
 /** The message says a resume or CV is attached, sent, or enclosed, in either order. */
 const SAYS_ATTACHED = /\b(?:resume|cv)\b[^.!?\n]{0,40}\b(?:attach\w*|enclos\w*|send\w*|sent|shar\w*|here)\b|\b(?:attach\w*|enclos\w*|send\w*|shar\w*)\b[^.!?\n]{0,40}\b(?:resume|cv)\b/i;
 
@@ -60,12 +121,13 @@ export function messageProblem(text: string, options: { company: string; earlier
   const breaks = message.split('\n').length - 1;
   if (breaks > MAX_LINE_BREAKS) return `has ${breaks} line breaks, more than ${MAX_LINE_BREAKS}`;
   if (hasContactDetails(message)) return 'has an email address or a phone number';
-  if (LINK.test(message)) return 'has a link';
+  if (hasLink(message)) return 'has a link';
+  // What the strict reader finds that redactContacts does not (a number of eight or nine digits after a +, `022 4123 4567`).
+  if (maskedForAi(message) !== message) return 'has an email address or a phone number';
   if (MARKDOWN.test(message)) return 'has markdown or a mark such as stars or backticks, in a plain-text message';
   if (/[[\]{}<>]/.test(message)) return 'has brackets, braces, or angle brackets, as a template would';
   if (/\p{Extended_Pictographic}/u.test(message)) return 'has an emoji';
-  const company = lettersAndDigits(options.company.replace(LEGAL_FORM, ' '));
-  if (company.length > SHORT_COMPANY && !lettersAndDigits(message).includes(company)) return `does not name the company, ${options.company.trim()}`;
+  if (!namesCompany(message, options.company)) return `does not name the company, ${options.company.trim()}`;
   if (!options.attachResume && SAYS_ATTACHED.test(message)) return 'says the resume is attached, when it is not';
   if (options.earlier.has(normalize(message))) return 'is the same as an earlier message';
   return undefined;
@@ -109,7 +171,7 @@ const SYSTEM_PROMPT = [
 
 /** The job as the prompt and the log name it, without any contact detail a title or company name might hold. */
 const jobName = (request: WhatsAppRequest): string =>
-  redactContacts(request.job.company.trim() === '' ? request.job.title : `${request.job.title} at ${request.job.company}`);
+  maskedForAi(request.job.company.trim() === '' ? request.job.title : `${request.job.title} at ${request.job.company}`);
 
 function writerMessages(candidate: CandidateProfile, request: WhatsAppRequest, options: { firstName?: string; attachResume: boolean }): ChatMessage[] {
   const user = [
@@ -121,7 +183,7 @@ function writerMessages(candidate: CandidateProfile, request: WhatsAppRequest, o
     options.attachResume ? 'The resume is attached to the message as a file.' : 'The resume is not attached.',
     '',
     'Job description:',
-    redactContacts(request.description).slice(0, MAX_DESCRIPTION_CHARS).trim() || '(none given: write from the title and company)',
+    maskedForAi(request.description).slice(0, MAX_DESCRIPTION_CHARS).trim() || '(none given: write from the title and company)',
     '',
     'Write the message now: 20 to 35 words.',
   ].join('\n');

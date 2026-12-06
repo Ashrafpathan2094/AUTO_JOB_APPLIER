@@ -34,6 +34,8 @@ export interface WhatsAppOutreachDeps {
   attachResume: boolean;
   /** The owner's own number for Send me this one (WHATSAPP_TEST_NUMBER, else the profile's phone), `+` and its digits; undefined when there is none. */
   testNumber: () => string | undefined;
+  /** The owner's own numbers (the profile's phone and WHATSAPP_TEST_NUMBER), read when a send starts: a draft for one is never sent. */
+  own: () => ReadonlySet<string>;
   /** Messages a day at most, by India's day, and the random gap between two (WHATSAPP_MAX_PER_DAY, WHATSAPP_MIN/MAX_DELAY_MS). */
   maxPerDay: number;
   minDelayMs: number;
@@ -162,7 +164,31 @@ export class WhatsAppOutreach {
       this.current = before;
       return refused;
     }
-    void this.writeAll().catch((err) => this.finish(`writing stopped: ${describeFailure(err)}`, true));
+    // The AI is set up before the press is answered, so a press that can write nothing is refused at once with the plain reason.
+    const refuse = async (error: string): Promise<{ error: string }> => {
+      await this.dropLock();
+      this.current = before;
+      return { error };
+    };
+    let unwritten: Recipient[];
+    let writer: WriterLike | undefined;
+    try {
+      const outbox = await this.deps.outbox.latest();
+      unwritten = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.number));
+      if (unwritten.length > 0) {
+        this.current = { ...this.current, message: 'getting the AI ready', settingUpAi: true };
+        const made = await this.deps.writer();
+        this.current = { ...this.current, message: 'writing messages', settingUpAi: undefined };
+        if ('error' in made) {
+          this.deps.log.info('whatsapp: the AI cannot be used, so no message can be written');
+          return await refuse(`the AI cannot be used, so no message can be written (${made.error})`);
+        }
+        writer = made;
+      }
+    } catch (err) {
+      return await refuse(`writing could not start (${describeFailure(err)})`);
+    }
+    void this.writeAll(unwritten, writer).catch((err) => this.finish(`writing stopped: ${describeFailure(err)}`, true));
     return { started: true };
   }
 
@@ -199,20 +225,10 @@ export class WhatsAppOutreach {
   }
 
   /** Writes the numbers with no message yet, by the AI; when it cannot be used, nothing is written and the numbers wait. */
-  private async writeAll(): Promise<void> {
-    const outbox = await this.deps.outbox.latest();
-    const unwritten = (await this.deps.recipients()).filter((recipient) => !outbox.has(recipient.number));
+  private async writeAll(unwritten: Recipient[], writer: WriterLike | undefined): Promise<void> {
     const total = unwritten.length;
     this.current = { state: 'writing', done: 0, total, message: total === 0 ? undefined : `writing ${plural(total, 'message', 'messages')}` };
-    if (total === 0) return this.finish('every number has a message written already');
-    const writing = this.current.message;
-    this.current = { ...this.current, message: 'getting the AI ready', settingUpAi: true };
-    const writer = await this.deps.writer();
-    this.current = { ...this.current, message: writing, settingUpAi: undefined };
-    if ('error' in writer) {
-      this.deps.log.info('whatsapp: the AI cannot be used, so no message was written');
-      return this.finish(`the AI cannot be used, so no message was written (${writer.error})`, true);
-    }
+    if (total === 0 || writer === undefined) return this.finish('every number has a message written already');
     let left = 0;
     for (const recipient of unwritten) {
       if (this.stopRequested) return this.finish(`stopped: ${this.current.done} written`);
@@ -334,6 +350,8 @@ export class WhatsAppOutreach {
   private async sendQueue(queue: WhatsAppEntry[], resume: Extract<ResumePdf, { ok: true }> | undefined): Promise<Ending> {
     let attempted = 0;
     let failuresInARow = 0;
+    // Read once, as the job starts: a number the owner has made their own since the message was written is never messaged.
+    const own = this.deps.own();
     for (const queued of queue) {
       if (this.stopRequested) return { message: `stopped: ${this.current.done} sent` };
       if (sentOnDay((await this.deps.outbox.latest()).values(), indiaDay(this.now().toISOString())) >= this.deps.maxPerDay) {
@@ -349,6 +367,11 @@ export class WhatsAppOutreach {
       // A change may have landed since the queue was read (unticking waits for the round to end, but a test or another process may not).
       const entry = (await this.deps.outbox.latest()).get(queued.number);
       if (entry === undefined || !SENDABLE.has(entry.status)) continue;
+      if (own.has(entry.number)) {
+        await this.deps.outbox.put({ ...entry, status: 'skipped', error: 'this is now one of your own numbers (your profile phone or WHATSAPP_TEST_NUMBER), so it is not sent' }, this.now());
+        this.deps.log.warn('whatsapp: one written message is for a number that is now one of the owner\'s own, so it is left out of the sending');
+        continue;
+      }
       if (!isMessageable(entry.number) || entry.text.trim() === '') {
         await this.deps.outbox.put({ ...entry, status: 'failed', error: 'this is not a number with a country code, or has no message, so it is never sent' }, this.now());
         this.deps.log.warn('whatsapp: one written message is not for a number with a country code, or is empty, so it is never sent');
@@ -387,7 +410,11 @@ export class WhatsAppOutreach {
           await this.deps.outbox.put({ ...entry, status: 'failed', error: result.error }, this.now());
           this.deps.log.warn(`whatsapp: one message was not sent (${result.error}); it is tried again on the next Send`);
           if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
-            return { message: `${MAX_FAILURES_IN_A_ROW} messages in a row were not sent, so sending stopped (${result.error}): check WhatsApp Web, then press Send again`, failed: true };
+            const what =
+              resume === undefined
+                ? 'check WhatsApp Web, then press Send again'
+                : 'if the resume could not be attached, look at the WhatsApp window, or set WHATSAPP_ATTACH_RESUME=false in .env and restart the dashboard, then press Send again';
+            return { message: `${MAX_FAILURES_IN_A_ROW} messages in a row were not sent, so sending stopped (${result.error}): ${what}`, failed: true };
           }
           break;
         case 'unknown':
