@@ -617,7 +617,7 @@ By default the numbers a run finds wait on the Phones page for your Write messag
 WHATSAPP_SEND_FROM_RUNS=true
 ```
 
-Then a live run that found numbers writes and sends their messages when its own work is done: every apply run (Naukri, Indeed, Wellfound, and LinkedIn) for the numbers, with a country code, in the descriptions it read, and a posts run, after its emails, for the numbers of its fitting posts. It never does so from a dry run, after Ctrl+C, or after an error. It goes the way the Phones page's Send does, over the same parts: the same writer and its rules, the same day limit and gap between two messages, the same outbox and its lock, and the same sender over the same saved profile, in a WhatsApp window of its own beside the run's. It takes only the run's own numbers: it writes for those with no message yet, and sends the Written ones (and the Failed ones) among them; a number you removed or left out, or one already messaged, is left as it is.
+Then a live run that found numbers writes and sends their messages when its own work is done: every apply run (Naukri, Indeed, Wellfound, and LinkedIn) for the numbers, with a country code, in the descriptions it read, and a posts run, once it has finished and closed its LinkedIn window, for the numbers of its fitting posts. It never does so from a dry run, after Ctrl+C, or after an error. It goes the way the Phones page's Send does, over the same parts: the same writer and its rules, the same day limit and gap between two messages, the same outbox and its lock, and the same sender over the same saved profile, in a WhatsApp window of its own beside the run's. It takes only the run's own numbers: it writes for those with no message yet, and sends the Written ones (and the Failed ones) among them; a number you removed or left out, or one already messaged, is left as it is.
 
 When it cannot go on, it says so in one warning, and the numbers stay on the Phones page for you:
 
@@ -630,7 +630,7 @@ A run sends only when it ran its course: the search ran out, or the run's cap or
 
 **The trade-off.** With this on, a message goes out that you have not read. A job description is text from the internet, and it could try to steer the wording of the message. The tool tells the AI to treat the description as quoted material, and refuses any message outside its limits (12 to 45 words, no link, number, or address, the company named, first person), but it cannot promise the wording. Off is the default; keep it off until you have read what the AI writes for several jobs.
 
-An apply run ends with a line such as `WhatsApp: 2 messages written, 2 sent`, and a posts run prints the same line and adds `, 2 WhatsApp messages written, 2 sent` to its second summary line. The AI calls are recorded in the usage log under the run's own command (`apply:naukri`, `posts`), as the purpose `whatsapp`. The messages are on the Phones page afterwards, in the states below.
+An apply run ends with a line such as `WhatsApp: 2 messages written, 2 sent`, and a posts run prints the same line after its own summary. When the run could not write its messages (no AI provider answered, say), it sends none, not even a message that was already waiting for one of its numbers. The AI calls are recorded in the usage log under the run's own command (`apply:naukri`, `posts`), as the purpose `whatsapp`. The messages are on the Phones page afterwards, in the states below.
 
 ### Where a number's message can stand
 
