@@ -136,6 +136,28 @@ Very small and precise (the owner's words). Written by the AI through the provid
 - `POST /api/whatsapp/draft` `{ number, send: boolean }`; `POST /api/whatsapp/remove` `{ numbers: string[], removed: boolean }`.
 - `GET /api/contacts?kind=phone` rows gain `state`: the number's outbox state, `waiting`, or null for one that gets none.
 
+### 4.7 From a run, or from the dashboard: the owner's switch
+
+Added the same evening, in the owner's words: "when extracting phone numbers it should have an env option, like email
+from post, to either directly send at that time itself or wait and save it and send all at once from the dashboard."
+
+- `WHATSAPP_SEND_FROM_RUNS` (default `false`). Off: the numbers a run finds wait on the Phones page, and nothing is sent
+  until the owner presses Send there (everything above). On: a run that found numbers writes and sends their messages
+  itself when its own work is done, as a posts run sends its queued emails with `LINKEDIN_POST_SEND_EMAILS`.
+- Which runs: every apply run (Naukri, Indeed, Wellfound, LinkedIn) for the numbers in the descriptions it read, and the
+  posts run for the numbers of its fitting posts. Only the numbers that run found, and only those that may get a message
+  (4.1): one found before, sent to before, removed, or ticked out is left as it is.
+- Never from a dry run, and never from a run that was stopped (Ctrl+C) or that ended on a fatal error.
+- The same parts as the Phones page's Send: the same writer and limits, the same outbox and its lock (a dashboard that is
+  sending is waited for up to a minute; then the numbers stay on the Phones page), the same day cap and gap between two
+  numbers, the same sender over the same saved profile, opened in a window of its own beside the run's.
+- When WhatsApp is not linked, the run does not wait for a scan: it says so in one line and the numbers stay on the
+  Phones page.
+- The run's closing lines say how many messages were written and sent, as counts.
+
+This takes "sending from an apply run or a posts run" out of the non-goals of section 2, and "a message sent without the
+owner pressing Send" out of the anti-goals for a run whose owner turned this on.
+
 ## 5. Left to the builder
 
 The selectors of WhatsApp Web, from the facts file (`2026-12-06-whatsapp-web-facts.md`) that the read-only study writes;
