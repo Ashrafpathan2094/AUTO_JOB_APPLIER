@@ -23,6 +23,8 @@ Class names are generated and are never used. Controls are found by `aria-label`
   shows with its `footer`. It is a whole page load each time (ten seconds or so).
 - A number that is not on WhatsApp: no `#main`; a `[role="dialog"]` whose text is `The number <number> isn't on WhatsApp.`
   with one `button` reading `OK`.
+- While WhatsApp looks the number up it shows a `[role="dialog"]` reading `Starting chat` with a `Cancel` button (seen in
+  the first live send). It is a loading notice: it goes by itself, and its button is never pressed.
 
 ## 3. The message box
 
@@ -54,7 +56,13 @@ Class names are generated and are never used. Controls are found by `aria-label`
   `span[aria-label="You:"]`, and its status as an `aria-label` with spaces around the word: ` Read ` was seen; ` Sent `,
   ` Delivered `, and ` Pending ` are the expected others (not seen). A document message holds
   `[data-testid="document-thumb"]`; `[data-testid="msg-meta"]` holds the time and the status.
-- What follows a real Send was not seen in the study: the first test message (to the owner's own second number) shows it.
+- Each row carries its message's own id as a test id, `[data-testid^="conv-msg-"]`; a document message with a caption
+  holds `[data-testid="document-caption selectable-text"]`.
+- What follows a real Send, seen in the first live sends (four test messages to the owner's own second number, the same
+  evening): the preview (or the box's text) goes within a second; the new message's row shows at the bottom with ` Pending `
+  for about a second, then ` Sent `. WhatsApp keeps only the newest few messages in the page: a chat of four messages
+  showed three rows, so the count of the owner's messages did not rise when the fourth went out. A message that went is
+  told by an id that was not in the page before the press, with a status other than pending.
 
 ## 6. The owner's numbers
 

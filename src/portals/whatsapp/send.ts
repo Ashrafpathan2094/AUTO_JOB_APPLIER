@@ -90,8 +90,13 @@ export async function readChatState(page: Page): Promise<ChatState> {
 export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read';
 
 export interface OwnMessages {
-  /** How many rows of the open chat are the owner's own messages. */
+  /**
+   * How many rows of the open chat are the owner's own messages. WhatsApp keeps only the newest few messages in the page, so
+   * this does not rise with every message sent: a new message is told by its id (`ids`), and by the count only when no id is read.
+   */
   count: number;
+  /** The ids of the owner's messages that are in the page, oldest first: compared, never logged. */
+  ids: string[];
   /** The id the page gives the last of them (or null): compared, never logged. */
   lastId: string | null;
   /** The last one's status: null when no status mark was found (not yet gone). */
@@ -111,6 +116,7 @@ export async function readOwnMessages(page: Page): Promise<OwnMessages> {
           container: string;
           mark: string;
           ownId: string;
+          messageId: string;
           icons: Record<string, string>;
           status: { source: string; flags: string };
         }) => {
@@ -118,9 +124,16 @@ export async function readOwnMessages(page: Page): Promise<OwnMessages> {
           const own = Array.from(document.querySelectorAll(arg.rows)).filter(
             (row) => row.querySelector(arg.container) !== null && (row.querySelector(arg.mark) !== null || row.querySelector(arg.ownId) !== null),
           );
+          // A message's own id: the `conv-msg-<id>` test id its row carries (seen 2026-12-06), else a `data-id`.
+          const idOf = (row: Element): string | null => {
+            const named = row.matches(arg.messageId) ? row : row.querySelector(arg.messageId);
+            if (named !== null) return named.getAttribute('data-testid');
+            const holder = row.matches('[data-id]') ? row : row.querySelector('[data-id]');
+            return holder === null ? null : holder.getAttribute('data-id');
+          };
+          const ids = own.map(idOf).filter((id): id is string => id !== null && id !== '');
           const last = own.length > 0 ? own[own.length - 1] : null;
-          if (last === null) return { count: 0, lastId: null, lastStatus: null };
-          const holder = last.matches('[data-id]') ? last : last.querySelector('[data-id]');
+          if (last === null) return { count: 0, ids, lastId: null, lastStatus: null };
           let lastStatus: string | null = null;
           for (const labelled of Array.from(last.querySelectorAll('[aria-label]'))) {
             const label = (labelled.getAttribute('aria-label') || '').trim().toLowerCase();
@@ -138,7 +151,7 @@ export async function readOwnMessages(page: Page): Promise<OwnMessages> {
               }
             }
           }
-          return { count: own.length, lastId: holder === null ? null : holder.getAttribute('data-id'), lastStatus };
+          return { count: own.length, ids, lastId: idOf(last), lastStatus };
         },
       ),
       {
@@ -146,12 +159,13 @@ export async function readOwnMessages(page: Page): Promise<OwnMessages> {
         container: sel.messageContainer,
         mark: sel.ownMark,
         ownId: sel.ownId,
+        messageId: sel.messageId,
         icons: WHATSAPP_STATUS_ICONS as Record<string, string>,
         status: { source: words.statusWords.source, flags: words.statusWords.flags },
       },
     )
     .then((read) => read as OwnMessages)
-    .catch(() => ({ count: 0, lastId: null, lastStatus: null }));
+    .catch(() => ({ count: 0, ids: [], lastId: null, lastStatus: null }));
 }
 
 /** In-page reader: the text of a box (null when it is not there). A Lexical box that is empty holds one line break. */
@@ -278,6 +292,11 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
 
   // ---- b. the owner's own messages before ----
   const before = await settledOwnMessages();
+  /**
+   * True when the chat's last message of the owner's was not there before the send: by its id, since WhatsApp keeps only the
+   * newest few messages in the page and their count does not rise; by the count only when the page gives no id.
+   */
+  const isNew = (own: OwnMessages): boolean => (own.lastId !== null ? !before.ids.includes(own.lastId) : own.count > before.count);
 
   // ---- c / d. send ----
   const attachWanted = message.resumePath !== undefined && message.resumePath !== '';
@@ -307,6 +326,11 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
         return { kind: 'not_on_whatsapp' };
       }
       if (now.linkCode) return failed('WhatsApp is no longer linked.');
+      // "Starting chat" (with its Cancel) shows while WhatsApp looks the number up: waited out, its button never pressed.
+      if (now.dialogs.some((shown) => shown.lines.some((line) => words.startingChat.test(line)))) {
+        await settle(500);
+        continue;
+      }
       const dialog = now.dialogs[0];
       if (dialog !== undefined && dialog.buttons.length > 0) {
         const single = dialog.buttons.length === 1 && words.dismissButton.test(dialog.buttons[0] ?? '');
@@ -340,14 +364,17 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
   /** After a Send press: waits for one more message of the owner's, not pending, and for the box (or preview) to be done with. */
   async function verify(kind: 'text' | 'file'): Promise<WhatsAppSendResult> {
     const deadline = Date.now() + t.verify;
+    let seen = '';
     while (Date.now() < deadline) {
       const own = await readOwnMessages(page);
       const now = await readChatState(page);
-      const arrived =
-        own.count > before.count &&
-        (own.lastId === null || own.lastId !== before.lastId) &&
-        own.lastStatus !== null &&
-        own.lastStatus !== 'pending';
+      // What the chat shows while the message is on its way, as counts and marks only, each time it changes.
+      const shows = `the owner's last message is ${isNew(own) ? 'a new one' : 'the one from before'}, ${own.lastStatus ?? 'with no status'}, preview ${now.caption ? 'open' : 'closed'}, ${now.dialogs.length} dialog(s)`;
+      if (shows !== seen) {
+        seen = shows;
+        o.log.debug(`whatsapp: after the send press: ${shows}`);
+      }
+      const arrived = isNew(own) && own.lastStatus !== null && own.lastStatus !== 'pending';
       // A text send is done when the message box is empty; a file send, when the preview is gone.
       const done = !now.caption && (kind === 'file' || (await boxIsEmpty()));
       if (arrived && done) return { kind: 'sent', resume: kind === 'file' ? 'sent' : 'off' };
@@ -366,7 +393,7 @@ async function run(page: Page, message: WhatsAppMessage, o: SendOptions, state: 
       const own = await readOwnMessages(page);
       const now = await readChatState(page);
       const stillThere = kind === 'file' ? now.caption : !(await boxIsEmpty());
-      if (stillThere && own.count === before.count) {
+      if (stillThere && !isNew(own)) {
         state.pressed = false;
         await undo().catch(() => undefined);
         return failed(`The Send control could not be pressed (${safeLine(err)})`);

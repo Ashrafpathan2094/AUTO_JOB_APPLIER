@@ -293,6 +293,16 @@ async function chat(page: Page): Promise<void> {
     await discard.click();
     await page.waitForTimeout(1500);
   }
+  // Whether anything of the preview stays in the page once it is closed (a hidden caption box would look like an open preview).
+  for (const wait of [0, 3000]) {
+    await page.waitForTimeout(wait);
+    show(`preview leftovers after ${wait} ms more`, await page.evaluate(`(() => {
+      const seen = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+      const captions = Array.from(document.querySelectorAll('div[role="textbox"][contenteditable="true"][aria-label="Add a caption"]'));
+      const sends = Array.from(document.querySelectorAll('[role="button"][aria-label^="Send"]'));
+      return { captionInPage: captions.length, captionVisible: captions.filter(seen).length, previewSendInPage: sends.length, previewSendVisible: sends.filter(seen).length, boxVisible: Array.from(document.querySelectorAll('#main footer div[role="textbox"][contenteditable="true"]')).filter(seen).length, dialogs: document.querySelectorAll('[role="dialog"]').length };
+    })()`));
+  }
 }
 
 /**
@@ -300,14 +310,18 @@ async function chat(page: Page): Promise<void> {
  * the owner's (`out`) or the other side's, which status icons it shows, and what kinds of thing it holds. Never its text, its
  * time, or its id (only whether the id starts with `true_`, which marks the owner's own messages).
  */
-async function rows(page: Page): Promise<void> {
+async function rows(page: Page, testNumber: boolean): Promise<void> {
   await page.goto(HOME, { waitUntil: 'domcontentloaded' });
   if (!(await waitLinked(page, 2))) throw new Error('this browser is not linked to WhatsApp; run the login step first');
-  await openChat(page, ownDigits());
+  // `rows test` reads the chat of the owner's test number (WHATSAPP_TEST_NUMBER), where the tool's own test messages are.
+  const test = (process.env.WHATSAPP_TEST_NUMBER ?? '').replace(/\D/g, '');
+  if (testNumber && test === '') throw new Error('WHATSAPP_TEST_NUMBER is not set');
+  await openChat(page, testNumber ? (test.length === 10 ? `91${test}` : test) : ownDigits());
+  await page.waitForTimeout(4000);
   const read = await page.evaluate(`(() => {
     const main = document.querySelector('#main');
     if (!main) return { mainOpen: false };
-    const withId = Array.from(main.querySelectorAll('[data-id]'));
+    const withId = Array.from(main.querySelectorAll('[role="row"]'));
     const rowsOf = (els) => els.slice(-4).map((el) => ({
       tag: el.tagName.toLowerCase(),
       role: el.getAttribute('role'),
@@ -356,7 +370,7 @@ context.setDefaultTimeout(30000);
 try {
   if (name === 'login') await login(page, Number(arg ?? '10'));
   else if (name === 'chat') await chat(page);
-  else if (name === 'rows') await rows(page);
+  else if (name === 'rows') await rows(page, arg === 'test');
   else await invalid(page);
 } catch (err) {
   console.error(`error: ${safe(err instanceof Error ? err.message : String(err))}`);

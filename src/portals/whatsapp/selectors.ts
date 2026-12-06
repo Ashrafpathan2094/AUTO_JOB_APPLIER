@@ -38,6 +38,12 @@ export const WHATSAPP_SELECTORS = {
   messageRow: '#main [role="row"]',
   messageContainer: '[data-testid="msg-container"]',
   ownMark: 'span[aria-label="You:"]',
+  /**
+   * Seen 2026-12-06 in the first live sends: each message's row carries its own id as a test id, `conv-msg-<id>`. WhatsApp keeps
+   * only the newest few messages in the page (four messages in a chat showed as three rows), so a message that went out is
+   * told by an id that was not there before, never by a count.
+   */
+  messageId: '[data-testid^="conv-msg-"]',
   /** Expected (the study read only the first of these on one chat): the owner's own messages carry an id starting `true_`. */
   ownId: '[data-id^="true_"]',
 };
@@ -45,6 +51,12 @@ export const WHATSAPP_SELECTORS = {
 export const WHATSAPP_TEXT = {
   /** Seen 2026-12-06: `The number <number> isn't on WhatsApp.` in a dialog with one OK button. */
   notOnWhatsApp: /isn.t on whatsapp|is not on whatsapp|not on whatsapp/i,
+  /**
+   * Seen 2026-12-06 in the first live send: while WhatsApp looks a number up it shows `Starting chat` in a dialog with a `Cancel`
+   * button. It is a loading notice: it goes by itself when the chat opens (or gives way to the "isn't on WhatsApp" notice), and
+   * its button is never pressed.
+   */
+  startingChat: /^\s*starting chat\b/i,
   /** Seen 2026-12-06 (OK); the others are expected wordings of one-button notices not yet seen. */
   dismissButton: /^\s*(ok|got it|continue|close)\s*$/i,
   /** Seen 2026-12-06: the button that ends the "isn't on WhatsApp" notice. */
