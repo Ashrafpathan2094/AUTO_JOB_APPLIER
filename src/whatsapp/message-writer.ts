@@ -147,13 +147,18 @@ export function fillName(reply: string, firstName: string | undefined): string {
   return firstName === undefined ? reply : reply.replace(NAME_TOKEN, () => firstName);
 }
 
+/** The token standing where a person says who they are: after `I'm`, `I am`, `this is`, or `my name is`. */
+const NAME_INTRODUCED = new RegExp(`\\b(?:i['\\u{2019}]m|i am|this is|my name is)\\s+(?:${NAME_TOKEN.source})`, 'iu');
+
 /**
  * Why a reply cannot be used as far as the name goes, or undefined: with a first name known, the reply must hold the token once or
- * more; with none known, it must hold no token.
+ * more, and as an introduction (`I'm {name}, a developer ...`), so the message does not read as a greeting to someone of that
+ * name (`Hi, {name} Software Engineer with 3 years` was a real reply, seen 2026-12-06); with none known, it must hold no token.
  */
 export function nameProblem(reply: string, firstName: string | undefined): string | undefined {
   const has = new RegExp(NAME_TOKEN.source, 'i').test(reply);
   if (firstName !== undefined && !has) return 'does not write {name} where your first name goes, so it has no name';
+  if (firstName !== undefined && !NAME_INTRODUCED.test(reply)) return 'does not introduce you: write "I\'m {name}," before your role';
   if (firstName === undefined && has) return 'holds a {name} token, though no first name is given: give no name and no token';
   return undefined;
 }
@@ -228,8 +233,8 @@ const systemPrompt = (firstName: string | undefined): string => [
   'It must be very small and precise: one short paragraph of 20 to 35 words, in plain text, the way a person types on a phone.',
   'Write in the first person, as the candidate, in plain everyday words and no more of them than the message needs.',
   firstName === undefined
-    ? 'In this order: a one-word greeting ("Hello," or "Hi,"); who you are in a few words, with no name and no name token, your role, and your years of experience;'
-    : 'In this order: a one-word greeting ("Hello," or "Hi,"); who you are in a few words, with your first name written as the exact token {name} (the tool fills in the name), your role, and your years of experience;',
+    ? 'In this order: a one-word greeting ("Hello," or "Hi,"); who you are, as a sentence that starts "I\'m a" and gives your role and your years of experience, with no name and no name token;'
+    : 'In this order: a one-word greeting ("Hello," or "Hi,"); who you are, as a sentence that starts "I\'m {name}," and then gives your role and your years of experience, such as "I\'m {name}, a backend developer with 4 years of experience" ({name} is an exact token: write it as it is, and the tool puts your first name there);',
   'the role you are writing about, and the company only when the Job line gives one (when it gives none, name no company and take none from the description);',
   'one concrete point where the candidate resume meets what the job asks; and a short ask for a chance to talk.',
   'When the user message says the resume is attached, say so in a few words, inside that ask. When it says the resume is not attached, do not mention a resume or a file at all.',
