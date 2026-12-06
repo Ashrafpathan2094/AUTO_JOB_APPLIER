@@ -19,7 +19,7 @@ export interface OutboxEntry {
   status: OutboxStatus;
   subject: string;
   body: string;
-  /** The job the email was written for (a LinkedIn post's, with `linkedin` and the post's id). */
+  /** The job the email was written for (a LinkedIn job's or a LinkedIn post's, with `linkedin` and the job's id or the post's id). */
   site?: ContactSite;
   jobId?: string;
   applicationId?: string;

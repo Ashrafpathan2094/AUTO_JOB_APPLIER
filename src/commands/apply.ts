@@ -105,8 +105,19 @@ export function buildAnswerTiers(deps: {
   return tiers;
 }
 
+/**
+ * What `apply --portal linkedin` and `npm run linkedin` both say, in one place, when LINKEDIN_KEYWORDS names nothing to search
+ * for: LinkedIn's applications are simply not set up yet, which is no error.
+ */
+export const LINKEDIN_NOT_SET_UP = 'LinkedIn applications are not set up: add LINKEDIN_KEYWORDS to .env (see .env.example)';
+
 export async function run(context: CommandContext): Promise<number | void> {
-  const config = loadConfig({ site: context.portal });
+  // A LinkedIn run with no keywords is not set up, which is said calmly below and is no configuration problem; every other problem still is.
+  const config = loadConfig({ site: context.portal, requireKeywords: context.portal !== 'linkedin' });
+  if (context.portal === 'linkedin' && config.linkedin.apply.filters.keywords.length === 0) {
+    console.log(LINKEDIN_NOT_SET_UP);
+    return 0;
+  }
   const log = createLogger(config.run.logLevel);
   const site = siteRunSettings(config, context.portal);
   // One run per site at a time, since two cannot share one browser profile: a fresh run-in-progress file means one is going.
