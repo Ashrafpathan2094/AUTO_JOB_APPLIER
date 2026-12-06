@@ -27,18 +27,19 @@ const NORTH_AMERICAN_FORM = /^(?:\(\d{3}\)[ \xa0.-]?|\d{3}[ \xa0.-])\d{3}[ \xa0.
 
 /**
  * Whether a number's country code was only assumed (it is "country unsure"), by how its job description wrote it (the contact line's
- * `text`): no `+`, no leading `0`, no leading `91`, and written as three groups of 3, 3, and 4 digits split by spaces, dashes, or
- * dots, or with the first group in brackets, the way a North American number is. Such a number is kept as an Indian one, but gets no
- * message by itself.
- * - unsure: `650-555-0100`, `(650) 555-0100`, `(650)555-0100`, `650.555.0100`, `650 555 0100`;
+ * `text`): no `+`, no leading `0`, and written as ten digits in three groups of 3, 3, and 4 split by spaces, dashes, or dots, or
+ * with the first group in brackets, the way a North American number is. Such a number is kept as an Indian one, but gets no
+ * message by itself. Ten digits in this form never hold a country code, so one that starts `91` is unsure like any other: `917`
+ * and `919` are area codes of New York and Raleigh.
+ * - unsure: `650-555-0100`, `(650) 555-0100`, `(650)555-0100`, `650.555.0100`, `650 555 0100`, `917-555-0100`, `916 505 5501`;
  * - not unsure: no `text` (written exactly as kept), `+91 650 555 0100`, `+1 650 555 0100`, `(+91) 650-555-0100`, `0650 555 0100`,
- *   `916 505 5501`, `9820012345`, `98200 12345`, `9820 012 345`, `022-4000 1234`, `09820012345`.
+ *   `91 650 555 0100`, `9820012345`, `98200 12345`, `9820 012 345`, `022-4000 1234`, `09820012345`.
  */
 export function isCountryUnsure(written: string | undefined): boolean {
   const text = written?.trim() ?? '';
   if (text === '' || /^\(?\s*\+/.test(text)) return false;
   const digits = text.replace(/\D/g, '');
-  if (digits.startsWith('0') || digits.startsWith('91')) return false;
+  if (digits.startsWith('0')) return false;
   return NORTH_AMERICAN_FORM.test(text);
 }
 
