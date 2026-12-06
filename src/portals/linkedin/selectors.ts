@@ -155,12 +155,12 @@ export const LINKEDIN_JOB_TEXT = {
   /** Closing what is left after a submission: Done, Not now, or the dialog's own Dismiss. */
   closing: /^\s*(?:done|not now|close)\s*$/i,
   follow: /follow/i,
-  /**
-   * A contact field's whole label (star already dropped): the labels seen live are "Email address", "Phone country code", and
-   * "Mobile phone number"; the rest are the same words in other orders. A label that only holds one of these words ("Experience with
-   * email marketing") is a question, not a contact field.
-   */
-  contactLabel: /^(?:e-?mail(?: address)?|phone(?: number)?|mobile(?: phone)? number|phone country code|country code)$/i,
+  /** The words a contact field's short label holds; the labels seen live are "Email address", "Phone country code", "Mobile phone number". */
+  contactWords: /e-?mail|phone|mobile|contact number|country code/i,
+  /** Words that make a label a question, not a contact field ("How many years of experience in mobile app development?"). */
+  notContactWords: /\b(?:years?|experience|how|do you|have you|marketing|development|app)\b/i,
+  /** Words of an eligibility claim, which the tool never makes by ticking a box ("I am authorized to work in India"). */
+  eligibilityWords: /authori[sz]ed to work|\beligible\b|\beligibility\b|\bvisa\b|sponsorship|\brelocat(?:e|ion)\b|notice period|\byears?\b|experience|\bsalary\b|\bctc\b/i,
   /** The label of a country-code select, chosen by the dialling prefix of the profile's phone. */
   countryCodeLabel: /^(?:phone country code|country code)$/i,
   /** The helper's error under a text box that took text it cannot use: LinkedIn's short amount boxes take whole numbers only. */

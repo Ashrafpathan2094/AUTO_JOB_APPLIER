@@ -184,26 +184,32 @@ export async function fillField(
 }
 
 /**
- * True for a contact field, and only for one: an input whose type is email or tel, or a field whose whole label (trimmed, star
- * dropped) is one of the contact labels (LINKEDIN_JOB_TEXT.contactLabel: "Email address", "Phone country code", "Mobile phone
- * number", and the like). A label that only holds the word, such as "How many years of experience in mobile app development?", is a
- * question for the answer tiers. A contact field is filled from the profile alone and never goes to the tiers or into the
- * application's answers, and nothing of its value or options is logged.
+ * True for a contact field, decided by its label, never by the input type alone. The label (star dropped) must be short (at most
+ * five words), hold one of e-mail/email, phone, mobile, contact number, or country code, and not be a question: no question mark and
+ * none of year, experience, how, do you, have you, marketing, development, app. So "Email address", "Work email", "Email ID",
+ * "Mobile phone number", "Contact number", "Mobile", "Phone (with country code)", and "Phone country code" are contact fields, and
+ * "How many years of experience in mobile app development?" and "Experience with email marketing" are not. A box typed email or tel
+ * is a contact field only if its label passes that test or is empty, so a tel-typed "Years of experience" box goes to the tiers as
+ * a number question. A contact field is filled from the profile alone and never goes to the tiers or into the application's
+ * answers, and nothing of its value or options is logged.
  */
 export function isContactField(field: Pick<FormField, 'kind' | 'question' | 'inputType'>): boolean {
   if (field.kind !== 'text' && field.kind !== 'select' && field.kind !== 'typeahead') return false;
-  return field.inputType === 'email' || field.inputType === 'tel' || LINKEDIN_JOB_TEXT.contactLabel.test(field.question.trim());
+  const label = field.question.replace(/\s*\*\s*$/, '').trim();
+  if (label === '') return field.inputType === 'email' || field.inputType === 'tel';
+  const words = label.split(/\s+/).length;
+  return words <= 5 && !label.includes('?') && LINKEDIN_JOB_TEXT.contactWords.test(label) && !LINKEDIN_JOB_TEXT.notContactWords.test(label);
 }
 
 /**
  * What the profile holds for an empty contact field: the email address for an email field, the phone number for a phone field.
- * Undefined for a country-code field (see countryCodeOption) and any other.
+ * Undefined for a country-code field (see countryCodeOption) and any other. An empty label falls back to the input type.
  */
 export function contactValueFor(field: Pick<FormField, 'question' | 'inputType'>, profile: Profile): string | undefined {
   const text = field.question.trim();
   if (LINKEDIN_JOB_TEXT.countryCodeLabel.test(text)) return undefined;
-  if (field.inputType === 'email' || /e-?mail/i.test(text)) return profile.personal.email;
-  if (field.inputType === 'tel' || /phone|mobile/i.test(text)) return profile.personal.phone;
+  if (/e-?mail/i.test(text) || (text === '' && field.inputType === 'email')) return profile.personal.email;
+  if (/phone|mobile|contact number/i.test(text) || (text === '' && field.inputType === 'tel')) return profile.personal.phone;
   return undefined;
 }
 

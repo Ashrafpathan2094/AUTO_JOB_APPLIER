@@ -27,7 +27,7 @@ import {
   untickFollow,
 } from './form-fill';
 import { normalizeText, questionKey } from '../../core/question-key';
-import { describePage, isConsentBox, isProfileSectionPage, footerKind, isResumeField, lastButton, entryNumbers, pageSignature, questionOf, readFormPage, type FormField, type FormPage } from './form-read';
+import { describePage, isConsentBox, isDateSelect, isProfileSectionPage, footerKind, isResumeField, lastButton, entryNumbers, pageSignature, questionOf, readFormPage, type FormField, type FormPage } from './form-read';
 import { isCheckPage, passCheck } from './session';
 import { isLinkedInLoginUrl, LINKEDIN_JOB_TEXT } from './selectors';
 
@@ -270,6 +270,8 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
    * states nothing for the field.
    */
   const fillFact = async (field: FormField, section: string, entry: number): Promise<boolean> => {
+    // A later entry of a repeated label (a second position) is not the current job: the profile states nothing for it.
+    if (entry > 1) return false;
     const value = factValueFor(field.question, options.profile, options.resume);
     if (value === undefined || value.trim() === '') return false;
     const question = questionOf(field, section, false, entry);
@@ -328,6 +330,32 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
       log?.warn(`linkedin: could not fill the answer to "${shortText(question.text)}": ${describeFailure(err)}`);
       qa[qa.length - 1] = { ...qa[qa.length - 1], rejected: true };
       return result('fill_not_accepted');
+    }
+    return undefined;
+  };
+
+  /**
+   * The required lone boxes of a page, the review page included: a consent is ticked (when the setting is on) and kept with the answers
+   * as a multi-choice question whose one option is the box's label, chosen, from the rules; any other required box, or any with
+   * ticking off, is left to the owner and the job is skipped. Undefined when the page can go on.
+   */
+  const tickOrSkipBoxes = async (read: FormPage): Promise<Outcome> => {
+    for (const box of read.fields.filter((field) => field.kind === 'checkbox' && field.required && !field.filled)) {
+      const key = fieldKey(box);
+      if (!options.tickRequiredConsents || !isConsentBox(box) || boxesTicked.has(key)) {
+        log?.warn(`linkedin: job ${options.job.id} has a required box the tool does not tick for you ("${shortText(box.question)}"), skipping it`);
+        await capture('required-box');
+        return result('required_box');
+      }
+      boxesTicked.add(key);
+      try {
+        await tickLoneBox(page, box);
+      } catch (err) {
+        log?.warn(`linkedin: could not tick the required box "${shortText(box.question)}": ${describeFailure(err)}`);
+        return result('fill_not_accepted');
+      }
+      const question: Question = { key: questionKey(box.question, 'multi', [box.question]), text: box.question, type: 'multi', options: [box.question], required: true };
+      qa.push({ question, answer: { optionIndexes: [0], source: 'rule' } });
     }
     return undefined;
   };
@@ -391,6 +419,9 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
     const kind = footerKind(last);
 
     if (isReviewPage(read)) {
+      // A required box that shows only on the review page is handled as on any other page, before the dry-run stop and any Submit.
+      const reviewBox = await tickOrSkipBoxes(read);
+      if (reviewBox) return reviewBox;
       if (!options.followCompanies && (await untickFollow(page, log).catch(() => false))) log?.debug('linkedin: unticked the follow-company box');
       if (options.dryRun) {
         log?.info(`linkedin: dry run, stopping at the review page of job ${options.job.id} without submitting`);
@@ -420,37 +451,25 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
     let targets = targetsOf(read);
     // A press that did not move on, with nothing starred, empty, or marked wrong: LinkedIn may want fields it never starred.
     if (pressedHere && targets.length === 0) targets = targetsOf(read, true);
-    // A required lone box: a consent is ticked (when the setting is on) and kept with the answers as a multi-choice question whose one
-    // option is the box's label, chosen, from the rules; any other required box, or any with ticking off, is left to the owner.
-    for (const box of read.fields.filter((field) => field.kind === 'checkbox' && field.required && !field.filled)) {
-      const key = fieldKey(box);
-      if (!options.tickRequiredConsents || !isConsentBox(box) || boxesTicked.has(key)) {
-        log?.warn(`linkedin: job ${options.job.id} has a required box the tool does not tick for you ("${shortText(box.question)}"), skipping it`);
-        await capture('required-box');
-        return result('required_box');
-      }
-      boxesTicked.add(key);
-      try {
-        await tickLoneBox(page, box);
-      } catch (err) {
-        log?.warn(`linkedin: could not tick the required box "${shortText(box.question)}": ${describeFailure(err)}`);
-        return result('fill_not_accepted');
-      }
-      const question: Question = { key: questionKey(box.question, 'multi', [box.question]), text: box.question, type: 'multi', options: [box.question], required: true };
-      qa.push({ question, answer: { optionIndexes: [0], source: 'rule' } });
-    }
+    const boxOutcome = await tickOrSkipBoxes(read);
+    if (boxOutcome) return boxOutcome;
     if (pressedHere && targets.length === 0) {
       log?.warn(`linkedin: ${stepName(read)} of job ${options.job.id} did not move on, and nothing on it is refused or empty`);
       await capture('unknown-step');
       return result('unknown_step', { step: stepName(read) });
     }
     const entries = entryNumbers(read.fields, read.section);
-    let toAsk = targets;
-    if (isProfileSectionPage(read.section)) {
-      // A Work experience or Education page: what the profile states is typed from it, with no tier and no AI. The rest is asked of
-      // the tiers only when the owner allows it; otherwise it stays empty, and a page LinkedIn then refuses ends the job as skipped.
+    // The fields of a Work experience or Education page, and, with filling off, the month and year selects of a history wherever they
+    // are (whatever the page heading), are about the owner's history: what the profile states is typed from it, with no tier and no AI.
+    // The rest is asked of the tiers only when the owner allows it; otherwise it stays empty, and a page LinkedIn then refuses ends
+    // the job as skipped.
+    const onProfilePage = isProfileSectionPage(read.section);
+    const aboutHistory = (field: FormField): boolean => onProfilePage || (!options.fillProfileSections && isDateSelect(field));
+    let toAsk = targets.filter((field) => !aboutHistory(field));
+    const historyTargets = targets.filter(aboutHistory);
+    if (historyTargets.length > 0) {
       const rest: FormField[] = [];
-      for (const field of targets) {
+      for (const field of historyTargets) {
         const key = fieldKey(field);
         if (!factsTried.has(key)) {
           factsTried.add(key);
@@ -470,9 +489,8 @@ export async function runLinkedInForm(page: Page, options: FormOptions): Promise
           log?.warn(`linkedin: ${stepName(read)} of job ${options.job.id} wants more than the profile states, and filling it is off; skipping the job`);
           return result('needs_profile_section');
         }
-        toAsk = [];
       } else {
-        toAsk = rest;
+        toAsk = [...toAsk, ...rest];
       }
     }
     for (const field of toAsk) {

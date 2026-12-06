@@ -367,11 +367,13 @@ const CONSENT_WORDS = /\b(?:agree|consent|acknowledge|declare|certify|confirm|au
  * certify, confirm, or authorize something, or names a privacy notice, terms, or a policy. "You declare that you have read and agree
  * to the privacy notice of X" is one, as are "I agree to the terms and conditions" and "I certify that my details are true". The
  * top-choice box, the follow-company box, and "I currently work here" are never one: none is required, and a label about a top
- * choice, following, or a current job is excluded by its words as well.
+ * choice, following, or a current job is excluded by its words as well. A claim of eligibility is never a consent either, whatever
+ * else it says: "I confirm I am authorized to work in India" (also eligible, visa, sponsorship, relocation, notice period, years,
+ * experience, salary, CTC) is left to the owner, since the tool never claims eligibility by ticking.
  */
 export function isConsentBox(field: Pick<FormField, 'kind' | 'question' | 'required' | 'filled'>): boolean {
   if (field.kind !== 'checkbox' || !field.required || field.filled) return false;
-  if (CONSENT_EXCLUDED.test(field.question)) return false;
+  if (CONSENT_EXCLUDED.test(field.question) || LINKEDIN_JOB_TEXT.eligibilityWords.test(field.question)) return false;
   return CONSENT_WORDS.test(field.question);
 }
 
@@ -382,6 +384,28 @@ export function isProfileSectionPage(section: string): boolean {
 
 /** Words that make a label a full question of its own: at least this many words with letters in them, or a closing question mark. */
 const FULL_QUESTION_WORDS = 5;
+
+/** True when a label is a full question of its own: it ends with a question mark, or has at least FULL_QUESTION_WORDS words. */
+function isFullQuestion(label: string): boolean {
+  return /\?\s*$/.test(label) || label.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length >= FULL_QUESTION_WORDS;
+}
+
+/** `month` for a select whose options are the twelve month names, `year` for one whose options are all four-digit years. */
+function dateSelectKind(field: Pick<FormField, 'kind' | 'options'>): 'month' | 'year' | undefined {
+  if (field.kind !== 'select') return undefined;
+  const texts = (field.options ?? []).map((option) => option.text.trim().toLowerCase());
+  if (texts.length === 12 && texts.every((text) => MONTHS.includes(text))) return 'month';
+  if (texts.length > 0 && texts.every((text) => /^\d{4}$/.test(text))) return 'year';
+  return undefined;
+}
+
+/**
+ * True for a month or year select whose label is not a full question (the "From" and "To" pairs of a work or education history),
+ * whatever the page heading: such a field is about the owner's history, which the AI is never to invent.
+ */
+export function isDateSelect(field: Pick<FormField, 'kind' | 'question' | 'options'>): boolean {
+  return dateSelectKind(field) !== undefined && !isFullQuestion(field.question.trim());
+}
 
 /**
  * The text a field is asked as. The field's own label (`field.question`) stays the field's identity on the page; this is what the
@@ -400,12 +424,10 @@ const FULL_QUESTION_WORDS = 5;
  */
 export function askedText(field: Pick<FormField, 'kind' | 'question' | 'options'>, section: string): string {
   const label = field.question.trim();
-  const texts = (field.options ?? []).map((option) => option.text.trim().toLowerCase());
-  const isMonth = field.kind === 'select' && texts.length === 12 && texts.every((text) => MONTHS.includes(text));
-  const isYear = field.kind === 'select' && texts.length > 0 && texts.every((text) => /^\d{4}$/.test(text));
-  const suffix = isMonth ? ' (month)' : isYear ? ' (year)' : '';
+  const dateKind = dateSelectKind(field);
+  const suffix = dateKind === 'month' ? ' (month)' : dateKind === 'year' ? ' (year)' : '';
   const heading = section.replace(/\s*\*\s*$/, '').trim();
-  const full = /\?\s*$/.test(label) || label.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length >= FULL_QUESTION_WORDS;
+  const full = isFullQuestion(label);
   if (heading === '' || /^additional questions$/i.test(heading) || (full && suffix === '')) return label + suffix;
   const named = /^work experience$/i.test(heading)
     ? 'Work experience (your most recent job)'
