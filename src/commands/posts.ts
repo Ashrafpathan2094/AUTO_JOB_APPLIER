@@ -182,6 +182,8 @@ export async function run(_context: CommandContext): Promise<number> {
     interrupted = true;
     log.warn('interrupt received, finishing the current post before stopping');
   });
+  let exitCode = 1;
+  let finished: Awaited<ReturnType<typeof runPosts>> | undefined;
   try {
     // The login is only looked at, never asked for: a missing login or a check ends the run with one line, so the account is not
     // used straight after LinkedIn asked whether it is a person. Nothing is typed or retried.
@@ -244,10 +246,6 @@ export async function run(_context: CommandContext): Promise<number> {
         });
         return sendQueuedEmails({ deps, queued, runId, log, shouldStop: () => interrupted });
       },
-      // The numbers of the fitting posts, messaged after the emails, only with WHATSAPP_SEND_FROM_RUNS on (the run's own dry-run and stop checks are in runPosts).
-      sendPhones: config.whatsapp.sendFromRuns
-        ? (numbers) => sendRunMessages({ config, runId, command: 'posts', numbers, log, shouldStop: () => interrupted })
-        : undefined,
       settings: { ...settings, dryRun: config.run.dryRun, resumeHash },
       log,
       shouldStop: () => interrupted,
@@ -258,18 +256,34 @@ export async function run(_context: CommandContext): Promise<number> {
     console.log(`Run ${summary.runId}${config.run.dryRun ? ' (dry run)' : ''}: ${counts.read} posts read, ${counts.new} new, ${counts.jobs} job posts, ${counts.fit} fit`);
     console.log(`${counts.withAddress} with an address, ${counts.queued} addresses handed to the Emails page, ${counts.short} too short, ${counts.unscored} not scored, ${counts.commentAsked} asked for a comment, ${counts.commented} commented`);
     if (settings.sendEmails && !config.run.dryRun) console.log(`${counts.sent} emails sent`);
-    if (summary.whatsapp !== undefined) console.log(whatsappClosingLine(summary.whatsapp));
     if (summary.stoppedBecause) console.log(`Stopped: ${summary.stoppedBecause}`);
     if (summary.login === 'needed') console.log('Log in again with npm run check-login:linkedin, then run this again.');
     if (summary.login === 'check') console.log('LinkedIn showed a check: open it with npm run check-login:linkedin, pass it, then run this again.');
     console.log(`Records: ${join(dataDir, LINKEDIN_POSTS_FILE)}`);
-    return summary.login === 'ok' && summary.stoppedBecause !== OFF_SITE_STOP ? 0 : 1;
+    exitCode = summary.login === 'ok' && summary.stoppedBecause !== OFF_SITE_STOP ? 0 : 1;
+    finished = summary;
   } catch (err) {
     // A page that cannot be reached mid-run (a timeout, a network drop) ends the run with one plain line, not a stack trace.
     console.log(`The posts run stopped: ${plainFailure(err)}`);
-    return 1;
+    exitCode = 1;
   } finally {
     await heartbeat.stop();
     await context.close();
   }
+  // The numbers of the fitting posts, messaged only now: the LinkedIn window is closed and the run's heartbeat stopped, so an apply
+  // run can start and the dashboard shows no posts run going while the messages go out. Only with WHATSAPP_SEND_FROM_RUNS on, in a
+  // live run that was not stopped (a stop, a login or check, a failure in the run: `stoppedBecause`; Ctrl+C: `interrupted`; an error
+  // thrown leaves `finished` unset). A failure here is a warning and never changes the run's exit code.
+  if (finished !== undefined && config.whatsapp.sendFromRuns && !config.run.dryRun && finished.phones.length > 0) {
+    try {
+      if (interrupted || finished.stoppedBecause !== undefined) {
+        log.info('the run stopped, so its phone numbers are not messaged; they are on the Phones page');
+      } else {
+        console.log(whatsappClosingLine(await sendRunMessages({ config, runId, command: 'posts', numbers: finished.phones, log, shouldStop: () => interrupted })));
+      }
+    } catch (err) {
+      log.warn(`the run's WhatsApp messages could not be sent (${redactContacts(plainFailure(err))}); the numbers are on the Phones page`);
+    }
+  }
+  return exitCode;
 }

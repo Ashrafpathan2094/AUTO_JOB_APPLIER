@@ -36,12 +36,6 @@ export interface PostRunDeps {
    */
   send?: (queued: PostRunSummary['queued']) => Promise<number>;
   /**
-   * Writes and sends the WhatsApp messages for the phone numbers (with a country code) this run recorded for its fitting posts, and
-   * answers the counts. Called once, after the emails, only when the caller sets it (WHATSAPP_SEND_FROM_RUNS on), in a live run that
-   * was not stopped, with at least one number; it handles its own failures.
-   */
-  sendPhones?: (numbers: string[]) => Promise<{ written: number; sent: number }>;
-  /**
    * Comments the words a post asks for on the post and answers what came of it, or that a stop was asked for. Called only in a
    * live run with LINKEDIN_POST_COMMENTS on, for a post whose fitting opening asks for a comment, that has none yet, within the
    * run's cap and the day's cap. It throws `LinkedInStop` for a login page, a check, or a page off the search, as `read` does.
@@ -65,8 +59,8 @@ export interface PostRunSummary {
   login: 'ok' | 'needed' | 'check';
   /** The addresses this run handed to the Emails page, in memory only: they are never printed or logged. */
   queued: Array<{ address: string; postId: string }>;
-  /** What the run's WhatsApp step wrote and sent, when it ran (WHATSAPP_SEND_FROM_RUNS); counts only, kept off the stored finished line. */
-  whatsapp?: { written: number; sent: number };
+  /** The phone numbers (with a country code) this run recorded for its fitting posts, in memory only and never logged: what the command messages once the run is closed (WHATSAPP_SEND_FROM_RUNS). */
+  phones: string[];
 }
 
 /** Why a run ends when LinkedIn sends the browser off its own site; the command exits 1 on it. */
@@ -159,9 +153,8 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   const counts: FinishedCounts = { read: 0, new: 0, scored: 0, jobs: 0, fit: 0, withAddress: 0, queued: 0, sent: 0, unscored: 0, short: 0, commentAsked: 0, commented: 0 };
   const queued: PostRunSummary['queued'] = [];
   const queuedAddresses = new Set<string>();
-  // The phone numbers with a country code this run recorded for its fitting posts, and what the WhatsApp step made of them.
+  // The phone numbers with a country code this run recorded for its fitting posts.
   const runPhones = new Set<string>();
-  let whatsapp: { written: number; sent: number } | undefined;
   let stoppedBecause: string | undefined;
   let login: PostRunSummary['login'] = 'ok';
 
@@ -487,19 +480,6 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
         }
       }
     }
-    // After the emails: the numbers of the fitting posts, written to and sent when the caller turned it on (WHATSAPP_SEND_FROM_RUNS),
-    // in a live run that was not stopped.
-    if (deps.sendPhones !== undefined && !settings.dryRun && runPhones.size > 0) {
-      if (stoppedBecause !== undefined) {
-        log.info('the run stopped, so its phone numbers are not messaged; they are on the Phones page');
-      } else {
-        try {
-          whatsapp = await deps.sendPhones([...runPhones]);
-        } catch (err) {
-          log.warn(`the run's WhatsApp messages could not be sent (${redactContacts(describeFailure(err))}); the numbers are on the Phones page`);
-        }
-      }
-    }
   } catch (err) {
     // A failure the run cannot go on from still leaves its finished line, saying so, before it is thrown again.
     addSearch();
@@ -509,8 +489,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
   } finally {
     log.info(
       `posts run ${runId}${settings.dryRun ? ' (dry run)' : ''}: ${counts.read} read, ${counts.new} new, ${counts.jobs} job posts, ${counts.fit} fit, ` +
-        `${counts.withAddress} with an address, ${counts.queued} addresses queued, ${counts.sent} emails sent, ${counts.short} too short, ${counts.unscored} not scored` +
-        (whatsapp === undefined ? '' : `, ${whatsapp.written} WhatsApp messages written, ${whatsapp.sent} sent`),
+        `${counts.withAddress} with an address, ${counts.queued} addresses queued, ${counts.sent} emails sent, ${counts.short} too short, ${counts.unscored} not scored`,
     );
     try {
       await deps.runs.append({
@@ -525,7 +504,7 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
       log.warn('the run could not write its finished line');
     }
   }
-  return { runId, counts, ...(stoppedBecause === undefined ? {} : { stoppedBecause }), login, queued, ...(whatsapp === undefined ? {} : { whatsapp }) };
+  return { runId, counts, ...(stoppedBecause === undefined ? {} : { stoppedBecause }), login, queued, phones: [...runPhones] };
 }
 
 /** A stored verdict with `fits` and `why` worked out again, since the minimum score or the places may have changed since. */

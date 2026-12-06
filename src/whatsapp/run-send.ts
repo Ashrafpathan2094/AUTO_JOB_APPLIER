@@ -25,6 +25,10 @@ const STAY = 'the numbers stay on the Phones page';
  * writer are the Phones page's; the AI calls are recorded under the run (`command`, `runId`). WhatsApp that is not linked is not
  * waited for: the run says so and the numbers wait. Any problem (no AI provider, no resume PDF with the resume on, the lock, the
  * day's limit) is one plain warning ending with where the numbers are; it never throws. A stop ends it after the message in hand.
+ * A stop before the step cancels it at once; writing that ends with an error is not followed by a send. Once writing ended without an
+ * error it sends every one of the run's numbers that has a message: one written just now, or a draft already waiting for that
+ * number and not ticked out (the owner turned run-sending on, so a waiting draft of the run's own number goes too; another number's
+ * never does).
  * The log counts: no number and no text is in it. `overrides` and `transport` are for checks.
  */
 export async function sendRunMessages(input: {
@@ -42,6 +46,11 @@ export async function sendRunMessages(input: {
 }): Promise<{ written: number; sent: number }> {
   const { config, log } = input;
   const none = { written: 0, sent: 0 };
+  // A stop that came just before this step cancels it, before the lock is taken or the AI is built.
+  if (input.shouldStop?.() === true) {
+    log.info(`the run was stopped before its WhatsApp messages were written; ${STAY}`);
+    return none;
+  }
   try {
     const only = new Set([...input.numbers].filter(isMessageable));
     if (only.size === 0) return none;
@@ -98,7 +107,13 @@ export async function sendRunMessages(input: {
       log.warn(`the run's WhatsApp messages were not written: ${redactContacts(writing.error)}; ${STAY}`);
       return none;
     }
-    const written = (await waitIdle()).done;
+    const wrote = await waitIdle();
+    const written = wrote.done;
+    // Writing that ended with an error (no AI provider answered, a failure) is not followed by a send: nothing goes out.
+    if (wrote.error !== undefined) {
+      log.warn(`the run's WhatsApp messages were not sent: writing ended early (${redactContacts(wrote.error)}); ${STAY}`);
+      return { written, sent: 0 };
+    }
     if (input.shouldStop?.() === true) {
       log.info(`the run was stopped before its WhatsApp messages were sent; ${STAY}`);
       return { written, sent: 0 };
