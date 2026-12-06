@@ -7,6 +7,11 @@ export interface CommandContext {
   portal: PortalId;
   /** True when `--portal` was given, so a command that covers every site by default (refresh) knows to cover one. */
   portalGiven?: boolean;
+  /**
+   * True for `--portal whatsapp`, which only `check-login` and `browser` take: WhatsApp is not a site the tool applies on, so it
+   * is no PortalId (`portal` stays at the default and is not to be read when this is set).
+   */
+  whatsapp?: boolean;
   file?: string;
 }
 
@@ -33,19 +38,26 @@ const COMMANDS: Record<string, () => Promise<CommandModule>> = {
 /** The commands that take one file as their first argument without `--`. */
 const COMMANDS_WITH_FILE = new Set(["test-match"]);
 
+/** The commands that also take `--portal whatsapp`: log in to WhatsApp Web, and open its saved browser. No other command does. */
+const COMMANDS_WITH_WHATSAPP = new Set(['check-login', 'browser']);
+
 const siteList = (): string => SITES.map((site) => site.id).join(', ');
 
 function usage(): string {
   const names = Object.keys(COMMANDS);
   return `Usage: npm run <command> [-- --portal <site>]\nCommands: ${names.join(', ')}\nSites: ${siteList()} (linkedin has no sync or refresh; npm run linkedin runs its applications and then its posts)
-A command that takes a file: test-match <file>`;
+A command that takes a file: test-match <file>
+WhatsApp (for the Phones page's messages) is no site to apply on: only check-login and browser take --portal whatsapp`;
 }
 
 /**
  * Reads `--portal <id>` or `--portal=<id>`, and one file for a command that takes one. Any other argument, and any site not in
  * the list, is refused with a line that says so. A command that has nothing for a site (sync and refresh for LinkedIn) says so itself.
  */
-export function parseArguments(args: string[], options: { takesFile?: boolean } = {}): { context: CommandContext } | { error: string } {
+export function parseArguments(
+  args: string[],
+  options: { takesFile?: boolean; takesWhatsApp?: boolean } = {},
+): { context: CommandContext } | { error: string } {
   let portal = 'naukri';
   let portalGiven = false;
   let file: string | undefined;
@@ -67,6 +79,12 @@ export function parseArguments(args: string[], options: { takesFile?: boolean } 
       return { error: `Unknown argument "${sanitizeLogText(arg)}". Use --portal <site>.` };
     }
   }
+  if (portal === 'whatsapp') {
+    if (!options.takesWhatsApp) {
+      return { error: 'WhatsApp is not a site the tool applies on. Only check-login and browser take --portal whatsapp.' };
+    }
+    return { context: { portal: 'naukri', portalGiven: true, whatsapp: true } };
+  }
   if (!isSiteId(portal)) return { error: `Unknown site "${sanitizeLogText(portal)}". Sites: ${siteList()}.` };
   return { context: { portal, ...(portalGiven ? { portalGiven } : {}), ...(file === undefined ? {} : { file }) } };
 }
@@ -82,7 +100,10 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`Unknown command "${sanitizeLogText(name)}".\n${usage()}`);
     return 2;
   }
-  const parsed = parseArguments(argv.slice(3), { takesFile: COMMANDS_WITH_FILE.has(name) });
+  const parsed = parseArguments(argv.slice(3), {
+    takesFile: COMMANDS_WITH_FILE.has(name),
+    takesWhatsApp: COMMANDS_WITH_WHATSAPP.has(name),
+  });
   if ('error' in parsed) {
     console.error(parsed.error);
     return 2;

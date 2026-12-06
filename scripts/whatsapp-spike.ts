@@ -1,10 +1,11 @@
-import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { loadConfig } from '../src/config/env';
 import { loadProfile } from '../src/config/profile';
 import { stripTerminalControls } from '../src/core/terminal-text';
 import { findResumePdf } from '../src/email/resume-pdf';
 import { launchNaukri } from '../src/portals/naukri/session';
+import { WHATSAPP_SELECTORS, WHATSAPP_URLS } from '../src/portals/whatsapp/selectors';
+import { WHATSAPP_PROFILE_DIR } from '../src/portals/whatsapp/session';
 import { pause, randomDelayMs, sleep, SMALL_PAUSE } from '../src/runner/delays';
 
 /**
@@ -26,8 +27,8 @@ import { pause, randomDelayMs, sleep, SMALL_PAUSE } from '../src/runner/delays';
  */
 const config = loadConfig({ requireAi: false, requireKeywords: false });
 const profile = loadProfile(config.profilePath);
-const PROFILE_DIR = join(config.run.dataDir, 'whatsapp', 'browser-profile');
-const HOME = 'https://web.whatsapp.com/';
+const PROFILE_DIR = WHATSAPP_PROFILE_DIR(config.run.dataDir);
+const HOME = WHATSAPP_URLS.home;
 
 const nameWords = profile.personal.fullName.split(/\s+/).filter((word) => word.length > 2);
 /** A label with the owner's name, any run of five or more digits, and anything after an at sign taken out. */
@@ -177,7 +178,7 @@ const FOOTER = `(() => {
 async function openChat(page: Page, digits: string): Promise<void> {
   await pause(SMALL_PAUSE);
   console.log('[open] a chat by its number');
-  await page.goto(`${HOME}send?phone=${digits}`, { waitUntil: 'domcontentloaded' });
+  await page.goto(WHATSAPP_URLS.send(digits), { waitUntil: 'domcontentloaded' });
   // Either the chat's message box shows, or a dialog says the number is not on WhatsApp.
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
@@ -243,7 +244,7 @@ async function chat(page: Page): Promise<void> {
     await page.keyboard.press('Escape');
     return;
   }
-  const documentItem = page.locator('[role="menu"] [role="menuitem"][aria-label="Document"]').first();
+  const documentItem = page.locator(WHATSAPP_SELECTORS.menuDocument).first();
   if ((await documentItem.count()) === 0) {
     console.log('no Document item in the attach menu');
     await page.keyboard.press('Escape');
