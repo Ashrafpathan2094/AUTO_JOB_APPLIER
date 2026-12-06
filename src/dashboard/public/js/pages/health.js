@@ -237,7 +237,7 @@ function postsCard(posts) {
       fact('Posts from', date),
       fact('The run sends the emails', sendEmails ? 'Yes' : 'No, the Emails page sends them'),
     ].filter(Boolean)),
-    el('p', { class: 'hint' }, ['Set in ', code('.env'), ': ', code('LINKEDIN_POST_SEARCHES'), ', ', code('LINKEDIN_POST_DATE'), ', ', code('LINKEDIN_POST_SEND_EMAILS'), ', ', code('LINKEDIN_POST_COMMENTS'), ', ', code('LINKEDIN_COMMENT_MAX_PER_RUN'), ' and ', code('LINKEDIN_COMMENT_MAX_PER_DAY'), '. The run is ', code('npm run posts'), '.']),
+    el('p', { class: 'hint' }, ['Set in ', code('.env'), ': ', code('LINKEDIN_POST_SEARCHES'), ', ', code('LINKEDIN_POST_DATE'), ', ', code('LINKEDIN_POST_SEND_EMAILS'), ', ', code('LINKEDIN_POST_COMMENTS'), ', ', code('LINKEDIN_COMMENT_MAX_PER_RUN'), ', ', code('LINKEDIN_COMMENT_MAX_PER_DAY'), ', and the pause after each comment, ', code('LINKEDIN_COMMENT_GAP_MIN_MS'), ' and ', code('LINKEDIN_COMMENT_GAP_MAX_MS'), '. The run is ', code('npm run posts'), '.']),
   ];
   return card('LinkedIn posts', { id: 'health-posts', body });
 }
@@ -444,6 +444,7 @@ const COMMANDS = [
   [['npm run apply:indeed'], 'Applies to Easily-apply jobs on Indeed, in a dry run until INDEED_DRY_RUN=false.'],
   [['npm run apply:wellfound'], 'Applies to jobs on Wellfound with a note written for each, in a dry run until WELLFOUND_DRY_RUN=false.'],
   [['npm run apply:all'], 'Starts every site\u2019s run at once, each in a window of its own.'],
+  [['npm run all'], 'Starts the runs of every site and the LinkedIn posts run at once, each in a window of its own.'],
   [['npm run sync'], 'Reads the status of each application and your profile figures from Naukri.'],
   [['npm run sync:indeed'], 'Reads the status of each Indeed application from Indeed\u2019s My jobs page.'],
   [['npm run sync:wellfound'], 'Reads the status of each Wellfound application from Wellfound\u2019s applications page.'],

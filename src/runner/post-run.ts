@@ -12,7 +12,7 @@ import type { JdTextStore } from '../storage/jd-text-store';
 import { MADE_RESULTS, type CommentLine, type CommentOutcome, type LinkedInCommentsStore } from '../storage/linkedin-comments-store';
 import { textHashOf, type LinkedInPostsStore, type PostLine, type PostOpening, type PostVerdict } from '../storage/linkedin-posts-store';
 import type { PostRunLine, PostRunsStore } from '../storage/post-runs-store';
-import { randomDelayMs, sleep as realSleep } from './delays';
+import { randomDelayMs, sleep as realSleep, waitUnlessStopped } from './delays';
 import { makeRunId } from './run';
 
 export interface PostRunDeps {
@@ -419,6 +419,12 @@ export async function runPosts(deps: PostRunDeps): Promise<PostRunSummary> {
                 log.info(`commented "${asked}" on a post (${counts.commented} of ${settings.commentMaxPerRun} this run, ${madeToday} of ${settings.commentMaxPerDay} today)`);
               } else {
                 log.info(`could not comment on a post (${outcome.result}${outcome.detail === undefined ? '' : `: ${plainText(outcome.detail)}`})`);
+              }
+              // After every comment tried, whatever came of it, a longer random pause before the next post (LINKEDIN_COMMENT_GAP_MIN_MS
+              // to _MAX_MS), so the comments do not come at a machine's pace; not once a limit is reached, as no comment follows then.
+              // Ctrl+C ends it within a second; the check below then stops the run.
+              if (counts.commented < settings.commentMaxPerRun && madeToday < settings.commentMaxPerDay) {
+                await waitUnlessStopped(randomDelayMs(settings.commentGapMinMs, settings.commentGapMaxMs), stopped, waitFor);
               }
             }
           }

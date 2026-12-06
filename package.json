@@ -12,6 +12,7 @@
     "apply:indeed": "tsx src/cli.ts apply --portal indeed",
     "apply:wellfound": "tsx src/cli.ts apply --portal wellfound",
     "apply:all": "tsx src/cli.ts apply-all",
+    "all": "tsx src/cli.ts all",
     "sync": "tsx src/cli.ts sync",
     "sync:indeed": "tsx src/cli.ts sync --portal indeed",
     "sync:wellfound": "tsx src/cli.ts sync --portal wellfound",

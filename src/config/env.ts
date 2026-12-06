@@ -209,6 +209,9 @@ export interface Config {
       /** The most comments one run makes (LINKEDIN_COMMENT_MAX_PER_RUN), and the most in one day, India's calendar (LINKEDIN_COMMENT_MAX_PER_DAY). */
       commentMaxPerRun: number;
       commentMaxPerDay: number;
+      /** The random pause after every comment a run tries, before the next post (LINKEDIN_COMMENT_GAP_MIN_MS, _MAX_MS). */
+      commentGapMinMs: number;
+      commentGapMaxMs: number;
     };
   };
   ai: {
@@ -485,6 +488,8 @@ function createEnvSchema(requirements: { aiProviders: boolean }) {
     LINKEDIN_POST_COMMENTS: boolOr(false),
     LINKEDIN_COMMENT_MAX_PER_RUN: intOr(5),
     LINKEDIN_COMMENT_MAX_PER_DAY: intOr(10),
+    LINKEDIN_COMMENT_GAP_MIN_MS: intOr(30000),
+    LINKEDIN_COMMENT_GAP_MAX_MS: intOr(120000),
     INDEED_DOMAIN: stringOr('in.indeed.com'),
     INDEED_KEYWORDS: csv,
     INDEED_LOCATIONS: csv,
@@ -668,6 +673,8 @@ function linkedinPostSettings(e: ParsedEnv): Config['linkedin']['posts'] {
     comments: e.LINKEDIN_POST_COMMENTS,
     commentMaxPerRun: e.LINKEDIN_COMMENT_MAX_PER_RUN,
     commentMaxPerDay: e.LINKEDIN_COMMENT_MAX_PER_DAY,
+    commentGapMinMs: e.LINKEDIN_COMMENT_GAP_MIN_MS,
+    commentGapMaxMs: e.LINKEDIN_COMMENT_GAP_MAX_MS,
   };
 }
 
@@ -728,6 +735,9 @@ export function parseConfig(env: NodeJS.ProcessEnv, options: ConfigOptions = {})
     }
     if (parsed.data.LINKEDIN_STEP_DELAY_MIN_MS > parsed.data.LINKEDIN_STEP_DELAY_MAX_MS) {
       problems.push('LINKEDIN_STEP_DELAY_MIN_MS must not exceed LINKEDIN_STEP_DELAY_MAX_MS');
+    }
+    if (parsed.data.LINKEDIN_COMMENT_GAP_MIN_MS > parsed.data.LINKEDIN_COMMENT_GAP_MAX_MS) {
+      problems.push('LINKEDIN_COMMENT_GAP_MIN_MS must not exceed LINKEDIN_COMMENT_GAP_MAX_MS');
     }
     if (parsed.data.NAUKRI_STEP_DELAY_MIN_MS > parsed.data.NAUKRI_STEP_DELAY_MAX_MS) {
       problems.push('NAUKRI_STEP_DELAY_MIN_MS must not exceed NAUKRI_STEP_DELAY_MAX_MS');
