@@ -17,8 +17,12 @@
 >
 >    Then copy the reply over the part of this file between the START OF RESUME and END OF RESUME lines.
 >
-> Afterwards, fill the "Job preferences" and "Facts recruiters often ask about" sections yourself, and check the rest.
-> A resume rarely says them, and screening questions ask about them often.
+> Afterwards, fill the "Job preferences", "No experience with", "Eligibility", "Facts recruiters often ask about", and
+> "Stories for open questions" sections yourself, and check the rest. A resume rarely says them, and screening questions
+> ask about them often: every line below comes from a question recruiters have asked.
+>
+> If the reply you pasted has lines that begin with a backslash (\##, \>, \-) or end with one, remove the backslashes:
+> the tool would read those lines as plain text.
 >
 > Your email and phone number stay in this file only: the tool removes them before anything is sent to an AI service.
 > RESUME_PATH in .env can name another place for the filled file. If it is missing, or holds fewer than five filled lines,
@@ -33,6 +37,7 @@ Phone:
 Current city:
 LinkedIn:
 GitHub or portfolio:
+LeetCode or other coding profile:
 
 ## Headline
 Current job title:
@@ -61,10 +66,36 @@ Willing to sign a service bond:
 Willing to travel:
 Work authorization or visa:
 Earliest joining date:
+Notice period negotiable:
+Notice period buyout possible:
+Offer in hand:
+> None, or the joining date, city, and CTC of the offer you hold.
+Reason for looking for a change:
+Current fixed CTC (LPA):
+> The fixed part alone, when your CTC has a variable part.
+Lowest CTC you would accept (LPA):
+Open to a 6-day week:
+Open to third-party payroll:
+Open to background verification:
+Open to a coding assessment or a take-home task:
+Can record a short video walkthrough if asked:
+Laptop and broadband at home:
+Area of the city you live in:
+> The part of the city, such as Andheri East. The city itself is under Basics.
+Areas you can commute to daily:
+Cities you can attend an in-person interview in:
+Notice you need for an in-person interview:
+> Such as: any weekday with a day's notice, not on weekends.
 
 ## Skills
-> One skill per line, with the years you have used it at work.
+> One skill per line, with the years you have used it at work. A question about one skill gets exactly the number written
+> here, so give each skill its own real years, not the total.
 > Example: - React: 3 years
+-
+
+## No experience with
+> Skills recruiters ask about that you have never used at work, one per line. The AI answers 0 years for these with
+> confidence instead of guessing.
 -
 
 ## Work experience
@@ -96,6 +127,14 @@ Institute:
 Year:
 Grade:
 
+## Marks and other qualifications
+Class 10 percentage:
+Class 12 percentage:
+Entrance exam scores:
+> Such as CET or JEE, when you have them.
+Professional qualifications such as CA, CS, CMA, or CFA:
+Completed an internship:
+
 ## Certifications
 > One per line: the name, who issued it, and the year.
 -
@@ -117,6 +156,47 @@ Worked directly with clients:
 Worked in Agile or Scrum teams:
 Handled production support or on-call:
 Gaps in your career:
+Current company type:
+> Product company, IT services, consulting, startup, or other.
+Industries or domains worked in:
+Worked in a startup or on a founding team:
+Published a mobile app:
+Built RAG, LLM agents, or LangChain-style pipelines:
+AI evaluation or guardrail tools used:
+Primary skills, top three:
+Secondary skills:
+Primary backend language:
+Data structures and algorithms, 1 to 10:
+SQL level:
+> Beginner, intermediate, or advanced.
+Python level:
+English level:
+> Basic, professional, or native.
+Worked at any company through a vendor or as a contractor:
+Companies that interviewed you in the last year:
+Overlapping employment, UAN issues, or leaving without notice:
+PF deducted at every employer:
+Relatives or partner at a company you apply to:
+Consider me for future roles when not selected:
+Opt in to SMS and AI-assisted screening:
+Where you usually hear about jobs:
+
+## Eligibility
+> Yes or no. Never write your date of birth, PAN, Aadhaar, passport, or bank numbers anywhere in this file: no screening
+> question needs them from the tool, and the file goes to the AI service.
+Age 18 or over:
+Nationality:
+Country you live in:
+Need a work permit for the country you apply in:
+Hold a valid passport:
+
+## Stories for open questions
+> One or two lines each. A form's open question gets one short sentence written from these.
+Project you are proudest of, and why:
+Hardest technical problem you solved, and how:
+A time you worked from an unclear requirement:
+What you are building or learning on your own now:
+How you use AI coding tools, and how you check their output:
 
 ## Anything else
 > Facts that help answer screening questions and fit nowhere above.

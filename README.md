@@ -911,8 +911,10 @@ When the AI answers a screening question, it reads `profile/resume.txt`: a text 
 - Make it from `profile/resume.template.txt`. Copy the template to `profile/resume.txt` and fill it in.
 - To fill it by hand, write your answer after each colon, and leave a line empty when it does not apply.
 - To fill it with an AI chat, copy the whole template into the chat, paste your resume after it, and send the request written at the top of the template. Then copy the reply over the part of the file between the START OF RESUME and END OF RESUME lines.
-- After either, fill the Job preferences and Facts recruiters often ask about sections yourself, and check the rest. A resume rarely says them.
+- After either, fill the Job preferences, No experience with, Eligibility, Facts recruiters often ask about, and Stories for open questions sections yourself, and check the rest. A resume rarely says them, and every line of them comes from a question recruiters have asked. The No experience with list matters as much as the skills: for a skill on it the AI answers 0 years with confidence, instead of guessing. Give each skill its own real years, since a question about one skill gets exactly the number written there.
+- After an update of the tool, compare your file with the template: new lines arrive there as recruiters' questions show new gaps, and a line the file lacks is one the AI has to guess.
 - Lines that start with `>` are instructions, and the tool never reads them.
+- If you pasted a chat's reply and its lines begin with a backslash (`\##`, `\>`, `\-`) or end with one, the tool removes those escapes itself; still, a file without them is easier to read and edit.
 - Your email and phone number stay in the file. The tool removes them, and anything else that looks like an email address or a phone number, before the text goes to an AI service.
 - The total years, skills, job title, and summary in the file are also what the guesses and the dashboard use.
 - While the file is missing, or holds fewer than five filled lines, the AI reads `profile/profile.yaml` instead. Each run says at the start which one it reads, and the Health page shows it too.

@@ -18,6 +18,13 @@ const OPEN_VALUE = /^(not specified|not mentioned|not available|unknown|n\/?a|tb
 const FIELD = /^([^:]{1,80}?):(?:\s+(.*))?$/;
 const BULLET = /^\s*[-*•]\s*(.*)$/;
 const HEADING = /^\s*#{1,6}\s+(.+?)\s*#*\s*$/;
+/**
+ * A chat's reply pasted with its markdown escapes kept: a backslash before punctuation ("\##", "\>", "\-", "\:"), and one
+ * ending a line as a hard line break. Read as written, "\## Skills" is plain text, "\> ..." is an instruction the AI gets,
+ * and "\- React: 3 years" is a field named "\- React" rather than a skill. The escapes are removed before anything is read.
+ */
+const MARKDOWN_ESCAPE = /\\([\\`*_{}[\]()#+\-.!>:@~|])/g;
+const TRAILING_BACKSLASH = /\\$/gm;
 /** How many filled fields a resume needs before it is read instead of the profile. */
 const MIN_FILLED = 5;
 const MAX_SKILLS = 200;
@@ -44,7 +51,7 @@ function skillName(item: string): string {
 
 /** Reads a filled resume text. Nothing here fails: text that is not in the format gives a resume with few or no fields. */
 export function parseResumeText(raw: string): ResumeText {
-  const all = raw.replace(/\r\n?/g, '\n').split('\n');
+  const all = raw.replace(/\r\n?/g, '\n').replace(MARKDOWN_ESCAPE, '$1').replace(TRAILING_BACKSLASH, '').split('\n');
   const start = all.findIndex((line) => START_LINE.test(line.trim()));
   const endFrom = start === -1 ? 0 : start + 1;
   const endOffset = all.slice(endFrom).findIndex((line) => END_LINE.test(line.trim()));
