@@ -3,9 +3,30 @@
 // walk through fifty rows of controls; j and k, or the arrow keys, move between rows.
 
 import { el, icon, isTypingTarget } from '../dom.js';
+import { Selection } from './selection.js';
 import { skeleton } from './skeleton.js';
 
 const INTERACTIVE = 'a, button, select, input, textarea';
+const SELECT_KEY = '__select';
+
+/** The words a cell shows, as one line: a select gives the option chosen, an icon nothing, and the parts of a cell are spaced apart. */
+export function textOfNode(node) {
+  if (node === null || node === undefined || node === false) return '';
+  if (Array.isArray(node)) return node.map(textOfNode).filter(Boolean).join(' ');
+  if (!(node instanceof Node)) return String(node);
+  const parts = [];
+  const walk = (current) => {
+    if (current instanceof HTMLSelectElement) {
+      parts.push(current.selectedOptions[0]?.textContent ?? '');
+    } else if (current.nodeType === Node.TEXT_NODE) {
+      parts.push(current.textContent);
+    } else if (!(current instanceof SVGElement) && !current.classList?.contains('sr-only')) {
+      for (const child of current.childNodes) walk(child);
+    }
+  };
+  walk(node);
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
 
 /**
  * A column is `{ key, label, width, min, priority, optional, sort, sorts, className, render(row), skeleton() }`. `width` is in
@@ -13,6 +34,13 @@ const INTERACTIVE = 'a, button, select, input, textarea';
  * `{ key, label }` for a header that sorts more than one way. An `optional` column can be turned off, and drops out first when
  * there is no room, the lower its `priority` the sooner. With a `detail(row)` function, a row can open a second line under it
  * (`toggleDetail(key)`), which holds what `detail` builds and spans the whole row.
+ *
+ * With `selectable: { label(row) }` the table has a first column of checkboxes (`label` names a row for assistive technology:
+ * "Select <label>"), a header checkbox for the rows on the page, Shift+click for a range, and `x` for the row the keyboard is on.
+ * The ids selected are kept across paging; the page calls `setQueryKey(key)` with a key that names the query without its page,
+ * and a changed key clears them. `selection` is the Selection (read it, `subscribe` to it), the table also fires `selectionchange`
+ * on its element, and `onSelect(ids)` is called on every change. `exportExtra` is a list of `{ label, value(row) }`: columns the
+ * export has that the table does not show. A table without `selectable` has none of this.
  */
 export class DataTable {
   #columns;
@@ -32,10 +60,27 @@ export class DataTable {
   #loading = 0;
   #observer;
   #observed = null;
+  #selectable;
+  #queryKey = null;
+  #headCheck = null;
+  #exportExtra;
 
-  constructor({ caption, columns, getKey, onOpen, onSort, detail, density = 'comfortable' }) {
-    this.#columns = columns;
+  constructor({ caption, columns, getKey, onOpen, onSort, detail, density = 'comfortable', selectable, onSelect, exportExtra = [] }) {
+    this.#selectable = selectable ?? null;
+    this.#exportExtra = exportExtra;
+    this.#columns = selectable
+      ? [{ key: SELECT_KEY, label: '', srLabel: 'Select', width: 44, className: 'col-select', render: (row) => this.#checkbox(row), skeleton: () => skeleton({ width: 16, height: 16 }) }, ...columns]
+      : columns;
     this.#getKey = getKey;
+    this.getKey = getKey;
+    this.selection = selectable ? new Selection() : null;
+    if (this.selection) {
+      this.selection.subscribe(() => {
+        this.#paintSelection();
+        onSelect?.(this.selection.ids());
+        this.element.dispatchEvent(new CustomEvent('selectionchange', { detail: { ids: this.selection.ids() } }));
+      });
+    }
     this.#onOpen = onOpen;
     this.#onSort = onSort;
     this.#detail = detail;
@@ -70,6 +115,7 @@ export class DataTable {
   #headerCell(column) {
     const sorts = column.sorts ?? (column.sort ? [{ key: column.sort, label: column.label }] : []);
     const attrs = { scope: 'col', class: column.className, dataset: { col: column.key } };
+    if (column.key === SELECT_KEY) return el('th', attrs, this.#headerCheckbox());
     const active = sorts.find((entry) => entry.key === this.#sort.key);
     if (active) attrs['aria-sort'] = this.#sort.dir === 'asc' ? 'ascending' : 'descending';
     if (sorts.length === 0) return el('th', attrs, column.label ? el('span', { text: column.label }) : el('span', { class: 'sr-only', text: column.srLabel ?? '' }));
@@ -106,7 +152,7 @@ export class DataTable {
     const key = this.#getKey(row);
     return el(
       'tr',
-      { tabindex: '-1', dataset: { key }, 'aria-current': key === this.#selectedKey ? 'true' : undefined },
+      { tabindex: '-1', dataset: { key }, 'aria-current': key === this.#selectedKey ? 'true' : undefined, 'data-selected': this.selection?.has(key) ? 'true' : undefined },
       this.#visibleColumns().map((column) => el('td', { class: column.className, dataset: { col: column.key } }, column.render(row))),
     );
   }
@@ -164,6 +210,7 @@ export class DataTable {
     }
     this.tbody.replaceChildren(...trs);
     this.#setCurrent((previous !== null ? this.#entries.get(previous)?.tr : undefined) ?? trs[0] ?? null);
+    this.#paintHeader();
   }
 
   #observe(parent) {
@@ -193,8 +240,124 @@ export class DataTable {
     this.#renderBody();
   }
 
+  // ---------------------------------------------------------------- selection
+
+  #checkbox(row) {
+    const key = this.#getKey(row);
+    const what = this.#selectable.label(row);
+    return el('input', { type: 'checkbox', class: 'row-check', 'aria-label': what ? `Select ${what}` : 'Select this row', checked: this.selection.has(key) });
+  }
+
+  #headerCheckbox() {
+    this.#headCheck = el('input', {
+      type: 'checkbox',
+      class: 'row-check',
+      on: {
+        click: (event) => {
+          // A page that is wholly selected clears its rows; any other state selects them all.
+          const keys = this.pageKeys();
+          const on = !keys.every((key) => this.selection.has(key));
+          this.selection.toggleMany(keys.map((key) => [key, this.#entries.get(key).row]), on);
+          event.target.checked = on;
+          this.#paintHeader();
+        },
+      },
+    });
+    this.#paintHeader();
+    return this.#headCheck;
+  }
+
+  #paintHeader() {
+    const box = this.#headCheck;
+    if (!box) return;
+    const keys = this.pageKeys();
+    const picked = keys.filter((key) => this.selection.has(key)).length;
+    box.checked = keys.length > 0 && picked === keys.length;
+    box.indeterminate = picked > 0 && picked < keys.length;
+    box.disabled = keys.length === 0;
+    box.setAttribute('aria-label', picked === keys.length && keys.length > 0 ? `Clear the ${keys.length} rows on this page` : `Select the ${keys.length} rows on this page`);
+  }
+
+  /** Draws every row's box and tint, and the header's box, as the selection now is. */
+  #paintSelection() {
+    for (const [key, entry] of this.#entries) {
+      if (!entry.tr) continue;
+      const on = this.selection.has(key);
+      if (on) entry.tr.setAttribute('data-selected', 'true');
+      else entry.tr.removeAttribute('data-selected');
+      const box = entry.tr.querySelector('.row-check');
+      if (box) box.checked = on;
+    }
+    this.#paintHeader();
+  }
+
+  /** A click on a row's box: Shift extends from the last row clicked to this one, making the rows between as this one now is. */
+  #pick(input, tr, shift) {
+    const key = tr.dataset.key;
+    const on = input.checked;
+    const anchor = this.selection.anchor;
+    const keys = this.pageKeys();
+    const from = anchor === null ? -1 : keys.indexOf(anchor);
+    if (shift && from !== -1) {
+      const to = keys.indexOf(key);
+      const [low, high] = from < to ? [from, to] : [to, from];
+      this.selection.toggleMany(keys.slice(low, high + 1).map((id) => [id, this.#entries.get(id).row]), on);
+    } else {
+      this.selection.toggleMany([[key, this.#entries.get(key).row]], on);
+    }
+    this.selection.anchor = key;
+  }
+
+  /** The keys of the rows on the page, in order. */
+  pageKeys() {
+    return [...this.#entries.keys()];
+  }
+
+  /** The ids selected (rows on other pages included). */
+  getSelection() {
+    return this.selection?.ids() ?? [];
+  }
+
+  /** The selected rows, each as it was last seen. */
+  selectedRows() {
+    return this.selection?.rows() ?? [];
+  }
+
+  /** Makes the selection exactly these rows. */
+  setSelection(rows) {
+    this.selection?.set(rows.map((row) => [this.#getKey(row), row]));
+  }
+
+  clearSelection() {
+    this.selection?.clear();
+  }
+
+  /** Names the query the rows are of, without its page: a different key than the last clears the selection. */
+  setQueryKey(key) {
+    if (this.#queryKey !== null && this.#queryKey !== key) this.clearSelection();
+    this.#queryKey = key;
+  }
+
+  /** The columns an export has: the shown ones that have a title, then the extras, as `{ label, value(row) }`. */
+  exportColumns() {
+    const own = this.#columns
+      .filter((column) => column.key !== SELECT_KEY && column.export !== false && !this.#hidden.has(column.key) && !this.#disabled.has(column.key) && (column.label || column.srLabel))
+      .map((column) => ({ label: column.label || column.srLabel, value: (row) => (column.csv ? column.csv(row) : textOfNode(column.render(row))) }));
+    return [...own, ...this.#exportExtra];
+  }
+
+  /** Puts keyboard focus back on the current row, for a person who used the batch bar by keyboard. */
+  focusCurrent() {
+    const tr = this.#current?.isConnected ? this.#current : this.tbody.querySelector('tr[data-key]');
+    if (tr) this.#focusTr(tr);
+  }
+
   #click(event) {
     const tr = event.target.closest('tr[data-key]');
+    if (tr && this.selection && event.target.classList?.contains('row-check')) {
+      this.#pick(event.target, tr, event.shiftKey);
+      return;
+    }
     if (!tr || event.target.closest(INTERACTIVE) || event.target.closest('label')) return;
     this.#onOpen(this.#entries.get(tr.dataset.key).row, tr);
   }
@@ -206,6 +369,13 @@ export class DataTable {
     if (event.key === 'Enter' && onRow) {
       event.preventDefault();
       this.#onOpen(this.#entries.get(tr.dataset.key).row, tr);
+      return;
+    }
+    if (this.selection && event.key === 'x' && onRow) {
+      event.preventDefault();
+      const key = tr.dataset.key;
+      this.selection.toggleMany([[key, this.#entries.get(key).row]], !this.selection.has(key));
+      this.selection.anchor = key;
       return;
     }
     if (isTypingTarget(event.target)) return;
@@ -253,6 +423,7 @@ export class DataTable {
     const previous = this.#current?.dataset.key;
     const held = this.#heldFocus();
     this.#entries = new Map(rows.map((row) => [this.#getKey(row), { row, tr: null }]));
+    if (this.selection) for (const [key, entry] of this.#entries) this.selection.refresh(key, entry.row);
     this.#renderBody(previous);
     this.#restoreFocus(held);
   }
@@ -329,6 +500,7 @@ export class DataTable {
     const held = this.#heldFocus();
     const wasCurrent = old === this.#current;
     entry.row = row;
+    this.selection?.refresh(key, row);
     entry.tr = this.#buildRow(row);
     this.#demote(entry.tr);
     old.replaceWith(entry.tr);

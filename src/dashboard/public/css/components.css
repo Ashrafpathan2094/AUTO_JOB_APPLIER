@@ -3189,3 +3189,148 @@ select option,
 .score-ring[data-empty] .score-ring__arc {
   visibility: hidden;
 }
+
+/* ---------------------------------------------------------------- Selecting rows and the batch bar */
+/* The first column of a selectable table: a box, centred, with the room of a finger */
+.table th.col-select,
+.table td.col-select {
+  padding-right: 0;
+  padding-left: 0;
+  text-align: center;
+}
+
+.table .row-check {
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+/* A selected row: a tint of the accent over the surface, told by the box as well as by colour */
+.table tbody tr[data-selected="true"] td {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.table tbody tr[data-selected="true"]:hover td {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+/* Last child of the content sheet, so it sits under the last row when scrolled to the end, and sticks to the bottom of what is on
+   screen before that: it never covers a row */
+.batch-bar {
+  position: sticky;
+  bottom: var(--space-3);
+  z-index: calc(var(--z-sticky) + 5);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  width: calc(100% - 2 * var(--page-pad));
+  max-width: calc(var(--content-max) - 2 * var(--page-pad));
+  margin: var(--space-3) auto var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  animation: toast-in var(--motion);
+}
+
+.batch-bar[hidden] {
+  display: none;
+}
+
+.batch-bar__lead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.batch-bar__count {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.batch-bar__actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.batch-bar__actions .btn[hidden] {
+  display: none;
+}
+
+.batch-bar__caret {
+  width: 12px;
+  height: 12px;
+  transform: rotate(90deg);
+}
+
+.batch-input {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 240px;
+}
+
+.batch-input__row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Toasts keep clear of the bar while it shows */
+body:has(.batch-bar:not([hidden])) .toast-host {
+  bottom: calc(var(--page-pad) + 64px);
+}
+
+@media (max-width: 700px) {
+  .batch-bar {
+    width: calc(100% - var(--space-4));
+    padding: var(--space-2);
+  }
+
+  .batch-bar__actions {
+    flex-basis: 100%;
+    order: 3;
+  }
+}
+
+/* A selected card on the Pipeline board: the accent edge and tint, as a selected table row */
+.kanban__card[data-selected="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-2));
+}
+
+.kanban__pick {
+  flex: none;
+  cursor: pointer;
+}
+
+/* The box in front of a written email or WhatsApp message, and the row that selects them all */
+.outreach__pick {
+  cursor: pointer;
+}
+
+.outreach__selectall {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-1);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.outreach__selectall label {
+  cursor: pointer;
+}
+
+.outreach__draft[data-selected="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-2));
+}
