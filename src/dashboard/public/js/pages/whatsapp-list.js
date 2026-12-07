@@ -3,6 +3,7 @@
 // column, and the In play and Removed views. A number goes to this computer's own server and nowhere else.
 
 import { api } from '../api.js';
+import { sendInParts as sendBatch, withFailure } from '../components/batch-actions.js';
 import { chip } from '../components/chip.js';
 import { button } from '../components/controls.js';
 import { emptyState } from '../components/empty.js';
@@ -10,7 +11,7 @@ import { skeleton } from '../components/skeleton.js';
 import { toast } from '../components/toast.js';
 import { el } from '../dom.js';
 import { number } from '../format.js';
-import { viewOfQuery } from './email-list.js';
+import { requestsOf, viewOfQuery } from './email-list.js';
 
 export { viewOfQuery };
 
@@ -114,7 +115,27 @@ export function createPhoneList(list) {
     return el('div', { class: 'contact__actions' }, parts);
   }
 
-  const column = { key: 'action', label: 'Messaging', width: 200, render: actionCell, skeleton: () => skeleton({ width: 72, height: 24 }) };
+  const column = { key: 'action', label: 'Messaging', width: 200, csv: (row) => row.state ?? '', render: actionCell, skeleton: () => skeleton({ width: 72, height: 24 }) };
+
+  /** Remove or Put back for the rows selected: in requests of at most 100, the server passing over the ones it will not take. */
+  async function removeBatch(rows, removed) {
+    const answers = [];
+    const sent = await sendBatch({
+      path: '/api/whatsapp/remove',
+      parts: requestsOf(rows.map((row) => row.value), { removed }, 'numbers'),
+      body: (part) => ({ removed, numbers: part }),
+      signal,
+      onAnswer: (answer) => answers.push(answer),
+    });
+    const changed = answers.reduce((sum, answer) => sum + (typeof answer.changed === 'number' ? answer.changed : 0), 0);
+    return withFailure(sent, { changed, passedOver: answers.flatMap((answer) => answer.refused) });
+  }
+
+  const heldWhileGoing = () => (going ? PRESS_STOP : null);
+  const batchActions = () => [
+    { key: 'remove', label: 'Remove', title: 'Take these numbers out of the messaging: no message is written or sent to them', show: () => list.view().state === 'active', hold: heldWhileGoing, run: (rows) => removeBatch(rows, true) },
+    { key: 'putBack', label: 'Put back', title: 'Give these numbers back to the messaging', show: () => list.view().state === 'removed', hold: heldWhileGoing, run: (rows) => removeBatch(rows, false) },
+  ];
 
   const viewButtons = new Map();
   const views = el(
@@ -140,6 +161,7 @@ export function createPhoneList(list) {
   return {
     column,
     views,
+    batchActions,
     /** In play, the Removed view's count, read beside the list under the same search, site, and dates; null in the Removed view. */
     countRemoved(requestSignal) {
       if (list.view().state !== 'active') return null;

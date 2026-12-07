@@ -16,6 +16,7 @@ import { button, selectControl } from '../components/controls.js';
 import { emptyState, errorCard } from '../components/empty.js';
 import { kpiCard } from '../components/kpi.js';
 import { skeletonCard } from '../components/skeleton.js';
+import { exportAction, tableBatchBar } from '../components/batch-actions.js';
 import { simpleTable } from '../components/simple-table.js';
 import { DataTable } from '../components/table.js';
 import { toast } from '../components/toast.js';
@@ -240,7 +241,8 @@ export function mount(root, ctx) {
     },
   });
 
-  const table = new DataTable({ caption: 'AI calls', columns, getKey: (row) => row.key, density: state.get('density') });
+  const table = new DataTable({ caption: 'AI calls', columns, getKey: (row) => row.key, density: state.get('density'), selectable: { label: (row) => 'the call at ' + (row.at ?? 'an unknown time') } });
+  tableBatchBar({ table, ctx, noun: 'call', nouns: 'calls', actions: [exportAction({ table, filename: 'ai-calls-selected.csv', noun: 'call', nouns: 'calls' })] });
   state.subscribe('density', (value) => table.setDensity(value), { signal });
 
   const note = el('p', { class: 'page-note' });
@@ -398,6 +400,8 @@ export function mount(root, ctx) {
     renderToolbar();
     summary.textContent = plural(data.total, 'call') + ' listed';
     const numbered = data.rows.map((row, index) => ({ ...row, key: `${data.page}:${index}` }));
+    // A row's key is its place on its page, so a page read again (a refresh, a filter) is another set of calls: the selection ends.
+    table.setQueryKey(keyOf(address.view) + '|' + (data.total));
     if (numbered.length > 0) table.setRows(numbered);
     else table.setMessage(emptyList());
     renderFooter();

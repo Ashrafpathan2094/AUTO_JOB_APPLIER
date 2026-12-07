@@ -10,6 +10,7 @@ import { button } from '../components/controls.js';
 import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { skeleton } from '../components/skeleton.js';
 import { sparkline } from '../components/sparkline.js';
+import { exportAction, tableBatchBar } from '../components/batch-actions.js';
 import { DataTable } from '../components/table.js';
 import { el, icon } from '../dom.js';
 import { exactTime, NO_VALUE, number, parseTime, plural, relativeTime } from '../format.js';
@@ -214,6 +215,7 @@ export function mount(root, ctx) {
     columns,
     getKey: (row) => keyOf(row.company),
     density: state.get('density'),
+    selectable: { label: (row) => row.company || 'no company' },
     onOpen: (row) => {
       if (row.company) ctx.router.navigate('/applications', { query: { company: row.company, ...rangeQuery() } });
     },
@@ -224,6 +226,7 @@ export function mount(root, ctx) {
   });
   table.setSort({ key: address.view.sort, dir: address.view.dir });
   state.subscribe('density', (value) => table.setDensity(value), { signal });
+  tableBatchBar({ table, ctx, noun: 'company', nouns: 'companies', actions: [exportAction({ table, filename: 'companies-selected.csv', noun: 'company', nouns: 'companies' })] });
 
   const search = el('input', {
     type: 'search',
@@ -289,6 +292,8 @@ export function mount(root, ctx) {
     const all = plural(companies.length, 'company', 'companies');
     summary.textContent = q === '' ? all : list.length + ' of ' + all;
     if (list.length > 0) {
+      // The selection is of the search and the sort: changing either clears it.
+      table.setQueryKey(JSON.stringify([q, sort, dir, rangeParams(), siteParams()]));
       table.setRows(list);
     } else if (companies.length === 0) {
       table.setMessage(noCompanies());

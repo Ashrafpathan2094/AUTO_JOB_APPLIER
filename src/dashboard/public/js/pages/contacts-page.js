@@ -11,6 +11,7 @@
 
 import { api, createLoader, queryOf } from '../api.js';
 import { bindAddress } from '../address.js';
+import { copyAction, exportAction, readEveryRow, tableBatchBar } from '../components/batch-actions.js';
 import { siteChip } from '../components/chip.js';
 import { button, selectControl } from '../components/controls.js';
 import { emptyState, errorCard } from '../components/empty.js';
@@ -209,14 +210,15 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
   }
 
   const columns = [
-    { key: 'value', label: copy.column, min: 260, render: valueCell, skeleton: () => skeleton({ width: 220, height: 16 }) },
+    { key: 'value', label: copy.column, min: 260, csv: (row) => row.value, render: valueCell, skeleton: () => skeleton({ width: 220, height: 16 }) },
     // On the Emails page the count and the first time give way first in a narrow window, so the actions keep their room.
     { key: 'count', label: 'Jobs', width: 64, ...(messaging ?{ optional: true, priority: 10 } : {}), render: (row) => el('span', { class: 'num', text: number(row.jobs.length) }) },
-    { key: 'jobs', label: 'Found in', min: messaging ? 220 : 260, render: jobsCell, skeleton: () => skeleton({ width: 180, height: 16 }) },
+    { key: 'jobs', label: 'Found in', min: messaging ? 220 : 260, csv: (row) => row.jobs.map((job) => job.title || 'Untitled job').join('; '), render: jobsCell, skeleton: () => skeleton({ width: 180, height: 16 }) },
     {
       key: 'first',
       label: 'First found',
       width: 112,
+      csv: (row) => row.firstSeenAt,
       ...(messaging ? { optional: true, priority: 20 } : {}),
       render: (row) => el('span', { class: 'muted', title: exactTime(row.firstSeenAt), text: relativeTime(row.firstSeenAt) }),
     },
@@ -224,6 +226,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
       key: 'copy',
       label: 'Copy',
       width: 96,
+      export: false,
       render: (row) => button({ text: 'Copy', iconName: 'copy', small: true, label: 'Copy ' + row.value, onClick: () => copyValue(row.value) }),
       skeleton: () => skeleton({ width: 64, height: 24 }),
     },
@@ -235,6 +238,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     columns,
     getKey: (row) => row.value,
     density: state.get('density'),
+    selectable: { label: (row) => row.value },
     // A row opens the first job that held the value; a LinkedIn post has no application, so its row opens its post on the Posts page.
     onOpen: (row) => {
       const job = row.jobs[0];
@@ -243,6 +247,29 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     },
   });
   state.subscribe('density', (value) => table.setDensity(value), { signal });
+
+  const bar = tableBatchBar({
+    table,
+    ctx,
+    noun: copy.noun,
+    nouns: copy.nouns,
+    onDone: () => {
+      onChanged?.();
+      return load({ quiet: true });
+    },
+    matching: {
+      total: () => data.total,
+      readAll: () => {
+        const { page, pageSize, ...filters } = params();
+        return readEveryRow('/api/contacts', filters, { signal });
+      },
+    },
+    actions: [
+      ...(emailList?.batchActions() ?? []),
+      copyAction({ value: (row) => row.value, label: 'Copy', what: kind === 'link' ? 'link' : kind === 'email' ? 'address' : 'number' }),
+      exportAction({ table, filename: 'contacts-' + kind + '-selected.csv', noun: copy.noun, nouns: copy.nouns }),
+    ],
+  });
 
   const search = el('input', {
     type: 'search',
@@ -379,6 +406,9 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
         return;
       }
       summary.textContent = plural(data.total, copy.noun, copy.nouns);
+      // The selection is of this query: the search, the view, the range, or the site clears it; paging keeps it.
+      const { page: ignoredPage, pageSize: ignoredSize, ...scope } = params();
+      table.setQueryKey(JSON.stringify(scope));
       exportButton.disabled = data.total === 0;
       if (data.rows.length > 0) table.setRows(data.rows);
       else table.setMessage(emptyMessage());
@@ -404,6 +434,7 @@ export function mountContacts(root, ctx, { kind, onChanged }) {
     /** Emails or messages are being written or sent (or no longer are), as the panel says: see createEmailList and createPhoneList. */
     setGoing(going) {
       emailList?.setGoing(going);
+      bar.refresh();
     },
     /** The Phones page: the numbers whose sent message went without the resume, for their chip. */
     setResumeFailed(numbers) {
