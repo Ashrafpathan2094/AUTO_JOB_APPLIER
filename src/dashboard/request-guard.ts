@@ -386,7 +386,7 @@ export function parseSkippedQuery(params: URLSearchParams): Parsed<SkippedQuery>
   const site = siteOf(params);
   if ('error' in site) return site;
   const stateRaw = (params.get('state') ?? '').trim() || 'pending';
-  if (stateRaw !== 'pending' && stateRaw !== 'applied') return { error: 'invalid state' };
+  if (stateRaw !== 'pending' && stateRaw !== 'applied' && stateRaw !== 'discarded') return { error: 'invalid state' };
   const reasons = listOf(params, 'reason');
   if (reasons !== undefined && !reasons.every((reason) => SKIP_REASON_KEY.test(reason))) return { error: 'invalid reason' };
   const from = dayOf(params, 'from');

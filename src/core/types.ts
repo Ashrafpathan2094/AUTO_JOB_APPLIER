@@ -329,6 +329,8 @@ export interface Annotation {
   starred?: boolean | null;
   /** When the owner marked on the dashboard that they applied to this job by hand (a job the tool skipped), as ISO text. */
   appliedByHandAt?: string | null;
+  /** When the owner discarded this skipped job on the dashboard (never to be applied to), as ISO text. A job is discarded or applied by hand, never both. */
+  discardedAt?: string | null;
   /** The keys of the questions whose answers the owner marked as wrong. */
   wrongQa?: string[] | null;
 }

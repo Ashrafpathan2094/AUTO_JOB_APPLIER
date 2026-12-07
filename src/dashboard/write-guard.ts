@@ -133,9 +133,9 @@ function cleanTags(value: unknown): WriteResult<string[] | null> {
 const describeField = (name: string): string => (/^\w{1,40}$/.test(name) ? `"${name}"` : '');
 
 /** `appliedByHand` is a switch; the route stores it as `appliedByHandAt`, the time it was turned on, or null when turned off. */
-export type AnnotationPatch = Pick<Annotation, 'stage' | 'note' | 'tags' | 'followUpAt' | 'starred'> & { appliedByHand?: boolean };
+export type AnnotationPatch = Pick<Annotation, 'stage' | 'note' | 'tags' | 'followUpAt' | 'starred'> & { appliedByHand?: boolean; discarded?: boolean };
 
-const ANNOTATION_FIELDS: ReadonlySet<string> = new Set(['stage', 'note', 'tags', 'followUpAt', 'starred', 'appliedByHand']);
+const ANNOTATION_FIELDS: ReadonlySet<string> = new Set(['stage', 'note', 'tags', 'followUpAt', 'starred', 'appliedByHand', 'discarded']);
 const STAGES: readonly string[] = ANNOTATION_STAGES;
 
 /**
@@ -180,8 +180,97 @@ export function parseAnnotationBody(body: unknown): WriteResult<AnnotationPatch>
     if (typeof appliedByHand !== 'boolean') return fail(400, 'invalid appliedByHand');
     patch.appliedByHand = appliedByHand;
   }
+  if (Object.hasOwn(body, 'discarded')) {
+    const { discarded } = body;
+    if (typeof discarded !== 'boolean') return fail(400, 'invalid discarded');
+    patch.discarded = discarded;
+  }
+  if (patch.appliedByHand === true && patch.discarded === true) return fail(400, 'a job cannot be both applied by hand and discarded');
   if (Object.keys(patch).length === 0) return fail(400, 'no field to change');
   return succeed(patch);
+}
+
+/** The most jobs one batch annotation may name. */
+export const MAX_BATCH_IDS = 500;
+/**
+ * The most a batch annotation body may carry: 500 ids of 200 characters each as JSON writes them (six bytes at most for a control
+ * character), with quotes and commas, and room for the patch.
+ */
+export const MAX_BATCH_BODY_BYTES = 700 * 1024;
+
+/** A batch change: the fields of an annotation patch except `note` and `tags`, with tags to add and to remove from each job's own list. */
+export type BatchAnnotationPatch = Omit<AnnotationPatch, 'note' | 'tags'> & { addTags?: string[]; removeTags?: string[] };
+
+export interface BatchAnnotationRequest {
+  ids: string[];
+  patch: BatchAnnotationPatch;
+}
+
+const BATCH_PATCH_FIELDS: ReadonlySet<string> = new Set(['stage', 'followUpAt', 'starred', 'appliedByHand', 'discarded', 'addTags', 'removeTags']);
+
+/** One tag as cleanTags stores it: control characters and runs of spaces made one space, trimmed, cut to 32 characters. Empty when nothing is left. */
+function oneTag(item: string): string {
+  return capped(item.replace(CONTROLS, ' ').replace(/\s+/g, ' ').trim(), MAX_TAG_CHARS).trim();
+}
+
+/** A list of tags to add or remove: up to 12 texts, cleaned as a tag is stored, doubles dropped. An empty list is left out by the caller. */
+function tagListOf(value: unknown, name: string): WriteResult<string[]> {
+  if (!Array.isArray(value)) return fail(400, `invalid ${name}`);
+  if (value.length > MAX_TAGS) return fail(400, `at most ${MAX_TAGS} tags in ${name}`);
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') return fail(400, `invalid ${name}`);
+    const tag = oneTag(item);
+    if (tag === '' || seen.has(tag.toLowerCase())) continue;
+    seen.add(tag.toLowerCase());
+    tags.push(tag);
+  }
+  return succeed(tags);
+}
+
+/**
+ * Checks the body of a batch annotation change: `{ ids: [1 to 500 job row ids], patch }`. The patch takes `stage`, `followUpAt`,
+ * `starred`, `appliedByHand`, and `discarded` as the one-job route does, and `addTags` and `removeTags` (the route merges them
+ * into each job's own tags). Any other field, an empty patch, or `appliedByHand` and `discarded` both true is a 400.
+ */
+export function parseBatchAnnotationBody(body: unknown): WriteResult<BatchAnnotationRequest> {
+  if (!isPlainObject(body)) return fail(400, 'the body must be a JSON object');
+  for (const name of Object.keys(body)) {
+    if (name !== 'ids' && name !== 'patch') return fail(400, `unknown field ${describeField(name)}`.trim());
+  }
+  const { ids: rawIds, patch: rawPatch } = body;
+  if (!Array.isArray(rawIds)) return fail(400, 'ids must be a list');
+  if (rawIds.length === 0) return fail(400, 'no id given');
+  if (rawIds.length > MAX_BATCH_IDS) return fail(400, `at most ${MAX_BATCH_IDS} ids a request`);
+  const ids = new Set<string>();
+  for (const id of rawIds) {
+    if (!isId(id)) return fail(400, 'each id must be a short text');
+    ids.add(id);
+  }
+  if (!isPlainObject(rawPatch)) return fail(400, 'patch must be a JSON object');
+  for (const name of Object.keys(rawPatch)) {
+    if (!BATCH_PATCH_FIELDS.has(name)) return fail(400, `unknown patch field ${describeField(name)}`.trim());
+  }
+  const patch: BatchAnnotationPatch = {};
+  // The fields the one-job route checks, checked by it, so the two never disagree.
+  const common: Record<string, unknown> = {};
+  for (const name of ['stage', 'followUpAt', 'starred', 'appliedByHand', 'discarded']) {
+    if (Object.hasOwn(rawPatch, name)) common[name] = rawPatch[name];
+  }
+  if (Object.keys(common).length > 0) {
+    const checked = parseAnnotationBody(common);
+    if (!checked.ok) return checked;
+    Object.assign(patch, checked.value);
+  }
+  for (const name of ['addTags', 'removeTags'] as const) {
+    if (!Object.hasOwn(rawPatch, name)) continue;
+    const tags = tagListOf(rawPatch[name], name);
+    if (!tags.ok) return tags;
+    if (tags.value.length > 0) patch[name] = tags.value;
+  }
+  if (Object.keys(patch).length === 0) return fail(400, 'no field to change');
+  return succeed({ ids: [...ids], patch });
 }
 
 export interface FlagRequest {

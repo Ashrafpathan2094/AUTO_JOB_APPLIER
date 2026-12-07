@@ -262,6 +262,8 @@ export interface RowAnnotation {
   starred: boolean;
   /** When the owner marked that they applied to the job by hand, or null. */
   appliedByHandAt: string | null;
+  /** When the owner discarded the skipped job, or null. A job is discarded or applied by hand, never both. */
+  discardedAt: string | null;
 }
 
 /** An annotation as the owner left it, with the keys of the answers flagged as wrong and when it was last changed. */
@@ -434,6 +436,7 @@ function cleanAnnotation(merged: MergedAnnotation | undefined): AnnotationView {
     followUpAt: followUpAt !== null && isCalendarDay(followUpAt) ? followUpAt : null,
     starred: merged?.starred === true,
     appliedByHandAt: isoOrNull(merged?.appliedByHandAt),
+    discardedAt: isoOrNull(merged?.discardedAt),
     wrongQa: stringList(merged?.wrongQa, 500),
     at: textOrNull(merged?.at),
   };
@@ -443,9 +446,9 @@ function cleanAnnotation(merged: MergedAnnotation | undefined): AnnotationView {
 export const annotationView = (merged: MergedAnnotation | undefined): AnnotationView => cleanAnnotation(merged);
 
 function rowAnnotation(merged: MergedAnnotation | undefined): RowAnnotation | null {
-  const { stage, note, tags, followUpAt, starred, appliedByHandAt } = cleanAnnotation(merged);
-  const empty = stage === null && note === null && tags.length === 0 && followUpAt === null && !starred && appliedByHandAt === null;
-  return empty ? null : { stage, note, tags, followUpAt, starred, appliedByHandAt };
+  const { stage, note, tags, followUpAt, starred, appliedByHandAt, discardedAt } = cleanAnnotation(merged);
+  const empty = stage === null && note === null && tags.length === 0 && followUpAt === null && !starred && appliedByHandAt === null && discardedAt === null;
+  return empty ? null : { stage, note, tags, followUpAt, starred, appliedByHandAt, discardedAt };
 }
 
 function rowJob(job: Partial<ApplicationRecord['job']> | undefined, fallbackLogo: string | undefined): RowJob {
@@ -754,7 +757,7 @@ function matchesFilter(dataset: Dataset, row: Row, filter: RowFilter): boolean {
   if (filter.starred !== undefined && (row.annotation?.starred === true) !== filter.starred) return false;
   if (filter.followUpDue) {
     const due = row.annotation?.followUpAt;
-    if (due === null || due === undefined || due > dataset.today) return false;
+    if (due === null || due === undefined || due > dataset.today || row.annotation?.discardedAt != null) return false;
   }
   if (filter.search) {
     const haystack = `${row.title}\n${row.company}\n${row.location ?? ''}`.toLowerCase();
@@ -1577,6 +1580,8 @@ export function attentionItems(
     const { row, record } = entry;
     // Naukri listing the application, or the owner setting a stage, settles what the tool could not.
     const settled = (row.status?.history.length ?? 0) > 0 || row.annotation?.stage != null;
+    // A job the owner discarded needs nothing from them: no question to answer, no outcome to check, no follow-up.
+    if (row.annotation?.discardedAt != null) continue;
     if (record !== undefined && row.kind !== 'site_only' && !settled && record.status !== 'applied') {
       const rejected = (dataset.qaByApplication.get(record.id) ?? []).find((answer) => answer.runId === record.runId && answer.rejected === true);
       if (record.reason === 'unanswered_question' || rejected !== undefined) {
@@ -1803,7 +1808,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
   const attention = attentionItems(dataset, { providers: input.providers, lastSync: input.lastSync, refreshes: input.refreshes });
   const followUps = dataset.rows.filter((row) => {
     const due = row.annotation?.followUpAt;
-    return due != null && due <= dataset.today;
+    return due != null && due <= dataset.today && row.annotation?.discardedAt == null;
   });
   // The day of each item is worked out once, not once for every day of the range times every item. A follow-up already is a
   // calendar day, so it is counted on that day as it stands.
@@ -1865,7 +1870,7 @@ export function buildOverview(dataset: Dataset, input: OverviewInput): Overview 
     runInProgress: naukriRunOf(input.runsInProgress),
     runsInProgress: input.runsInProgress,
     today: input.today,
-    skippedPending: skippedJobs(dataset).filter((job) => job.applied === null).length,
+    skippedPending: skippedJobs(dataset).filter((job) => job.applied === null && job.discardedAt === null).length,
     calendar: calendarOf(dataset),
     replies: repliesOf(dataset, input.aiMinScore ?? null),
     ...(sinceMs === undefined || input.since === undefined ? {} : { since: sinceOf(dataset, input.runs, input.since, sinceMs, input.portals) }),
@@ -1933,6 +1938,11 @@ export interface SkippedJob {
    * postings is marked, and shows the newest mark, so a later repost of an opening the owner applied to is not pending again.
    */
   applied: { by: 'you'; at: string } | null;
+  /**
+   * When the owner discarded the job, or null. A row is discarded once any of its postings is, and shows the newest time. A row
+   * is never both: when postings carry both a mark and a discard, the newer one stands and the other is null.
+   */
+  discardedAt: string | null;
   /** How many postings the row stands for: 1 for a job its site lists once. */
   postings: number;
   /** The row id of every posting, the newest first. Mark applied and Undo mark or clear each of them. */
@@ -1950,7 +1960,7 @@ export interface SkippedJob {
   companyPage: { url: string; at: string } | null;
 }
 
-export type SkippedState = 'pending' | 'applied';
+export type SkippedState = 'pending' | 'applied' | 'discarded';
 export const SKIPPED_SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt', 'score'] as const;
 export type SkippedSortKey = (typeof SKIPPED_SORT_KEYS)[number];
 
@@ -1979,8 +1989,8 @@ export interface SkippedList {
   total: number;
   page: number;
   pageSize: number;
-  /** Jobs still to apply to, and jobs applied to, under the range, the search, and the reasons asked for. */
-  counts: { pending: number; applied: number };
+  /** Jobs still to apply to, jobs applied to, and jobs discarded, under the range, the search, and the reasons asked for. */
+  counts: { pending: number; applied: number; discarded: number };
   /** Each reason with how many jobs of the state asked for it has, under the range and the search: the reason filter's counts. */
   reasons: Array<{ key: string; count: number }>;
 }
@@ -2040,7 +2050,10 @@ function skippedPostingOf(entry: JobEntry): SkippedJob | undefined {
   // Only the owner's own mark counts. The owner may apply elsewhere (LinkedIn, the company's site), which Naukri cannot know,
   // so nothing Naukri says, in its list of applications or on the job page, moves a job out of Pending. Not even after the tool
   // pressed Naukri's button for the company's site, which makes Naukri list the job as applied: the owner still applies there.
-  const applied: SkippedJob['applied'] = handAt === null ? null : { by: 'you', at: handAt };
+  const discardedAt = isoOrNull(entry.annotation?.discardedAt);
+  // A job is one or the other: the owner's actions clear each other, and if an old file holds both, the newer stands.
+  const discardWins = discardedAt !== null && (handAt === null || timeOf(discardedAt) > timeOf(handAt));
+  const applied: SkippedJob['applied'] = handAt === null || discardWins ? null : { by: 'you', at: handAt };
   return {
     id: entry.row.id,
     portal: entry.row.portal,
@@ -2061,6 +2074,7 @@ function skippedPostingOf(entry: JobEntry): SkippedJob | undefined {
     timesSkipped: runsSkipped(entry.attempts),
     runId: record.runId,
     applied,
+    discardedAt: discardWins ? discardedAt : null,
     postings: 1,
     postingIds: [entry.row.id],
     places: location === null ? [] : [location],
@@ -2111,11 +2125,16 @@ function openingRow(postings: readonly SkippedJob[]): SkippedJob {
   for (const place of ordered.flatMap((posting) => posting.places)) {
     if (!places.has(place.toLowerCase())) places.set(place.toLowerCase(), place);
   }
+  // The newest mark among the postings and the newest discard: a row is one or the other, the newer standing (a mark on a tie).
+  const applied = newestOf(present(ordered.map((posting) => posting.applied)), (mark) => mark.at);
+  const discarded = newestOf(present(ordered.map((posting) => posting.discardedAt)), (at) => at);
+  const discardWins = discarded !== null && (applied === null || timeOf(discarded) > timeOf(applied.at));
   return {
     ...ordered[0],
     postedAt: newestOf(present(ordered.map((posting) => posting.postedAt)), (at) => at),
     timesSkipped: ordered.reduce((sum, posting) => sum + posting.timesSkipped, 0),
-    applied: newestOf(present(ordered.map((posting) => posting.applied)), (mark) => mark.at),
+    applied: discardWins ? null : applied,
+    discardedAt: discardWins ? discarded : null,
     // The newest score among the postings, which the detail of any posting with none of its own shows too (scoredPostingOf).
     match: newestScoredOf(ordered)?.match ?? null,
     postings: ordered.length,
@@ -2201,9 +2220,9 @@ export function buildSkipped(dataset: Dataset, query: SkippedQuery): SkippedList
       return postings.some((job) => `${job.title} ${job.company} ${job.location ?? ''}`.toLowerCase().includes(needle));
     })
     .map(({ row }) => row);
-  const stateOf = (job: SkippedJob): SkippedState => (job.applied === null ? 'pending' : 'applied');
+  const stateOf = (job: SkippedJob): SkippedState => (job.discardedAt !== null ? 'discarded' : job.applied === null ? 'pending' : 'applied');
   const reasonFits = (job: SkippedJob): boolean => query.reasons === undefined || query.reasons.has(job.reasonKey);
-  const counts = { pending: 0, applied: 0 };
+  const counts = { pending: 0, applied: 0, discarded: 0 };
   const reasons = new Map<string, number>();
   for (const job of inScope) {
     if (reasonFits(job)) counts[stateOf(job)] += 1;

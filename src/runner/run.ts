@@ -9,6 +9,7 @@ import type { MatchJob } from '../matching/job-matcher';
 import { COMPANY_SITE_LIMIT_REASON } from '../matching/run-matching';
 import { lowMatchReason } from '../portals/match-gate';
 import {
+  DISCARDED_REASON,
   DRY_RUN_REASON,
   EXTERNAL_APPLY_REASON,
   FatalPortalError,
@@ -45,6 +46,11 @@ export interface RunDeps {
   applications: Pick<ApplicationStore, 'append' | 'appliedIds' | 'appliedCountsByCompany' | 'appliedCountsByDay' | 'recordedIds' | 'readAll'>;
   /** Jobs the owner marked on the dashboard as applied to by hand, by job id: the run never applies to them. */
   appliedByHand?: ReadonlySet<string>;
+  /**
+   * Jobs the owner discarded on the dashboard, by job id: the run never applies to them, or to a posting of their opening, nor
+   * opens them on their company site, and records a skip as `discarded` when it meets one.
+   */
+  discarded?: ReadonlySet<string>;
   qaStore: Pick<QaStore, 'append'>;
   /** Where the run writes its start and its end, so the dashboard can list runs and tell one in progress. */
   runs: Pick<RunStore, 'append'>;
@@ -259,6 +265,14 @@ function openingsAppliedByHand(records: readonly ApplicationRecord[], portal: Po
 }
 
 /**
+ * The openings (core/job-group) of the jobs of one site the owner discarded on the dashboard, by their records in the ledger: no
+ * posting of such an opening is applied to or opened on its site, the same grouping as the openings applied by hand.
+ */
+export function openingsDiscarded(records: readonly ApplicationRecord[], portal: PortalId, discarded: ReadonlySet<string>): Set<string> {
+  return openingsAppliedByHand(records, portal, discarded);
+}
+
+/**
  * The jobs of one site whose newest record in the ledger (the last in the file) is a company-site skip (`external_apply`). Such a
  * job keeps that reason when it is scored, so the low-match pre-skip passes it over.
  */
@@ -353,6 +367,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
   // The openings (core/job-group) any posting of which the owner marked applied by hand, found at the start of the run: none of
   // their postings is applied to or opened on its site.
   let handOpenings: ReadonlySet<string> = new Set<string>();
+  // The same for the openings the owner discarded: not applied to or opened either, but a posting the run meets is recorded as skipped.
+  let discardedOpenings: ReadonlySet<string> = new Set<string>();
   // Set once a Ctrl+C after the run's jobs is recorded as its stop, so it is recorded once.
   let interruptRecorded = false;
   // Set once the company-site scores have jobs to read: a Ctrl+C from then until they end came while they were being made.
@@ -461,7 +477,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     const score = deps.scoreCompanySite;
     const read = portal.readCompanySiteJob?.bind(portal);
     if (!score || !read) return;
-    const candidates = [...companySiteJobs].filter(([key, job]) => !handOpenings.has(key) && !applied.has(job.id));
+    const candidates = [...companySiteJobs].filter(([key, job]) => !handOpenings.has(key) && !discardedOpenings.has(key) && !applied.has(job.id));
     if (candidates.length === 0) return;
     const scores = await openingScores();
     const postedTime = (job: JobRef): number | undefined => {
@@ -582,7 +598,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       log.info(`${excludedFromOpens} company-site posting${excludedFromOpens === 1 ? ' is' : 's are'} not opened on ${siteName}: your exclusions leave ${excludedFromOpens === 1 ? 'it' : 'them'} out`);
     }
     const settled = new Set(earlierOpens.filter((earlier) => SETTLED_RESULTS.has(earlier.result)).map((earlier) => earlier.groupKey));
-    let due = [...companySiteJobs].filter(([key, job]) => !settled.has(key) && !handOpenings.has(key) && !applied.has(job.id));
+    let due = [...companySiteJobs].filter(([key, job]) => !settled.has(key) && !handOpenings.has(key) && !discardedOpenings.has(key) && !applied.has(job.id));
     const jobs = (count: number): string => `${count} company-site job${count === 1 ? '' : 's'}`;
     const minScore = deps.companySiteMinScore;
     if (minScore !== undefined && due.length > 0) {
@@ -755,9 +771,11 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     // `marked` open, which counts toward MAX_APPLICATIONS_PER_COMPANY as an application to that company does.
     const markedOpens = earlierOpens.filter((earlier) => earlier.result === 'marked');
     const handIds = deps.appliedByHand ?? new Set<string>();
-    if (handIds.size > 0 || markedOpens.length > 0) {
+    const discardedIds = deps.discarded ?? new Set<string>();
+    if (handIds.size > 0 || discardedIds.size > 0 || markedOpens.length > 0) {
       const records = startRecords ?? (await deps.applications.readAll());
       handOpenings = openingsAppliedByHand(records, portal.id, handIds);
+      discardedOpenings = openingsDiscarded(records, portal.id, discardedIds);
       const companyOf = new Map<string, string>();
       for (const record of records) if (record.portal === portal.id) companyOf.set(record.job.id, record.job.company);
       for (const earlier of markedOpens) {
@@ -825,7 +843,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       // its stored score, which the press, going by the score, leaves, or, when it can now be applied to on the site, is skipped
       // as low_match by the applications' own gate on the same stored score, with no application and no request.
       const lowMatch = excluded === undefined && companySiteSkips?.has(job.id) !== true ? deps.knownLowMatch?.(job) : undefined;
-      const skipReason = excluded ?? (lowMatch && lowMatchReason(lowMatch.score));
+      // A job the owner discarded, or a posting of an opening they discarded, is recorded as skipped and never opened.
+      const isDiscarded = discardedIds.has(job.id) || discardedOpenings.has(jobGroupKey(portal.id, job.title, job.company));
+      const skipReason = isDiscarded ? DISCARDED_REASON : (excluded ?? (lowMatch && lowMatchReason(lowMatch.score)));
       const startedAt = now().toISOString();
       let outcome: ApplyOutcome;
       if (skipReason) {

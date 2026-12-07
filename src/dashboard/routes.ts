@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { redactContacts } from '../core/contacts';
-import type { PortalId } from '../core/types';
+import type { Annotation, PortalId } from '../core/types';
 import { readResumeState } from '../matching/resume-state';
 import { indiaDay, isSiteId, SITES } from '../portals/sites';
 import { annotationKey, mergeAnnotations } from '../storage/annotation-store';
@@ -61,12 +61,17 @@ import type { DashboardDeps, Route, RouteContext } from './server';
 import { computeStats, dayKeyOf } from './stats';
 import {
   MAX_ADDRESS_CHARS,
+  MAX_ADDRESSES,
+  MAX_BATCH_BODY_BYTES,
   MAX_FLAGGED_ANSWERS,
+  MAX_NUMBERS,
+  MAX_TAGS,
   MAX_TEMPLATE_BODY_BYTES,
   messageNumberOf,
   parseAddEmailsBody,
   parseAddressesBody,
   parseAnnotationBody,
+  parseBatchAnnotationBody,
   parseFlagBody,
   parseNumberSendBody,
   parseRemoveBody,
@@ -680,11 +685,95 @@ async function annotate({ deps, req, params, json }: RouteContext): Promise<void
     if (entry === undefined) return refuse(json, 404, 'not found');
     const { portal, jobId } = entry.row;
     const at = nowOf(deps).toISOString();
-    const { appliedByHand, ...fields } = patch.value;
+    const { appliedByHand, discarded, ...fields } = patch.value;
+    // A job is applied by hand or discarded, never both: each switched on clears the other, in the same line.
     const handApplied = appliedByHand === undefined ? {} : { appliedByHandAt: appliedByHand ? at : null };
-    await deps.annotations.append({ portal, jobId, at, ...fields, ...handApplied });
+    const discard = discarded === undefined ? {} : { discardedAt: discarded ? at : null };
+    const clearsDiscard = appliedByHand === true ? { discardedAt: null } : {};
+    const clearsHand = discarded === true ? { appliedByHandAt: null } : {};
+    await deps.annotations.append({ portal, jobId, at, ...fields, ...handApplied, ...discard, ...clearsDiscard, ...clearsHand });
     const merged = mergeAnnotations(await readAnnotations(deps.annotations, deps.logger)).get(annotationKey(portal, jobId));
     json(200, annotationView(merged));
+  });
+}
+
+/**
+ * Changes many applications at once: `{ ids, patch }` (see parseBatchAnnotationBody). Each job's line is worked out from its own
+ * annotation as it stands, so `addTags` and `removeTags` change each job's own tags; a job the patch would change nothing in, one
+ * that would pass 12 tags, and an id that is not known are passed over with why. Every line goes out in one append, inside the same
+ * serialization as the one-job route. Answers `{ changed, passedOver: [{ id, why }] }`.
+ */
+async function annotateMany({ deps, req, json }: RouteContext): Promise<void> {
+  const body = await readWriteBody(req, { maxBytes: MAX_BATCH_BODY_BYTES });
+  if (!body.ok) return refuse(json, body.status, body.error);
+  const request = parseBatchAnnotationBody(body.value);
+  if (!request.ok) return refuse(json, request.status, request.error);
+  const { ids, patch } = request.value;
+
+  await serialized(async () => {
+    const { dataset } = await loadDataset(deps);
+    const annotations = mergeAnnotations(await readAnnotations(deps.annotations, deps.logger));
+    const at = nowOf(deps).toISOString();
+    const lines: Annotation[] = [];
+    const passedOver: Array<{ id: string; why: string }> = [];
+    for (const id of ids) {
+      const entry = id.length > MAX_ID_LENGTH ? undefined : dataset.byId.get(id);
+      if (entry === undefined) {
+        passedOver.push({ id, why: 'not found' });
+        continue;
+      }
+      const { portal, jobId } = entry.row;
+      const now = annotationView(annotations.get(annotationKey(portal, jobId)));
+      const line: Annotation = { portal, jobId, at };
+      let changes = false;
+      if (patch.stage !== undefined && patch.stage !== now.stage) {
+        line.stage = patch.stage;
+        changes = true;
+      }
+      if (patch.followUpAt !== undefined && patch.followUpAt !== now.followUpAt) {
+        line.followUpAt = patch.followUpAt;
+        changes = true;
+      }
+      if (patch.starred !== undefined && (patch.starred === true) !== now.starred) {
+        line.starred = patch.starred;
+        changes = true;
+      }
+      if (patch.appliedByHand !== undefined && patch.appliedByHand !== (now.appliedByHandAt !== null)) {
+        line.appliedByHandAt = patch.appliedByHand ? at : null;
+        if (patch.appliedByHand && now.discardedAt !== null) line.discardedAt = null;
+        changes = true;
+      }
+      if (patch.discarded !== undefined && patch.discarded !== (now.discardedAt !== null)) {
+        line.discardedAt = patch.discarded ? at : null;
+        if (patch.discarded && now.appliedByHandAt !== null) line.appliedByHandAt = null;
+        changes = true;
+      }
+      if (patch.addTags !== undefined || patch.removeTags !== undefined) {
+        const gone = new Set((patch.removeTags ?? []).map((tag) => tag.toLowerCase()));
+        let tags = now.tags.filter((tag) => !gone.has(tag.toLowerCase()));
+        const have = new Set(tags.map((tag) => tag.toLowerCase()));
+        for (const tag of patch.addTags ?? []) {
+          if (have.has(tag.toLowerCase())) continue;
+          have.add(tag.toLowerCase());
+          tags = [...tags, tag];
+        }
+        if (tags.length > MAX_TAGS) {
+          passedOver.push({ id, why: `it would have more than ${MAX_TAGS} tags` });
+          continue;
+        }
+        if (tags.length !== now.tags.length || tags.some((tag, index) => tag !== now.tags[index])) {
+          line.tags = tags.length > 0 ? tags : null;
+          changes = true;
+        }
+      }
+      if (!changes) {
+        passedOver.push({ id, why: 'already so' });
+        continue;
+      }
+      lines.push(line);
+    }
+    await deps.annotations.appendMany(lines);
+    json(200, { changed: lines.length, passedOver });
   });
 }
 
@@ -818,11 +907,36 @@ async function emailsTest({ deps, req, json }: RouteContext): Promise<void> {
   json(200, result);
 }
 
-/** Ticks one written email in or out: `{ address, send }`. */
+/**
+ * Ticks one written email in or out: `{ address, send }`, or several: `{ addresses, send }` (1 to 100), which answers
+ * `{ changed, refused: [{ address, why }] }`, each address changed on its own so one that cannot be never stops the others.
+ */
 async function emailsDraft({ deps, req, json }: RouteContext): Promise<void> {
   if (deps.outreach === undefined) return refuse(json, 404, 'emailing is not set up in this dashboard');
-  const body = await emailBody(req, ['address', 'send']);
+  const body = await emailBody(req, ['address', 'addresses', 'send']);
   if (!body.ok) return refuse(json, body.status, body.error);
+  if (body.value.addresses !== undefined) {
+    if (body.value.address !== undefined) return refuse(json, 400, 'name one address or a list, not both');
+    const list = body.value.addresses;
+    if (!Array.isArray(list) || list.length === 0) return refuse(json, 400, 'addresses must be a list of at least one address');
+    if (list.length > MAX_ADDRESSES) return refuse(json, 400, `at most ${MAX_ADDRESSES} addresses a request`);
+    if (typeof body.value.send !== 'boolean') return refuse(json, 400, 'send must be true or false');
+    const send = body.value.send;
+    const addresses = new Set<string>();
+    for (const item of list) {
+      const address = addressOf(item);
+      if (address === undefined) return refuse(json, 400, 'each address must be a short text');
+      addresses.add(address.toLowerCase());
+    }
+    let changed = 0;
+    const refused: Array<{ address: string; why: string }> = [];
+    for (const address of addresses) {
+      const result = await deps.outreach.setSend(address, send);
+      if ('error' in result) refused.push({ address, why: result.error });
+      else changed += 1;
+    }
+    return json(200, { changed, refused });
+  }
   const address = addressOf(body.value.address);
   if (address === undefined) return refuse(json, 400, 'the body must name an address');
   if (typeof body.value.send !== 'boolean') return refuse(json, 400, 'send must be true or false');
@@ -964,11 +1078,35 @@ async function whatsappTest({ deps, req, json }: RouteContext): Promise<void> {
   json(200, result);
 }
 
-/** Ticks one written message in or out: `{ number, send }`. */
+/**
+ * Ticks one written message in or out: `{ number, send }`, or several: `{ numbers, send }` (1 to 200), which answers
+ * `{ changed, refused: [{ number, why }] }`, each number changed on its own so one that cannot be never stops the others.
+ */
 async function whatsappDraft({ deps, req, json }: RouteContext): Promise<void> {
   if (deps.whatsapp === undefined) return refuse(json, 404, NO_WHATSAPP);
   const body = await readWriteBody(req);
   if (!body.ok) return refuse(json, body.status, body.error);
+  if (typeof body.value === 'object' && body.value !== null && !Array.isArray(body.value) && 'numbers' in body.value) {
+    const { numbers: list, send, ...extra } = body.value as Record<string, unknown>;
+    if (Object.keys(extra).length > 0) return refuse(json, 400, 'a list of numbers takes only numbers and send');
+    if (!Array.isArray(list) || list.length === 0) return refuse(json, 400, 'numbers must be a list of at least one number');
+    if (list.length > MAX_NUMBERS) return refuse(json, 400, `at most ${MAX_NUMBERS} numbers a request`);
+    if (typeof send !== 'boolean') return refuse(json, 400, 'send must be true or false');
+    const numbers = new Set<string>();
+    for (const item of list) {
+      const number = messageNumberOf(item);
+      if (number === undefined) return refuse(json, 400, 'each number must be a + and 8 to 15 digits');
+      numbers.add(number);
+    }
+    let changed = 0;
+    const refused: Array<{ number: string; why: string }> = [];
+    for (const number of numbers) {
+      const result = await deps.whatsapp.setSend(number, send);
+      if ('error' in result) refused.push({ number, why: result.error });
+      else changed += 1;
+    }
+    return json(200, { changed, refused });
+  }
   const input = parseNumberSendBody(body.value);
   if (!input.ok) return refuse(json, input.status, input.error);
   const result = await deps.whatsapp.setSend(input.value.number, input.value.send);
@@ -1025,10 +1163,14 @@ async function whatsappRemove({ deps, req, json }: RouteContext): Promise<void> 
  * - `GET /api/skipped`: the jobs the tool skipped (the jobs a dry run would have applied to left out; a dry run's other skips,
  *   its company-site scores among them, are listed), one row per opening: the postings of one site, title,
  *   and company skipped for the same reason are one row (SkippedJob), and the counts, the paging, and every filter go by rows.
- *   `state` (pending, the default, or applied), `reason` (reason keys such as external_apply or company_cap, several with
+ *   `state` (pending, the default, applied, or discarded; `counts` holds all three), `reason` (reason keys such as external_apply or company_cap, several with
  *   commas), `search`, `from`, `to` (the day of the row's newest skip), `scoreMin` and `scoreMax` (the row's AI score, as
  *   `aiMin` and `aiMax` are), `scored` (yes or no), `sort` (skippedAt, title, company, postedAt, score), `dir`, `page`,
  *   `pageSize` (50, at most 200). The answer carries `aiMinScore` and `companySiteScored` (AI_MATCH_COMPANY_SITE_JOBS).
+ * - `POST /api/applications/:id/annotation` also takes `discarded: true|false` (true clears a by-hand mark; `appliedByHand: true`
+ *   clears a discard). `POST /api/applications/annotations` takes `{ ids: [1 to 500], patch: { stage?, starred?, followUpAt?,
+ *   appliedByHand?, discarded?, addTags?, removeTags? } }` (a body of up to 700 KB) and answers `{ changed, passedOver: [{ id,
+ *   why }] }`; the tags are merged into each job's own list, and every line is written in one append.
  * - `POST /api/applications/:id/annotation`, `POST /api/qa/flag`, `POST /api/sync`: they need the `X-Requested-With:
  *   job-auto-applier` header and a JSON body of at most 16 KB (see write-guard.ts). `POST /api/sync` takes `{}` (Naukri) or
  *   `{ "site": "indeed" }`; an unknown site is 400. A site's sync is refused with 409 when that site's sync is running
@@ -1036,7 +1178,8 @@ async function whatsappRemove({ deps, req, json }: RouteContext): Promise<void> 
  * - `GET /api/sync/status?site=<id>`: one site's sync (Naukri when left out).
  * - `GET /api/emails/outreach`: the Emails page's emailing (email/dashboard-outreach.ts OutreachView); no password is ever in it.
  * - `POST /api/emails/write`, `/send`, `/stop` take `{}`; `POST /api/emails/test` takes `{}` or `{ "address": ... }`; `POST
- *   /api/emails/draft` takes `{ "address": ..., "send": true|false }`. Write is 409 while a job is going or an address is being
+ *   /api/emails/draft` takes `{ "address": ..., "send": true|false }` or `{ "addresses": [...], "send" }` (1 to 100; answers `{
+ *   changed, refused: [{ address, why }] }`). Write is 409 while a job is going or an address is being
  *   changed; send, test, and draft are 400 with what to do when something is missing.
  * - `POST /api/emails/remove` takes `{ "addresses": [...], "removed": true|false }` (1 to 100 addresses): true removes them
  *   from the emailing, false puts them back. It answers `{ changed, refused: [{ address, why }] }`, and is 409 while a job is
@@ -1069,7 +1212,7 @@ async function whatsappRemove({ deps, req, json }: RouteContext): Promise<void> 
  *   `counts` (`waiting` and each outbox state), and `drafts` (the written messages with their numbers whole; removed ones left out).
  * - `POST /api/whatsapp/write`, `/send`, `/stop` take `{}`; `POST /api/whatsapp/test` takes `{}` or `{ "number": ... }` (the number whose
  *   message is sent to the owner's own number; changes nothing in the outbox); `POST /api/whatsapp/draft` takes `{ "number": ...,
- *   "send": true|false }`; `POST /api/whatsapp/remove` takes `{ "numbers": [...], "removed": true|false }` (1 to 200 numbers, each a
+ *   "send": true|false }` or `{ "numbers": [...], "send" }` (1 to 200; answers `{ changed, refused: [{ number, why }] }`); `POST /api/whatsapp/remove` takes `{ "numbers": [...], "removed": true|false }` (1 to 200 numbers, each a
  *   `+` and 8 to 15 digits) and answers `{ changed, refused: [{ number, why }] }`. Write is 409 while a job is going or a number is
  *   being changed; send, test, and draft are 400 with what to do when something is missing; remove is 409 while a job is going.
  * - `GET /api/contacts`: `kind` (link, email, or phone), `site`, `from`, `to`, `search`, `page`, `pageSize`, `format=csv`, and, for
@@ -1103,6 +1246,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/applications\/(?<id>[^/]+)$/, handler: applicationDetail },
   { method: 'GET', pattern: /^\/api\/applications\/(?<id>[^/]+)\/description$/, handler: applicationDescription },
   { method: 'POST', pattern: /^\/api\/applications\/(?<id>[^/]+)\/annotation$/, handler: annotate },
+  { method: 'POST', pattern: /^\/api\/applications\/annotations$/, handler: annotateMany },
   { method: 'POST', pattern: /^\/api\/qa\/flag$/, handler: flagAnswer },
   { method: 'POST', pattern: /^\/api\/sync$/, handler: startSync },
   { method: 'GET', pattern: /^\/api\/sync\/status$/, handler: syncStatus },
