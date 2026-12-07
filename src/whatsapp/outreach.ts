@@ -36,8 +36,6 @@ export interface WhatsAppOutreachDeps {
   testNumber: () => string | undefined;
   /** The owner's own numbers (the profile's phone and WHATSAPP_TEST_NUMBER), read when a send starts: a draft for one is never sent. */
   own: () => ReadonlySet<string>;
-  /** The numbers whose country is unsure (countryUnsureNumbers), read when a send starts: a draft for one is never sent. */
-  unsure: () => Promise<ReadonlySet<string>>;
   /** Messages a day at most, by India's day, and the random gap between two (WHATSAPP_MAX_PER_DAY, WHATSAPP_MIN/MAX_DELAY_MS). */
   maxPerDay: number;
   minDelayMs: number;
@@ -99,11 +97,10 @@ const MAX_FAILURES_IN_A_ROW = 3;
 
 /**
  * Why a written message can never be sent, in one plain line, or undefined when it can: the number is now one of the owner's own,
- * its country is unsure, it has no country code, or the message is empty. Such an entry is marked `skipped` with the line.
+ * it has no country code, or the message is empty. Such an entry is marked `skipped` with the line.
  */
-export function leaveOutReason(entry: WhatsAppEntry, own: ReadonlySet<string>, unsure: ReadonlySet<string>): string | undefined {
+export function leaveOutReason(entry: WhatsAppEntry, own: ReadonlySet<string>): string | undefined {
   if (own.has(entry.number)) return 'this is now one of your own numbers (your profile phone or WHATSAPP_TEST_NUMBER), so it is not sent';
-  if (unsure.has(entry.number)) return 'written like a North American number with no country code, so it is not messaged by itself: use the WhatsApp link to write to it by hand';
   if (!isMessageable(entry.number)) return 'this number has no country code, so it is never sent';
   if (entry.text.trim() === '') return 'this message is empty, so it is never sent';
   return undefined;
@@ -316,14 +313,13 @@ export class WhatsAppOutreach {
         resume = found;
       }
       const entries = await this.deps.outbox.latest();
-      // What can never be sent (the owner's own number, a country that is unsure, no country code, no text) is marked left out here, so
+      // What can never be sent (the owner's own number, no country code, no text) is marked left out here, so
       // it is passed over and not counted in the send, and no Send tries it again.
       const own = this.deps.own();
-      const unsure = await this.deps.unsure();
       const queue: WhatsAppEntry[] = [];
       for (const entry of entries.values()) {
         if (!SENDABLE.has(entry.status) || (scope.only !== undefined && !scope.only.has(entry.number))) continue;
-        const left = leaveOutReason(entry, own, unsure);
+        const left = leaveOutReason(entry, own);
         if (left === undefined) queue.push(entry);
         else await this.deps.outbox.put({ ...entry, status: 'skipped', error: left }, this.now());
       }
@@ -383,7 +379,6 @@ export class WhatsAppOutreach {
     let failuresInARow = 0;
     // Read once, as the job starts: a number the owner has made their own since the message was written is never messaged.
     const own = this.deps.own();
-    const unsure = await this.deps.unsure();
     for (const queued of queue) {
       if (this.stopRequested) return { message: `stopped: ${this.current.done} sent` };
       if (sentOnDay((await this.deps.outbox.latest()).values(), indiaDay(this.now().toISOString())) >= this.deps.maxPerDay) {
@@ -399,7 +394,7 @@ export class WhatsAppOutreach {
       // A change may have landed since the queue was read (unticking waits for the round to end, but a test or another process may not).
       const entry = (await this.deps.outbox.latest()).get(queued.number);
       if (entry === undefined || !SENDABLE.has(entry.status)) continue;
-      const left = leaveOutReason(entry, own, unsure);
+      const left = leaveOutReason(entry, own);
       if (left !== undefined) {
         await this.deps.outbox.put({ ...entry, status: 'skipped', error: left }, this.now());
         this.deps.log.warn('whatsapp: one written message is for a number that gets no message, so it is left out of the sending');

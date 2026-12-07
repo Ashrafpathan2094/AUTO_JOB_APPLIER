@@ -76,8 +76,8 @@ export interface ContactRow {
    * written for it yet, or null for a number that gets none (one kept with no country code, or the owner's own). Other rows have none.
    */
   state?: WhatsAppStatus | 'waiting' | null;
-  /** For a phone row whose `state` is null, why it gets no message: the owner's own number, no country code, or a country that is unsure. */
-  noMessage?: 'own' | 'no_country_code' | 'country_unsure';
+  /** For a phone row whose `state` is null, why it gets no message: the owner's own number or no country code. */
+  noMessage?: 'own' | 'no_country_code';
 }
 
 export interface ContactsQuery {
@@ -217,7 +217,7 @@ export function withMessageStates(
   rows: readonly ContactRow[],
   query: Pick<ContactsQuery, 'kind' | 'state'>,
   states: ReadonlyMap<string, WhatsAppStatus | 'waiting'>,
-  reasons: ReadonlyMap<string, 'own' | 'no_country_code' | 'country_unsure'> = new Map(),
+  reasons: ReadonlyMap<string, 'own' | 'no_country_code'> = new Map(),
 ): ContactRow[] {
   if (query.kind !== 'phone') return [...rows];
   const state = query.state ?? 'active';
