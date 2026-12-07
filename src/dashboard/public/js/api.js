@@ -110,6 +110,31 @@ export function saveAnnotation(applicationId, patch) {
   return api.post(`/api/applications/${encodeURIComponent(applicationId)}/annotation`, patch);
 }
 
+/** The most ids the batch route takes in one request (POST /api/applications/annotations). */
+const IDS_PER_REQUEST = 500;
+
+/**
+ * Saves one change to the annotation of many applications (stage, starred, followUpAt, appliedByHand, discarded, addTags,
+ * removeTags), in requests of at most 500 ids. Answers `{ changed, passedOver: [{ id, why }] }` added up over the requests. When a
+ * request fails after another went through, the ids it and the rest held are passed over with the server's words; when the first
+ * fails, the error is thrown.
+ */
+export async function saveAnnotations(ids, patch, options = {}) {
+  const outcome = { changed: 0, passedOver: [] };
+  for (let at = 0; at < ids.length; at += IDS_PER_REQUEST) {
+    try {
+      const answer = await api.post('/api/applications/annotations', { ids: ids.slice(at, at + IDS_PER_REQUEST), patch }, options);
+      outcome.changed += answer.changed;
+      outcome.passedOver.push(...answer.passedOver);
+    } catch (error) {
+      if (at === 0 || isAbort(error)) throw error;
+      outcome.passedOver.push(...ids.slice(at).map((id) => ({ id, why: `not saved, the server said: ${error.message}` })));
+      break;
+    }
+  }
+  return outcome;
+}
+
 /** Flags an answer as wrong, or takes the flag off. */
 export function flagAnswer(applicationId, questionKey, wrong) {
   return api.post('/api/qa/flag', { applicationId, questionKey, wrong });

@@ -8,6 +8,7 @@ import { chip, siteChip } from '../components/chip.js';
 import { button, iconButton } from '../components/controls.js';
 import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { skeleton } from '../components/skeleton.js';
+import { exportAction, tableBatchBar } from '../components/batch-actions.js';
 import { DataTable } from '../components/table.js';
 import { el } from '../dom.js';
 import { dayKey, duration, exactTime, formatDateTime, humanize, NO_VALUE, number, parseTime, plural, relativeTime } from '../format.js';
@@ -160,7 +161,15 @@ export function mount(root, ctx) {
     { key: 'stopped', label: 'Stopped because', min: 160, optional: true, priority: 30, render: stoppedCell },
   ];
 
-  const table = new DataTable({ caption: 'Runs', columns, getKey: (run) => run.runId, detail: detailOf, density: state.get('density') });
+  const table = new DataTable({
+    caption: 'Runs',
+    columns,
+    getKey: (run) => run.runId,
+    detail: detailOf,
+    density: state.get('density'),
+    selectable: { label: (run) => 'run ' + run.runId },
+  });
+  tableBatchBar({ table, ctx, noun: 'run', nouns: 'runs', actions: [exportAction({ table, filename: 'runs-selected.csv', noun: 'run', nouns: 'runs' })] });
   state.subscribe('density', (value) => table.setDensity(value), { signal });
 
   const note = el('p', { class: 'page-note' });
@@ -199,6 +208,7 @@ export function mount(root, ctx) {
       table.setMessage(noRuns());
       return;
     }
+    table.setQueryKey(JSON.stringify([rangeParams(), siteParams()]));
     table.setRows(shown);
     syncDetails(address.view.expand);
   }

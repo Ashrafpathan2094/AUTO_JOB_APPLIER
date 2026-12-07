@@ -29,6 +29,14 @@ export async function appendJsonl(path: string, record: unknown): Promise<void> 
   await appendFile(path, `${prefix}${JSON.stringify(record)}\n`, 'utf8');
 }
 
+/** Appends several records, one per line, in a single write. */
+export async function appendJsonlMany(path: string, records: readonly unknown[]): Promise<void> {
+  if (records.length === 0) return;
+  await mkdir(dirname(path), { recursive: true });
+  const prefix = (await endsWithoutNewline(path)) ? '\n' : '';
+  await appendFile(path, `${prefix}${records.map((record) => `${JSON.stringify(record)}\n`).join('')}`, 'utf8');
+}
+
 /**
  * How a reader checks each line that parses: `read` gives the line as a record, or undefined when it does not fit, and
  * `onMisfit` is told the line number of each line left out that way.

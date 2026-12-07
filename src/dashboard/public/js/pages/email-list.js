@@ -5,6 +5,7 @@
 // address goes to this computer's own server and nowhere else.
 
 import { api } from '../api.js';
+import { sendInParts as sendBatch, withFailure } from '../components/batch-actions.js';
 import { chip } from '../components/chip.js';
 import { button } from '../components/controls.js';
 import { emptyState } from '../components/empty.js';
@@ -53,11 +54,11 @@ const encoder = new TextEncoder();
 const bytesOf = (value) => encoder.encode(JSON.stringify(value)).length;
 
 /**
- * The requests that carry `addresses`, as lists: at most 100 addresses each, and each body, with `extra` beside the addresses,
- * no larger than the server takes.
+ * The requests that carry `addresses`, as lists: at most 100 addresses each, and each body, with `extra` beside the addresses (under
+ * the name `key`), no larger than the server takes.
  */
-function requestsOf(addresses, extra) {
-  const base = bytesOf({ ...extra, addresses: [] });
+export function requestsOf(addresses, extra, key = 'addresses') {
+  const base = bytesOf({ ...extra, [key]: [] });
   const parts = [];
   let part = [];
   let size = base;
@@ -254,7 +255,59 @@ export function createEmailList(list) {
     return el('div', { class: 'contact__actions' }, parts);
   }
 
-  const column = { key: 'action', label: 'Emailing', width: 200, render: actionCell, skeleton: () => skeleton({ width: 72, height: 24 }) };
+  const column = { key: 'action', label: 'Emailing', width: 200, csv: (row) => row.outreach ?? '', render: actionCell, skeleton: () => skeleton({ width: 72, height: 24 }) };
+
+  // ---------------------------------------------------------------- the batch bar's actions
+
+  /** Remove or Put back for the rows selected: in requests of at most 100, the server passing over the ones it will not take. */
+  async function removeBatch(rows, removed) {
+    const answers = [];
+    const sent = await sendBatch({
+      path: '/api/emails/remove',
+      parts: requestsOf(rows.map((row) => row.value), { removed }),
+      body: (part) => ({ removed, addresses: part }),
+      signal,
+      onAnswer: (answer) => answers.push(answer),
+    });
+    return withFailure(sent, { changed: sumOf(answers, 'changed'), passedOver: answers.flatMap((answer) => answer.refused) });
+  }
+
+  /** Delete for the addresses added by hand among the rows, the others and the ones already emailed passed over. */
+  async function deleteBatch(rows) {
+    const mine = rows.filter((row) => row.added && !WENT_OUT.has(row.outreach));
+    const passedOver = rows.filter((row) => !mine.includes(row)).map((row) => ({ why: row.added ? 'already emailed, or may have been' : 'not added by hand' }));
+    if (mine.length === 0) return { changed: 0, passedOver };
+    const answers = [];
+    const sent = await sendBatch({
+      path: '/api/emails/delete',
+      parts: requestsOf(mine.map((row) => row.value), {}),
+      body: (part) => ({ addresses: part }),
+      signal,
+      onAnswer: (answer) => answers.push(answer),
+    });
+    return withFailure(sent, { changed: sumOf(answers, 'deleted'), passedOver: [...passedOver, ...answers.flatMap((answer) => answer.refused)] });
+  }
+
+  const heldWhileGoing = () => (going ? PRESS_STOP : null);
+  const batchActions = () => [
+    { key: 'remove', label: 'Remove', title: 'Take these addresses out of the emailing: no email is written or sent to them', show: () => list.view().state === 'active', hold: heldWhileGoing, run: (rows) => removeBatch(rows, true) },
+    { key: 'putBack', label: 'Put back', title: 'Give these addresses back to the emailing', show: () => list.view().state === 'removed', hold: heldWhileGoing, run: (rows) => removeBatch(rows, false) },
+    {
+      key: 'delete',
+      label: 'Delete',
+      iconName: 'close',
+      title: 'Delete the addresses you added by hand, with any email written for them and not sent',
+      undoable: false,
+      hold: heldWhileGoing,
+      confirm: (rows) => {
+        const mine = rows.filter((row) => row.added && !WENT_OUT.has(row.outreach));
+        const others = rows.length - mine.length;
+        const rest = others > 0 ? ` The other ${number(others)} selected are not addresses you added by hand, or were emailed already, and stay.` : '';
+        return `Delete ${plural(mine.length, 'address', 'addresses')} you added by hand? The company, role, and name typed with them go, and so does any email written and not sent; one a job description holds too stays on the list.${rest}`;
+      },
+      run: (rows) => deleteBatch(rows),
+    },
+  ];
 
   // ---------------------------------------------------------------- the views and Remove all shown
 
@@ -520,6 +573,7 @@ export function createEmailList(list) {
   return {
     column,
     views,
+    batchActions,
     removeAllButton,
     addButton,
     hiddenNote,

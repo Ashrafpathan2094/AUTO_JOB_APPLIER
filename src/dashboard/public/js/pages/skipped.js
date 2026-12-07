@@ -9,8 +9,9 @@
 // also says when the tool opened the job's company site through the site's own button, and what came of it, and shows the AI's
 // newest score among its postings, which the list can be sorted and filtered by.
 
-import { api, createLoader, saveAnnotation } from '../api.js';
+import { api, createLoader, saveAnnotation, saveAnnotations } from '../api.js';
 import { bindAddress, rangePhrase } from '../address.js';
+import { copyAction, exportAction, readEveryRow, tableBatchBar } from '../components/batch-actions.js';
 import { chip, monogram, scoreChip, siteChip } from '../components/chip.js';
 import { button, selectControl } from '../components/controls.js';
 import { emptyState, errorCard, runCommands } from '../components/empty.js';
@@ -26,7 +27,8 @@ import { cleanScoreFilter, scoreBounds, scoreFilterWords } from '../score-filter
 import { siteName } from '../sites.js';
 import { rangeLabel, rangeParams, siteParams, state } from '../state.js';
 
-const STATES = ['pending', 'applied'];
+const STATES = ['pending', 'applied', 'discarded'];
+const STATE_LABELS = { pending: 'Pending', applied: 'Applied', discarded: 'Discarded' };
 const SORT_KEYS = ['skippedAt', 'title', 'company', 'postedAt', 'score'];
 const DEFAULT_SORT = 'skippedAt';
 const DEFAULT_DIR = { skippedAt: 'desc', title: 'asc', company: 'asc', postedAt: 'desc', score: 'desc' };
@@ -286,7 +288,7 @@ function linkCell(row) {
 export function mount(root, ctx) {
   const { signal } = ctx;
   const loader = createLoader(signal);
-  let data = { rows: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE, counts: { pending: 0, applied: 0 }, reasons: [] };
+  let data = { rows: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE, counts: { pending: 0, applied: 0, discarded: 0 }, reasons: [] };
   let loaded = false;
   let searchTimer = 0;
   let queryKey = null;
@@ -374,6 +376,28 @@ export function mount(root, ctx) {
     await load({ quiet: true });
   }
 
+  // A row's discard is on each of its postings too: one request carries them all.
+  async function setDiscarded(row, discarded) {
+    if (saving.has(row.id)) return;
+    const ids = postingIdsOf(row);
+    saving.set(row.id, { done: 0, total: ids.length });
+    table.updateRow(row.id, row);
+    try {
+      await saveAnnotations(ids, { discarded }, { signal });
+      const job = row.title + (row.company ? ' at ' + row.company : '') + (ids.length > 1 ? ', ' + allPostings(ids.length) : '');
+      toast({
+        tone: discarded ? 'ok' : 'info',
+        title: discarded ? 'Discarded' : 'Moved back to Pending',
+        message: discarded ? job + '. The tool will not apply to ' + (ids.length > 1 ? 'them.' : 'it.') + ' Discarded shows it, and Put back returns it.' : job,
+      });
+    } catch (error) {
+      toast({ tone: 'danger', title: 'Could not save', message: error.message });
+    } finally {
+      saving.delete(row.id);
+    }
+    await load({ quiet: true });
+  }
+
   /** The button's text while a row is being saved: how far it has got, for a row of several postings. */
   function savingText(row) {
     const progress = saving.get(row.id);
@@ -383,19 +407,38 @@ export function mount(root, ctx) {
   function actionCell(row) {
     const busy = saving.has(row.id);
     const all = row.postings > 1 ? ', ' + allPostings(row.postings) : '';
-    if (row.applied === null) {
-      return button({
+    const name = row.title || 'this job';
+    const markButton = () =>
+      button({
         text: busy ? savingText(row) : 'Mark applied',
         iconName: 'check',
         small: true,
         disabled: busy,
-        label: 'Mark ' + (row.title || 'this job') + ' as applied' + all,
+        label: 'Mark ' + name + ' as applied' + all,
         title:
           row.postings > 1
             ? 'You applied to this job yourself: move it to Applied with ' + allPostings(row.postings) + ', and the tool will never apply to any of them'
             : 'You applied to this job yourself: move it to Applied, and the tool will never apply to it',
         onClick: () => setApplied(row, true),
       });
+    if (row.discardedAt) {
+      return el('span', { class: 'cell' }, [
+        button({ text: 'Put back', small: true, disabled: busy, label: 'Put ' + name + ' back to Pending' + all, title: 'Move it back to Pending: the tool may apply to it again', onClick: () => setDiscarded(row, false) }),
+        markButton(),
+      ]);
+    }
+    if (row.applied === null) {
+      return el('span', { class: 'cell' }, [
+        markButton(),
+        button({
+          text: 'Discard',
+          small: true,
+          disabled: busy,
+          label: 'Discard ' + name + all,
+          title: 'You do not want this job: it leaves Pending, the tool never applies to it, and Discarded has it for Put back',
+          onClick: () => setDiscarded(row, true),
+        }),
+      ]);
     }
     const when = relativeTime(row.applied.at);
     return el('span', { class: 'cell' }, [
@@ -434,18 +477,18 @@ export function mount(root, ctx) {
   }
 
   const columns = [
-    { key: 'site', label: 'Site', width: 52, render: (row) => siteChip(row.portal), skeleton: () => skeleton({ width: 28, height: 20, shape: 'pill' }) },
-    { key: 'job', label: 'Job', min: 220, sort: 'title', render: jobCell, skeleton: jobSkeleton },
+    { key: 'site', label: 'Site', width: 52, csv: (row) => siteName(row.portal), render: (row) => siteChip(row.portal), skeleton: () => skeleton({ width: 28, height: 20, shape: 'pill' }) },
+    { key: 'job', label: 'Job', min: 220, sort: 'title', csv: (row) => row.title, render: jobCell, skeleton: jobSkeleton },
     { key: 'location', label: 'Location', width: 150, optional: true, priority: 50, render: locationCell },
     { key: 'experience', label: 'Experience', width: 104, optional: true, priority: 40, render: (row) => textCell(row.experience) },
     { key: 'salary', label: 'Salary', width: 120, optional: true, priority: 20, render: (row) => textCell(row.salary) },
     { key: 'posted', label: 'Posted', width: 96, optional: true, priority: 30, sort: 'postedAt', render: (row) => timeCell(row.postedAt, 'Posted') },
-    { key: 'reason', label: 'Why skipped', width: 168, render: reasonCell },
+    { key: 'reason', label: 'Why skipped', width: 168, csv: (row) => reasonLabel(row.reasonKey), render: reasonCell },
     // Not one that drops out for room: a low-match skip's reason leaves its score to this column.
-    { key: 'score', label: 'AI score', width: 84, sort: 'score', render: (row) => scoreCell(row, minScore), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
+    { key: 'score', label: 'AI score', width: 84, sort: 'score', csv: (row) => (row.match ? Math.round(row.match.score) : null), render: (row) => scoreCell(row, minScore), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
     { key: 'skipped', label: 'Skipped', width: 96, optional: true, priority: 60, sort: 'skippedAt', render: skippedCell },
-    { key: 'link', label: 'Link', width: 112, render: linkCell },
-    { key: 'action', label: 'Applied?', width: 196, render: actionCell, skeleton: () => skeleton({ width: 96, height: 24 }) },
+    { key: 'link', label: 'Link', width: 112, csv: (row) => row.url, render: linkCell },
+    { key: 'action', label: 'Applied?', width: 276, export: false, render: actionCell, skeleton: () => skeleton({ width: 96, height: 24 }) },
   ];
 
   const table = new DataTable({
@@ -453,6 +496,12 @@ export function mount(root, ctx) {
     columns,
     getKey: (row) => row.id,
     density: state.get('density'),
+    selectable: { label: (row) => row.title || 'untitled job' },
+    exportExtra: [
+      { label: 'Company', value: (row) => row.company },
+      { label: 'Postings', value: (row) => row.postings },
+      { label: 'State', value: (row) => (row.discardedAt ? 'discarded' : row.applied === null ? 'pending' : 'applied') },
+    ],
     onOpen: (row) => panel.open(row.id),
     onSort: (key) => {
       const { sort, dir } = address.view;
@@ -461,6 +510,35 @@ export function mount(root, ctx) {
   });
   table.setSort({ key: address.view.sort, dir: address.view.dir });
   state.subscribe('density', (value) => table.setDensity(value), { signal });
+
+  // ------------------------------------------------------------------------------------------ the batch bar
+
+  /** One change to every posting of the rows, counted as rows: a row is passed over when the server passed over each of its postings. */
+  async function annotateRows(rows, patch) {
+    const outcome = await saveAnnotations(rows.flatMap(postingIdsOf), patch, { signal });
+    const why = new Map();
+    for (const entry of outcome.passedOver) if (!why.has(entry.id)) why.set(entry.id, entry.why);
+    const passedOver = rows.filter((row) => postingIdsOf(row).every((id) => why.has(id))).map((row) => ({ why: why.get(postingIdsOf(row)[0]) }));
+    return { changed: rows.length - passedOver.length, passedOver };
+  }
+
+  const inView = (...views) => () => views.includes(address.view.status);
+  tableBatchBar({
+    table,
+    ctx,
+    noun: 'job',
+    nouns: 'jobs',
+    onDone: () => load({ quiet: true }),
+    matching: { total: () => data.total, readAll: () => readEveryRow('/api/skipped', listParams(address.view), { signal }) },
+    actions: [
+      { key: 'mark', label: 'Mark applied', iconName: 'check', title: 'You applied to these jobs yourself: move them to Applied, and the tool never applies to them', show: inView('pending', 'discarded'), run: (rows) => annotateRows(rows, { appliedByHand: true }) },
+      { key: 'unmark', label: 'Undo mark', title: 'Move these jobs back to Pending', show: inView('applied'), run: (rows) => annotateRows(rows, { appliedByHand: false }) },
+      { key: 'discard', label: 'Discard', title: 'You do not want these jobs: they leave Pending and the tool never applies to them; Put back returns them', show: inView('pending', 'applied'), run: (rows) => annotateRows(rows, { discarded: true }) },
+      { key: 'putback', label: 'Put back', title: 'Move these jobs back to Pending', show: inView('discarded'), run: (rows) => annotateRows(rows, { discarded: false }) },
+      copyAction({ value: (row) => row.url, label: 'Copy links', what: 'link' }),
+      exportAction({ table, filename: 'skipped-jobs.csv', noun: 'job', nouns: 'jobs' }),
+    ],
+  });
 
   // ------------------------------------------------------------------------------------------ the toolbar
 
@@ -471,7 +549,7 @@ export function mount(root, ctx) {
     STATES.map((key) => {
       const count = el('span', { class: 'segmented__count', text: '0' });
       const control = el('button', { type: 'button', class: 'segmented__btn', 'aria-pressed': 'false', on: { click: () => address.set({ status: key, reason: null, page: 1 }) } }, [
-        el('span', { text: key === 'pending' ? 'Pending' : 'Applied' }),
+        el('span', { text: STATE_LABELS[key] }),
         count,
       ]);
       stateButtons.set(key, { control, count });
@@ -539,7 +617,7 @@ export function mount(root, ctx) {
     el('div', { class: 'apps' }, [
       el('p', {
         class: 'page-note',
-        text: "Jobs the tool skipped, and why: one row for each job, however many times its site lists it. Open a job, apply on its page, then mark it applied: the tool will never apply to it. Jobs a dry run would have applied to are not listed, since a live run applies to those itself.",
+        text: "Jobs the tool skipped, and why: one row for each job, however many times its site lists it. Open a job, apply on its page, then mark it applied: the tool will never apply to it. Discard a job you do not want, the same way. Tick several to mark or discard them together. Jobs a dry run would have applied to are not listed, since a live run applies to those itself.",
       }),
       companySiteNote,
       el('div', { class: 'toolbar' }, [stateRow, el('div', { class: 'toolbar__search', role: 'search' }, [icon('search'), search]), scoreFilter.root, summary]),
@@ -617,18 +695,25 @@ export function mount(root, ctx) {
   function emptyMessage() {
     const { status, reason, q, ai } = address.view;
     const range = state.get('range');
-    const everything = data.counts.pending + data.counts.applied;
+    const everything = data.counts.pending + data.counts.applied + (data.counts.discarded ?? 0);
     if (q !== '' || reason !== null || ai !== null) {
       const clear = () => {
         search.value = '';
         address.set({ q: '', reason: null, ai: null, page: 1 });
       };
-      const which = status === 'pending' ? 'pending' : 'applied';
+      const which = status;
       let what = 'No ' + which + ' job has an AI score that fits this filter';
       if (q !== '') what = 'No skipped job matches ' + quoted(q);
       else if (reason !== null) what = 'No ' + which + ' job was skipped for this reason';
       const text = ai === null ? 'Clear the search and the reason to see every skipped job.' : 'Clear the search, the reason, and the AI score to see every skipped job.';
       return emptyState({ icon: 'search', title: what, text, actions: [button({ text: 'Clear filters', variant: 'primary', onClick: clear })] });
+    }
+    if (status === 'discarded') {
+      return emptyState({
+        icon: 'skipped',
+        title: 'No job discarded ' + (range.preset === 'all' ? 'yet' : rangePhrase(range)),
+        text: 'Discard a pending job you do not want: it leaves Pending, the tool never applies to it, and it shows here for Put back.',
+      });
     }
     if (status === 'applied') {
       return emptyState({
@@ -655,6 +740,23 @@ export function mount(root, ctx) {
     });
   }
 
+  /** What the list is asked for, without its page: the filters of the view, the date range, and the site. */
+  function listParams(view) {
+    const bounds = scoreBounds(view.ai);
+    return {
+      ...rangeParams(),
+      ...siteParams(),
+      state: view.status,
+      reason: view.reason ?? undefined,
+      search: view.q || undefined,
+      scoreMin: bounds.min,
+      scoreMax: bounds.max,
+      scored: bounds.scored === undefined ? undefined : bounds.scored ? 'yes' : 'no',
+      sort: view.sort,
+      dir: view.dir,
+    };
+  }
+
   async function load({ quiet = false } = {}) {
     if (signal.aborted) return;
     const view = address.view;
@@ -663,21 +765,7 @@ export function mount(root, ctx) {
     note.textContent = limited ? 'Date range: ' + rangeLabel(state.get('range')) + '. Jobs skipped in that period.' : 'All time.';
     if (!quiet || !loaded) table.setLoading(SKELETON_ROWS);
     try {
-      const bounds = scoreBounds(view.ai);
-      const params = {
-        ...rangeParams(),
-        ...siteParams(),
-        state: view.status,
-        reason: view.reason ?? undefined,
-        search: view.q || undefined,
-        scoreMin: bounds.min,
-        scoreMax: bounds.max,
-        scored: bounds.scored === undefined ? undefined : bounds.scored ? 'yes' : 'no',
-        sort: view.sort,
-        dir: view.dir,
-        page: view.page,
-        pageSize: view.pageSize,
-      };
+      const params = { ...listParams(view), page: view.page, pageSize: view.pageSize };
       const result = await loader.run((s) => api.get('/api/skipped', params, { signal: s }));
       if (result === null) return;
       data = result.value;
@@ -694,8 +782,14 @@ export function mount(root, ctx) {
       }
       renderStates();
       renderReasons();
-      const shown = plural(data.total, view.status === 'pending' ? 'job to apply to' : 'job applied to', view.status === 'pending' ? 'jobs to apply to' : 'jobs applied to');
-      summary.textContent = shown;
+      const words = {
+        pending: ['job to apply to', 'jobs to apply to'],
+        applied: ['job applied to', 'jobs applied to'],
+        discarded: ['job discarded', 'jobs discarded'],
+      }[view.status];
+      summary.textContent = plural(data.total, words[0], words[1]);
+      // The selection is of this query: a change of the view, the filters, the sort, the range, or the site clears it; paging keeps it.
+      table.setQueryKey(JSON.stringify([view.status, view.reason, view.q, view.ai, view.sort, view.dir, rangeParams(), siteParams()]));
       if (data.rows.length > 0) table.setRows(data.rows);
       else table.setMessage(emptyMessage());
       renderFooter();

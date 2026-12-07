@@ -4,7 +4,10 @@
 // until Send is pressed and confirmed. It follows the Emails page's panel (email-outreach.js) and uses its classes.
 
 import { api } from '../api.js';
+import { chunk, sendInParts, withFailure } from '../components/batch-actions.js';
+import { createBatchBar } from '../components/batch-bar.js';
 import { button } from '../components/controls.js';
+import { Selection } from '../components/selection.js';
 import { toast } from '../components/toast.js';
 import { el, fill, icon } from '../dom.js';
 import { exactTime, number, plural, relativeTime } from '../format.js';
@@ -30,7 +33,7 @@ const TESTABLE = new Set(['draft', 'failed', 'skipped']);
 const REMOVABLE = new Set(['draft', 'failed', 'skipped']);
 
 /** The controls of one message that keep the focus when the messages are drawn again. */
-const FOCUS_PARTS = ['outreach__toggle', 'outreach__subject', 'outreach__test-one', 'outreach__remove'];
+const FOCUS_PARTS = ['outreach__pick', 'outreach__toggle', 'outreach__subject', 'outreach__test-one', 'outreach__remove'];
 
 const PRESS_STOP = 'Messages are being written or sent: wait for it to end, or press Stop';
 
@@ -65,6 +68,10 @@ export function mountWhatsAppOutreach(root, ctx, { onView, onChanged } = {}) {
   const sendButton = button({ text: 'Send', iconName: 'send', small: true, onClick: sendAll });
   const stopButton = button({ text: 'Stop', small: true, onClick: () => act('/api/whatsapp/stop', {}, 'Stopping after the message in hand.') });
   const drafts = el('ul', { class: 'outreach__drafts' });
+  // The messages ticked for the batch bar, by number.
+  const picked = new Selection();
+  const pickAll = el('input', { type: 'checkbox', class: 'outreach__pick', id: 'whatsapp-pick-all', on: { click: () => pickEveryMessage() } });
+  const pickAllRow = el('div', { class: 'outreach__selectall', hidden: true }, [pickAll, el('label', { for: 'whatsapp-pick-all', text: 'Select all written messages' })]);
 
   root.replaceChildren(
     el('div', { class: 'outreach__card' }, [
@@ -76,6 +83,7 @@ export function mountWhatsAppOutreach(root, ctx, { onView, onChanged } = {}) {
       setup,
       el('div', { class: 'toolbar outreach__actions' }, [writeButton, sendButton, stopButton]),
       status,
+      pickAllRow,
       drafts,
     ]),
   );
@@ -173,8 +181,17 @@ export function mountWhatsAppOutreach(root, ctx, { onView, onChanged } = {}) {
       if (message.open) opened.add(d.number);
       else opened.delete(d.number);
     });
-    const item = el('li', { class: 'outreach__draft' }, [
+    const pick = el('input', {
+      type: 'checkbox',
+      class: 'outreach__pick',
+      'aria-label': 'Select the message to ' + d.number,
+      title: 'Select this message for Send it, Don’t send, or Remove below',
+      checked: picked.has(d.number),
+      on: { click: (event) => pickMessage(d, event) },
+    });
+    const item = el('li', { class: 'outreach__draft', 'data-selected': picked.has(d.number) ? 'true' : undefined }, [
       el('div', { class: 'outreach__row' }, [
+        pick,
         el('span', { class: 'outreach__address', title: d.number, text: d.number }),
         el('span', { class: `outreach__chip${TONE_CLASS[meta.tone] ?? ''}`, title: meta.title, text: meta.label }),
         job ? el('span', { class: 'outreach__job muted', title: job, text: job }) : null,
@@ -185,6 +202,78 @@ export function mountWhatsAppOutreach(root, ctx, { onView, onChanged } = {}) {
     numberOfItem.set(item, d.number);
     return item;
   }
+
+  // ---------------------------------------------------------------- selecting messages for the batch bar
+
+  /** A click on a message's box: Shift extends from the message last ticked to this one. */
+  function pickMessage(d, event) {
+    const on = event.target.checked;
+    const order = data.drafts.map((entry) => entry.number);
+    const from = picked.anchor === null ? -1 : order.indexOf(picked.anchor);
+    const to = order.indexOf(d.number);
+    if (event.shiftKey && from !== -1) {
+      const [low, high] = from < to ? [from, to] : [to, from];
+      picked.toggleMany(data.drafts.slice(low, high + 1).map((entry) => [entry.number, entry]), on);
+    } else {
+      picked.toggleMany([[d.number, d]], on);
+    }
+    picked.anchor = d.number;
+  }
+
+  function pickEveryMessage() {
+    const every = data.drafts.length > 0 && data.drafts.every((d) => picked.has(d.number));
+    picked.toggleMany(data.drafts.map((d) => [d.number, d]), !every);
+  }
+
+  function paintPicked() {
+    for (const item of drafts.children) {
+      const target = numberOfItem.get(item);
+      const on = target !== undefined && picked.has(target);
+      if (on) item.setAttribute('data-selected', 'true');
+      else item.removeAttribute('data-selected');
+      const box = item.querySelector('.outreach__pick');
+      if (box) box.checked = on;
+    }
+    const all = data !== null && data.drafts.length > 0 && data.drafts.every((d) => picked.has(d.number));
+    pickAll.checked = all;
+    pickAll.indeterminate = !all && picked.size > 0;
+  }
+  picked.subscribe(paintPicked);
+
+  /** Sends the picked numbers to `path` in parts of 100, `extra` beside them; the answer's `changed` is added up. */
+  async function batchSend(path, rows, extra) {
+    const answers = [];
+    const sent = await sendInParts({
+      path,
+      parts: chunk(rows.map((row) => row.number), 100),
+      body: (part) => ({ ...extra, numbers: part }),
+      signal,
+      onAnswer: (answer) => answers.push(answer),
+    });
+    const changed = answers.reduce((sum, answer) => sum + (typeof answer.changed === 'number' ? answer.changed : 0), 0);
+    return withFailure(sent, { changed, passedOver: answers.flatMap((answer) => answer.refused ?? []) });
+  }
+
+  const heldWhileGoing = () => (data?.status.state !== 'idle' ? PRESS_STOP : null);
+  createBatchBar({
+    selection: picked,
+    signal,
+    host: ctx.shell.main,
+    noun: 'message',
+    nouns: 'messages',
+    label: 'Batch actions for the selected messages',
+    pageKeys: () => data?.drafts.map((d) => d.number) ?? [],
+    getKey: (d) => d.number,
+    onDone: async () => {
+      await load();
+      onChanged?.();
+    },
+    actions: [
+      { key: 'send', label: 'Send it', title: 'Put these messages among the ones Send sends', hold: heldWhileGoing, run: (rows) => batchSend('/api/whatsapp/draft', rows, { send: true }) },
+      { key: 'skip', label: 'Don’t send', title: 'Leave these messages out when you press Send', hold: heldWhileGoing, run: (rows) => batchSend('/api/whatsapp/draft', rows, { send: false }) },
+      { key: 'remove', label: 'Remove', title: 'Take these numbers out of the messaging: no message is written or sent to them. Put back, on the list below, gives them back', hold: heldWhileGoing, run: (rows) => batchSend('/api/whatsapp/remove', rows, { removed: true }) },
+    ],
+  });
 
   /**
    * Draws the written messages again: a message opened stays open, and the control that had the focus has it again, or that
@@ -197,6 +286,7 @@ export function mountWhatsAppOutreach(root, ctx, { onView, onChanged } = {}) {
     const target = from ? numberOfItem.get(from) : undefined;
     const items = data.drafts.map(draftItem);
     drafts.replaceChildren(...items);
+    paintPicked();
     if (part === undefined) return;
     const item = items.find((node) => numberOfItem.get(node) === target);
     const control = item?.querySelector('.' + part);
@@ -239,6 +329,10 @@ export function mountWhatsAppOutreach(root, ctx, { onView, onChanged } = {}) {
     stopButton.hidden = !going;
     status.textContent = statusLine(job);
     status.classList.toggle('outreach__error', !going && Boolean(job.error));
+    // A message that is no longer written (removed) is no longer picked; the others are as just read.
+    picked.retain(new Set(data.drafts.map((d) => d.number)));
+    for (const d of data.drafts) picked.refresh(d.number, d);
+    pickAllRow.hidden = data.drafts.length === 0;
     renderDrafts();
     if (going) schedule();
   }

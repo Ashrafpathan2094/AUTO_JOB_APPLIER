@@ -28,7 +28,7 @@ import { isFresh, otherLinkedInRunGoing, readHeartbeat, runStatePath } from '../
 import { createTerminalPrompt, waitForEnter, type PromptFn } from '../runner/pause';
 import { runApply } from '../runner/run';
 import { sendRunMessages, whatsappClosingLine } from '../whatsapp/run-send';
-import { AnnotationStore, appliedByHandIds, flaggedAnswerPairs } from '../storage/annotation-store';
+import { AnnotationStore, appliedByHandIds, discardedIds, flaggedAnswerPairs } from '../storage/annotation-store';
 import { AI_USAGE_FILE, AiUsageStore } from '../storage/ai-usage-store';
 import { ApplicationStore } from '../storage/application-store';
 import { COMPANY_SITE_FILE, CompanySiteStore } from '../storage/company-site-store';
@@ -260,6 +260,8 @@ export async function run(context: CommandContext): Promise<number | void> {
   const flagged = flaggedAnswerPairs(latestAnnotations);
   // Jobs the owner applied to by hand after the tool skipped them: the run must never apply to them again.
   const appliedByHand = appliedByHandIds(latestAnnotations, context.portal);
+  // Jobs the owner discarded: the run never applies to or opens them, and passes such postings over with no record.
+  const discarded = discardedIds(latestAnnotations, context.portal);
   if (flagged.size > 0) log.info(`${flagged.size} answers you flagged as wrong are kept out of the answer cache`);
   const cache = new CacheAnswerer(await qaStore.latestByKey(flagged), config.ai.minConfidence, await qaStore.flaggedAnswers(flagged));
   const service = new AnswerService(buildAnswerTiers({ config, profile, resume, candidate, chain, cache, prompt, log }), log);
@@ -300,6 +302,7 @@ export async function run(context: CommandContext): Promise<number | void> {
     companySites,
     log,
     appliedByHand,
+    discarded,
     shouldStop: () => interrupted,
     // A job whose stored score is below AI_MATCH_MIN_SCORE is skipped before its page is opened, only when AI_MATCH_JOBS is on.
     knownLowMatch: config.ai.matchJobs ? matching?.knownLowMatch : undefined,

@@ -1,9 +1,10 @@
 // The applications page: a toolbar (search, filter chips, density, columns, export), the bar of applied filters, the table with
 // sorting and paging, and the detail panel that opens over it at #/applications/<id>.
 
-import { api, createLoader, queryOf, saveAnnotation } from '../api.js';
+import { api, createLoader, queryOf, saveAnnotation, saveAnnotations } from '../api.js';
 import { bindAddress, listOfQuery } from '../address.js';
 import { openApplicationPanel } from '../components/application-detail.js';
+import { copyAction, exportAction, readEveryRow, tableBatchBar } from '../components/batch-actions.js';
 import { chip, matchBar, monogram, scoreChip, siteChip, sourceDots, stageLabel, stageTone, statusChip } from '../components/chip.js';
 import { button, iconButton, optionRow, selectControl } from '../components/controls.js';
 import { emptyState, errorCard, noApplicationsYet } from '../components/empty.js';
@@ -33,6 +34,9 @@ const COLUMN_LABELS = { location: 'Location', applied: 'Applied', status: 'Site 
 const SKELETON_ROWS = 12;
 const SEARCH_DEBOUNCE_MS = 250;
 const AUTO = '__auto';
+/** The limits of a tag, as the server keeps them (the Notes tab has the same). */
+const MAX_TAGS = 12;
+const MAX_TAG_CHARS = 32;
 // The quick picks of the Match score filter (Naukri's own figure): the choices its list had before the box.
 const MATCH_PICKS = [25, 50, 75].map((score) => ({ score, label: String(score) }));
 const YOUR_SCORE_TITLE = 'AI_MATCH_MIN_SCORE: a run applies to a job scored this or more';
@@ -377,17 +381,17 @@ export function mount(root, ctx) {
   }
 
   const columns = [
-    { key: 'star', label: '', srLabel: 'Starred', width: 36, className: 'col-center', render: starCell, skeleton: () => skeleton({ width: 16, height: 16 }) },
-    { key: 'site', label: 'Site', width: 52, render: (row) => siteChip(row.portal), skeleton: () => skeleton({ width: 28, height: 20, shape: 'pill' }) },
-    { key: 'job', sorts: [{ key: 'title', label: 'Job' }, { key: 'company', label: 'Company' }], min: 200, render: jobCell, skeleton: jobSkeleton },
+    { key: 'star', label: '', srLabel: 'Starred', width: 36, className: 'col-center', csv: (row) => (row.annotation?.starred === true ? 'yes' : 'no'), render: starCell, skeleton: () => skeleton({ width: 16, height: 16 }) },
+    { key: 'site', label: 'Site', width: 52, csv: (row) => siteName(row.portal), render: (row) => siteChip(row.portal), skeleton: () => skeleton({ width: 28, height: 20, shape: 'pill' }) },
+    { key: 'job', label: 'Job', sorts: [{ key: 'title', label: 'Job' }, { key: 'company', label: 'Company' }], min: 200, csv: (row) => row.title, render: jobCell, skeleton: jobSkeleton },
     { key: 'location', label: 'Location', width: 100, optional: true, priority: 40, sort: 'location', render: locationCell },
-    { key: 'applied', label: 'Applied', width: 76, optional: true, priority: 90, sort: 'appliedAt', render: appliedCell },
-    { key: 'status', label: 'Site status', width: 176, optional: true, priority: 70, sort: 'statusAt', render: statusCell },
+    { key: 'applied', label: 'Applied', width: 76, optional: true, priority: 90, sort: 'appliedAt', csv: (row) => row.appliedAt, render: appliedCell },
+    { key: 'status', label: 'Site status', width: 176, optional: true, priority: 70, sort: 'statusAt', csv: (row) => row.status?.text ?? '', render: statusCell },
     { key: 'match', label: 'Match', width: 80, optional: true, priority: 50, sort: 'match', render: matchCell },
-    { key: 'ai', label: 'AI score', width: 84, optional: true, priority: 55, sort: 'aiScore', render: (row) => aiScoreCell(row, minScore), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
-    { key: 'questions', label: 'Questions', width: 80, optional: true, priority: 30, sort: 'questions', render: questionsCell },
-    { key: 'stage', label: 'Stage', width: 116, optional: true, priority: 80, sort: 'stage', render: stageCell, skeleton: () => skeleton({ width: 84, height: 22, shape: 'pill' }) },
-    { key: 'followUp', label: 'Follow-up', width: 84, optional: true, priority: 20, sort: 'followUp', render: followUpCell },
+    { key: 'ai', label: 'AI score', width: 84, optional: true, priority: 55, sort: 'aiScore', csv: (row) => (row.match ? Math.round(row.match.score) : null), render: (row) => aiScoreCell(row, minScore), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
+    { key: 'questions', label: 'Questions', width: 80, optional: true, priority: 30, sort: 'questions', csv: (row) => row.questionsAsked, render: questionsCell },
+    { key: 'stage', label: 'Stage', width: 116, optional: true, priority: 80, sort: 'stage', csv: (row) => stageLabel(row.stage), render: stageCell, skeleton: () => skeleton({ width: 84, height: 22, shape: 'pill' }) },
+    { key: 'followUp', label: 'Follow-up', width: 84, optional: true, priority: 20, sort: 'followUp', csv: (row) => row.annotation?.followUpAt ?? '', render: followUpCell },
     { key: 'reason', label: 'Reason', width: 160, optional: true, priority: 95, render: reasonCell },
   ];
 
@@ -396,12 +400,79 @@ export function mount(root, ctx) {
     columns,
     getKey: (row) => row.id,
     density: state.get('density'),
+    selectable: { label: (row) => row.title || 'untitled job' },
+    exportExtra: [
+      { label: 'Company', value: (row) => row.company },
+      { label: 'Tags', value: (row) => (row.annotation?.tags ?? []).join('; ') },
+      { label: 'Link', value: (row) => row.url },
+    ],
     onOpen: (row) => router.navigate(['applications', row.id]),
     onSort: (key) => {
       const filters = state.get('applications');
       const dir = filters.sort === key ? (filters.dir === 'asc' ? 'desc' : 'asc') : DEFAULT_DIR[key];
       setFilters({ sort: key, dir });
     },
+  });
+
+  // The batch bar: one request changes the annotation of every selected application, each in its own right (a tag is added to or
+  // taken off each one's own list), and the answer says which were passed over and why.
+  const batch = (patch) => (rows) => saveAnnotations(rows.map((row) => row.id), patch, { signal });
+  tableBatchBar({
+    table,
+    ctx,
+    noun: 'application',
+    nouns: 'applications',
+    onDone: () => load({ quiet: true }),
+    matching: {
+      total: () => data.total,
+      readAll: () => {
+        const { page, pageSize, ...filters } = tableParams();
+        return readEveryRow('/api/applications', filters, { signal });
+      },
+    },
+    actions: [
+      {
+        key: 'stage',
+        label: 'Set stage',
+        kind: 'menu',
+        menuLabel: 'Set the stage to',
+        choices: () => [...STAGES.map((value) => ({ value, label: stageLabel(value) })), { value: AUTO, label: 'Reset to automatic' }],
+        run: (rows, value) => batch({ stage: value === AUTO ? null : value })(rows),
+      },
+      { key: 'star', label: 'Star', iconName: 'star', run: batch({ starred: true }) },
+      { key: 'unstar', label: 'Unstar', run: batch({ starred: false }) },
+      {
+        key: 'addTag',
+        label: 'Add tag',
+        kind: 'input',
+        input: { type: 'text', label: 'Tag to add to each', maxLength: MAX_TAG_CHARS, placeholder: 'A tag', submit: 'Add' },
+        title: `Add a tag to each selected application (up to ${MAX_TAGS} tags of ${MAX_TAG_CHARS} characters each)`,
+        run: (rows, value) => batch({ addTags: [value.slice(0, MAX_TAG_CHARS)] })(rows),
+      },
+      {
+        key: 'removeTag',
+        label: 'Remove tag',
+        kind: 'menu',
+        menuLabel: 'Take this tag off',
+        emptyText: 'The selected applications have no tags.',
+        choices: (rows) => {
+          const counts = new Map();
+          for (const row of rows) for (const tag of row.annotation?.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+          return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag, count]) => ({ value: tag, label: tag, note: String(count) }));
+        },
+        run: (rows, value) => batch({ removeTags: [value] })(rows),
+      },
+      {
+        key: 'followUp',
+        label: 'Set follow-up',
+        kind: 'input',
+        input: { type: 'date', label: 'Follow up on', submit: 'Set' },
+        run: (rows, value) => batch({ followUpAt: value })(rows),
+      },
+      { key: 'clearFollowUp', label: 'Clear follow-up', run: batch({ followUpAt: null }) },
+      copyAction({ value: (row) => row.url, label: 'Copy links', what: 'link' }),
+      exportAction({ table, filename: 'applications-selected.csv', noun: 'application', nouns: 'applications' }),
+    ],
   });
 
   // Toolbar: search, and the filter chips. Each chip opens a popover and shows how many values it applies.
@@ -717,6 +788,8 @@ export function mount(root, ctx) {
       if (result === null) return;
       data = result.value;
       loaded = true;
+      // The selection is of this query: a filter, the sort, the search, the range, or the site clears it; paging keeps it.
+      table.setQueryKey(JSON.stringify({ ...params, page: undefined, pageSize: undefined }));
       if (Number.isInteger(data.aiMinScore)) minScore = data.aiMinScore;
       const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
       if (data.page > lastPage) {

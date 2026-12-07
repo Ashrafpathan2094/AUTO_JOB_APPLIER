@@ -1,11 +1,11 @@
 import { isRecord } from '../core/json-fields';
 import type { Logger } from '../core/logger';
 import type { Annotation, MergedAnnotation, PortalId } from '../core/types';
-import { appendJsonl, readJsonl } from './jsonl';
+import { appendJsonl, appendJsonlMany, readJsonl } from './jsonl';
 import { flaggedAnswerKey } from './qa-store';
 
 /** The fields a line can set or clear. `portal`, `jobId`, and `at` identify and date the line. */
-const FIELDS = ['stage', 'note', 'tags', 'followUpAt', 'starred', 'wrongQa', 'appliedByHandAt'] as const;
+const FIELDS = ['stage', 'note', 'tags', 'followUpAt', 'starred', 'wrongQa', 'appliedByHandAt', 'discardedAt'] as const;
 
 /** The key of one application's annotation, `<portal>:<jobId>`. A line without a portal, from before there were two sites, is Naukri's. */
 export function annotationKey(portal: string | undefined, jobId: string): string {
@@ -67,6 +67,16 @@ export function appliedByHandIds(annotations: ReadonlyMap<string, MergedAnnotati
   return ids;
 }
 
+/** The jobs of one site the owner discarded on the dashboard, by job id. That site's runs never apply to them or to a posting of their opening, and pass such postings over with no record. */
+export function discardedIds(annotations: ReadonlyMap<string, MergedAnnotation>, portal: PortalId): Set<string> {
+  const ids = new Set<string>();
+  for (const annotation of annotations.values()) {
+    if (annotation.portal !== portal) continue;
+    if (typeof annotation.discardedAt === 'string' && annotation.discardedAt !== '') ids.add(annotation.jobId);
+  }
+  return ids;
+}
+
 /** The owner's own notes on applications (`annotations.jsonl`): each line changes some fields of one application. */
 
 export class AnnotationStore {
@@ -77,6 +87,14 @@ export class AnnotationStore {
 
   async append(annotation: Annotation): Promise<void> {
     await appendJsonl(this.path, annotation);
+  }
+
+  /**
+   * Writes several lines in one write. It is not all-or-nothing: a failure part-way can leave some of the lines, and a last line
+   * left torn is skipped when the file is read.
+   */
+  async appendMany(annotations: readonly Annotation[]): Promise<void> {
+    await appendJsonlMany(this.path, annotations);
   }
 
   async readAll(): Promise<Annotation[]> {

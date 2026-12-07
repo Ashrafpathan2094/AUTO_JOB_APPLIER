@@ -5,7 +5,10 @@
 // confirmed. Its Template part, where the owner writes the template, is email-template.js.
 
 import { api } from '../api.js';
+import { chunk, sendInParts, withFailure } from '../components/batch-actions.js';
+import { createBatchBar } from '../components/batch-bar.js';
 import { button } from '../components/controls.js';
+import { Selection } from '../components/selection.js';
 import { toast } from '../components/toast.js';
 import { el, fill, icon } from '../dom.js';
 import { exactTime, number, plural, relativeTime } from '../format.js';
@@ -44,16 +47,16 @@ const TESTABLE = new Set(['draft', 'failed', 'skipped']);
  * The controls of one email that keep the focus when the emails are drawn again: its tick, its subject, its Send me this one,
  * its Forget this email.
  */
-const FOCUS_PARTS = ['outreach__tick', 'outreach__subject', 'outreach__test-one', 'outreach__forget'];
+const FOCUS_PARTS = ['outreach__pick', 'outreach__tick', 'outreach__subject', 'outreach__test-one', 'outreach__forget'];
 
 /** Why Forget this email waits: the server refuses every change to the emails while a job is going. */
 const FORGET_HELD = 'Emails are being written or sent: wait for it to end, or press Stop';
 
 /**
  * Mounts the panel into `root`. `onView(view)` is called with the panel's data each time it is read, so the list below knows
- * whether emails are being written or sent. Returns `reload()`, for the list to call after it changed an address.
+ * whether emails are being written or sent, and `onChanged()` after a batch changed addresses' emails, so the list reads its rows again. Returns `reload()`, for the list to call after it changed an address.
  */
-export function mountOutreach(root, ctx, { onView } = {}) {
+export function mountOutreach(root, ctx, { onView, onChanged } = {}) {
   const { signal } = ctx;
   let data = null;
   let timer = 0;
@@ -83,6 +86,10 @@ export function mountOutreach(root, ctx, { onView } = {}) {
   const sendButton = button({ text: 'Send all', iconName: 'emails', small: true, onClick: sendAll });
   const stopButton = button({ text: 'Stop', small: true, onClick: () => act('/api/emails/stop', {}, 'Stopping after the email in hand.') });
   const drafts = el('ul', { class: 'outreach__drafts' });
+  // The emails ticked for the batch bar, by address (not the tick that says an email goes: that is each email's own Send tick).
+  const picked = new Selection();
+  const pickAll = el('input', { type: 'checkbox', class: 'outreach__pick', id: 'email-pick-all', on: { click: () => pickEveryEmail() } });
+  const pickAllRow = el('div', { class: 'outreach__selectall', hidden: true }, [pickAll, el('label', { for: 'email-pick-all', text: 'Select all written emails' })]);
   // The Template part reads the template itself; after a Save the panel reads its Template line again.
   const templatePart = el('section', { class: 'template' });
   const template = mountTemplate(templatePart, ctx, { onSaved: () => void load() });
@@ -98,6 +105,7 @@ export function mountOutreach(root, ctx, { onView } = {}) {
       templatePart,
       el('div', { class: 'toolbar outreach__actions' }, [writeButton, testButton, sendButton, stopButton]),
       status,
+      pickAllRow,
       drafts,
     ]),
   );
@@ -200,8 +208,17 @@ export function mountOutreach(root, ctx, { onView } = {}) {
       if (email.open) opened.add(d.address);
       else opened.delete(d.address);
     });
-    const item = el('li', { class: 'outreach__draft' }, [
+    const pick = el('input', {
+      type: 'checkbox',
+      class: 'outreach__pick',
+      'aria-label': 'Select the email to ' + d.address,
+      title: 'Select this email for Send it, Don’t send, or Forget below',
+      checked: picked.has(d.address),
+      on: { click: (event) => pickEmail(d, event) },
+    });
+    const item = el('li', { class: 'outreach__draft', 'data-selected': picked.has(d.address) ? 'true' : undefined }, [
       el('div', { class: 'outreach__row' }, [
+        pick,
         tick,
         el('span', { class: 'outreach__address', title: d.address, text: d.address }),
         el('span', { class: `outreach__chip outreach__chip--${meta.tone}`, text: meta.label }),
@@ -215,6 +232,86 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     return item;
   }
 
+  // ---------------------------------------------------------------- selecting emails for the batch bar
+
+  /** A click on an email's box: Shift extends from the email last ticked to this one. */
+  function pickEmail(d, event) {
+    const on = event.target.checked;
+    const order = data.drafts.map((entry) => entry.address);
+    const from = picked.anchor === null ? -1 : order.indexOf(picked.anchor);
+    const to = order.indexOf(d.address);
+    if (event.shiftKey && from !== -1) {
+      const [low, high] = from < to ? [from, to] : [to, from];
+      picked.toggleMany(data.drafts.slice(low, high + 1).map((entry) => [entry.address, entry]), on);
+    } else {
+      picked.toggleMany([[d.address, d]], on);
+    }
+    picked.anchor = d.address;
+  }
+
+  function pickEveryEmail() {
+    const every = data.drafts.length > 0 && data.drafts.every((d) => picked.has(d.address));
+    picked.toggleMany(data.drafts.map((d) => [d.address, d]), !every);
+  }
+
+  function paintPicked() {
+    for (const item of drafts.children) {
+      const address = addressOfItem.get(item);
+      const on = address !== undefined && picked.has(address);
+      if (on) item.setAttribute('data-selected', 'true');
+      else item.removeAttribute('data-selected');
+      const box = item.querySelector('.outreach__pick');
+      if (box) box.checked = on;
+    }
+    const all = data !== null && data.drafts.length > 0 && data.drafts.every((d) => picked.has(d.address));
+    pickAll.checked = all;
+    pickAll.indeterminate = !all && picked.size > 0;
+  }
+  picked.subscribe(paintPicked);
+
+  /** Sends the picked addresses to `path` in parts of 100; `key` names the answer's count of what was changed. */
+  async function batchSend(path, rows, extra, key) {
+    const answers = [];
+    const sent = await sendInParts({
+      path,
+      parts: chunk(rows.map((row) => row.address), 100),
+      body: (part) => ({ ...extra, addresses: part }),
+      signal,
+      onAnswer: (answer) => answers.push(answer),
+    });
+    const changed = answers.reduce((sum, answer) => sum + (typeof answer[key] === 'number' ? answer[key] : 0), 0);
+    return withFailure(sent, { changed, passedOver: answers.flatMap((answer) => answer.refused ?? []) });
+  }
+
+  const heldWhileGoing = () => (data?.status.state !== 'idle' ? 'Emails are being written or sent: wait for it to end, or press Stop' : null);
+  createBatchBar({
+    selection: picked,
+    signal,
+    host: ctx.shell.main,
+    noun: 'email',
+    nouns: 'emails',
+    label: 'Batch actions for the selected emails',
+    pageKeys: () => data?.drafts.map((d) => d.address) ?? [],
+    getKey: (d) => d.address,
+    onDone: async () => {
+      await load();
+      onChanged?.();
+    },
+    actions: [
+      { key: 'send', label: 'Send it', title: 'Put these emails among the ones Send all sends', hold: heldWhileGoing, run: (rows) => batchSend('/api/emails/draft', rows, { send: true }, 'changed') },
+      { key: 'skip', label: 'Don’t send', title: 'Leave these emails out when you press Send all', hold: heldWhileGoing, run: (rows) => batchSend('/api/emails/draft', rows, { send: false }, 'changed') },
+      {
+        key: 'forget',
+        label: 'Forget',
+        title: 'Clear the emails your template wrote in place of the AI, so the AI writes them next time',
+        undoable: false,
+        hold: heldWhileGoing,
+        confirm: (rows) => 'Forget ' + plural(rows.length, 'email', 'emails') + '? An email your template wrote for an address found in a job description is cleared, and the next Write emails hands it to the AI; any other is passed over.',
+        run: (rows) => batchSend('/api/emails/forget', rows, {}, 'forgotten'),
+      },
+    ],
+  });
+
   /**
    * Draws the written emails again: an email opened stays open, and the control that had the focus (an email's tick, subject,
    * or Send me this one) has it again, or that email's subject while the control waits (Send me this one, while it goes).
@@ -226,6 +323,7 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     const address = from ? addressOfItem.get(from) : undefined;
     const items = data.drafts.map(draftItem);
     drafts.replaceChildren(...items);
+    paintPicked();
     if (part === undefined) return;
     const item = items.find((node) => addressOfItem.get(node) === address);
     const control = item?.querySelector('.' + part);
@@ -263,6 +361,10 @@ export function mountOutreach(root, ctx, { onView } = {}) {
     sendButton.lastElementChild?.replaceChildren(sendable > 0 ? `Send all ${number(sendable)}` : 'Send all');
     stopButton.hidden = !going;
     status.textContent = statusLine(job);
+    // An email that is no longer written (forgotten, or its address deleted) is no longer picked; the others are as just read.
+    picked.retain(new Set(data.drafts.map((d) => d.address)));
+    for (const d of data.drafts) picked.refresh(d.address, d);
+    pickAllRow.hidden = data.drafts.length === 0;
     renderDrafts();
     if (going) schedule();
   }

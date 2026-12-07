@@ -3,11 +3,13 @@
 // drawn again from the server's answer). The detail panel opens over the board, and the open application is in the address. A
 // card shows the AI's score of the job when a run scored it, beside Naukri's own match.
 
-import { api, createLoader, saveAnnotation } from '../api.js';
+import { api, createLoader, saveAnnotation, saveAnnotations } from '../api.js';
 import { bindAddress, listOfQuery } from '../address.js';
 import { loadTrackedApplications } from '../applications-data.js';
+import { createBatchBar } from '../components/batch-bar.js';
 import { chip, matchBar, monogram, scoreChip, siteChip, stageLabel, STAGE_LABELS } from '../components/chip.js';
 import { iconButton } from '../components/controls.js';
+import { Selection } from '../components/selection.js';
 import { emptyState, errorCard, runCommands } from '../components/empty.js';
 import { createPanelLink } from '../components/panel-link.js';
 import { closePopover, togglePopover } from '../components/popover.js';
@@ -45,6 +47,8 @@ export function mount(root, ctx) {
   let renderedExpand = null;
   // The card being dragged ({ id, from }), or null; it never outlives a redraw of the board.
   let drag = null;
+  // The cards ticked, by application id. The board is every application at once, so there is no paging and no "all that match".
+  const selection = new Selection();
 
   const address = bindAddress(ctx, {
     site: true,
@@ -178,6 +182,14 @@ export function mount(root, ctx) {
       onClick: () => toggleStar(row),
     });
     star.draggable = false;
+    const pick = el('input', {
+      type: 'checkbox',
+      class: 'kanban__pick',
+      'aria-label': 'Select ' + title,
+      checked: selection.has(row.id),
+      draggable: 'false',
+      on: { click: (event) => pickCard(row, event) },
+    });
 
     const naukri = row.naukri;
     const site = row.status;
@@ -192,14 +204,15 @@ export function mount(root, ctx) {
         draggable: 'true',
         'aria-label': title + where + ', ' + stageLabel(stage),
         dataset: { id: row.id },
+        'data-selected': selection.has(row.id) ? 'true' : undefined,
         on: {
           click: (event) => {
-            if (!event.target.closest('a, button')) panel.open(row.id);
+            if (!event.target.closest('a, button, input')) panel.open(row.id);
           },
         },
       },
       [
-        el('div', { class: 'kanban__top' }, [monogram(row.company, { small: true }), link, menu]),
+        el('div', { class: 'kanban__top' }, [pick, monogram(row.company, { small: true }), link, menu]),
         el('div', { class: 'kanban__sub' }, [el('span', { class: 'kanban__company', title: row.company, text: row.company || NO_VALUE }), siteChip(row.portal), star]),
         el('div', { class: 'kanban__meta' }, [
           row.appliedDateKnown === false
@@ -255,7 +268,7 @@ export function mount(root, ctx) {
     for (const item of host.querySelectorAll('.kanban__card')) {
       const on = item.dataset.id === id;
       item.tabIndex = on ? 0 : -1;
-      for (const control of item.querySelectorAll('a, button')) {
+      for (const control of item.querySelectorAll('a, button, input')) {
         if (on) control.removeAttribute('tabindex');
         else control.tabIndex = -1;
       }
@@ -266,7 +279,7 @@ export function mount(root, ctx) {
     const item = cardById(id);
     if (item === null) return false;
     setCurrent(id);
-    const targets = { card: item, link: item.querySelector('.kanban__title'), menu: item.querySelector('.kanban__menu'), star: item.querySelector('.icon-btn--star') };
+    const targets = { card: item, link: item.querySelector('.kanban__title'), menu: item.querySelector('.kanban__menu'), pick: item.querySelector('.kanban__pick'), star: item.querySelector('.icon-btn--star') };
     const target = targets[control] ?? item;
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -288,6 +301,7 @@ export function mount(root, ctx) {
     if (active === item) control = 'card';
     else if (active.classList.contains('kanban__title')) control = 'link';
     else if (active.classList.contains('kanban__menu')) control = 'menu';
+    else if (active.classList.contains('kanban__pick')) control = 'pick';
     return { id: item.dataset.id, control };
   }
 
@@ -311,8 +325,37 @@ export function mount(root, ctx) {
   function replaceRow(row, control) {
     if (!rows.some((entry) => entry.id === row.id)) return;
     rows = rows.map((entry) => (entry.id === row.id ? row : entry));
+    selection.refresh(row.id, row);
     renderBoard({ focus: control ? { id: row.id, control } : undefined });
   }
+
+  // ------------------------------------------------------------------------------------------------ selecting
+
+  /** A click on a card's box: Shift extends from the card last ticked to this one, in the order the board reads (column by column). */
+  function pickCard(row, event) {
+    const on = event.target.checked;
+    const order = ordered().flat().map((item) => item.dataset.id);
+    const from = selection.anchor === null ? -1 : order.indexOf(selection.anchor);
+    const to = order.indexOf(row.id);
+    if (event.shiftKey && from !== -1 && to !== -1) {
+      const [low, high] = from < to ? [from, to] : [to, from];
+      const pairs = order.slice(low, high + 1).map((id) => [id, rows.find((entry) => entry.id === id)]);
+      selection.toggleMany(pairs.filter(([, entry]) => entry), on);
+    } else {
+      selection.toggleMany([[row.id, row]], on);
+    }
+    selection.anchor = row.id;
+  }
+
+  selection.subscribe(() => {
+    for (const item of host.querySelectorAll('.kanban__card[data-id]')) {
+      const on = selection.has(item.dataset.id);
+      item.toggleAttribute('data-selected', on);
+      if (on) item.setAttribute('data-selected', 'true');
+      const box = item.querySelector('.kanban__pick');
+      if (box) box.checked = on;
+    }
+  });
 
   // ------------------------------------------------------------------------------------------------ keyboard
 
@@ -345,6 +388,13 @@ export function mount(root, ctx) {
     if (event.key === 'Enter') {
       event.preventDefault();
       panel.open(item.dataset.id);
+      return;
+    }
+    if (event.key === 'x') {
+      event.preventDefault();
+      const row = rows.find((entry) => entry.id === item.dataset.id);
+      if (row) selection.toggleMany([[row.id, row]], !selection.has(row.id));
+      selection.anchor = item.dataset.id;
       return;
     }
     const by = { ArrowDown: [0, 1], j: [0, 1], ArrowUp: [0, -1], k: [0, -1], ArrowRight: [1, 0], ArrowLeft: [-1, 0] }[event.key];
@@ -480,6 +530,9 @@ export function mount(root, ctx) {
       const result = await loader.run((s) => loadTrackedApplications({ params: siteParams(), signal: s }));
       if (result === null) return;
       rows = result.value.rows;
+      // A card that is gone (it left the site's list) is no longer selected; the others are the rows as just read.
+      selection.retain(new Set(rows.map((row) => row.id)));
+      for (const row of rows) selection.refresh(row.id, row);
       minScore = result.value.aiMinScore;
       loaded = true;
       if (rows.length === 0) {
@@ -519,7 +572,42 @@ export function mount(root, ctx) {
   }
   signal.addEventListener('abort', () => window.clearTimeout(refreshTimer), { once: true });
   ctx.onDataChanged(refreshWhenFree);
-  state.subscribe('site', () => load(), { signal });
+  state.subscribe(
+    'site',
+    () => {
+      selection.clear();
+      void load();
+    },
+    { signal },
+  );
+
+  // The batch bar. Stage, Star, and Unstar change the owner's own annotation of each selected application in one request.
+  const AUTO = '__auto';
+  const batch = (patch) => (selected) => saveAnnotations(selected.map((row) => row.id), patch, { signal });
+  createBatchBar({
+    selection,
+    signal,
+    host: ctx.shell.main,
+    noun: 'application',
+    nouns: 'applications',
+    label: 'Batch actions for the selected cards',
+    pageKeys: () => rows.map((row) => row.id),
+    getKey: (row) => row.id,
+    onDone: () => load({ quiet: true }),
+    returnFocus: () => (currentId === null ? undefined : focusNear(currentId)),
+    actions: [
+      {
+        key: 'stage',
+        label: 'Set stage',
+        kind: 'menu',
+        menuLabel: 'Move to',
+        choices: () => [...STAGES.map((stage) => ({ value: stage, label: STAGE_LABELS[stage] })), { value: AUTO, label: 'Reset to automatic' }],
+        run: (selected, value) => batch({ stage: value === AUTO ? null : value })(selected),
+      },
+      { key: 'star', label: 'Star', iconName: 'star', run: batch({ starred: true }) },
+      { key: 'unstar', label: 'Unstar', run: batch({ starred: false }) },
+    ],
+  });
   void load();
 
   return {

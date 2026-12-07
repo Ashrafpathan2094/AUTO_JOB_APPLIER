@@ -10,7 +10,7 @@ export function mount(root, ctx) {
   const list = el('div');
   root.replaceChildren(panel, list);
   let contacts = null;
-  const outreach = mountOutreach(panel, ctx, { onView: (view) => contacts?.setGoing?.(view.status.state !== 'idle') });
+  const outreach = mountOutreach(panel, ctx, { onView: (view) => contacts?.setGoing?.(view.status.state !== 'idle'), onChanged: () => contacts?.reload?.() });
   contacts = mountContacts(list, ctx, { kind: 'email', onChanged: () => outreach.reload() });
   return {
     update(route) {

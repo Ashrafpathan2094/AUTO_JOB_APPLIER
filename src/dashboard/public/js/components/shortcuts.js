@@ -29,7 +29,15 @@ const OTHERS = [
       [['Esc'], 'Close the panel, a menu, or this list'],
     ],
   },
-  { title: 'In a table or on the board', rows: [[['j'], 'Next row or card'], [['k'], 'Previous row or card'], [['Enter'], 'Open the row or card']] },
+  { title: 'In a table or on the board', rows: [
+      [['j'], 'Next row or card'],
+      [['k'], 'Previous row or card'],
+      [['Enter'], 'Open the row or card'],
+      [['x'], 'Select or unselect the row or card'],
+      [['Shift+click'], 'Select the rows between this box and the last one clicked'],
+      [['Esc'], 'Clear the selection'],
+    ],
+  },
 ];
 
 const PENDING_MS = 1500;

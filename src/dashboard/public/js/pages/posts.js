@@ -9,6 +9,7 @@
 
 import { api, createLoader, isAbort, queryOf } from '../api.js';
 import { bindAddress, rangePhrase, rangeQuery } from '../address.js';
+import { copyAction, exportAction, readEveryRow, tableBatchBar } from '../components/batch-actions.js';
 import { chip, scoreChip, siteChip } from '../components/chip.js';
 import { button, iconButton, selectControl } from '../components/controls.js';
 import { emptyState, errorCard } from '../components/empty.js';
@@ -487,16 +488,16 @@ export function mount(root, ctx) {
   });
 
   const columns = [
-    { key: 'posted', label: 'Posted', width: 88, sort: 'readAt', render: timeCell },
-    { key: 'author', label: 'Author', min: 150, render: authorCell, skeleton: () => skeleton({ width: 110, height: 14 }) },
-    { key: 'post', label: 'Post', min: 240, render: postCell, skeleton: () => skeleton({ width: '80%', height: 14 }) },
+    { key: 'posted', label: 'Posted', width: 88, sort: 'readAt', csv: (row) => row.readAt, render: timeCell },
+    { key: 'author', label: 'Author', min: 150, csv: (row) => row.author.name, render: authorCell, skeleton: () => skeleton({ width: 110, height: 14 }) },
+    { key: 'post', label: 'Post', min: 240, csv: (row) => row.excerpt, render: postCell, skeleton: () => skeleton({ width: '80%', height: 14 }) },
     { key: 'search', label: 'Search', width: 140, optional: true, priority: 10, render: (row) => (row.search ? el('span', { class: 'cell__text', title: row.search, text: row.search }) : muted(NO_VALUE)) },
     { key: 'job', label: 'Job?', width: 190, render: jobChip, skeleton: () => skeleton({ width: 64, height: 20, shape: 'pill' }) },
     { key: 'where', label: 'Where', width: 150, optional: true, priority: 30, render: whereCell },
-    { key: 'score', label: 'AI score', width: 84, sort: 'score', render: (row) => (row.best ? scoreChip({ score: row.best.score, summary: row.best.summary, at: row.readAt, stale: row.best.stale }, minScore) : muted(NO_VALUE, { title: 'Not scored by the AI' })), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
-    { key: 'emails', label: 'Emails', width: 150, render: emailsCell },
+    { key: 'score', label: 'AI score', width: 84, sort: 'score', csv: (row) => (row.best ? Math.round(row.best.score) : null), render: (row) => (row.best ? scoreChip({ score: row.best.score, summary: row.best.summary, at: row.readAt, stale: row.best.stale }, minScore) : muted(NO_VALUE, { title: 'Not scored by the AI' })), skeleton: () => skeleton({ width: 32, height: 20, shape: 'pill' }) },
+    { key: 'emails', label: 'Emails', width: 150, csv: (row) => row.emails.length, render: emailsCell },
     { key: 'links', label: 'Links', width: 64, optional: true, priority: 20, render: (row) => (row.links > 0 ? el('span', { class: 'num', text: number(row.links) }) : muted('0')) },
-    { key: 'open', label: 'Find', width: 92, render: openCell },
+    { key: 'open', label: 'Find', width: 92, csv: (row) => row.url, render: openCell },
   ];
 
   function postCell(row) {
@@ -521,6 +522,8 @@ export function mount(root, ctx) {
     columns,
     getKey: (row) => row.id,
     density: state.get('density'),
+    selectable: { label: (row) => (row.excerpt ? row.excerpt.slice(0, 60) : 'post by ' + (row.author.name || 'an unknown author')) },
+    exportExtra: [{ label: 'Headline', value: (row) => row.author.headline }],
     onOpen: (row) => openPanelFor(row.id, true),
     onSort: (key) => {
       const { sort, dir } = address.view;
@@ -529,6 +532,22 @@ export function mount(root, ctx) {
   });
   table.setSort({ key: address.view.sort, dir: address.view.dir });
   state.subscribe('density', (value) => table.setDensity(value), { signal });
+
+  // The batch bar: Copy puts each post's LinkedIn search address, one per line, on the clipboard; Export selected saves the rows.
+  tableBatchBar({
+    table,
+    ctx,
+    noun: 'post',
+    nouns: 'posts',
+    matching: {
+      total: () => data.total,
+      readAll: () => {
+        const { page, pageSize, ...filters } = listParams(address.view, scoreBounds(address.view.ai));
+        return readEveryRow('/api/posts', filters, { signal });
+      },
+    },
+    actions: [copyAction({ value: (row) => (isHttps(row.url) ? row.url : null), label: 'Copy links', what: 'link' }), exportAction({ table, filename: 'posts-selected.csv', noun: 'post', nouns: 'posts' })],
+  });
 
   // ------------------------------------------------------------------------------------------ the detail panel
 
@@ -790,6 +809,9 @@ export function mount(root, ctx) {
       if (result === null) return;
       data = result.value;
       loaded = true;
+      // The selection is of this query: the view, the search, the score filter, the sort, or the range clears it; paging keeps it.
+      const { page: ignoredPage, pageSize: ignoredSize, ...scope } = listParams(view, scoreBounds(view.ai));
+      table.setQueryKey(JSON.stringify(scope));
       if (typeof data.commentsOn === 'boolean') postsCommentsOn = data.commentsOn;
       if (Number.isInteger(data.aiMinScore)) {
         minScore = data.aiMinScore;

@@ -108,7 +108,7 @@ export interface DashboardDeps {
   /** The description kept for each scored job (job-descriptions), read when the detail panel asks for one. */
   descriptions: Pick<JobDescriptionStore, 'read'>;
   /** The owner's notes. The dashboard reads them and, on a POST, appends a line. */
-  annotations: Pick<AnnotationStore, 'readAll' | 'append'>;
+  annotations: Pick<AnnotationStore, 'readAll' | 'append' | 'appendMany'>;
   providerState: Pick<ProviderStateStore, 'load'>;
   publicDir: string;
   /** The data folder: screenshots are served from its `screenshots` folder, and the run state file is read from it. */
