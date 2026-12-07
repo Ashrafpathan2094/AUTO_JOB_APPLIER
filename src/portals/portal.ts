@@ -17,8 +17,6 @@ export const DRY_RUN_REASON = 'dry_run';
 export const EXTERNAL_APPLY_REASON = 'external_apply';
 /** The reason recorded for a job whose description scored below AI_MATCH_MIN_SCORE against the resume, as `low_match:<score>`. */
 export const LOW_MATCH_REASON = 'low_match';
-/** The reason recorded when a run meets a job the owner discarded on the dashboard: it is never applied to or opened. */
-export const DISCARDED_REASON = 'discarded';
 /** The reason recorded for a job the match gate could not score, as `match_unscored: <why>`; a later run tries it again. */
 export const MATCH_UNSCORED_REASON = 'match_unscored';
 

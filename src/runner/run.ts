@@ -9,7 +9,6 @@ import type { MatchJob } from '../matching/job-matcher';
 import { COMPANY_SITE_LIMIT_REASON } from '../matching/run-matching';
 import { lowMatchReason } from '../portals/match-gate';
 import {
-  DISCARDED_REASON,
   DRY_RUN_REASON,
   EXTERNAL_APPLY_REASON,
   FatalPortalError,
@@ -48,7 +47,7 @@ export interface RunDeps {
   appliedByHand?: ReadonlySet<string>;
   /**
    * Jobs the owner discarded on the dashboard, by job id: the run never applies to them, or to a posting of their opening, nor
-   * opens them on their company site, and records a skip as `discarded` when it meets one.
+   * opens them on their company site; it passes such a posting over with no record, as it does a by-hand opening.
    */
   discarded?: ReadonlySet<string>;
   qaStore: Pick<QaStore, 'append'>;
@@ -789,6 +788,8 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     let leftOutRecorded = 0;
     // Reposts of openings the owner marked applied by hand, passed over unrecorded: counted on one line at the end.
     let repostsOfHandApplied = 0;
+    // Postings passed over because the owner discarded the job or its opening: counted on one line at the end.
+    let discardedPassedOver = 0;
     // The company-site jobs the search left out, recorded once each as skipped, so the Skipped page lists them with their link.
     // They are not counted as skipped in the run's numbers: those count them as left out, as before. Each, recorded now or in an
     // earlier run, is kept to be opened on its site once the run's jobs are done.
@@ -827,6 +828,13 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
         log.debug(`skip ${job.id}: applied, or left with an unknown outcome, in an earlier run`);
         continue;
       }
+      // A job the owner discarded, or a posting of an opening they discarded: passed over with no record, as a by-hand opening
+      // is, so a repost never becomes a pending row of its own and a put back leaves nothing behind.
+      if (discardedIds.has(job.id) || discardedOpenings.has(jobGroupKey(portal.id, job.title, job.company))) {
+        discardedPassedOver += 1;
+        log.debug(`skip ${job.id}: discarded by you, or a posting of an opening discarded by you`);
+        continue;
+      }
       // A repost of an opening the owner marked applied on the Skipped page, which shows the opening as one row.
       if (handOpenings.has(jobGroupKey(portal.id, job.title, job.company))) {
         repostsOfHandApplied += 1;
@@ -843,9 +851,7 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
       // its stored score, which the press, going by the score, leaves, or, when it can now be applied to on the site, is skipped
       // as low_match by the applications' own gate on the same stored score, with no application and no request.
       const lowMatch = excluded === undefined && companySiteSkips?.has(job.id) !== true ? deps.knownLowMatch?.(job) : undefined;
-      // A job the owner discarded, or a posting of an opening they discarded, is recorded as skipped and never opened.
-      const isDiscarded = discardedIds.has(job.id) || discardedOpenings.has(jobGroupKey(portal.id, job.title, job.company));
-      const skipReason = isDiscarded ? DISCARDED_REASON : (excluded ?? (lowMatch && lowMatchReason(lowMatch.score)));
+      const skipReason = excluded ?? (lowMatch && lowMatchReason(lowMatch.score));
       const startedAt = now().toISOString();
       let outcome: ApplyOutcome;
       if (skipReason) {
@@ -994,6 +1000,9 @@ export async function runApply(deps: RunDeps): Promise<RunSummary> {
     if (leftOutRecorded > 0) {
       const jobs = leftOutRecorded === 1 ? 'job that applies' : 'jobs that apply';
       log.info(`recorded ${leftOutRecorded} new ${jobs} on the company site, for the dashboard's Skipped page`);
+    }
+    if (discardedPassedOver > 0) {
+      log.info(`${discardedPassedOver} ${discardedPassedOver === 1 ? 'posting was' : 'postings were'} passed over: you discarded the job, or its opening (title and company), on the Skipped page`);
     }
     if (repostsOfHandApplied > 0) {
       const postings = repostsOfHandApplied === 1 ? 'posting was' : 'postings were';

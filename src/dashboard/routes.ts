@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { redactContacts } from '../core/contacts';
+import { jobGroupKey } from '../core/job-group';
 import type { Annotation, PortalId } from '../core/types';
 import { readResumeState } from '../matching/resume-state';
 import { indiaDay, isSiteId, SITES } from '../portals/sites';
@@ -34,6 +35,7 @@ import {
   todayBySite,
   type DashboardData,
   type Dataset,
+  type JobEntry,
   type Row,
   type RowFilter,
 } from './aggregate';
@@ -683,6 +685,7 @@ async function annotate({ deps, req, params, json }: RouteContext): Promise<void
     const { dataset } = await loadDataset(deps);
     const entry = dataset.byId.get(params.id);
     if (entry === undefined) return refuse(json, 404, 'not found');
+    if (patch.value.discarded === true && entry.record?.status !== 'skipped') return refuse(json, 400, 'not a skipped job');
     const { portal, jobId } = entry.row;
     const at = nowOf(deps).toISOString();
     const { appliedByHand, discarded, ...fields } = patch.value;
@@ -691,16 +694,68 @@ async function annotate({ deps, req, params, json }: RouteContext): Promise<void
     const discard = discarded === undefined ? {} : { discardedAt: discarded ? at : null };
     const clearsDiscard = appliedByHand === true ? { discardedAt: null } : {};
     const clearsHand = discarded === true ? { appliedByHandAt: null } : {};
-    await deps.annotations.append({ portal, jobId, at, ...fields, ...handApplied, ...discard, ...clearsDiscard, ...clearsHand });
+    const lines: Annotation[] = [{ portal, jobId, at, ...fields, ...handApplied, ...discard, ...clearsDiscard, ...clearsHand }];
+    // Applied by hand and discarded are the opening's, as the runner keeps them: every other skipped posting of it follows.
+    const before = mergeAnnotations(await readAnnotations(deps.annotations, deps.logger));
+    for (const mate of openingMates(openingIndex(dataset), entry, { appliedByHand, discarded })) {
+      const change = switchFields(annotationView(before.get(annotationKey(mate.row.portal, mate.row.jobId))), { appliedByHand, discarded }, at);
+      if (change !== null) lines.push({ portal: mate.row.portal, jobId: mate.row.jobId, at, ...change });
+    }
+    await deps.annotations.appendMany(lines);
     const merged = mergeAnnotations(await readAnnotations(deps.annotations, deps.logger)).get(annotationKey(portal, jobId));
     json(200, annotationView(merged));
   });
 }
 
+/** The skipped postings of each opening, by the runner's own key (core/job-group): site, title, and company. */
+function openingIndex(dataset: Dataset): Map<string, JobEntry[]> {
+  const index = new Map<string, JobEntry[]>();
+  for (const entry of dataset.byId.values()) {
+    const key = openingKeyOf(entry);
+    if (key === undefined) continue;
+    const mates = index.get(key);
+    if (mates === undefined) index.set(key, [entry]);
+    else mates.push(entry);
+  }
+  return index;
+}
+
+/** The runner's key of a skipped posting's opening, or undefined for a posting that is not skipped or has no title or no company (it stands alone). */
+function openingKeyOf(entry: JobEntry): string | undefined {
+  const job = entry.record?.job;
+  if (entry.record?.status !== 'skipped' || job === undefined || !job.title?.trim() || !job.company?.trim()) return undefined;
+  return jobGroupKey(entry.row.portal, job.title, job.company);
+}
+
+/** The other skipped postings of the entry's opening, when the patch sets or clears applied by hand or discarded; else none. */
+function openingMates(index: Map<string, JobEntry[]>, entry: JobEntry, patch: { appliedByHand?: boolean; discarded?: boolean }): JobEntry[] {
+  if (patch.appliedByHand === undefined && patch.discarded === undefined) return [];
+  const key = openingKeyOf(entry);
+  return key === undefined ? [] : (index.get(key) ?? []).filter((mate) => mate !== entry);
+}
+
+/**
+ * The fields of a line that switch applied by hand and discarded as the patch says, given the annotation as it stands, each
+ * switched on clearing the other; null when the patch would change neither.
+ */
+function switchFields(now: { appliedByHandAt: string | null; discardedAt: string | null }, patch: { appliedByHand?: boolean; discarded?: boolean }, at: string): Partial<Annotation> | null {
+  const fields: Partial<Annotation> = {};
+  if (patch.appliedByHand !== undefined && patch.appliedByHand !== (now.appliedByHandAt !== null)) {
+    fields.appliedByHandAt = patch.appliedByHand ? at : null;
+    if (patch.appliedByHand && now.discardedAt !== null) fields.discardedAt = null;
+  }
+  if (patch.discarded !== undefined && patch.discarded !== (now.discardedAt !== null)) {
+    fields.discardedAt = patch.discarded ? at : null;
+    if (patch.discarded && now.appliedByHandAt !== null) fields.appliedByHandAt = null;
+  }
+  return Object.keys(fields).length > 0 ? fields : null;
+}
+
 /**
  * Changes many applications at once: `{ ids, patch }` (see parseBatchAnnotationBody). Each job's line is worked out from its own
  * annotation as it stands, so `addTags` and `removeTags` change each job's own tags; a job the patch would change nothing in, one
- * that would pass 12 tags, and an id that is not known are passed over with why. Every line goes out in one append, inside the same
+ * that would pass 12 tags, an id that is not known, and (for a discard) a job that is not a skipped one are passed over with why.
+ * A discard or an applied-by-hand mark, or its undoing, goes to every skipped posting of the job's opening, which `changed` counts. Every line goes out in one append, inside the same
  * serialization as the one-job route. Answers `{ changed, passedOver: [{ id, why }] }`.
  */
 async function annotateMany({ deps, req, json }: RouteContext): Promise<void> {
@@ -716,10 +771,18 @@ async function annotateMany({ deps, req, json }: RouteContext): Promise<void> {
     const at = nowOf(deps).toISOString();
     const lines: Annotation[] = [];
     const passedOver: Array<{ id: string; why: string }> = [];
+    const index = openingIndex(dataset);
+    const named = new Set(ids);
+    // The jobs a line is already written for as another posting's opening mate, so none gets two.
+    const written = new Set<string>();
     for (const id of ids) {
       const entry = id.length > MAX_ID_LENGTH ? undefined : dataset.byId.get(id);
       if (entry === undefined) {
         passedOver.push({ id, why: 'not found' });
+        continue;
+      }
+      if (patch.discarded === true && entry.record?.status !== 'skipped') {
+        passedOver.push({ id, why: 'not a skipped job' });
         continue;
       }
       const { portal, jobId } = entry.row;
@@ -766,11 +829,22 @@ async function annotateMany({ deps, req, json }: RouteContext): Promise<void> {
           changes = true;
         }
       }
-      if (!changes) {
+      // The other skipped postings of the opening follow a discard or an applied-by-hand mark, unless they are named here too.
+      const mateLines: Annotation[] = [];
+      for (const mate of openingMates(index, entry, patch)) {
+        const mateKey = annotationKey(mate.row.portal, mate.row.jobId);
+        if (named.has(mate.row.id) || written.has(mateKey)) continue;
+        const change = switchFields(annotationView(annotations.get(mateKey)), patch, at);
+        if (change === null) continue;
+        written.add(mateKey);
+        mateLines.push({ portal: mate.row.portal, jobId: mate.row.jobId, at, ...change });
+      }
+      if (!changes && mateLines.length === 0) {
         passedOver.push({ id, why: 'already so' });
         continue;
       }
-      lines.push(line);
+      if (changes) lines.push(line);
+      lines.push(...mateLines);
     }
     await deps.annotations.appendMany(lines);
     json(200, { changed: lines.length, passedOver });

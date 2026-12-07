@@ -67,7 +67,7 @@ export function appliedByHandIds(annotations: ReadonlyMap<string, MergedAnnotati
   return ids;
 }
 
-/** The jobs of one site the owner discarded on the dashboard, by job id. That site's runs never apply to them, and record a skip as `discarded` when they meet one. */
+/** The jobs of one site the owner discarded on the dashboard, by job id. That site's runs never apply to them or to a posting of their opening, and pass such postings over with no record. */
 export function discardedIds(annotations: ReadonlyMap<string, MergedAnnotation>, portal: PortalId): Set<string> {
   const ids = new Set<string>();
   for (const annotation of annotations.values()) {
@@ -89,7 +89,10 @@ export class AnnotationStore {
     await appendJsonl(this.path, annotation);
   }
 
-  /** Writes several lines in one append, so a batch is all written or, on a failure, not begun. */
+  /**
+   * Writes several lines in one write. It is not all-or-nothing: a failure part-way can leave some of the lines, and a last line
+   * left torn is skipped when the file is read.
+   */
   async appendMany(annotations: readonly Annotation[]): Promise<void> {
     await appendJsonlMany(this.path, annotations);
   }

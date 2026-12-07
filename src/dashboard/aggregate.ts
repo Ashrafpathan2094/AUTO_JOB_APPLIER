@@ -2050,7 +2050,9 @@ function skippedPostingOf(entry: JobEntry): SkippedJob | undefined {
   // Only the owner's own mark counts. The owner may apply elsewhere (LinkedIn, the company's site), which Naukri cannot know,
   // so nothing Naukri says, in its list of applications or on the job page, moves a job out of Pending. Not even after the tool
   // pressed Naukri's button for the company's site, which makes Naukri list the job as applied: the owner still applies there.
-  const discardedAt = isoOrNull(entry.annotation?.discardedAt);
+  // A posting recorded with the reason `discarded` (an earlier build wrote one when a run met a discarded job) is never pending:
+  // it belongs to the Discarded view, from the owner's own time when it has one, else the record's.
+  const discardedAt = isoOrNull(entry.annotation?.discardedAt) ?? (reasonKey === 'discarded' ? (isoOrNull(record.finishedAt) ?? isoOrNull(record.startedAt)) : null);
   // A job is one or the other: the owner's actions clear each other, and if an old file holds both, the newer stands.
   const discardWins = discardedAt !== null && (handAt === null || timeOf(discardedAt) > timeOf(handAt));
   const applied: SkippedJob['applied'] = handAt === null || discardWins ? null : { by: 'you', at: handAt };

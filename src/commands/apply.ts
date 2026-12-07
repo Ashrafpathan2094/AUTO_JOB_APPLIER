@@ -260,7 +260,7 @@ export async function run(context: CommandContext): Promise<number | void> {
   const flagged = flaggedAnswerPairs(latestAnnotations);
   // Jobs the owner applied to by hand after the tool skipped them: the run must never apply to them again.
   const appliedByHand = appliedByHandIds(latestAnnotations, context.portal);
-  // Jobs the owner discarded: the run never applies to or opens them, and records a skip as `discarded` when it meets one.
+  // Jobs the owner discarded: the run never applies to or opens them, and passes such postings over with no record.
   const discarded = discardedIds(latestAnnotations, context.portal);
   if (flagged.size > 0) log.info(`${flagged.size} answers you flagged as wrong are kept out of the answer cache`);
   const cache = new CacheAnswerer(await qaStore.latestByKey(flagged), config.ai.minConfidence, await qaStore.flaggedAnswers(flagged));
