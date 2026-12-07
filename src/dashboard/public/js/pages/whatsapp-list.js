@@ -41,12 +41,6 @@ export const SENT_WITHOUT_RESUME = { label: 'Sent without the resume', tone: 'wa
 const NO_MESSAGE = {
   own: { label: 'No message', tone: 'neutral', title: 'No message: the tool does not message your own number' },
   no_country_code: { label: 'No message', tone: 'neutral', title: 'No message: this number has no country code, so WhatsApp cannot be reached with it' },
-  country_unsure: {
-    label: 'No message: country unsure',
-    tone: 'warn',
-    title:
-      'Written like a North American number with no country code, so the tool listed it as an Indian one but will not message it by itself. Use the WhatsApp link to write to it by hand if it is right.',
-  },
 };
 /** A row the server gave no reason for (a server from before it did): the plain chip. */
 const NO_MESSAGE_PLAIN = { label: 'No message', tone: 'neutral', title: 'No message is written or sent to this number' };

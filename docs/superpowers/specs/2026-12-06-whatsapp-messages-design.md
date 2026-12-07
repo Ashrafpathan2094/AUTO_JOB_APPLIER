@@ -60,6 +60,8 @@ text, the owner's press for every batch) are there for that; they lower the risk
 
 - A number on the Phones page (`jd-contacts.jsonl`, kind `phone`) whose value has a country code (`+` and 8 to 15 digits).
   A number kept without one (a toll-free line, a short local number) gets none.
+- A guard for numbers written the North American way (ten digits in groups of 3, 3, and 4, no country code) was built on
+  2026-12-06 and removed on 2026-12-07 at the owner's word: such a number is taken as an Indian one and messaged like any other.
 - Once ever per number: a number whose message was sent, may have been sent, or that WhatsApp said is not on WhatsApp is
   never written to or sent to again.
 - Never the owner's own number (`profile.yaml`'s phone, read through the same rule that gives it a country code).
